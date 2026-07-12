@@ -1,0 +1,186 @@
+import { useEffect, useState } from "react";
+import {
+  BadgeCheck, Check, CircleHelp, Cloud, Database, ExternalLink, FileText,
+  Image as ImageIcon, KeyRound, LoaderCircle, LockKeyhole, MessageSquareText,
+  Plus, RefreshCw, Save, Server, ShieldCheck, Sparkles, Video,
+} from "lucide-react";
+import { apiRequest, getProvider } from "./api.js";
+
+const EMPTY_PROVIDER = {
+  name: "阿里云百炼",
+  baseUrl: "https://ws-oqhnp6f6zytzcq63.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+  workspaceId: "ws-oqhnp6f6zytzcq63",
+  defaultModel: "qwen3.8-flash",
+  apiKey: "",
+  hasApiKey: false,
+};
+
+const SECTION_META = {
+  provider: { eyebrow: "PROVIDER CONNECTION", title: "模型服务商", description: "为文字、图像和视频工具统一配置服务地址、默认模型与访问密钥。" },
+  local: { eyebrow: "LOCAL STORAGE", title: "本地数据", description: "查看本机数据库位置，以及对话、消息和各类模型调用记录。" },
+  security: { eyebrow: "SECURITY & PRIVACY", title: "安全与隐私", description: "了解密钥、本地记录和外部模型请求的存储边界。" },
+};
+
+function formatBytes(value) {
+  if (!Number.isFinite(value)) return "—";
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / 1024 ** 2).toFixed(1)} MB`;
+}
+
+export function SettingsPage({ notify }) {
+  const [provider, setProvider] = useState(EMPTY_PROVIDER);
+  const [activeSection, setActiveSection] = useState("provider");
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState(null);
+  const [localData, setLocalData] = useState(null);
+  const [localLoading, setLocalLoading] = useState(false);
+
+  useEffect(() => {
+    getProvider().then((data) => setProvider({ ...EMPTY_PROVIDER, ...data, apiKey: "" }))
+      .catch((error) => notify(`设置服务暂不可用：${error.message}`));
+    refreshLocalData(false);
+  }, []);
+
+  function update(field, value) {
+    setProvider((current) => ({ ...current, [field]: value }));
+  }
+
+  async function refreshLocalData(showNotice = true) {
+    setLocalLoading(true);
+    try {
+      const result = await apiRequest("/api/health");
+      setLocalData(result);
+      if (showNotice) notify("本地数据统计已刷新");
+    } catch (error) {
+      if (showNotice) notify(error.message);
+    } finally {
+      setLocalLoading(false);
+    }
+  }
+
+  async function save() {
+    setSaving(true);
+    try {
+      const result = await apiRequest("/api/settings/provider", { method: "PUT", body: JSON.stringify(provider) });
+      setProvider({ ...provider, ...result, apiKey: "" });
+      setTestResult(null);
+      notify("服务商设置已保存，API Key 已加密存储");
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function testConnection() {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const result = await apiRequest("/api/settings/provider/test", { method: "POST", body: JSON.stringify(provider) });
+      setTestResult(result);
+      notify(`连接成功，共读取 ${result.modelCount} 个可用模型`);
+    } catch (error) {
+      setTestResult({ ok: false, error: error.message });
+      notify(error.message);
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  const meta = SECTION_META[activeSection];
+  const stats = localData?.stats || {};
+
+  return <div className="settings-page-layout">
+    <aside className="settings-nav-panel">
+      <div><span>SETTINGS</span><h2>应用设置</h2><p>管理本地应用与外部服务连接。</p></div>
+      <nav>
+        <button className={activeSection === "provider" ? "active" : ""} onClick={() => setActiveSection("provider")}><Cloud/><span><b>模型服务商</b><small>API Key 与默认模型</small></span></button>
+        <button className={activeSection === "local" ? "active" : ""} onClick={() => setActiveSection("local")}><Database/><span><b>本地数据</b><small>对话与任务记录</small></span></button>
+        <button className={activeSection === "security" ? "active" : ""} onClick={() => setActiveSection("security")}><ShieldCheck/><span><b>安全与隐私</b><small>本机加密存储</small></span></button>
+      </nav>
+      <div className="settings-local-note"><Database/><p><b>本地运行模式</b><small>配置和记录保存在本机 SQLite，不上传到平台服务器。</small></p></div>
+    </aside>
+
+    <section className="settings-content-panel">
+      <header>
+        <div><span>{meta.eyebrow}</span><h2>{meta.title}</h2><p>{meta.description}</p></div>
+        {activeSection === "provider" && <button type="button" onClick={() => notify("当前版本支持一个激活服务商，后续可扩展多服务商路由")}><Plus/>添加服务商</button>}
+        {activeSection === "local" && <button type="button" disabled={localLoading} onClick={() => refreshLocalData()}>{localLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}刷新统计</button>}
+      </header>
+
+      {activeSection === "provider" && <ProviderSettings
+        provider={provider} update={update} saving={saving} testing={testing}
+        testResult={testResult} save={save} testConnection={testConnection}
+      />}
+
+      {activeSection === "local" && <div className="local-data-view">
+        <article className="local-database-card">
+          <header><span><Database/></span><div><h3>SQLite 数据库</h3><p>模型调用记录由本地 API 实时写入。</p></div><b className={localData?.ok ? "ready" : ""}>{localData?.ok ? "运行正常" : "等待连接"}</b></header>
+          <div className="local-path-row"><span>数据库文件</span><code>{localData?.database || "正在读取本地存储位置…"}</code><small>{formatBytes(stats.databaseBytes)}</small></div>
+        </article>
+
+        <section className="local-stats-grid" aria-label="本地记录统计">
+          <StatCard icon={<MessageSquareText/>} label="对话" value={stats.conversations} table="conversations"/>
+          <StatCard icon={<FileText/>} label="消息" value={stats.messages} table="messages"/>
+          <StatCard icon={<Sparkles/>} label="文字调用" value={stats.modelRuns} table="model_runs"/>
+          <StatCard icon={<ImageIcon/>} label="图像调用" value={stats.imageRuns} table="image_runs"/>
+          <StatCard icon={<Video/>} label="视频调用" value={stats.videoRuns} table="video_runs"/>
+        </section>
+
+        <section className="local-policy-grid">
+          <article><Database/><div><b>完整运行记录</b><p>对话消息、原始请求、响应摘要、Token 与耗时指标均保存在本机。</p></div></article>
+          <article><ShieldCheck/><div><b>关联删除</b><p>在文字工具删除对话时，对应消息和模型运行记录会一并删除。</p></div></article>
+          <article><RefreshCw/><div><b>实时统计</b><p>刷新后直接读取当前 SQLite，不使用前端模拟数据或缓存数字。</p></div></article>
+        </section>
+      </div>}
+
+      {activeSection === "security" && <div className="security-settings-view">
+        <section className="settings-summary-grid">
+          <article><span><LockKeyhole/></span><p><b>API Key</b><strong>AES-256-GCM</strong><small>密钥加密后写入本机，保存后不再回传前端。</small></p></article>
+          <article><span><Database/></span><p><b>业务记录</b><strong>仅保存在本机</strong><small>对话与运行记录不会同步到平台服务器。</small></p></article>
+          <article><span><Cloud/></span><p><b>模型请求</b><strong>发送至所选服务商</strong><small>只有调用模型时，当前请求内容才会发送到配置的接口。</small></p></article>
+        </section>
+        <article className="security-boundary-card"><ShieldCheck/><div><h3>数据边界</h3><p>应用配置与历史记录由本地后端管理；前端看不到已保存的完整 API Key。模型输入、附件和历史消息仍会按你的请求发送给当前选中的模型服务商，请避免提交不应外发的敏感数据。</p></div></article>
+      </div>}
+    </section>
+  </div>;
+}
+
+function StatCard({ icon, label, value, table }) {
+  return <article><span>{icon}</span><p><b>{label}</b><strong>{value ?? "—"}</strong><small>{table}</small></p></article>;
+}
+
+function ProviderSettings({ provider, update, saving, testing, testResult, save, testConnection }) {
+  return <>
+    <article className="provider-card">
+      <div className="provider-card-head">
+        <span className="provider-logo"><Sparkles/></span>
+        <div><h3>{provider.name || "阿里云百炼"}</h3><p>OpenAI Compatible API · 华北 2（北京）</p></div>
+        <span className={`provider-status ${provider.hasApiKey ? "ready" : ""}`}>{provider.hasApiKey ? <><BadgeCheck/>已配置</> : <><CircleHelp/>待配置</>}</span>
+      </div>
+      <div className="provider-form">
+        <label><span>服务商名称</span><input value={provider.name} onChange={(event) => update("name", event.target.value)} placeholder="例如：阿里云百炼"/></label>
+        <label><span>Workspace ID</span><input value={provider.workspaceId} onChange={(event) => update("workspaceId", event.target.value)} placeholder="ws-xxxxxxxxxxxxxxxx"/></label>
+        <label className="full"><span>OpenAI 兼容地址</span><div className="input-with-icon"><Server/><input value={provider.baseUrl} onChange={(event) => update("baseUrl", event.target.value)} placeholder="https://.../compatible-mode/v1"/></div></label>
+        <label><span>默认文字模型</span><input value={provider.defaultModel} onChange={(event) => update("defaultModel", event.target.value)} placeholder="qwen3.8-flash"/></label>
+        <label><span>API Key</span><div className="input-with-icon"><KeyRound/><input type="password" autoComplete="new-password" value={provider.apiKey} onChange={(event) => update("apiKey", event.target.value)} placeholder={provider.hasApiKey ? "已配置 · 留空将保留原 Key" : "请输入 API Key"}/></div></label>
+      </div>
+      <div className="provider-security-note"><LockKeyhole/><p><b>Key 保存后不会回传到前端</b><small>保存时使用本机随机密钥和 AES-256-GCM 加密，只由本地 API 服务在请求模型时解密。</small></p></div>
+      {testResult && <div className={`provider-test-result ${testResult.ok ? "success" : "error"}`}>
+        {testResult.ok ? <Check/> : <CircleHelp/>}
+        <p><b>{testResult.ok ? "服务连接正常" : "连接测试失败"}</b><small>{testResult.ok ? `检测到 ${testResult.modelCount} 个模型；默认模型 ${testResult.defaultModelAvailable ? "可用" : "未在列表中"}。` : testResult.error}</small></p>
+      </div>}
+      <footer>
+        <a href="https://bailian.console.aliyun.com/cn-beijing#/api-key" target="_blank" rel="noreferrer">百炼控制台<ExternalLink/></a>
+        <div><button type="button" className="secondary" disabled={testing || saving} onClick={testConnection}>{testing ? <LoaderCircle className="rotating"/> : <RefreshCw/>}测试连接</button><button type="button" className="primary-action" disabled={saving || testing} onClick={save}>{saving ? <LoaderCircle className="rotating"/> : <Save/>}保存设置</button></div>
+      </footer>
+    </article>
+    <section className="settings-summary-grid">
+      <article><span><Sparkles/></span><p><b>默认模型</b><strong>{provider.defaultModel || "qwen3.8-flash"}</strong><small>文字工具会默认选中，可在单次任务中切换。</small></p></article>
+      <article><span><Database/></span><p><b>数据位置</b><strong>本机 SQLite</strong><small>聊天记录与服务配置保存在应用数据目录。</small></p></article>
+      <article><span><ShieldCheck/></span><p><b>安全状态</b><strong>{provider.hasApiKey ? "Key 已加密" : "等待配置 Key"}</strong><small>页面和日志均不会显示完整密钥。</small></p></article>
+    </section>
+  </>;
+}

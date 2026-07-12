@@ -1,10 +1,12 @@
 const { app, BrowserWindow, ipcMain, Menu, shell } = require("electron");
+const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
 const APP_ID = "com.yingyan.ai";
 const DEV_URL = process.env.ELECTRON_RENDERER_URL;
 const SMOKE_MODE = process.env.ELECTRON_SMOKE === "1";
+let apiProcess;
 
 if (SMOKE_MODE) app.disableHardwareAcceleration();
 
@@ -13,6 +15,24 @@ app.setAppUserModelId(APP_ID);
 
 function isExternalUrl(url) {
   return /^https?:\/\//i.test(url) && (!DEV_URL || !url.startsWith(DEV_URL));
+}
+
+function startLocalApi() {
+  if (process.env.ELECTRON_API_EXTERNAL === "1") return;
+  const apiPort = process.env.YINGYAN_API_PORT || "8787";
+  const serverPath = app.isPackaged
+    ? path.join(process.resourcesPath, "app.asar.unpacked", "server", "index.mjs")
+    : path.join(__dirname, "..", "server", "index.mjs");
+  apiProcess = spawn(process.execPath, [serverPath], {
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: "1",
+      YINGYAN_API_HOST: "127.0.0.1",
+      YINGYAN_API_PORT: apiPort,
+      YINGYAN_DATA_DIR: app.getPath("userData"),
+    },
+    stdio: SMOKE_MODE ? "inherit" : "ignore",
+  });
 }
 
 function createMainWindow() {
@@ -60,7 +80,7 @@ function createMainWindow() {
         loadedImages: [...document.images].filter((image) => image.complete && image.naturalWidth > 0).length
       })`);
 
-      if (state.heading !== "WAN3 视频生成" || state.imageCount === 0 || state.loadedImages !== state.imageCount) {
+      if (state.heading !== "视频模型调用" || state.loadedImages !== state.imageCount) {
         throw new Error(`Unexpected renderer state: ${JSON.stringify(state)}`);
       }
 
@@ -68,9 +88,11 @@ function createMainWindow() {
       fs.mkdirSync(qaDirectory, { recursive: true });
       fs.writeFileSync(path.join(qaDirectory, "electron-smoke.json"), JSON.stringify(state, null, 2), "utf8");
       process.stdout.write(`ELECTRON_SMOKE_OK ${JSON.stringify(state)}\n`);
+      apiProcess?.kill();
       app.exit(0);
     } catch (error) {
       process.stderr.write(`ELECTRON_SMOKE_FAILED ${error.stack || error.message}\n`);
+      apiProcess?.kill();
       app.exit(1);
     }
   });
@@ -92,6 +114,7 @@ ipcMain.handle("app:getInfo", () => ({
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  startLocalApi();
   createMainWindow();
 
   app.on("activate", () => {
@@ -99,6 +122,11 @@ app.whenReady().then(() => {
   });
 });
 
+app.on("before-quit", () => {
+  apiProcess?.kill();
+});
+
 app.on("window-all-closed", () => {
+  apiProcess?.kill();
   if (process.platform !== "darwin") app.quit();
 });
