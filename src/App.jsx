@@ -196,6 +196,6 @@ export function App() {
       </>}
     </main>
     {toast && <div className="toast"><CheckCircle2/>{toast}</div>}
-    {modal && <Modal type={modal} activeTool={activeTool} close={() => setModal(null)}/>} 
+    {modal && <Modal type={modal} activeTool={activeTool} close={() => setModal(null)}/>}
   </div>;
 }

@@ -282,7 +282,7 @@ export function VideoGeneration({ notify }) {
           {mode === "text" ? <div className="wan-empty-media"><Sparkles/><span><b>当前为纯文本生成</b><small>API 请求只写入 input.prompt，不添加 input.media。</small></span></div> : <div className="wan-media-list">
             {media.map((item, index) => <div key={item.id}>
               <MediaInput item={item} mode={mode} index={index} onChange={updateMedia} onRemove={(id) => setMedia((items) => items.filter((item) => item.id !== id))} onUpload={(id) => uploadRefs.current[id]?.click()}/>
-              {item.type !== "link" && <input ref={(node) => { uploadRefs.current[item.id] = node; }} className="sr-only" type="file" accept={MEDIA_TYPES[item.type].accept} onChange={(event) => handleFile(item.id, event.target.files?.[0])}/>} 
+              {item.type !== "link" && <input ref={(node) => { uploadRefs.current[item.id] = node; }} className="sr-only" type="file" accept={MEDIA_TYPES[item.type].accept} onChange={(event) => handleFile(item.id, event.target.files?.[0])}/>}
             </div>)}
             {mode === "reference" && <button className="wan-add-media" type="button" onClick={addReference}><Plus/>继续添加参考素材<small>图片≤10 · 视频≤5 · 音频≤5</small></button>}
           </div>}
