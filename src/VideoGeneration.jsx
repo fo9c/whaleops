@@ -1,392 +1,413 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  AlertCircle,
-  ArrowRight,
-  Check,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  CircleHelp,
-  Clipboard,
-  Clock3,
-  Code2,
-  ExternalLink,
-  FileText,
-  Film,
-  Image as ImageIcon,
-  Link2,
-  LoaderCircle,
-  LockKeyhole,
-  Music2,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Sparkles,
-  Trash2,
-  Upload,
-  Video,
-  WandSparkles,
-  XCircle,
+  ArrowUp, Archive, Check, CircleHelp, Clock3, Code2, Database, FileAudio, FileImage,
+  FileText, Film, FolderArchive, HardDrive, Link2, LoaderCircle, Maximize2,
+  Play, Plus, RefreshCw, Settings2, Sparkles, UploadCloud, Video,
+  WandSparkles, X, Zap,
 } from "lucide-react";
+import { apiRequest, getProvider } from "./api.js";
+import { AssetDetail, mediaSource } from "./AssetLibrary.jsx";
 
+const MODEL_SUGGESTIONS = ["wan3.0-video", "wan3.0-video-prime"];
+const RATIO_OPTIONS = ["adaptive", "9:16", "16:9", "1:1", "4:3", "3:4"];
+const RESOLUTION_OPTIONS = ["480P", "720P", "1080P"];
+const DURATION_PRESETS = ["5", "10", "15", "30"];
 const REGIONS = [
-  ["cn-beijing", "华北 2（北京）"],
+  ["cn-beijing", "北京"],
   ["ap-southeast-1", "新加坡"],
   ["ap-northeast-1", "东京"],
   ["eu-central-1", "法兰克福"],
   ["us-east-1", "弗吉尼亚"],
 ];
-
 const MODES = [
-  { id: "text", label: "文生视频", short: "仅提示词", icon: Sparkles },
-  { id: "first", label: "首帧生视频", short: "1 张首帧", icon: ImageIcon },
-  { id: "first-last", label: "首尾帧", short: "首帧 + 尾帧", icon: Film },
-  { id: "reference", label: "全模态参考", short: "图 / 视频 / 音频", icon: WandSparkles },
-  { id: "edit", label: "视频编辑", short: "参考视频改写", icon: Video },
-  { id: "extend", label: "视频延长", short: "延续原视频", icon: Clock3 },
-  { id: "document", label: "文件 / 网页", short: "理解内容再生成", icon: FileText },
+  { id: "text", label: "文生视频", short: "prompt only", icon: Sparkles },
+  { id: "first", label: "首帧生视频", short: "first_frame", icon: FileImage },
+  { id: "first-last", label: "首尾帧", short: "first + last", icon: Film },
+  { id: "reference", label: "全模态参考", short: "image / video / audio", icon: WandSparkles },
+  { id: "edit", label: "视频编辑", short: "reference_video", icon: Video },
+  { id: "extend", label: "视频延长", short: "ratio: adaptive", icon: RefreshCw },
+  { id: "document", label: "文件 / 网页", short: "file / link", icon: FileText },
 ];
-
 const MEDIA_TYPES = {
-  first_frame: { label: "首帧", accept: "image/*", icon: ImageIcon, max: 1 },
-  last_frame: { label: "尾帧", accept: "image/*", icon: ImageIcon, max: 1 },
-  reference_image: { label: "参考图片", accept: "image/*", icon: ImageIcon, max: 10 },
-  reference_video: { label: "参考视频", accept: "video/mp4,video/quicktime", icon: Video, max: 5 },
-  reference_audio: { label: "参考音频", accept: "audio/wav,audio/mpeg", icon: Music2, max: 5 },
-  file: { label: "内容文件", accept: ".doc,.docx,.xls,.xlsx,.ppt,.pptx,.pdf,.txt,.md,.key,.pages,.numbers", icon: FileText, max: 1 },
-  link: { label: "公开网页", accept: "", icon: Link2, max: 1 },
+  first_frame: { label: "首帧图像", accept: "image/jpeg,image/png,image/bmp,image/webp", icon: FileImage, maxMb: 20 },
+  last_frame: { label: "尾帧图像", accept: "image/jpeg,image/png,image/bmp,image/webp", icon: FileImage, maxMb: 20 },
+  reference_image: { label: "参考图像", accept: "image/jpeg,image/png,image/bmp,image/webp", icon: FileImage, maxMb: 20 },
+  reference_video: { label: "参考视频", accept: "video/mp4,video/quicktime", icon: Video, maxMb: 100 },
+  reference_audio: { label: "参考音频", accept: "audio/wav,audio/mpeg", icon: FileAudio, maxMb: 15 },
+  file: { label: "内容文件", accept: ".docx,.doc,.xlsx,.xls,.pptx,.ppt,.pdf,.txt,.key,.pages,.numbers,.md", icon: FileText, maxMb: 100 },
+  link: { label: "公开网页", accept: "", icon: Link2, maxMb: 0 },
 };
+const IMAGE_MEDIA = new Set(["first_frame", "last_frame", "reference_image"]);
+const QUICK_PROMPT = "一只青绿色保温杯置于清晨的健身房窗边，镜头缓慢推进并环绕半周，柔和自然光突出杯身金属质感与便携吸管设计，产品广告风格，画面稳定。";
+const RUNNING_STATUSES = new Set(["PENDING", "RUNNING"]);
 
-const HISTORY = [
-  { title: "保温杯夏日投放", meta: "9:16 · 5s · 1080P", status: "已完成", image: "./assets/result-tumbler.png" },
-  { title: "健身场景产品片", meta: "16:9 · 智能时长", status: "处理中", image: "./assets/model-tumbler.png" },
-  { title: "商品多角度展示", meta: "1:1 · 8s · 720P", status: "已完成", image: "./assets/reference-tumbler.png" },
-  { title: "新品故事短片", meta: "3:4 · 12s · 1080P", status: "失败", image: "./assets/result-tumbler.png" },
-  { title: "户外使用场景", meta: "16:9 · 6s · 1080P", status: "已完成", image: "./assets/model-tumbler.png" },
-];
+function makeMedia(type) {
+  return { id: crypto.randomUUID(), type, url: "", name: "", size: 0, uploadedModel: "" };
+}
 
-function initialMediaFor(mode) {
-  if (mode === "first") return [{ id: crypto.randomUUID(), type: "first_frame", url: "", name: "" }];
-  if (mode === "first-last") return [
-    { id: crypto.randomUUID(), type: "first_frame", url: "", name: "" },
-    { id: crypto.randomUUID(), type: "last_frame", url: "", name: "" },
-  ];
-  if (mode === "reference") return [{ id: crypto.randomUUID(), type: "reference_image", url: "", name: "" }];
-  if (mode === "edit" || mode === "extend") return [{ id: crypto.randomUUID(), type: "reference_video", url: "", name: "" }];
-  if (mode === "document") return [{ id: crypto.randomUUID(), type: "file", url: "", name: "" }];
+function initialMedia(mode) {
+  if (mode === "first") return [makeMedia("first_frame")];
+  if (mode === "first-last") return [makeMedia("first_frame"), makeMedia("last_frame")];
+  if (mode === "reference") return [makeMedia("reference_image")];
+  if (mode === "edit" || mode === "extend") return [makeMedia("reference_video")];
+  if (mode === "document") return [makeMedia("file")];
   return [];
 }
 
-function SectionTitle({ index, title, detail }) {
-  return <div className="wan-section-title">
-    <span>{index}</span>
-    <div><b>{title}</b>{detail && <small>{detail}</small>}</div>
-  </div>;
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error(`无法读取 ${file.name}`));
+    reader.readAsDataURL(file);
+  });
 }
 
-function SelectField({ label, value, onChange, children }) {
-  return <label className="wan-field wan-select-field">
-    <span>{label}</span>
-    <div><select value={value} onChange={onChange}>{children}</select><ChevronDown/></div>
-  </label>;
+function formatBytes(bytes) {
+  if (!bytes) return "0 KB";
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function Toggle({ label, detail, checked, onChange }) {
-  return <button className="wan-toggle-row" type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}>
-    <span><b>{label}</b>{detail && <small>{detail}</small>}</span>
-    <i className={checked ? "on" : ""}><em/></i>
-  </button>;
+function formatTime(value) {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(value));
 }
 
-function MediaInput({ item, mode, index, onChange, onRemove, onUpload }) {
+function modeLabel(mode) {
+  return MODES.find((item) => item.id === mode)?.label || mode;
+}
+
+function statusLabel(status) {
+  return {
+    PENDING: "排队中", RUNNING: "处理中", SUCCEEDED: "已完成", FAILED: "失败",
+    CANCELED: "已取消", UNKNOWN: "已过期 / 未知",
+  }[status] || status || "未提交";
+}
+
+function NumberParameter({ label, value, onChange, min, max, hint }) {
+  return <label className="developer-parameter"><span><code>{label}</code><small>{hint}</small></span><input type="number" min={min} max={max} value={value} onChange={(event) => onChange(event.target.value)} placeholder="不发送"/></label>;
+}
+
+function ToggleParameter({ label, checked, onChange, hint }) {
+  return <button className="image-toggle-parameter" type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}><span><code>{label}</code><small>{hint}</small></span><i className={checked ? "on" : ""}><em/></i></button>;
+}
+
+function MediaItem({ item, mode, index, uploading, onChange, onRemove, onSelectFile, inputRef }) {
   const config = MEDIA_TYPES[item.type];
   const Icon = config.icon;
   const canChangeType = mode === "reference" || mode === "document";
-  const typeOptions = mode === "reference"
-    ? ["reference_image", "reference_video", "reference_audio"]
-    : ["file", "link"];
-
-  return <div className={`wan-media-item ${item.url ? "has-value" : ""}`}>
-    <div className="wan-media-head">
-      <span><Icon/>{config.label}{(mode === "reference" || mode === "first-last") && <small>{index + 1}</small>}</span>
-      {canChangeType && <label><select value={item.type} onChange={(event) => onChange(item.id, { type: event.target.value, url: "", name: "" })}>
-        {typeOptions.map((type) => <option key={type} value={type}>{MEDIA_TYPES[type].label}</option>)}
-      </select><ChevronDown/></label>}
-      {(mode === "reference" && index > 0) && <button type="button" aria-label="删除参考素材" onClick={() => onRemove(item.id)}><Trash2/></button>}
-    </div>
-    <label className="wan-url-field">
-      <Link2/>
-      <input value={item.url} onChange={(event) => onChange(item.id, { url: event.target.value, name: "" })} placeholder={item.type === "link" ? "粘贴可公开访问的网页链接" : "粘贴公网或 OSS 文件地址"}/>
-    </label>
-    {item.type !== "link" && <div className="wan-upload-line">
-      <button type="button" onClick={() => onUpload(item.id)}><Upload/>选择本地文件</button>
-      <small>{item.name ? `${item.name} · 已映射为预览地址` : "本地文件仅模拟映射，不会上传"}</small>
+  const typeOptions = mode === "reference" ? ["reference_image", "reference_video", "reference_audio"] : ["file", "link"];
+  const canRemove = mode === "reference" && index > 0;
+  return <article className={`video-media-item ${item.url ? "has-value" : ""}`}>
+    <header>
+      <span><Icon/><b>{config.label}</b><small>{index + 1}</small></span>
+      {canChangeType && <label><select value={item.type} onChange={(event) => onChange({ type: event.target.value, url: "", name: "", size: 0, uploadedModel: "" })}>{typeOptions.map((type) => <option value={type} key={type}>{MEDIA_TYPES[type].label}</option>)}</select></label>}
+      {canRemove && <button type="button" aria-label="移除素材" onClick={onRemove}><X/></button>}
+    </header>
+    {IMAGE_MEDIA.has(item.type) && item.url.startsWith("data:") && <div className="video-media-preview"><img src={item.url} alt="本地参考图预览"/><span><b>{item.name}</b><small>{formatBytes(item.size)} · Base64 直传</small></span></div>}
+    <label className="video-media-url"><Link2/><input value={item.url.startsWith("data:") ? "" : item.url} disabled={uploading} onChange={(event) => onChange({ url: event.target.value, name: "", size: 0, uploadedModel: "" })} placeholder={item.type === "link" ? "粘贴无需登录的公开网页 URL" : "粘贴公网 URL 或 oss:// 临时 URL"}/></label>
+    {item.type !== "link" && <div className="video-media-actions">
+      <button type="button" disabled={uploading} onClick={() => onSelectFile()}>{uploading ? <LoaderCircle className="rotating"/> : <UploadCloud/>}{uploading ? "正在上传临时文件" : "选择本地文件"}</button>
+      <small>{item.name && !IMAGE_MEDIA.has(item.type) ? `${item.name} · ${formatBytes(item.size)} · 临时 URL 48h` : `单个 ≤ ${config.maxMb}MB${IMAGE_MEDIA.has(item.type) ? " · 图片直接 Base64" : " · 自动上传百炼临时存储"}`}</small>
+      <input ref={inputRef} className="sr-only" type="file" accept={config.accept} onChange={(event) => { onSelectFile(event.target.files?.[0]); event.target.value = ""; }}/>
     </div>}
-  </div>;
+  </article>;
 }
 
-function StatusPill({ status }) {
-  if (status === "处理中") return <span className="wan-history-status running"><LoaderCircle/>{status}</span>;
-  if (status === "失败") return <span className="wan-history-status failed"><XCircle/>{status}</span>;
-  return <span className="wan-history-status done"><Check/>{status}</span>;
-}
-
-function copyFallback(value) {
-  const area = document.createElement("textarea");
-  area.value = value;
-  area.style.position = "fixed";
-  area.style.opacity = "0";
-  document.body.appendChild(area);
-  area.select();
-  document.execCommand("copy");
-  area.remove();
-}
-
-export function VideoGeneration({ notify }) {
-  const [region, setRegion] = useState("cn-beijing");
-  const [workspaceId, setWorkspaceId] = useState("");
-  const [model, setModel] = useState("wan3.0-video");
+export function VideoGeneration({ notify, openAssets }) {
+  const [provider, setProvider] = useState(null);
+  const [runs, setRuns] = useState([]);
+  const [assets, setAssets] = useState([]);
+  const [selectedRunId, setSelectedRunId] = useState(null);
+  const [lastRun, setLastRun] = useState(null);
+  const [detailAsset, setDetailAsset] = useState(null);
+  const [detailRun, setDetailRun] = useState(null);
+  const [archiving, setArchiving] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [uploadingIds, setUploadingIds] = useState(new Set());
+  const [error, setError] = useState("");
+  const [inputStage, setInputStage] = useState("basic");
   const [mode, setMode] = useState("text");
-  const [prompt, setPrompt] = useState("一只青绿色保温杯置于清晨的健身房窗边，镜头缓慢推进，柔和自然光突出杯身质感与便携吸管设计。");
+  const [model, setModel] = useState("wan3.0-video");
+  const [region, setRegion] = useState("cn-beijing");
+  const [prompt, setPrompt] = useState(QUICK_PROMPT);
   const [media, setMedia] = useState([]);
   const [resolution, setResolution] = useState("1080P");
-  const [ratio, setRatio] = useState("9:16");
-  const [duration, setDuration] = useState(5);
+  const [ratio, setRatio] = useState("adaptive");
+  const [duration, setDuration] = useState("5");
   const [smartDuration, setSmartDuration] = useState(false);
   const [audio, setAudio] = useState(true);
   const [promptExtend, setPromptExtend] = useState(true);
   const [watermark, setWatermark] = useState(false);
-  const [seed, setSeed] = useState(20260828);
-  const [requestTab, setRequestTab] = useState("create");
-  const [updatedAt, setUpdatedAt] = useState("实时同步");
-  const [highlight, setHighlight] = useState(false);
-  const uploadRefs = useRef({});
-  const historyRef = useRef(null);
+  const [seed, setSeed] = useState("");
+  const [extraParameters, setExtraParameters] = useState("");
+  const fileInputs = useRef({});
 
-  const workspaceSegment = workspaceId.trim() || "{WorkspaceId}";
-  const endpoint = `https://${workspaceSegment}.${region}.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis`;
-  const queryEndpoint = `https://${workspaceSegment}.${region}.maas.aliyuncs.com/api/v1/tasks/{task_id}`;
-
-  const requestBody = useMemo(() => {
-    const input = {};
-    if (prompt.trim()) input.prompt = prompt.trim();
-    const validMedia = media.filter((item) => item.url.trim()).map(({ type, url }) => ({ type, url: url.trim() }));
-    if (validMedia.length) input.media = validMedia;
-    return {
-      model,
-      input,
-      parameters: {
-        resolution,
-        ratio,
-        duration: smartDuration ? -1 : Number(duration),
-        audio,
-        seed: Number(seed),
-        prompt_extend: promptExtend,
-        watermark,
-      },
-    };
-  }, [audio, duration, media, model, prompt, promptExtend, ratio, resolution, seed, smartDuration, watermark]);
-
-  const requestText = JSON.stringify(requestBody, null, 2);
-  const missingMedia = mode !== "text" && media.some((item) => !item.url.trim());
-  const checks = [
-    { ok: Boolean(workspaceId.trim()), text: workspaceId.trim() ? "Workspace ID 已填写" : "待填写 Workspace ID" },
-    { ok: false, text: "API Key 未配置，本页不会发送请求" },
-    { ok: Boolean(prompt.trim() || media.some((item) => item.url.trim())), text: "prompt 与 media 至少填写一项" },
-    ...(mode !== "text" ? [{ ok: !missingMedia, text: missingMedia ? "当前生成模式仍有参考素材未填写" : "参考素材已映射到 input.media" }] : []),
-  ];
-
-  function switchMode(nextMode) {
-    setMode(nextMode);
-    setMedia(initialMediaFor(nextMode));
-    if (nextMode === "edit" || nextMode === "extend") setRatio("adaptive");
-    notify(`${MODES.find((item) => item.id === nextMode).label}参数已载入`);
+  async function refreshRuns() {
+    const [history, assetHistory] = await Promise.all([
+      apiRequest("/api/video-runs"),
+      apiRequest("/api/assets?kind=video"),
+    ]);
+    setRuns(history.runs || []);
+    setAssets(assetHistory.assets || []);
   }
 
-  function updateMedia(id, patch) {
-    setMedia((items) => items.map((item) => item.id === id ? { ...item, ...patch } : item));
-  }
+  useEffect(() => {
+    getProvider().then(setProvider).catch(() => {});
+    refreshRuns().catch(() => {});
+  }, []);
 
-  function addReference() {
-    const type = "reference_image";
-    const typeCount = media.filter((item) => item.type === type).length;
-    if (typeCount >= MEDIA_TYPES[type].max) return notify("参考图片最多添加 10 张");
-    setMedia((items) => [...items, { id: crypto.randomUUID(), type, url: "", name: "" }]);
-  }
+  const validMedia = media.filter((item) => item.url.trim());
 
-  function handleFile(id, file) {
-    if (!file) return;
-    const previewUrl = `oss://dashscope-instant/preview/${encodeURIComponent(file.name)}`;
-    updateMedia(id, { url: previewUrl, name: file.name });
-    notify(`${file.name} 已映射到请求预览，尚未真实上传`);
-  }
-
-  async function copyValue(value, label) {
+  async function handleFile(item, file) {
+    if (!file) {
+      fileInputs.current[item.id]?.click();
+      return;
+    }
+    const config = MEDIA_TYPES[item.type];
+    if (file.size > config.maxMb * 1024 * 1024) return notify(`${config.label}不能超过 ${config.maxMb}MB`);
     try {
-      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(value);
-      else copyFallback(value);
-      notify(`${label}已复制`);
-    } catch {
-      copyFallback(value);
-      notify(`${label}已复制`);
+      const dataUrl = await fileToDataUrl(file);
+      if (IMAGE_MEDIA.has(item.type)) {
+        setMedia((items) => items.map((entry) => entry.id === item.id ? { ...entry, url: dataUrl, name: file.name, size: file.size, uploadedModel: "" } : entry));
+        notify(`${file.name} 已载入，将以 Base64 直接发送`);
+        return;
+      }
+      setUploadingIds((ids) => new Set(ids).add(item.id));
+      const uploaded = await apiRequest("/api/videos/upload", {
+        method: "POST",
+        body: JSON.stringify({ model, region, mediaType: item.type, name: file.name, type: file.type, size: file.size, dataUrl }),
+      });
+      setMedia((items) => items.map((entry) => entry.id === item.id ? { ...entry, ...uploaded } : entry));
+      notify(`${file.name} 已上传到百炼临时存储，有效期 48 小时`);
+    } catch (uploadError) {
+      notify(uploadError.message);
+    } finally {
+      setUploadingIds((ids) => { const next = new Set(ids); next.delete(item.id); return next; });
     }
   }
 
-  function refreshPreview() {
-    setUpdatedAt(new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date()));
-    setHighlight(true);
-    window.setTimeout(() => setHighlight(false), 900);
-    notify("请求预览已刷新，没有调用真实 API");
+  function switchMode(nextMode) {
+    setMode(nextMode);
+    setMedia(initialMedia(nextMode));
+    if (nextMode === "extend") setRatio("adaptive");
+    setError("");
   }
 
-  const modeConfig = MODES.find((item) => item.id === mode);
+  function addReference() {
+    if (media.length >= 20) return notify("参考素材已达到当前界面上限");
+    setMedia((items) => [...items, makeMedia("reference_image")]);
+  }
 
-  return <div className="wan-layout">
-    <aside className="wan-settings-panel" aria-label="WAN3 生成参数">
-      <div className="wan-settings-scroll">
-        <section className="wan-settings-section">
-          <SectionTitle index="01" title="连接与模型" detail="密钥不会保存在界面中"/>
-          <SelectField label="服务地域" value={region} onChange={(event) => setRegion(event.target.value)}>
-            {REGIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </SelectField>
-          <label className="wan-field">
-            <span>Workspace ID</span>
-            <input value={workspaceId} onChange={(event) => setWorkspaceId(event.target.value)} placeholder="例如：ws_xxxxxxxxxxxx"/>
-          </label>
-          <SelectField label="模型版本" value={model} onChange={(event) => setModel(event.target.value)}>
-            <option value="wan3.0-video">WAN 3.0 Video · 标准</option>
-            <option value="wan3.0-video-prime">WAN 3.0 Video Prime · 高速</option>
-          </SelectField>
-          <div className="wan-key-state"><span><LockKeyhole/>API Key</span><b>未配置</b><small>测试阶段仅生成请求预览</small></div>
-        </section>
+  async function submit() {
+    if (extraParameters.trim()) {
+      try {
+        const extra = JSON.parse(extraParameters);
+        if (!extra || typeof extra !== "object" || Array.isArray(extra)) throw new Error();
+      } catch {
+        setInputStage("advanced");
+        notify("extra_parameters 必须是有效的 JSON 对象");
+        return;
+      }
+    }
+    setSubmitting(true);
+    setError("");
+    try {
+      const result = await apiRequest("/api/videos/tasks", {
+        method: "POST",
+        body: JSON.stringify({
+          mode, model, region, prompt,
+          media: validMedia.map(({ type, url, name, size, uploadedModel }) => ({ type, url, name, size, uploadedModel })),
+          resolution, ratio: mode === "extend" ? "adaptive" : ratio, duration, smartDuration,
+          audio, promptExtend, watermark, seed, extraParameters,
+        }),
+      });
+      setLastRun(result.run);
+      setSelectedRunId(result.run.id);
+      await refreshRuns();
+      notify(`异步视频任务已创建 · ${result.run.taskId}`);
+    } catch (requestError) {
+      setError(requestError.message);
+      notify(requestError.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
-        <section className="wan-settings-section">
-          <SectionTitle index="02" title="生成模式" detail="选择后自动切换输入结构"/>
-          <div className="wan-mode-grid">
-            {MODES.map((item) => {
-              const Icon = item.icon;
-              return <button key={item.id} type="button" className={mode === item.id ? "active" : ""} onClick={() => switchMode(item.id)}>
-                <Icon/><span><b>{item.label}</b><small>{item.short}</small></span>{mode === item.id && <Check className="mode-check"/>}
-              </button>;
-            })}
-          </div>
-          <div className="wan-constraint-note"><CircleHelp/><span>首帧 / 尾帧不能与全模态参考、文件或网页同时提交，界面已自动隔离。</span></div>
-        </section>
+  async function refreshRun(id = selectedRunId, silent = false) {
+    if (!id || refreshing) return;
+    setRefreshing(true);
+    try {
+      const run = await apiRequest(`/api/video-runs/${encodeURIComponent(id)}/refresh`, { method: "POST" });
+      if (id === selectedRunId) setLastRun(run);
+      await refreshRuns();
+      if (!silent || !RUNNING_STATUSES.has(run.taskStatus)) notify(`任务状态：${statusLabel(run.taskStatus)}`);
+      return run;
+    } catch (requestError) {
+      if (!silent) notify(requestError.message);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
-        <section className="wan-settings-section">
-          <SectionTitle index="03" title="提示与参考" detail={`${modeConfig.label} · ${prompt.length}/20000`}/>
-          <label className="wan-prompt-field">
-            <textarea value={prompt} maxLength={20000} onChange={(event) => setPrompt(event.target.value)} placeholder="描述主体、场景、动作、镜头、光线与声音……"/>
-            <span><Sparkles/>可在提示词中按同类素材顺序引用“图1 / 视频1 / 音频1”</span>
-          </label>
-          {mode === "text" ? <div className="wan-empty-media"><Sparkles/><span><b>当前为纯文本生成</b><small>API 请求只写入 input.prompt，不添加 input.media。</small></span></div> : <div className="wan-media-list">
-            {media.map((item, index) => <div key={item.id}>
-              <MediaInput item={item} mode={mode} index={index} onChange={updateMedia} onRemove={(id) => setMedia((items) => items.filter((item) => item.id !== id))} onUpload={(id) => uploadRefs.current[id]?.click()}/>
-              {item.type !== "link" && <input ref={(node) => { uploadRefs.current[item.id] = node; }} className="sr-only" type="file" accept={MEDIA_TYPES[item.type].accept} onChange={(event) => handleFile(item.id, event.target.files?.[0])}/>}
-            </div>)}
-            {mode === "reference" && <button className="wan-add-media" type="button" onClick={addReference}><Plus/>继续添加参考素材<small>图片≤10 · 视频≤5 · 音频≤5</small></button>}
-          </div>}
-        </section>
+  useEffect(() => {
+    if (!lastRun?.id || !RUNNING_STATUSES.has(lastRun.taskStatus)) return undefined;
+    const timer = window.setTimeout(() => refreshRun(lastRun.id, true), 15000);
+    return () => window.clearTimeout(timer);
+  }, [lastRun?.id, lastRun?.taskStatus]);
 
-        <section className="wan-settings-section">
-          <SectionTitle index="04" title="输出参数" detail="完整映射 parameters"/>
-          <div className="wan-two-fields">
-            <SelectField label="分辨率" value={resolution} onChange={(event) => setResolution(event.target.value)}>
-              <option value="1080P">1080P</option><option value="720P">720P</option><option value="480P">480P</option>
-            </SelectField>
-            <SelectField label="画面比例" value={ratio} onChange={(event) => setRatio(event.target.value)}>
-              <option value="adaptive">自适应</option><option value="16:9">16:9</option><option value="4:3">4:3</option><option value="1:1">1:1</option><option value="3:4">3:4</option><option value="9:16">9:16</option>
-            </SelectField>
-          </div>
-          <div className="wan-duration-field">
-            <div><span>视频时长</span><b>{smartDuration ? "智能时长（-1）" : `${duration} 秒`}</b></div>
-            <input type="range" min="2" max="30" value={duration} disabled={smartDuration} onChange={(event) => setDuration(event.target.value)}/>
-            <div className="wan-range-labels"><small>2s</small><small>最长 30s</small></div>
-            <Toggle label="智能时长" detail="由模型判断，提交 duration: -1" checked={smartDuration} onChange={setSmartDuration}/>
-          </div>
-          <label className="wan-field wan-seed-field">
-            <span>随机种子</span>
-            <div><input type="number" min="0" max="2147483647" value={seed} onChange={(event) => setSeed(event.target.value)}/><button type="button" aria-label="随机生成种子" title="随机生成种子" onClick={() => setSeed(Math.floor(Math.random() * 2147483647))}><RotateCcw/></button></div>
-          </label>
-          <div className="wan-toggle-list">
-            <Toggle label="生成音频" detail="audio" checked={audio} onChange={setAudio}/>
-            <Toggle label="智能改写提示词" detail="prompt_extend" checked={promptExtend} onChange={setPromptExtend}/>
-            <Toggle label="添加平台水印" detail="watermark" checked={watermark} onChange={setWatermark}/>
-          </div>
-        </section>
+  async function openRun(id) {
+    try {
+      const run = await apiRequest(`/api/video-runs/${encodeURIComponent(id)}`);
+      setLastRun(run); setSelectedRunId(run.id); setMode(run.mode); setModel(run.model);
+      setRegion(run.region); setPrompt(run.prompt || "");
+      const restored = (run.inputMedia || []).map((item) => ({ ...makeMedia(item.type), ...item, url: item.url?.startsWith("<base64") ? "" : item.url || "" }));
+      setMedia(restored.length ? restored : initialMedia(run.mode));
+      setResolution(run.parameters?.resolution || "1080P"); setRatio(run.parameters?.ratio || "adaptive");
+      setSmartDuration(run.parameters?.duration === -1); setDuration(run.parameters?.duration === -1 ? "5" : String(run.parameters?.duration || 5));
+      setAudio(run.parameters?.audio ?? true); setPromptExtend(run.parameters?.prompt_extend ?? true);
+      setWatermark(run.parameters?.watermark ?? false); setSeed(run.parameters?.seed?.toString() || "");
+      const { resolution: _r, ratio: _a, duration: _d, audio: _au, prompt_extend: _p, watermark: _w, seed: _s, ...extra } = run.parameters || {};
+      setExtraParameters(Object.keys(extra).length ? JSON.stringify(extra, null, 2) : "");
+      setError(""); setInputStage("basic");
+    } catch (requestError) { notify(requestError.message); }
+  }
+
+  async function openAsset(asset) {
+    setDetailAsset(asset);
+    setDetailRun(null);
+    try {
+      setDetailRun(await apiRequest(`/api/video-runs/${encodeURIComponent(asset.sourceRunId)}`));
+    } catch {
+      setDetailRun(null);
+    }
+  }
+
+  async function archiveDetailAsset() {
+    if (!detailAsset || detailAsset.isLocal || archiving) return;
+    setArchiving(true);
+    try {
+      const saved = await apiRequest(`/api/assets/${encodeURIComponent(detailAsset.id)}/archive`, { method: "POST" });
+      setDetailAsset(saved);
+      setAssets((items) => items.map((item) => item.id === saved.id ? saved : item));
+      notify("视频原始文件已保存到本地资产库");
+    } catch (archiveError) {
+      notify(archiveError.message);
+    } finally {
+      setArchiving(false);
+    }
+  }
+
+  const missingMedia = mode !== "text" && media.some((item) => !item.url.trim());
+  const canSubmit = model.trim() && (prompt.trim() || validMedia.length) && !missingMedia && !uploadingIds.size && !submitting;
+
+  return <div className="text-tool-layout developer-playground video-playground">
+    <aside className="text-input-panel">
+      <nav className="text-input-stage-tabs" aria-label="视频调用配置阶段">
+        <button type="button" className={inputStage === "basic" ? "active" : ""} onClick={() => setInputStage("basic")}><span>1</span>基础参数</button>
+        <button type="button" className={inputStage === "advanced" ? "active" : ""} onClick={() => setInputStage("advanced")}><span>2</span>高级参数</button>
+      </nav>
+      <div className="text-input-scroll">
+        {inputStage === "basic" && <div className="text-stage-content" key="video-basic">
+          <section className="text-input-card options-card developer-options video-options-card video-basic-model-card">
+            <div className="text-card-title"><span><Settings2/></span><div><b>视频模型</b></div></div>
+            <label className="model-field"><span><code>model</code><small>选择或输入模型 ID</small></span><div><input list="video-models" value={model} onChange={(event) => setModel(event.target.value)} placeholder="wan3.0-video"/></div></label>
+            <datalist id="video-models">{MODEL_SUGGESTIONS.map((item) => <option value={item} key={item}/>)}</datalist>
+            <div className="model-capability-row"><span className="supported"><Check/>All-in-One</span><span><Film/>2–30s / smart</span><span><Zap/>音画同生</span></div>
+          </section>
+
+          <section className="text-input-card video-mode-card">
+            <div className="text-card-title"><span><WandSparkles/></span><div><b>调用模式</b></div></div>
+            <div className="video-mode-grid">{MODES.map((item) => { const Icon = item.icon; return <button type="button" key={item.id} className={mode === item.id ? "active" : ""} onClick={() => switchMode(item.id)}><Icon/><span><b>{item.label}</b><small>{item.short}</small></span>{mode === item.id && <Check/>}</button>; })}</div>
+          </section>
+
+          {mode !== "text" && <section className="text-input-card video-media-card">
+            <div className="text-card-title"><span><UploadCloud/></span><div><b>参考素材</b></div></div>
+            <div className="video-media-list">{media.map((item, index) => <MediaItem key={item.id} item={item} mode={mode} index={index} uploading={uploadingIds.has(item.id)} inputRef={(node) => { fileInputs.current[item.id] = node; }} onChange={(patch) => setMedia((items) => items.map((entry) => entry.id === item.id ? { ...entry, ...patch } : entry))} onRemove={() => setMedia((items) => items.filter((entry) => entry.id !== item.id))} onSelectFile={(file) => handleFile(item, file)}/>)}</div>
+            {mode === "reference" && <button className="video-add-media" type="button" onClick={addReference}><Plus/>继续添加参考素材<span>图 ≤10 · 视频 ≤5 · 音频 ≤5</span></button>}
+            <div className="parameter-compatibility-note"><CircleHelp/><span>图片直接以 Base64 发送；视频、音频和文件会上传至百炼临时存储。首尾帧不能与其他参考类型混用。</span></div>
+          </section>}
+
+          <section className="text-input-card prompt-card video-prompt-card">
+            <div className="text-card-title"><span><Video/></span><div><b>视频提示词</b></div></div>
+            <textarea value={prompt} maxLength={20000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述主体、动作、镜头、光线、声音或编辑 / 延长意图；可按“图1 / 视频1 / 音频1”引用素材…"/>
+            <div className="text-count"><span>⌘ / Ctrl + Enter 创建任务</span><b>{prompt.length} / 20000</b></div>
+            <div className="quick-prompt-row"><button type="button" onClick={() => setPrompt(QUICK_PROMPT)}>填入基础商品视频测试提示词</button></div>
+          </section>
+
+          <section className="text-input-card video-output-card">
+            <div className="text-card-title"><span><Film/></span><div><b>输出设置</b></div></div>
+            <div className="video-choice-row"><span><b>宽高比</b><small>ratio</small></span><div>{RATIO_OPTIONS.map((value) => <button type="button" key={value} disabled={mode === "extend" && value !== "adaptive"} className={(mode === "extend" ? "adaptive" : ratio) === value ? "active" : ""} onClick={() => setRatio(value)}>{value}</button>)}</div></div>
+            <div className="video-choice-row"><span><b>画质</b><small>resolution</small></span><div>{RESOLUTION_OPTIONS.map((value) => <button type="button" key={value} className={resolution === value ? "active" : ""} onClick={() => setResolution(value)}>{value.replace("P", "p")}</button>)}</div></div>
+            <div className="video-choice-row video-duration-choice"><span><b>时长</b><small>duration</small></span><div><button type="button" className={smartDuration ? "active" : ""} onClick={() => setSmartDuration(true)}>智能</button>{DURATION_PRESETS.map((value) => <button type="button" key={value} className={!smartDuration && duration === value ? "active" : ""} onClick={() => { setSmartDuration(false); setDuration(value); }}>{value}s</button>)}</div></div>
+            <label className="video-exact-duration"><span><code>duration</code><small>{smartDuration ? "当前发送 -1" : "支持 2–30 秒整数"}</small></span><input type="number" min="2" max="30" value={duration} disabled={smartDuration} onChange={(event) => { setSmartDuration(false); setDuration(event.target.value); }}/></label>
+            <div className="video-basic-audio"><ToggleParameter label="audio" checked={audio} onChange={setAudio} hint="生成同步音频"/><p>Wan 3.0 帧率固定为 30 fps；当前接口不提供独立帧率或批量生成数量参数。</p></div>
+          </section>
+        </div>}
+
+        {inputStage === "advanced" && <div className="text-stage-content" key="video-advanced">
+          <section className="text-input-card options-card developer-options video-options-card">
+            <div className="text-card-title"><span><Settings2/></span><div><b>地域与服务</b></div></div>
+            <label className="developer-parameter video-region-field"><span><code>region</code><small>模型、Workspace 与 API Key 同地域</small></span><select value={region} onChange={(event) => setRegion(event.target.value)}>{REGIONS.map(([value, label]) => <option value={value} key={value}>{value} · {label}</option>)}</select></label>
+            <div className="parameter-compatibility-note"><CircleHelp/><span>地域只决定 Workspace 原生端点，不进入模型 parameters。上传到百炼临时存储的素材会绑定当前模型与地域。</span></div>
+          </section>
+
+          <section className="text-input-card options-card developer-options video-options-card">
+            <div className="text-card-title"><span><Zap/></span><div><b>生成优化</b></div></div>
+            <div className="image-toggle-grid video-toggle-grid video-generation-toggle-grid">
+              <ToggleParameter label="prompt_extend" checked={promptExtend} onChange={setPromptExtend} hint="默认 true"/>
+              <ToggleParameter label="watermark" checked={watermark} onChange={setWatermark} hint="默认 false"/>
+            </div>
+          </section>
+
+          <section className="text-input-card options-card developer-options video-options-card">
+            <div className="text-card-title"><span><Code2/></span><div><b>高级兼容参数</b></div></div>
+            <NumberParameter label="seed" value={seed} onChange={setSeed} min="0" max="2147483647" hint="可选 · 留空不发送"/>
+            <label className="image-extra-field"><span><code>extra_parameters</code><small>JSON 对象 · 后端透传</small></span><textarea value={extraParameters} onChange={(event) => setExtraParameters(event.target.value)} placeholder={'{\n  "provider_specific_field": true\n}'}/></label>
+            <div className="parameter-reference">
+              <p><code>duration</code><span>无视频输入为 2–30 的整数；-1 由模型决定时长；有视频输入时输入与输出总时长不超过 30 秒。</span></p>
+              <p><code>media</code><span>图片支持 URL、oss:// 或 Base64；视频、音频和文件仅支持公网 URL 或百炼临时 oss:// URL。</span></p>
+              <p><code>async</code><span>创建后每 15 秒查询一次；任务 ID 与上游结果 URL 均只保证 24 小时有效。</span></p>
+            </div>
+          </section>
+        </div>}
       </div>
-      <footer className="wan-settings-footer">
-        <button type="button" onClick={refreshPreview}><Code2/>检查 API 请求<ArrowRight/></button>
-        <span><i/>只预览，不会消耗额度或提交任务</span>
+      <footer className="text-submit-footer video-submit-footer">
+        <button type="button" disabled={!canSubmit} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : <Zap/>}<span>{submitting ? "正在创建异步任务" : "调用视频生成模型"}</span><ArrowUp/></button>
+        <small><i className={provider?.hasApiKey ? "connected" : ""}/>{provider?.hasApiKey ? `${provider.name} · 同一 API Key · ${modeLabel(mode)}` : "服务商尚未配置"}</small>
       </footer>
     </aside>
 
-    <section className="wan-workspace">
-      <section className="wan-history-panel">
-        <header>
-          <div><span className="wan-kicker">RECENT TASKS</span><h2>历史生成</h2><small>横向浏览最近任务，真实接入后由任务接口同步状态。</small></div>
-          <div><button type="button" aria-label="向左浏览" onClick={() => historyRef.current?.scrollBy({ left: -320, behavior: "smooth" })}><ChevronLeft/></button><button type="button" aria-label="向右浏览" onClick={() => historyRef.current?.scrollBy({ left: 320, behavior: "smooth" })}><ChevronRight/></button></div>
-        </header>
-        <div className="wan-history-track" ref={historyRef}>
-          {HISTORY.map((item) => <button type="button" className="wan-history-card" key={item.title} onClick={() => notify(`${item.title}为静态历史示例`)}>
-            <div><img src={item.image} alt=""/><StatusPill status={item.status}/><span className="wan-history-play"><Video/></span></div>
-            <b>{item.title}</b><small>{item.meta}</small>
-          </button>)}
-        </div>
-      </section>
+    <section className="text-conversation-panel video-result-panel">
+      <header className="video-assets-toolbar">
+        <div><h2>最近生成</h2><p>{assets.length} 个视频资产 · {runs.length} 次历史调用</p></div>
+        <button type="button" onClick={openAssets}><FolderArchive/>全部资产</button>
+      </header>
+      <div className="video-assets-surface">
+        {submitting && <div className="video-task-banner processing"><LoaderCircle className="rotating"/><span><b>正在创建异步视频任务</b><small>任务创建后会自动进入轮询，生成结果将加入下方资产区。</small></span></div>}
+        {!submitting && lastRun && RUNNING_STATUSES.has(lastRun.taskStatus) && <div className="video-task-banner processing"><LoaderCircle className="rotating"/><span><b>{statusLabel(lastRun.taskStatus)} · 正在生成视频</b><small>{lastRun.model} · {modeLabel(lastRun.mode)} · {formatTime(lastRun.createdAt)}</small></span><button type="button" disabled={refreshing} onClick={() => refreshRun()}><RefreshCw className={refreshing ? "rotating" : ""}/>刷新状态</button></div>}
+        {error && <div className="video-task-banner failed"><CircleHelp/><span><b>任务未创建</b><small>{error}</small></span></div>}
+        {!error && lastRun && ["FAILED", "CANCELED", "UNKNOWN"].includes(lastRun.taskStatus) && <div className="video-task-banner failed"><CircleHelp/><span><b>任务{statusLabel(lastRun.taskStatus)}</b><small>{lastRun.errorMessage || "上游任务没有返回可播放的视频。"}</small></span><button type="button" onClick={() => openRun(lastRun.id)}><RefreshCw/>再次编辑</button></div>}
 
-      <div className="wan-main-grid">
-        <section className={`wan-output-stage ${highlight ? "is-highlighted" : ""}`}>
-          <header><div><span><i/>REQUEST PREVIEW</span><h2>视频生成结果</h2></div><b>WAN 3.0 · ASYNC</b></header>
-          <div className="wan-video-placeholder">
-            <div className="wan-stage-orbit"><Video/></div>
-            <span className="wan-output-status"><AlertCircle/>未提交 · API Key 未配置</span>
-            <h3>选择参数后，这里会映射真实请求</h3>
-            <p>当前不会向阿里云发送任何数据。填写 Workspace ID、配置密钥并接入后，生成结果将显示在此处。</p>
-            <div className="wan-endpoint-preview"><small>创建任务 · POST</small><code>{endpoint}</code><button type="button" onClick={() => copyValue(endpoint, "请求地址")}><Clipboard/>复制</button></div>
-          </div>
-          <footer>
-            <div><span>当前模式</span><b>{modeConfig.label}</b></div>
-            <div><span>输出规格</span><b>{resolution} · {ratio} · {smartDuration ? "智能时长" : `${duration}s`}</b></div>
-            <div><span>预览更新</span><b>{updatedAt}</b></div>
-          </footer>
-        </section>
-
-        <section className="wan-request-panel">
-          <header>
-            <div><span className="wan-kicker">API INSPECTOR</span><h2>请求逻辑查验</h2></div>
-            <a href="https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference" target="_blank" rel="noreferrer">官方文档<ExternalLink/></a>
-          </header>
-          <div className="wan-request-tabs" role="tablist">
-            <button type="button" role="tab" aria-selected={requestTab === "create"} className={requestTab === "create" ? "active" : ""} onClick={() => setRequestTab("create")}><span>POST</span>创建任务</button>
-            <button type="button" role="tab" aria-selected={requestTab === "query"} className={requestTab === "query" ? "active" : ""} onClick={() => setRequestTab("query")}><span>GET</span>查询结果</button>
-          </div>
-          {requestTab === "create" ? <>
-            <div className="wan-request-url"><span>POST</span><code>{endpoint}</code><button type="button" onClick={() => copyValue(endpoint, "请求地址")}><Clipboard/></button></div>
-            <div className="wan-header-chips"><span>Content-Type: application/json</span><span>X-DashScope-Async: enable</span><span>Authorization: Bearer $DASHSCOPE_API_KEY</span></div>
-            <div className="wan-code-head"><span>Request body</span><button type="button" onClick={() => copyValue(requestText, "请求体")}><Clipboard/>复制 JSON</button></div>
-            <pre className="wan-code-block"><code>{requestText}</code></pre>
-          </> : <>
-            <div className="wan-request-url"><span>GET</span><code>{queryEndpoint}</code><button type="button" onClick={() => copyValue(queryEndpoint, "查询地址")}><Clipboard/></button></div>
-            <div className="wan-query-flow">
-              <div><span>1</span><p><b>提交异步任务</b><small>创建接口返回 output.task_id</small></p></div><ArrowRight/>
-              <div><span>2</span><p><b>轮询任务状态</b><small>建议约每 15 秒查询一次</small></p></div><ArrowRight/>
-              <div><span>3</span><p><b>读取视频地址</b><small>SUCCEEDED 后获取 video_url</small></p></div>
-            </div>
-            <pre className="wan-code-block query"><code>{`{
-  "output": {
-    "task_id": "{task_id}",
-    "task_status": "SUCCEEDED",
-    "video_url": "https://.../result.mp4"
-  }
-}`}</code></pre>
-            <div className="wan-query-note"><Clock3/><span>结果为 MP4（30fps），返回的视频地址有效期为 24 小时，接入后应及时转存。</span></div>
-          </>}
-          <div className="wan-validation-list">
-            {checks.map((item) => <span key={item.text} className={item.ok ? "ok" : "warning"}>{item.ok ? <Check/> : <AlertCircle/>}{item.text}</span>)}
-          </div>
-        </section>
+        {assets.length ? <div className="video-assets-grid">{assets.map((asset) => {
+          const assetRatio = asset.metadata?.usage?.ratio || asset.metadata?.parameters?.ratio || "adaptive";
+          const assetDuration = asset.metadata?.usage?.duration ?? asset.metadata?.parameters?.duration;
+          return <article className="video-asset-card" key={asset.id}>
+            <button type="button" className="video-asset-preview" onClick={() => openAsset(asset)}>
+              <video src={mediaSource(asset)} muted preload="metadata"/>
+              <span className="video-asset-status"><Check/>已完成</span>
+              <span className={`video-asset-storage ${asset.isLocal ? "local" : "temporary"}`}>{asset.isLocal ? <HardDrive/> : <Clock3/>}{asset.isLocal ? "已保存" : "临时链接"}</span>
+              <i><Play/>播放与详情</i>
+            </button>
+            <div className="video-asset-meta"><span>{assetDuration === -1 || assetDuration == null ? "智能时长" : `${assetDuration}s`}</span><span>{assetRatio}</span></div>
+            <footer><div><b>{asset.prompt || asset.title || "未命名视频"}</b><small>{asset.model} · {formatTime(asset.createdAt)}</small></div><button type="button" onClick={() => openRun(asset.sourceRunId)}><RefreshCw/>再次创作</button><button type="button" aria-label="查看视频详情" onClick={() => openAsset(asset)}><Maximize2/></button></footer>
+          </article>;
+        })}</div> : !submitting && <div className="video-assets-empty"><span><Film/></span><h3>最近生成的视频会出现在这里</h3><p>右侧只展示真实视频资产。完成第一次模型调用后，可直接播放、再次创作或进入资产详情。</p><button type="button" onClick={openAssets}><Archive/>查看全局资产库</button></div>}
       </div>
+      <footer className="text-workspace-footer developer-footer video-workspace-footer"><span><Database/>SQLite 已持久化 · video_runs / assets</span><b>{assets.filter((asset) => asset.isLocal).length}/{assets.length} 已保存原始视频</b></footer>
     </section>
+    <AssetDetail asset={detailAsset} run={detailRun} archiving={archiving} onArchive={archiveDetailAsset} onClose={() => setDetailAsset(null)}/>
   </div>;
 }
