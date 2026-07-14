@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  BadgeCheck, Bell, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight,
-  ChevronUp, CircleHelp, ClipboardList, Download, FileVideo, Film, FolderOpen,
+  BadgeCheck, Bell, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
+  CircleHelp, ClipboardList, Download, FileVideo, Film, FolderOpen,
   GripVertical, House, Image, Layers3, List, Maximize2, MoreHorizontal, Pause,
-  Pencil, Play, Plus, RefreshCw, Scissors, Settings2, Sparkles, Trash2, Upload,
-  Users, Video, Volume2, WandSparkles, X,
+  Pencil, Play, Plus, RefreshCw, Scissors, Settings, Settings2, Sparkles, Trash2,
+  Type, Upload, Users, Video, Volume2, WandSparkles, X,
 } from "lucide-react";
 import { VideoGeneration } from "./VideoGeneration.jsx";
+import { TextWorkspace } from "./TextWorkspace.jsx";
+import { ImageWorkspace } from "./ImageWorkspace.jsx";
+import { AssetLibrary } from "./AssetLibrary.jsx";
+import { SettingsPage } from "./SettingsPage.jsx";
 
 const steps = [
   ["准备素材", "素材已就绪"],
@@ -28,24 +32,38 @@ function IconButton({ label, children, className = "", onClick }) {
 }
 
 function Sidebar({ expanded, setExpanded, toast, openRecords, activeTool, setActiveTool }) {
+  const [textOpen, setTextOpen] = useState(true);
+  const [imageOpen, setImageOpen] = useState(true);
   const [videoOpen, setVideoOpen] = useState(true);
-  const future = (name) => toast(`${name}会沿用当前框架，静态初稿先展示复刻工作区`);
+  const future = (name) => toast(`${name}会沿用当前产品框架继续接入`);
   return (
     <aside className={`sidebar ${expanded ? "is-expanded" : "is-compact"}`}>
       <div className="brand"><span className="brand-mark"><Film size={18}/></span><b>影研 AI</b></div>
       <nav aria-label="全局功能导航">
         <button className="nav-item" onClick={() => future("首页")}><House/><span>首页</span></button>
-        <button className="nav-item nav-section" onClick={() => setVideoOpen(v => !v)}><Video/><span>视频工具</span>{videoOpen ? <ChevronUp className="nav-tail"/> : <ChevronDown className="nav-tail"/>}</button>
+        <button className="nav-item nav-section" aria-expanded={textOpen} onClick={() => setTextOpen(v => !v)}><Type/><span>文字工具</span><ChevronDown className="nav-tail"/></button>
+        {textOpen && <div className="nav-children">
+          <button className={activeTool === "text-chat" ? "active" : ""} onClick={() => setActiveTool("text-chat")}><Code2/><span>文本模型调用</span></button>
+          <button onClick={() => future("商品标题生成")}><Type/><span>商品标题</span></button>
+          <button onClick={() => future("营销脚本")}><ClipboardList/><span>营销脚本</span></button>
+        </div>}
+        <button className="nav-item nav-section" aria-expanded={imageOpen} onClick={() => setImageOpen(v => !v)}><Image/><span>图像工具</span><ChevronDown className="nav-tail"/></button>
+        {imageOpen && <div className="nav-children">
+          <button className={activeTool === "image-call" ? "active" : ""} onClick={() => setActiveTool("image-call")}><Code2/><span>图像模型调用</span></button>
+          <button onClick={() => future("商品图生成")}><Sparkles/><span>商品图生成</span></button>
+          <button onClick={() => future("背景替换")}><RefreshCw/><span>背景替换</span></button>
+        </div>}
+        <button className="nav-item nav-section" aria-expanded={videoOpen} onClick={() => setVideoOpen(v => !v)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
         {videoOpen && <div className="nav-children">
-          <button className={activeTool === "generate" ? "active" : ""} onClick={() => setActiveTool("generate")}><Sparkles/><span>视频生成</span></button>
+          <button className={activeTool === "generate" ? "active" : ""} onClick={() => setActiveTool("generate")}><Code2/><span>视频模型调用</span></button>
           <button className={activeTool === "replicate" ? "active" : ""} onClick={() => setActiveTool("replicate")}><RefreshCw/><span>爆款视频复刻</span></button>
           <button onClick={() => future("AI 分镜")}><Layers3/><span>AI 分镜</span></button>
           <button onClick={() => future("智能剪辑")}><Scissors/><span>智能剪辑</span></button>
         </div>}
         <div className="nav-rule" />
-        <button className="nav-item" onClick={() => future("图像工具")}><Image/><span>图像工具</span><ChevronDown className="nav-tail"/></button>
-        <button className="nav-item" onClick={() => future("素材库")}><FolderOpen/><span>素材库</span><ChevronDown className="nav-tail"/></button>
+        <button className={`nav-item ${activeTool === "assets" ? "active" : ""}`} onClick={() => setActiveTool("assets")}><FolderOpen/><span>资产库</span></button>
         <button className="nav-item" onClick={openRecords}><ClipboardList/><span>任务记录</span></button>
+        <button className={`nav-item ${activeTool === "settings" ? "active" : ""}`} onClick={() => setActiveTool("settings")}><Settings/><span>设置</span></button>
       </nav>
       <IconButton label={expanded ? "收起导航" : "展开导航"} className="sidebar-toggle" onClick={() => setExpanded(v => !v)}>
         {expanded ? <ChevronLeft/> : <ChevronRight/>}
@@ -148,9 +166,11 @@ function Storyboard({ selected, setSelected, toast }) {
 function Modal({ type, close, activeTool }) {
   const guide = type === "guide";
   const wanGuide = activeTool === "generate";
+  const textGuide = activeTool === "text-chat";
+  const imageGuide = activeTool === "image-call";
   return <div className="modal-backdrop" onMouseDown={close}><section className="modal" role="dialog" aria-modal="true" onMouseDown={e => e.stopPropagation()}>
     <header><div><small>{guide ? "WORKFLOW" : "TASKS"}</small><h2>{guide ? "快速使用指南" : "最近任务"}</h2></div><IconButton label="关闭" onClick={close}><X/></IconButton></header>
-    {guide ? <div className="guide-list">{(wanGuide ? [["01","选择生成模式","文生、首尾帧、全模态参考、编辑与延长会自动切换输入结构。"],["02","填写素材与参数","上传仅做本地映射预览，当前不会发送文件或消耗额度。"],["03","查验 API 请求","右侧实时显示创建任务与查询结果接口，填 Key 后再接入真实服务。"]] : [["01","上传参考视频","建议选择 15 至 60 秒、镜头逻辑清晰的电商视频。"],["02","替换商品与模特","保留原片节奏，只替换指定的业务素材。"],["03","确认镜头后生成","生成前可调整单个镜头和输出比例。"]]).map(([n,t,d]) => <div key={n}><span>{n}</span><p><b>{t}</b><small>{d}</small></p></div>)}</div> : <div className="task-list">{[["保温杯夏季投放版","处理中","今天 14:32"],["瑜伽服通勤场景","已完成","昨天 18:06"],["户外水杯横版","已完成","8 月 26 日"]].map(([t,s,d]) => <button key={t}><span><FileVideo/></span><p><b>{t}</b><small>{d}</small></p><em className={s === "处理中" ? "pending" : ""}>{s}</em></button>)}</div>}
+    {guide ? <div className="guide-list">{(textGuide ? [["01","填写可见消息","System message 可编辑或清空，User message 原样发送，不会追加隐藏文本。"],["02","设置原始 API 参数","Thinking 默认明确关闭；其他留空字段不发送，填写后才直接映射到请求。"],["03","查验流与 SQL 记录","Request、Response、Token、耗时和流式分片可查验，完成后写入 SQLite。"]] : imageGuide ? [["01","填写提示词","无参考图时执行文生图；上传 1–3 张参考图后自动改为编辑或多图融合。"],["02","设置图像参数","常用 Qwen 参数直接可见，OpenAI Images 与服务商扩展字段放在高级兼容区。"],["03","查验图像与记录","右侧显示真实图像、Request、Response 与耗时，成功调用会写入 SQLite。"]] : wanGuide ? [["01","选择模型与输入模式","Wan 3.0 的文生、首尾帧、全模态参考、编辑与延长共享同一异步端点。"],["02","上传素材并设置常用参数","基础阶段可直接调整比例、画质、时长和音频；兼容字段保留在高级阶段。"],["03","创建任务并管理资产","右侧只展示真实任务状态与最近生成视频，结果自动加入本地资产索引。"]] : [["01","上传参考视频","建议选择 15 至 60 秒、镜头逻辑清晰的电商视频。"],["02","替换商品与模特","保留原片节奏，只替换指定的业务素材。"],["03","确认镜头后生成","生成前可调整单个镜头和输出比例。"]]).map(([n,t,d]) => <div key={n}><span>{n}</span><p><b>{t}</b><small>{d}</small></p></div>)}</div> : <div className="task-list">{[["保温杯夏季投放版","处理中","今天 14:32"],["瑜伽服通勤场景","已完成","昨天 18:06"],["户外水杯横版","已完成","8 月 26 日"]].map(([t,s,d]) => <button key={t}><span><FileVideo/></span><p><b>{t}</b><small>{d}</small></p><em className={s === "处理中" ? "pending" : ""}>{s}</em></button>)}</div>}
   </section></div>;
 }
 
@@ -182,12 +202,27 @@ export function App() {
   useEffect(() => () => {timers.current.forEach(clearTimeout); clearTimeout(timers.current.toast);}, []);
 
   const isGenerate = activeTool === "generate";
+  const isText = activeTool === "text-chat";
+  const isImage = activeTool === "image-call";
+  const isAssets = activeTool === "assets";
+  const isSettings = activeTool === "settings";
+  const pageMeta = isText
+    ? ["文字工具 · Developer Playground", "文本模型调用", "直接调用 OpenAI Compatible API，调试模型、原始参数、Thinking、SSE 流与 Token 指标。"]
+    : isImage
+      ? ["图像工具 · Developer Playground", "图像模型调用", "直接调用百炼原生图像 API，支持文生图、多参考图编辑、完整参数与请求审计。"]
+    : isAssets
+      ? ["本地生产资产", "资产库", "统一浏览并保存所有图像与视频模型的历史输出。"]
+    : isSettings
+      ? ["应用设置 · 本地模式", "设置", "统一管理模型服务商、API Key、默认模型和本地数据。"]
+      : isGenerate
+        ? ["视频工具 · Developer Playground", "视频模型调用", "直接调用 Wan 3.0 原生异步 API，支持全模态输入、常用生产参数、任务轮询与本地资产归档。"]
+        : ["视频工具 · 复刻工作台", "爆款视频复刻", "上传参考视频，智能拆解镜头并替换素材，一键生成同款视频。"];
 
   return <div className="app-shell">
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} openRecords={() => setModal("records")} activeTool={activeTool} setActiveTool={setActiveTool}/>
     <main className="main-shell">
-      <header className="page-header"><div><span className="eyebrow"><i/>视频工具 · {isGenerate ? "WAN3 参数工作台" : status === "loading" ? "生成处理中" : status === "success" ? "生成已完成" : "素材已就绪"}</span><h1>{isGenerate ? "WAN3 视频生成" : "爆款视频复刻"}</h1><p>{isGenerate ? "统一支持文生、首尾帧、全模态参考与视频编辑，参数变化实时映射为 API 请求。" : "上传参考视频，智能拆解镜头并替换素材，一键生成同款视频。"}</p></div><div className="header-actions"><IconButton label="通知"><Bell/></IconButton><button onClick={() => setModal("guide")}><CircleHelp/>使用指南</button><button onClick={() => setModal("records")}><ClipboardList/>任务记录</button></div></header>
-      {isGenerate ? <VideoGeneration notify={notify}/> : <>
+      <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1><p>{pageMeta[2]}</p></div><div className="header-actions"><IconButton label="通知"><Bell/></IconButton>{!isSettings && !isAssets && <button onClick={() => setModal("guide")}><CircleHelp/>使用指南</button>}<button onClick={() => setModal("records")}><ClipboardList/>任务记录</button></div></header>
+      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isAssets ? <AssetLibrary notify={notify}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">
           <SettingsPanel ratio={ratio} setRatio={setRatio} advanced={advanced} setAdvanced={setAdvanced} status={status} generate={generate} toast={notify}/>
