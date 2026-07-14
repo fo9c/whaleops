@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowUp, Archive, Check, CircleHelp, Clock3, Code2, Database, FileAudio, FileImage,
+  ArrowUp, Archive, Check, ChevronDown, CircleHelp, Clock3, Code2, Database, FileAudio, FileImage,
   FileText, Film, FolderArchive, HardDrive, Link2, LoaderCircle, Maximize2,
   Play, Plus, RefreshCw, Settings2, Sparkles, UploadCloud, Video,
   WandSparkles, X, Zap,
@@ -8,10 +8,23 @@ import {
 import { apiRequest, getProvider } from "./api.js";
 import { AssetDetail, mediaSource } from "./AssetLibrary.jsx";
 
-const MODEL_SUGGESTIONS = ["wan3.0-video", "wan3.0-video-prime"];
-const RATIO_OPTIONS = ["adaptive", "9:16", "16:9", "1:1", "4:3", "3:4"];
-const RESOLUTION_OPTIONS = ["480P", "720P", "1080P"];
-const DURATION_PRESETS = ["5", "10", "15", "30"];
+const MODEL_OPTIONS = [
+  { id: "wan3.0-video", label: "Wan 3.0 Video", badge: "标准", hint: "全能视频生成，支持文字、首尾帧与多模态参考" },
+  { id: "wan3.0-video-prime", label: "Wan 3.0 Video Prime", badge: "增强", hint: "更高质量版本，是否可用取决于当前百炼账号权限" },
+];
+const RATIO_OPTIONS = [
+  { id: "adaptive", label: "自动匹配素材", hint: "按参考图或视频的画幅自动生成" },
+  { id: "9:16", label: "竖屏短视频", hint: "9:16 · 手机全屏" },
+  { id: "16:9", label: "横屏视频", hint: "16:9 · 电脑与大屏" },
+  { id: "1:1", label: "方形画面", hint: "1:1 · 商品与信息流" },
+  { id: "4:3", label: "经典横向", hint: "4:3 · 横向内容" },
+  { id: "3:4", label: "经典竖向", hint: "3:4 · 竖向内容" },
+];
+const RESOLUTION_OPTIONS = [
+  { id: "480P", label: "快速预览", hint: "480p · 更快验证画面" },
+  { id: "720P", label: "标准画质", hint: "720p · 日常生成推荐" },
+  { id: "1080P", label: "高清输出", hint: "1080p · 优先保留细节" },
+];
 const REGIONS = [
   ["cn-beijing", "北京"],
   ["ap-southeast-1", "新加坡"],
@@ -20,13 +33,13 @@ const REGIONS = [
   ["us-east-1", "弗吉尼亚"],
 ];
 const MODES = [
-  { id: "text", label: "文生视频", short: "prompt only", icon: Sparkles },
-  { id: "first", label: "首帧生视频", short: "first_frame", icon: FileImage },
-  { id: "first-last", label: "首尾帧", short: "first + last", icon: Film },
-  { id: "reference", label: "全模态参考", short: "image / video / audio", icon: WandSparkles },
-  { id: "edit", label: "视频编辑", short: "reference_video", icon: Video },
-  { id: "extend", label: "视频延长", short: "ratio: adaptive", icon: RefreshCw },
-  { id: "document", label: "文件 / 网页", short: "file / link", icon: FileText },
+  { id: "text", label: "文生视频", short: "只输入文字描述", icon: Sparkles },
+  { id: "first", label: "首帧生视频", short: "让一张首帧图动起来", icon: FileImage },
+  { id: "first-last", label: "首尾帧", short: "指定开始与结束画面", icon: Film },
+  { id: "reference", label: "全模态参考", short: "参考图片、视频或音频", icon: WandSparkles },
+  { id: "edit", label: "视频编辑", short: "按提示修改已有视频", icon: Video },
+  { id: "extend", label: "视频延长", short: "自然延续已有视频", icon: RefreshCw },
+  { id: "document", label: "文件 / 网页", short: "理解内容后生成视频", icon: FileText },
 ];
 const MEDIA_TYPES = {
   first_frame: { label: "首帧图像", accept: "image/jpeg,image/png,image/bmp,image/webp", icon: FileImage, maxMb: 20 },
@@ -144,6 +157,20 @@ export function VideoGeneration({ notify, openAssets }) {
   const [seed, setSeed] = useState("");
   const [extraParameters, setExtraParameters] = useState("");
   const fileInputs = useRef({});
+  const popoverRoots = useRef({});
+  const [openMenu, setOpenMenu] = useState(null);
+
+  const selectedMode = MODES.find((item) => item.id === mode) || MODES[0];
+  const selectedModel = MODEL_OPTIONS.find((item) => item.id === model) || {
+    id: model,
+    label: "自定义模型",
+    badge: "自定义",
+    hint: "使用下方填写的模型 ID",
+  };
+  const selectedRatio = RATIO_OPTIONS.find((item) => item.id === (mode === "extend" ? "adaptive" : ratio)) || RATIO_OPTIONS[0];
+  const selectedResolution = RESOLUTION_OPTIONS.find((item) => item.id === resolution) || RESOLUTION_OPTIONS[2];
+  const durationValue = Math.min(30, Math.max(2, Number.parseInt(duration, 10) || 5));
+  const durationProgress = ((durationValue - 2) / 28) * 100;
 
   async function refreshRuns() {
     const [history, assetHistory] = await Promise.all([
@@ -158,6 +185,23 @@ export function VideoGeneration({ notify, openAssets }) {
     getProvider().then(setProvider).catch(() => {});
     refreshRuns().catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!openMenu) return undefined;
+    function closePopover(event) {
+      if (event.key === "Escape") {
+        setOpenMenu(null);
+        return;
+      }
+      if (event.type === "mousedown" && !Object.values(popoverRoots.current).some((node) => node?.contains(event.target))) setOpenMenu(null);
+    }
+    document.addEventListener("mousedown", closePopover);
+    document.addEventListener("keydown", closePopover);
+    return () => {
+      document.removeEventListener("mousedown", closePopover);
+      document.removeEventListener("keydown", closePopover);
+    };
+  }, [openMenu]);
 
   const validMedia = media.filter((item) => item.url.trim());
 
@@ -193,7 +237,17 @@ export function VideoGeneration({ notify, openAssets }) {
     setMode(nextMode);
     setMedia(initialMedia(nextMode));
     if (nextMode === "extend") setRatio("adaptive");
+    setOpenMenu(null);
     setError("");
+  }
+
+  function setExactDuration(value) {
+    if (value === "-1") {
+      setSmartDuration(true);
+      return;
+    }
+    setSmartDuration(false);
+    setDuration(value);
   }
 
   function addReference() {
@@ -306,21 +360,18 @@ export function VideoGeneration({ notify, openAssets }) {
   return <div className="text-tool-layout developer-playground video-playground">
     <aside className="text-input-panel">
       <nav className="text-input-stage-tabs" aria-label="视频调用配置阶段">
-        <button type="button" className={inputStage === "basic" ? "active" : ""} onClick={() => setInputStage("basic")}><span>1</span>基础参数</button>
-        <button type="button" className={inputStage === "advanced" ? "active" : ""} onClick={() => setInputStage("advanced")}><span>2</span>高级参数</button>
+        <button type="button" className={inputStage === "basic" ? "active" : ""} onClick={() => { setInputStage("basic"); setOpenMenu(null); }}><span>1</span>基础参数</button>
+        <button type="button" className={inputStage === "advanced" ? "active" : ""} onClick={() => { setInputStage("advanced"); setOpenMenu(null); }}><span>2</span>高级参数</button>
       </nav>
       <div className="text-input-scroll">
         {inputStage === "basic" && <div className="text-stage-content" key="video-basic">
-          <section className="text-input-card options-card developer-options video-options-card video-basic-model-card">
-            <div className="text-card-title"><span><Settings2/></span><div><b>视频模型</b></div></div>
-            <label className="model-field"><span><code>model</code><small>选择或输入模型 ID</small></span><div><input list="video-models" value={model} onChange={(event) => setModel(event.target.value)} placeholder="wan3.0-video"/></div></label>
-            <datalist id="video-models">{MODEL_SUGGESTIONS.map((item) => <option value={item} key={item}/>)}</datalist>
-            <div className="model-capability-row"><span className="supported"><Check/>All-in-One</span><span><Film/>2–30s / smart</span><span><Zap/>音画同生</span></div>
-          </section>
-
-          <section className="text-input-card video-mode-card">
+          <section className="text-input-card video-mode-card video-popover-card" ref={(node) => { popoverRoots.current.mode = node; }}>
             <div className="text-card-title"><span><WandSparkles/></span><div><b>调用模式</b></div></div>
-            <div className="video-mode-grid">{MODES.map((item) => { const Icon = item.icon; return <button type="button" key={item.id} className={mode === item.id ? "active" : ""} onClick={() => switchMode(item.id)}><Icon/><span><b>{item.label}</b><small>{item.short}</small></span>{mode === item.id && <Check/>}</button>; })}</div>
+            <div className="image-popover-field video-call-mode-field">
+              <span><b>生成方式</b><small>按素材类型选择</small></span>
+              <button type="button" className="image-popover-trigger video-mode-trigger" aria-haspopup="menu" aria-expanded={openMenu === "mode"} onClick={() => setOpenMenu((current) => current === "mode" ? null : "mode")}><i><selectedMode.icon/></i><span><b>{selectedMode.label}</b><small>{selectedMode.short}</small></span><ChevronDown/></button>
+              {openMenu === "mode" && <div className="image-preset-menu video-mode-menu" role="menu" aria-label="选择视频调用模式">{MODES.map((item) => { const Icon = item.icon; return <button type="button" role="menuitemradio" aria-checked={mode === item.id} className={mode === item.id ? "active" : ""} key={item.id} onClick={() => switchMode(item.id)}><i><Icon/></i><span><b>{item.label}</b><small>{item.short}</small></span>{mode === item.id && <Check/>}</button>; })}</div>}
+            </div>
           </section>
 
           {mode !== "text" && <section className="text-input-card video-media-card">
@@ -337,29 +388,63 @@ export function VideoGeneration({ notify, openAssets }) {
             <div className="quick-prompt-row"><button type="button" onClick={() => setPrompt(QUICK_PROMPT)}>填入基础商品视频测试提示词</button></div>
           </section>
 
-          <section className="text-input-card video-output-card">
+          <section className="text-input-card video-output-card video-popover-card" ref={(node) => { popoverRoots.current.output = node; }}>
             <div className="text-card-title"><span><Film/></span><div><b>输出设置</b></div></div>
-            <div className="video-choice-row"><span><b>宽高比</b><small>ratio</small></span><div>{RATIO_OPTIONS.map((value) => <button type="button" key={value} disabled={mode === "extend" && value !== "adaptive"} className={(mode === "extend" ? "adaptive" : ratio) === value ? "active" : ""} onClick={() => setRatio(value)}>{value}</button>)}</div></div>
-            <div className="video-choice-row"><span><b>画质</b><small>resolution</small></span><div>{RESOLUTION_OPTIONS.map((value) => <button type="button" key={value} className={resolution === value ? "active" : ""} onClick={() => setResolution(value)}>{value.replace("P", "p")}</button>)}</div></div>
-            <div className="video-choice-row video-duration-choice"><span><b>时长</b><small>duration</small></span><div><button type="button" className={smartDuration ? "active" : ""} onClick={() => setSmartDuration(true)}>智能</button>{DURATION_PRESETS.map((value) => <button type="button" key={value} className={!smartDuration && duration === value ? "active" : ""} onClick={() => { setSmartDuration(false); setDuration(value); }}>{value}s</button>)}</div></div>
-            <label className="video-exact-duration"><span><code>duration</code><small>{smartDuration ? "当前发送 -1" : "支持 2–30 秒整数"}</small></span><input type="number" min="2" max="30" value={duration} disabled={smartDuration} onChange={(event) => { setSmartDuration(false); setDuration(event.target.value); }}/></label>
+            <div className="image-compact-presets video-output-presets">
+              <div className="image-popover-field">
+                <span><b>画面比例</b><small>画幅方向</small></span>
+                <button type="button" className="image-popover-trigger" disabled={mode === "extend"} aria-haspopup="menu" aria-expanded={openMenu === "ratio"} onClick={() => setOpenMenu((current) => current === "ratio" ? null : "ratio")}><span><b>{selectedRatio.label}</b><small>{mode === "extend" ? "延长模式固定自动匹配" : selectedRatio.hint}</small></span><ChevronDown/></button>
+                {openMenu === "ratio" && <div className="image-preset-menu" role="menu" aria-label="选择视频画面比例">{RATIO_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={ratio === item.id} className={ratio === item.id ? "active" : ""} key={item.id} onClick={() => { setRatio(item.id); setOpenMenu(null); }}><span><b>{item.label}</b><small>{item.hint}</small></span>{ratio === item.id && <Check/>}</button>)}</div>}
+              </div>
+              <div className="image-popover-field">
+                <span><b>视频画质</b><small>清晰度档位</small></span>
+                <button type="button" className="image-popover-trigger" aria-haspopup="menu" aria-expanded={openMenu === "resolution"} onClick={() => setOpenMenu((current) => current === "resolution" ? null : "resolution")}><span><b>{selectedResolution.label}</b><small>{selectedResolution.hint}</small></span><ChevronDown/></button>
+                {openMenu === "resolution" && <div className="image-preset-menu image-quality-menu" role="menu" aria-label="选择视频画质">{RESOLUTION_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={resolution === item.id} className={resolution === item.id ? "active" : ""} key={item.id} onClick={() => { setResolution(item.id); setOpenMenu(null); }}><span><b>{item.label}</b><small>{item.hint}</small></span>{resolution === item.id && <Check/>}</button>)}</div>}
+              </div>
+            </div>
+            <div className={`video-duration-control ${smartDuration ? "smart" : "fixed"}`}>
+              <header><span><b>视频时长</b><small>拖动滑条即切换为固定时长</small></span><output aria-live="polite">{smartDuration ? "智能时长" : `${durationValue} 秒`}</output></header>
+              <div className="video-duration-bar">
+                <button type="button" className={smartDuration ? "active" : ""} aria-pressed={smartDuration} onClick={() => setSmartDuration(true)}><Sparkles/>智能</button>
+                <div><input type="range" min="2" max="30" step="1" value={durationValue} style={{ "--video-duration-progress": `${durationProgress}%` }} aria-label="固定视频时长" onChange={(event) => { setSmartDuration(false); setDuration(event.target.value); }}/><span><small>2 秒</small><small>30 秒</small></span></div>
+              </div>
+              <p>{smartDuration ? "模型会结合提示词与素材自动决定输出时长。" : `固定输出 ${durationValue} 秒；有参考视频时，输入与输出总时长不能超过 30 秒。`}</p>
+            </div>
             <div className="video-basic-audio"><ToggleParameter label="audio" checked={audio} onChange={setAudio} hint="生成同步音频"/><p>Wan 3.0 帧率固定为 30 fps；当前接口不提供独立帧率或批量生成数量参数。</p></div>
           </section>
         </div>}
 
         {inputStage === "advanced" && <div className="text-stage-content" key="video-advanced">
+          <section className="text-input-card options-card developer-options video-options-card video-popover-card" ref={(node) => { popoverRoots.current.model = node; }}>
+            <div className="text-card-title"><span><Settings2/></span><div><b>模型版本</b></div></div>
+            <div className="image-popover-field video-model-selector">
+              <span><b>推荐视频模型</b><small>可反复切换</small></span>
+              <button type="button" className="text-model-popover-trigger video-model-trigger" aria-haspopup="menu" aria-expanded={openMenu === "model"} onClick={() => setOpenMenu((current) => current === "model" ? null : "model")}><span><b>{selectedModel.label}<em>{selectedModel.badge}</em></b><small>{model}</small></span><ChevronDown/></button>
+              {openMenu === "model" && <div className="image-preset-menu video-model-menu" role="menu" aria-label="选择视频模型">{MODEL_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={model === item.id} className={model === item.id ? "active" : ""} key={item.id} onClick={() => { setModel(item.id); setOpenMenu(null); }}><span><b>{item.label}<em>{item.badge}</em></b><small>{item.hint}</small><code>{item.id}</code></span>{model === item.id && <Check/>}</button>)}</div>}
+            </div>
+            <label className="model-field video-custom-model-field"><span><code>model</code><small>需要测试其他版本时填写模型 ID</small></span><div><input value={model} onChange={(event) => setModel(event.target.value)} placeholder="wan3.0-video"/></div></label>
+            <div className="parameter-compatibility-note"><CircleHelp/><span><code>model</code> 决定可用的调用模式和素材类型。切换模型后，本地视频、音频或文档需要按新模型重新上传临时存储；图片仍会直接发送 Base64。</span></div>
+          </section>
+
           <section className="text-input-card options-card developer-options video-options-card">
             <div className="text-card-title"><span><Settings2/></span><div><b>地域与服务</b></div></div>
             <label className="developer-parameter video-region-field"><span><code>region</code><small>模型、Workspace 与 API Key 同地域</small></span><select value={region} onChange={(event) => setRegion(event.target.value)}>{REGIONS.map(([value, label]) => <option value={value} key={value}>{value} · {label}</option>)}</select></label>
-            <div className="parameter-compatibility-note"><CircleHelp/><span>地域只决定 Workspace 原生端点，不进入模型 parameters。上传到百炼临时存储的素材会绑定当前模型与地域。</span></div>
+            <div className="parameter-compatibility-note"><CircleHelp/><span><code>region</code> 选择百炼服务所在地域，必须与 Workspace 和 API Key 的开通地域一致。它只决定请求端点，不会写进模型生成参数。</span></div>
+          </section>
+
+          <section className="text-input-card options-card developer-options video-options-card">
+            <div className="text-card-title"><span><Clock3/></span><div><b>精确时长</b></div></div>
+            <label className="video-exact-duration video-advanced-duration"><span><code>duration</code><small>2–30 为固定秒数，-1 为智能时长</small></span><input type="number" min="-1" max="30" step="1" value={smartDuration ? "-1" : duration} onChange={(event) => setExactDuration(event.target.value)}/></label>
+            <div className="parameter-compatibility-note"><CircleHelp/><span><code>duration</code> 是最终发送给模型的时长值。基础页选择“智能”时发送 <code>-1</code>；选择固定时长时发送 2–30 的整数。参考视频与输出视频总时长不能超过 30 秒。</span></div>
           </section>
 
           <section className="text-input-card options-card developer-options video-options-card">
             <div className="text-card-title"><span><Zap/></span><div><b>生成优化</b></div></div>
             <div className="image-toggle-grid video-toggle-grid video-generation-toggle-grid">
-              <ToggleParameter label="prompt_extend" checked={promptExtend} onChange={setPromptExtend} hint="默认 true"/>
-              <ToggleParameter label="watermark" checked={watermark} onChange={setWatermark} hint="默认 false"/>
+              <ToggleParameter label="prompt_extend" checked={promptExtend} onChange={setPromptExtend} hint="自动补全提示词细节"/>
+              <ToggleParameter label="watermark" checked={watermark} onChange={setWatermark} hint="在结果中添加平台水印"/>
             </div>
+            <div className="parameter-compatibility-note"><CircleHelp/><span><code>prompt_extend</code> 会让模型补充镜头、动作和画面细节；需要严格执行原提示词时可关闭。<code>watermark</code> 控制服务商水印，默认关闭。</span></div>
           </section>
 
           <section className="text-input-card options-card developer-options video-options-card">
@@ -367,9 +452,10 @@ export function VideoGeneration({ notify, openAssets }) {
             <NumberParameter label="seed" value={seed} onChange={setSeed} min="0" max="2147483647" hint="可选 · 留空不发送"/>
             <label className="image-extra-field"><span><code>extra_parameters</code><small>JSON 对象 · 后端透传</small></span><textarea value={extraParameters} onChange={(event) => setExtraParameters(event.target.value)} placeholder={'{\n  "provider_specific_field": true\n}'}/></label>
             <div className="parameter-reference">
-              <p><code>duration</code><span>无视频输入为 2–30 的整数；-1 由模型决定时长；有视频输入时输入与输出总时长不超过 30 秒。</span></p>
+              <p><code>seed</code><span>固定随机种子便于复现相近结果；留空时由模型随机生成。不同模型不保证完全一致。</span></p>
+              <p><code>extra_parameters</code><span>用于试验服务商新增字段；只接受 JSON 对象，填写内容会原样合并到模型参数中。</span></p>
               <p><code>media</code><span>图片支持 URL、oss:// 或 Base64；视频、音频和文件仅支持公网 URL 或百炼临时 oss:// URL。</span></p>
-              <p><code>async</code><span>创建后每 15 秒查询一次；任务 ID 与上游结果 URL 均只保证 24 小时有效。</span></p>
+              <p><code>异步任务</code><span>创建后约每 15 秒查询一次；任务 ID 与上游结果 URL 通常只保证 24 小时有效，成功结果会自动尝试归档。</span></p>
             </div>
           </section>
         </div>}
