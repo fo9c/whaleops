@@ -1,9 +1,13 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 import {
   deleteConversation,
+  deleteAsset,
   deleteImageRun,
   deleteVideoRun,
   getAsset,
@@ -29,7 +33,7 @@ import {
 const MAX_BODY_BYTES = 150 * 1024 * 1024;
 const CORS_HEADERS = {
   "access-control-allow-origin": "*",
-  "access-control-allow-headers": "content-type",
+  "access-control-allow-headers": "content-type,x-upload-model,x-upload-region,x-upload-media-type,x-upload-name,x-upload-size",
   "access-control-allow-methods": "GET,PUT,POST,DELETE,OPTIONS",
 };
 
@@ -414,6 +418,65 @@ function sendAssetMedia(response, asset) {
   fs.createReadStream(filePath).pipe(response);
 }
 
+function archiveImageReferences(images, runId) {
+  return images.map((item, index) => {
+    const metadata = {
+      name: item.name || `参考图 ${index + 1}`,
+      type: item.type || "image/png",
+      size: Number(item.size) || null,
+    };
+    try {
+      const file = decodeDataUrl(item.dataUrl, item.type);
+      if (!file.type.startsWith("image/")) throw new Error("参考素材不是图像文件");
+      const extension = ASSET_EXTENSIONS.get(file.type) || "png";
+      const localFile = `${runId}-reference-${index + 1}.${extension}`;
+      fs.writeFileSync(path.join(storageInfo.referencesDirectory, localFile), file.bytes, { mode: 0o600 });
+      return { ...metadata, type: file.type, size: metadata.size || file.bytes.length, byteSize: file.bytes.length, localFile };
+    } catch (error) {
+      console.warn(`[reference] image archive ${index + 1}: ${error.message}`);
+      return metadata;
+    }
+  });
+}
+
+function removeArchivedImageReferences(references) {
+  for (const reference of references || []) {
+    if (!reference.localFile) continue;
+    const filePath = path.join(storageInfo.referencesDirectory, path.basename(reference.localFile));
+    try {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch (error) {
+      console.warn(`[reference] rollback cleanup: ${error.message}`);
+    }
+  }
+}
+
+function publicImageRun(run) {
+  if (!run) return run;
+  return {
+    ...run,
+    inputImages: (run.inputImages || []).map(({ localFile, ...reference }, index) => ({
+      ...reference,
+      archived: Boolean(localFile),
+      mediaPath: localFile ? `/api/image-runs/${encodeURIComponent(run.id)}/references/${index}` : null,
+    })),
+  };
+}
+
+function sendImageReference(response, run, index) {
+  const reference = run?.inputImages?.[index];
+  if (!reference?.localFile) return json(response, 404, { error: "这张历史参考图没有本地归档" });
+  const filePath = path.join(storageInfo.referencesDirectory, path.basename(reference.localFile));
+  if (!fs.existsSync(filePath)) return json(response, 404, { error: "本地参考图文件不存在" });
+  response.writeHead(200, {
+    ...CORS_HEADERS,
+    "content-type": reference.type || "image/png",
+    "content-length": fs.statSync(filePath).size,
+    "cache-control": "private, max-age=31536000, immutable",
+  });
+  fs.createReadStream(filePath).pipe(response);
+}
+
 async function completeImage(input) {
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
@@ -448,25 +511,35 @@ async function completeImage(input) {
   if (!resultImages.length) throw new Error("模型调用成功，但响应中没有可显示的图像");
   const latencyMs = Date.now() - startedAt;
   const requestId = requestIdFrom(upstream) || payload.request_id || payload.requestId || null;
-  const run = saveImageRun({
-    prompt: request.prompt,
-    model: request.model,
-    mode: request.mode,
-    protocol: request.protocol,
-    inputImages: request.images.map(({ name, type, size }) => ({ name, type, size })),
-    request: {
-      method: "POST",
-      url: request.endpoint,
-      headers: { Authorization: "Bearer <saved API key>", "Content-Type": headers["Content-Type"] || "multipart/form-data" },
-      body: request.inspectedPayload,
-    },
-    parameters: request.parameters,
-    response: payload,
-    resultImages,
-    usage: payload.usage || null,
-    latencyMs,
-    requestId,
-  });
+  const runId = crypto.randomUUID();
+  const inputImages = archiveImageReferences(request.images, runId);
+  let storedRun;
+  try {
+    storedRun = saveImageRun({
+      id: runId,
+      prompt: request.prompt,
+      model: request.model,
+      mode: request.mode,
+      protocol: request.protocol,
+      inputImages,
+      request: {
+        method: "POST",
+        url: request.endpoint,
+        headers: { Authorization: "Bearer <saved API key>", "Content-Type": headers["Content-Type"] || "multipart/form-data" },
+        body: request.inspectedPayload,
+      },
+      parameters: request.parameters,
+      response: payload,
+      resultImages,
+      usage: payload.usage || null,
+      latencyMs,
+      requestId,
+    });
+  } catch (error) {
+    removeArchivedImageReferences(inputImages);
+    throw error;
+  }
+  const run = publicImageRun(storedRun);
   const assets = listAssetsBySource("image", run.id);
   await Promise.allSettled(assets.map((asset) => archiveAssetRecord(asset)));
   return { run, assets: listAssetsBySource("image", run.id) };
@@ -627,60 +700,91 @@ function uploadPolicyBase(region) {
   return region === "cn-beijing" ? "https://dashscope.aliyuncs.com" : "https://dashscope-intl.aliyuncs.com";
 }
 
-async function uploadVideoAsset(input) {
+function decodeUploadHeader(value, fallback = "") {
+  if (typeof value !== "string" || !value) return fallback;
+  try { return decodeURIComponent(value); } catch { return value; }
+}
+
+async function writeUploadToTemporaryFile(request, maxBytes) {
+  const temporaryPath = path.join(os.tmpdir(), `yingyan-video-upload-${crypto.randomUUID()}`);
+  let receivedBytes = 0;
+  const limiter = new Transform({
+    transform(chunk, _encoding, callback) {
+      receivedBytes += chunk.length;
+      if (receivedBytes > maxBytes) return callback(new Error(`当前素材不能超过 ${Math.round(maxBytes / 1024 / 1024)}MB`));
+      callback(null, chunk);
+    },
+  });
+  try {
+    await pipeline(request, limiter, fs.createWriteStream(temporaryPath, { flags: "wx" }));
+    if (!receivedBytes) throw new Error("上传文件为空");
+    return { temporaryPath, receivedBytes };
+  } catch (error) {
+    fs.rmSync(temporaryPath, { force: true });
+    throw error;
+  }
+}
+
+async function uploadVideoAsset(request) {
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
-  const model = typeof input.model === "string" ? input.model.trim() : "";
+  const model = decodeUploadHeader(request.headers["x-upload-model"]).trim();
   if (!model) throw new Error("上传前请填写视频模型 ID");
-  const region = typeof input.region === "string" ? input.region : "cn-beijing";
+  const region = decodeUploadHeader(request.headers["x-upload-region"], "cn-beijing");
   if (!VIDEO_REGIONS.has(region)) throw new Error("region 不是 Wan 3.0 支持的地域");
-  const name = (typeof input.name === "string" ? input.name : "upload.bin").slice(-180);
-  const mediaType = typeof input.mediaType === "string" ? input.mediaType : "file";
+  const name = decodeUploadHeader(request.headers["x-upload-name"], "upload.bin").slice(-180);
+  const mediaType = decodeUploadHeader(request.headers["x-upload-media-type"], "file");
   if (!VIDEO_MEDIA_TYPES.has(mediaType) || mediaType === "link") throw new Error("不支持的本地上传类型");
   const maxMb = mediaType === "reference_audio" ? 15 : VIDEO_IMAGE_TYPES.has(mediaType) ? 20 : 100;
-  const declaredSize = Number(input.size) || 0;
+  const declaredSize = Number(request.headers["x-upload-size"]) || Number(request.headers["content-length"]) || 0;
   if (declaredSize > maxMb * 1024 * 1024) throw new Error(`当前素材不能超过 ${maxMb}MB`);
-  const file = decodeUploadDataUrl(input.dataUrl, input.type);
-  if (file.bytes.length > maxMb * 1024 * 1024) throw new Error(`当前素材不能超过 ${maxMb}MB`);
+  const fileType = typeof request.headers["content-type"] === "string" ? request.headers["content-type"].split(";")[0].trim() : "application/octet-stream";
+  const { temporaryPath, receivedBytes } = await writeUploadToTemporaryFile(request, maxMb * 1024 * 1024);
 
-  const policyUrl = new URL("/api/v1/uploads", uploadPolicyBase(region));
-  policyUrl.searchParams.set("action", "getPolicy");
-  policyUrl.searchParams.set("model", model);
-  const policyResponse = await fetch(policyUrl, {
-    headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json" },
-  });
-  const policyPayload = await policyResponse.json().catch(() => ({}));
-  if (!policyResponse.ok) throw upstreamError(policyPayload, policyResponse.status);
-  const policy = policyPayload.data;
-  if (!policy?.upload_host || !policy?.upload_dir) throw new Error("百炼未返回有效的文件上传凭证");
-  if (Number(policy.max_file_size_mb) > 0 && file.bytes.length > Number(policy.max_file_size_mb) * 1024 * 1024) {
-    throw new Error(`当前模型的临时上传上限为 ${policy.max_file_size_mb}MB`);
-  }
+  try {
+    const policyUrl = new URL("/api/v1/uploads", uploadPolicyBase(region));
+    policyUrl.searchParams.set("action", "getPolicy");
+    policyUrl.searchParams.set("model", model);
+    const policyResponse = await fetch(policyUrl, {
+      headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json" },
+    });
+    const policyPayload = await policyResponse.json().catch(() => ({}));
+    if (!policyResponse.ok) throw upstreamError(policyPayload, policyResponse.status);
+    const policy = policyPayload.data;
+    if (!policy?.upload_host || !policy?.upload_dir) throw new Error("百炼未返回有效的文件上传凭证");
+    if (Number(policy.max_file_size_mb) > 0 && receivedBytes > Number(policy.max_file_size_mb) * 1024 * 1024) {
+      throw new Error(`当前模型的临时上传上限为 ${policy.max_file_size_mb}MB`);
+    }
 
-  const safeName = name.replace(/[^\p{L}\p{N}._-]+/gu, "_") || "upload.bin";
-  const key = `${policy.upload_dir}/${crypto.randomUUID()}-${safeName}`;
-  const form = new FormData();
-  form.append("OSSAccessKeyId", policy.oss_access_key_id);
-  form.append("Signature", policy.signature);
-  form.append("policy", policy.policy);
-  form.append("x-oss-object-acl", policy.x_oss_object_acl);
-  form.append("x-oss-forbid-overwrite", policy.x_oss_forbid_overwrite);
-  form.append("key", key);
-  form.append("success_action_status", "200");
-  form.append("file", new Blob([file.bytes], { type: file.type }), safeName);
-  const uploadResponse = await fetch(policy.upload_host, { method: "POST", body: form });
-  if (!uploadResponse.ok) {
-    const message = await uploadResponse.text().catch(() => "");
-    throw new Error(message || `临时文件上传失败（${uploadResponse.status}）`);
+    const safeName = name.replace(/[^\p{L}\p{N}._-]+/gu, "_") || "upload.bin";
+    const key = `${policy.upload_dir}/${crypto.randomUUID()}-${safeName}`;
+    const form = new FormData();
+    form.append("OSSAccessKeyId", policy.oss_access_key_id);
+    form.append("Signature", policy.signature);
+    form.append("policy", policy.policy);
+    form.append("x-oss-object-acl", policy.x_oss_object_acl);
+    form.append("x-oss-forbid-overwrite", policy.x_oss_forbid_overwrite);
+    form.append("key", key);
+    form.append("success_action_status", "200");
+    form.append("file", await fs.openAsBlob(temporaryPath, { type: fileType }), safeName);
+    const uploadResponse = await fetch(policy.upload_host, { method: "POST", body: form });
+    if (!uploadResponse.ok) {
+      const message = await uploadResponse.text().catch(() => "");
+      throw new Error(message || `临时文件上传失败（${uploadResponse.status}）`);
+    }
+    return {
+      url: `oss://${key}`,
+      name,
+      mimeType: fileType,
+      size: receivedBytes,
+      uploadedModel: model,
+      expiresAt: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
+    };
+  } finally {
+    try { fs.rmSync(temporaryPath, { force: true }); } catch (error) {
+      console.warn(`[video-upload] temporary cleanup: ${error.message}`);
+    }
   }
-  return {
-    url: `oss://${key}`,
-    name,
-    type: file.type,
-    size: file.bytes.length,
-    uploadedModel: model,
-    expiresAt: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
-  };
 }
 
 async function createVideoTask(input) {
@@ -942,6 +1046,11 @@ export async function handleApi(request, response) {
     if (request.method === "GET" && url.pathname === "/api/image-runs") {
       return json(response, 200, { runs: listImageRuns() });
     }
+    if (request.method === "GET" && /^\/api\/image-runs\/[^/]+\/references\/\d+$/.test(url.pathname)) {
+      const parts = url.pathname.split("/");
+      const run = getImageRun(decodeURIComponent(parts[3]));
+      return sendImageReference(response, run, Number(parts[5]));
+    }
     if (request.method === "GET" && url.pathname === "/api/video-runs") {
       return json(response, 200, { runs: listVideoRuns() });
     }
@@ -959,12 +1068,19 @@ export async function handleApi(request, response) {
         ? json(response, 200, await archiveAssetRecord(asset))
         : json(response, 404, { error: "资产不存在" });
     }
+    if (request.method === "DELETE" && /^\/api\/assets\/[^/]+$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").pop());
+      const deleted = deleteAsset(id);
+      return deleted
+        ? json(response, 200, { ok: true, id, kind: deleted.kind, localFileRemoved: deleted.localFileRemoved })
+        : json(response, 404, { error: "资产不存在" });
+    }
     if (request.method === "GET" && url.pathname.startsWith("/api/assets/")) {
       const asset = getAsset(decodeURIComponent(url.pathname.split("/").pop()));
       return asset ? json(response, 200, asset) : json(response, 404, { error: "资产不存在" });
     }
     if (request.method === "POST" && url.pathname === "/api/videos/upload") {
-      return json(response, 200, await uploadVideoAsset(await readBody(request)));
+      return json(response, 200, await uploadVideoAsset(request));
     }
     if (request.method === "POST" && url.pathname === "/api/videos/tasks") {
       return json(response, 200, await createVideoTask(await readBody(request)));
@@ -994,7 +1110,7 @@ export async function handleApi(request, response) {
     }
     if (request.method === "GET" && url.pathname.startsWith("/api/image-runs/")) {
       const run = getImageRun(decodeURIComponent(url.pathname.split("/").pop()));
-      return run ? json(response, 200, run) : json(response, 404, { error: "图像调用记录不存在" });
+      return run ? json(response, 200, publicImageRun(run)) : json(response, 404, { error: "图像调用记录不存在" });
     }
     if (request.method === "DELETE" && url.pathname.startsWith("/api/conversations/")) {
       const id = decodeURIComponent(url.pathname.split("/").pop());
