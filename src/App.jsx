@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   BadgeCheck, Bell, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
-  CircleHelp, ClipboardList, Download, FileVideo, Film, FolderOpen,
+  CircleHelp, ClipboardList, Download, FileVideo, FolderOpen,
   GripVertical, House, Image, Layers3, List, Maximize2, MoreHorizontal, Pause,
   Pencil, Play, Plus, RefreshCw, Scissors, Settings, Settings2, Sparkles, Trash2,
   Type, Upload, Users, Video, Volume2, WandSparkles, X,
@@ -36,41 +36,67 @@ function Sidebar({ expanded, setExpanded, toast, openRecords, activeTool, setAct
   const [imageOpen, setImageOpen] = useState(true);
   const [videoOpen, setVideoOpen] = useState(true);
   const future = (name) => toast(`${name}会沿用当前产品框架继续接入`);
+  const toggleSection = (setOpen) => {
+    if (!expanded) {
+      setExpanded(true);
+      return;
+    }
+    setOpen(value => !value);
+  };
   return (
     <aside className={`sidebar ${expanded ? "is-expanded" : "is-compact"}`}>
-      <div className="brand"><span className="brand-mark"><Film size={18}/></span><b>影研 AI</b></div>
+      <div className="brand" aria-label="鲸鱼 AI">
+        <span className="brand-logo-frame"><img className="brand-logo" src="./assets/whale-ai-logo.png" alt="鲸鱼 AI"/></span>
+      </div>
       <nav aria-label="全局功能导航">
-        <button className="nav-item" onClick={() => future("首页")}><House/><span>首页</span></button>
-        <button className="nav-item nav-section" aria-expanded={textOpen} onClick={() => setTextOpen(v => !v)}><Type/><span>文字工具</span><ChevronDown className="nav-tail"/></button>
-        {textOpen && <div className="nav-children">
-          <button className={activeTool === "text-chat" ? "active" : ""} onClick={() => setActiveTool("text-chat")}><Code2/><span>文本模型调用</span></button>
-          <button onClick={() => future("商品标题生成")}><Type/><span>商品标题</span></button>
-          <button onClick={() => future("营销脚本")}><ClipboardList/><span>营销脚本</span></button>
-        </div>}
-        <button className="nav-item nav-section" aria-expanded={imageOpen} onClick={() => setImageOpen(v => !v)}><Image/><span>图像工具</span><ChevronDown className="nav-tail"/></button>
-        {imageOpen && <div className="nav-children">
-          <button className={activeTool === "image-call" ? "active" : ""} onClick={() => setActiveTool("image-call")}><Code2/><span>图像模型调用</span></button>
-          <button onClick={() => future("商品图生成")}><Sparkles/><span>商品图生成</span></button>
-          <button onClick={() => future("背景替换")}><RefreshCw/><span>背景替换</span></button>
-        </div>}
-        <button className="nav-item nav-section" aria-expanded={videoOpen} onClick={() => setVideoOpen(v => !v)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
-        {videoOpen && <div className="nav-children">
-          <button className={activeTool === "generate" ? "active" : ""} onClick={() => setActiveTool("generate")}><Code2/><span>视频模型调用</span></button>
-          <button className={activeTool === "replicate" ? "active" : ""} onClick={() => setActiveTool("replicate")}><RefreshCw/><span>爆款视频复刻</span></button>
-          <button onClick={() => future("AI 分镜")}><Layers3/><span>AI 分镜</span></button>
-          <button onClick={() => future("智能剪辑")}><Scissors/><span>智能剪辑</span></button>
-        </div>}
+        <button className="nav-item" aria-label="首页" title="首页" onClick={() => future("首页")}><House/><span>首页</span></button>
+        <button className={`nav-item ${activeTool === "assets" ? "active" : ""}`} aria-label="资产库" title="资产库" onClick={() => setActiveTool("assets")}><FolderOpen/><span>资产库</span></button>
+        <button className={`nav-item ${activeTool === "materials" ? "active" : ""}`} aria-label="素材库" title="素材库" onClick={() => setActiveTool("materials")}><Layers3/><span>素材库</span></button>
+        <button className={`nav-item ${activeTool === "characters" ? "active" : ""}`} aria-label="角色库" title="角色库" onClick={() => setActiveTool("characters")}><Users/><span>角色库</span></button>
         <div className="nav-rule" />
-        <button className={`nav-item ${activeTool === "assets" ? "active" : ""}`} onClick={() => setActiveTool("assets")}><FolderOpen/><span>资产库</span></button>
-        <button className="nav-item" onClick={openRecords}><ClipboardList/><span>任务记录</span></button>
-        <button className={`nav-item ${activeTool === "settings" ? "active" : ""}`} onClick={() => setActiveTool("settings")}><Settings/><span>设置</span></button>
+        <button className={`nav-item nav-section ${activeTool === "text-chat" ? "section-active" : ""}`} aria-label="文字工具" title="文字工具" aria-expanded={expanded && textOpen} onClick={() => toggleSection(setTextOpen)}><Type/><span>文字工具</span><ChevronDown className="nav-tail"/></button>
+        {expanded && textOpen && <div className="nav-children">
+          <button className={activeTool === "text-chat" ? "active" : ""} aria-label="文本模型调用" title="文本模型调用" onClick={() => setActiveTool("text-chat")}><Code2/><span>文本模型调用</span></button>
+          <button aria-label="商品标题" title="商品标题" onClick={() => future("商品标题生成")}><Type/><span>商品标题</span></button>
+          <button aria-label="营销脚本" title="营销脚本" onClick={() => future("营销脚本")}><ClipboardList/><span>营销脚本</span></button>
+        </div>}
+        <button className={`nav-item nav-section ${activeTool === "image-call" ? "section-active" : ""}`} aria-label="图像工具" title="图像工具" aria-expanded={expanded && imageOpen} onClick={() => toggleSection(setImageOpen)}><Image/><span>图像工具</span><ChevronDown className="nav-tail"/></button>
+        {expanded && imageOpen && <div className="nav-children">
+          <button className={activeTool === "image-call" ? "active" : ""} aria-label="图像模型调用" title="图像模型调用" onClick={() => setActiveTool("image-call")}><Code2/><span>图像模型调用</span></button>
+          <button aria-label="商品图生成" title="商品图生成" onClick={() => future("商品图生成")}><Sparkles/><span>商品图生成</span></button>
+          <button aria-label="背景替换" title="背景替换" onClick={() => future("背景替换")}><RefreshCw/><span>背景替换</span></button>
+        </div>}
+        <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "replicate" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
+        {expanded && videoOpen && <div className="nav-children">
+          <button className={activeTool === "generate" ? "active" : ""} aria-label="视频模型调用" title="视频模型调用" onClick={() => setActiveTool("generate")}><Code2/><span>视频模型调用</span></button>
+          <button className={activeTool === "replicate" ? "active" : ""} aria-label="爆款视频复刻" title="爆款视频复刻" onClick={() => setActiveTool("replicate")}><RefreshCw/><span>爆款视频复刻</span></button>
+          <button aria-label="AI 分镜" title="AI 分镜" onClick={() => future("AI 分镜")}><Layers3/><span>AI 分镜</span></button>
+          <button aria-label="智能剪辑" title="智能剪辑" onClick={() => future("智能剪辑")}><Scissors/><span>智能剪辑</span></button>
+        </div>}
+        <div className="nav-bottom-actions">
+          <div className="nav-rule" />
+          <button className="nav-item" aria-label="任务记录" title="任务记录" onClick={openRecords}><ClipboardList/><span>任务记录</span></button>
+          <button className={`nav-item ${activeTool === "settings" ? "active" : ""}`} aria-label="设置" title="设置" onClick={() => setActiveTool("settings")}><Settings/><span>设置</span></button>
+        </div>
       </nav>
-      <IconButton label={expanded ? "收起导航" : "展开导航"} className="sidebar-toggle" onClick={() => setExpanded(v => !v)}>
-        {expanded ? <ChevronLeft/> : <ChevronRight/>}
-      </IconButton>
-      <div className="team"><span><Users/></span><div><small>团队空间</small><b>市场运营部</b></div><ChevronRight/></div>
+      <div className="sidebar-footer">
+        <div className="team"><span><Users/></span><div><small>团队空间</small><b>市场运营部</b></div></div>
+        <IconButton label={expanded ? "收起导航" : "展开导航"} className="sidebar-toggle" onClick={() => setExpanded(v => !v)}>
+          {expanded ? <ChevronLeft/> : <ChevronRight/>}
+        </IconButton>
+      </div>
     </aside>
   );
+}
+
+function CollectionPlaceholder({ kind, openAssets }) {
+  const isCharacters = kind === "characters";
+  return <section className="collection-placeholder">
+    <span>{isCharacters ? <Users/> : <Layers3/>}</span>
+    <h2>{isCharacters ? "角色库" : "素材库"}</h2>
+    <p>{isCharacters ? "集中管理可复用的模特、数字人和品牌角色。" : "集中管理商品图、参考图、视频、音频和文档素材。"}</p>
+    <button type="button" onClick={openAssets}><FolderOpen/>先查看现有资产</button>
+  </section>;
 }
 
 function FieldLabel({ children, optional }) {
@@ -205,6 +231,8 @@ export function App() {
   const isText = activeTool === "text-chat";
   const isImage = activeTool === "image-call";
   const isAssets = activeTool === "assets";
+  const isMaterials = activeTool === "materials";
+  const isCharacters = activeTool === "characters";
   const isSettings = activeTool === "settings";
   const pageMeta = isText
     ? ["文字工具 · Developer Playground", "文本模型调用", "直接调用 OpenAI Compatible API，调试模型、原始参数、Thinking、SSE 流与 Token 指标。"]
@@ -212,6 +240,10 @@ export function App() {
       ? ["图像工具 · Developer Playground", "图像模型调用", "直接调用百炼原生图像 API，支持文生图、多参考图编辑、完整参数与请求审计。"]
     : isAssets
       ? ["本地生产资产", "资产库", "统一浏览并保存所有图像与视频模型的历史输出。"]
+    : isMaterials
+      ? ["生产素材管理", "素材库", "统一管理可复用的商品、参考媒体与生产资料。"]
+    : isCharacters
+      ? ["角色资产管理", "角色库", "统一管理模特、数字人与品牌角色。"]
     : isSettings
       ? ["应用设置 · 本地模式", "设置", "统一管理模型服务商、API Key、默认模型和本地数据。"]
       : isGenerate
@@ -221,8 +253,8 @@ export function App() {
   return <div className="app-shell">
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} openRecords={() => setModal("records")} activeTool={activeTool} setActiveTool={setActiveTool}/>
     <main className="main-shell">
-      <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1><p>{pageMeta[2]}</p></div><div className="header-actions"><IconButton label="通知"><Bell/></IconButton>{!isSettings && !isAssets && <button onClick={() => setModal("guide")}><CircleHelp/>使用指南</button>}<button onClick={() => setModal("records")}><ClipboardList/>任务记录</button></div></header>
-      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isAssets ? <AssetLibrary notify={notify}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : <>
+      <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1><p>{pageMeta[2]}</p></div><div className="header-actions"><IconButton label="通知"><Bell/></IconButton>{!isSettings && !isAssets && !isMaterials && !isCharacters && <button onClick={() => setModal("guide")}><CircleHelp/>使用指南</button>}<button onClick={() => setModal("records")}><ClipboardList/>任务记录</button></div></header>
+      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials || isCharacters ? <CollectionPlaceholder kind={activeTool} openAssets={() => setActiveTool("assets")}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">
           <SettingsPanel ratio={ratio} setRatio={setRatio} advanced={advanced} setAdvanced={setAdvanced} status={status} generate={generate} toast={notify}/>
