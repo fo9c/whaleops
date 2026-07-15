@@ -96,7 +96,7 @@
 .video-duration-control > header small { color: #8d96a2; font-size: 10.5px; }
 .video-duration-control output { min-height: 27px; padding: 0 8px; display: flex; align-items: center; color: #3e4a5a; background: #fff; border: 1px solid #dfe4e9; border-radius: 6px; font-size: 10.5px; font-weight: 700; white-space: nowrap; transition: color .18s ease, background .18s ease, border-color .18s ease; }
 .video-duration-control.smart output { color: #3456a7; background: #eaf0ff; border-color: #c9d6f5; }
-.video-duration-bar { margin-top: 11px; display: grid; grid-template-columns: 75px minmax(0,1fr); gap: 10px; align-items: center; }
+.video-duration-bar { margin-top: 11px; display: grid; grid-template-columns: 68px 68px minmax(0,1fr); gap: 8px; align-items: center; }
 .video-duration-bar > button { height: 34px; padding: 0 8px; display: flex; align-items: center; justify-content: center; gap: 5px; color: #65707d; background: #fff; border: 1px solid #dce2e8; border-radius: 7px; cursor: pointer; font-size: 10.5px; transition: color .16s ease, background .16s ease, border-color .16s ease, transform .16s ease; }
 .video-duration-bar > button:hover { color: #3c589a; border-color: #becaf0; }
 .video-duration-bar > button.active { color: #3557a7; background: #eaf0ff; border-color: #aebeed; transform: translateY(-1px); font-weight: 700; }
