@@ -8,9 +8,11 @@ import { DatabaseSync } from "node:sqlite";
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dataDirectory = process.env.YINGYAN_DATA_DIR || path.join(projectRoot, ".data");
 const assetsDirectory = path.join(dataDirectory, "assets");
+const referencesDirectory = path.join(dataDirectory, "references");
 
 fs.mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(assetsDirectory, { recursive: true, mode: 0o700 });
+fs.mkdirSync(referencesDirectory, { recursive: true, mode: 0o700 });
 
 const databasePath = path.join(dataDirectory, "yingyan.db");
 const database = new DatabaseSync(databasePath);
@@ -129,6 +131,14 @@ database.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_assets_created_at
   ON assets(created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS deleted_assets (
+    kind TEXT NOT NULL CHECK (kind IN ('image', 'video')),
+    source_run_id TEXT NOT NULL,
+    source_index INTEGER NOT NULL DEFAULT 0,
+    deleted_at TEXT NOT NULL,
+    PRIMARY KEY (kind, source_run_id, source_index)
+  );
 
   PRAGMA optimize;
 `);
@@ -403,6 +413,7 @@ export function getImageRun(id) {
 }
 
 export function saveImageRun({
+  id = crypto.randomUUID(),
   prompt,
   model,
   mode,
@@ -416,7 +427,6 @@ export function saveImageRun({
   latencyMs = null,
   requestId = null,
 }) {
-  const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
   database.prepare(`
     INSERT INTO image_runs (
@@ -446,7 +456,20 @@ export function saveImageRun({
 }
 
 export function deleteImageRun(id) {
-  return database.prepare("DELETE FROM image_runs WHERE id = ?").run(id).changes > 0;
+  const run = getImageRun(id);
+  const deleted = database.prepare("DELETE FROM image_runs WHERE id = ?").run(id).changes > 0;
+  if (deleted) {
+    for (const reference of run?.inputImages || []) {
+      if (!reference.localFile) continue;
+      const filePath = path.join(referencesDirectory, path.basename(reference.localFile));
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch (error) {
+        console.warn(`[reference] local file cleanup: ${error.message}`);
+      }
+    }
+  }
+  return deleted;
 }
 
 function mapVideoRun(row) {
@@ -618,6 +641,11 @@ function assetColumns() {
 
 function insertAsset({ kind, sourceRunId, sourceIndex = 0, title = "", prompt = "", model = "", mediaUrl, metadata = {}, createdAt }) {
   if (!mediaUrl) return null;
+  const deleted = database.prepare(`
+    SELECT 1 FROM deleted_assets
+    WHERE kind = ? AND source_run_id = ? AND source_index = ?
+  `).get(kind, sourceRunId, sourceIndex);
+  if (deleted) return null;
   const now = new Date().toISOString();
   database.prepare(`
     INSERT INTO assets (
@@ -749,6 +777,39 @@ export function markAssetLocal(id, { localFile, mimeType, byteSize }) {
   return getAsset(id);
 }
 
+export function deleteAsset(id) {
+  const asset = getAsset(id);
+  if (!asset) return null;
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    database.prepare(`
+      INSERT INTO deleted_assets (kind, source_run_id, source_index, deleted_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(kind, source_run_id, source_index) DO UPDATE SET
+        deleted_at = excluded.deleted_at
+    `).run(asset.kind, asset.sourceRunId, asset.sourceIndex, new Date().toISOString());
+    database.prepare("DELETE FROM assets WHERE id = ?").run(id);
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+
+  let localFileRemoved = false;
+  if (asset.localFile) {
+    const filePath = path.join(assetsDirectory, path.basename(asset.localFile));
+    try {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+        localFileRemoved = true;
+      }
+    } catch (error) {
+      console.warn(`[asset] local file cleanup: ${error.message}`);
+    }
+  }
+  return { ...asset, localFileRemoved };
+}
+
 syncStoredAssets();
 
 export function getDatabaseStats() {
@@ -768,5 +829,6 @@ export const storageInfo = {
   databasePath,
   dataDirectory,
   assetsDirectory,
+  referencesDirectory,
   host: os.hostname(),
 };
