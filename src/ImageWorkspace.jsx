@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
-  Archive,
   Check,
   ChevronDown,
   ChevronRight,
+  CircleCheck,
   CircleHelp,
   Code2,
   Database,
+  Download,
   FileImage,
   FolderArchive,
   Grid2X2,
@@ -15,7 +16,7 @@ import {
   Images,
   List,
   LoaderCircle,
-  Maximize2,
+  RefreshCw,
   Settings2,
   Sparkles,
   UploadCloud,
@@ -24,19 +25,46 @@ import {
   Zap,
 } from "lucide-react";
 import { apiRequest, getProvider } from "./api.js";
-import { AssetDetail, mediaSource } from "./AssetLibrary.jsx";
+import { AssetDetail, assetDownloadProps, mediaSource } from "./AssetLibrary.jsx";
 
-const MODEL_SUGGESTIONS = [
-  "qwen-image-2.0-pro",
-  "qwen-image-2.0",
-  "qwen-image-edit-max",
-  "qwen-image-edit-plus",
-  "qwen-image-edit",
-  "qwen-image-max",
-  "qwen-image-plus",
-  "qwen-image-3.0-pro",
-  "qwen-image-3.0",
+const STABLE_IMAGE_MODELS = [
+  { id: "qwen-image-3.0", name: "Qwen Image 3.0", badge: "性价比", description: "生成与编辑兼备，1K / 2K 输出同价", group: "recommended" },
+  { id: "qwen-image-3.0-pro", name: "Qwen Image 3.0 Pro", badge: "高质量", description: "复杂版面、小字和多语言渲染更强", group: "recommended" },
+  { id: "wan2.7-image", name: "Wan 2.7 Image", badge: "均衡", description: "支持生成与编辑，最高 2K", group: "recommended" },
+  { id: "wan2.7-image-pro", name: "Wan 2.7 Image Pro", badge: "4K", description: "品牌色与多图一致性，文生图最高 4K", group: "recommended" },
+  { id: "z-image-turbo", name: "Z-Image Turbo", badge: "最低价", description: "快速低成本写实生成，仅支持文生图", group: "recommended" },
+  { id: "qwen-image-2.0", name: "Qwen Image 2.0", badge: "兼容", description: "上一代通用生成与编辑模型", group: "compatibility" },
+  { id: "qwen-image-2.0-pro", name: "Qwen Image 2.0 Pro", badge: "兼容", description: "上一代高质量生成与编辑模型", group: "compatibility" },
+  { id: "qwen-image-edit-plus", name: "Qwen Image Edit Plus", badge: "仅编辑", description: "面向常规参考图编辑", group: "compatibility" },
+  { id: "qwen-image-edit-max", name: "Qwen Image Edit Max", badge: "仅编辑", description: "面向高质量参考图编辑", group: "compatibility" },
+  { id: "qwen-image-max", name: "Qwen Image Max", badge: "仅生成", description: "经典高质量文生图模型", group: "compatibility" },
 ];
+
+const IMAGE_MODEL_META = new Map(STABLE_IMAGE_MODELS.map((item, index) => [item.id, { ...item, order: index }]));
+const IMAGE_MODEL_SNAPSHOT_PATTERN = /-(\d{4}-\d{2}-\d{2})$/;
+
+function isImageCatalogModel(item) {
+  const id = item?.id?.toLowerCase?.() || "";
+  if (!id || /(video|embedding|tts|speech|asr|ocr)/.test(id)) return false;
+  return /((^|[\/-])image($|[-._])|dall-e|imagen|stable-diffusion|sdxl|flux|ideogram)/.test(id);
+}
+
+function describeImageModel(item) {
+  const id = item.id;
+  const known = IMAGE_MODEL_META.get(id);
+  return {
+    ...item,
+    name: known?.name || id,
+    badge: known?.badge || "目录",
+    description: known?.description || "服务商目录返回的图像模型",
+    group: known?.group || "compatibility",
+    order: known?.order ?? 999,
+  };
+}
+
+function getImageModels(models) {
+  return models.filter((item) => isImageCatalogModel(item) && !IMAGE_MODEL_SNAPSHOT_PATTERN.test(item.id)).map(describeImageModel).sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+}
 
 const ASPECT_PRESETS = [
   { id: "1:1", label: "1:1", name: "方形" },
@@ -69,8 +97,8 @@ const SIZE_PRESET_MATRIX = {
   },
   fine: {
     "1:1": "2048*2048",
-    "4:3": "2304*1728",
-    "3:4": "1728*2304",
+    "4:3": "2368*1728",
+    "3:4": "1728*2368",
     "16:9": "2688*1536",
     "9:16": "1536*2688",
   },
@@ -182,11 +210,11 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   const [negativePrompt, setNegativePrompt] = useState("");
   const [references, setReferences] = useState([]);
   const [mask, setMask] = useState(null);
-  const [model, setModel] = useState("qwen-image-2.0-pro");
-  const [size, setSize] = useState("1024*1024");
+  const [model, setModel] = useState("qwen-image-3.0");
+  const [size, setSize] = useState("2048*2048");
   const [n, setN] = useState("1");
   const [aspectPreset, setAspectPreset] = useState("1:1");
-  const [resolutionPreset, setResolutionPreset] = useState("fast");
+  const [resolutionPreset, setResolutionPreset] = useState("fine");
   const [promptExtend, setPromptExtend] = useState(true);
   const [watermark, setWatermark] = useState(false);
   const [seed, setSeed] = useState("");
@@ -202,13 +230,16 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   const [extraParameters, setExtraParameters] = useState("");
   const [inputStage, setInputStage] = useState("basic");
   const [provider, setProvider] = useState(null);
+  const [models, setModels] = useState(STABLE_IMAGE_MODELS);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [modelGroupView, setModelGroupView] = useState("recommended");
   const [runs, setRuns] = useState([]);
   const [assets, setAssets] = useState([]);
   const [galleryView, setGalleryView] = useState("grid");
   const [presetMenu, setPresetMenu] = useState(null);
   const [detailAsset, setDetailAsset] = useState(null);
   const [detailRun, setDetailRun] = useState(null);
-  const [archiving, setArchiving] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [pendingGeneration, setPendingGeneration] = useState(null);
   const [dragging, setDragging] = useState(false);
@@ -216,12 +247,25 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   const maskInput = useRef(null);
   const inputScroll = useRef(null);
   const presetMenuRoot = useRef(null);
+  const modelMenuRoot = useRef(null);
 
   const effectiveProtocol = resolveProtocol(protocol, provider?.baseUrl);
   const normalizedSize = normalizeSize(size);
   const selectedAspect = ASPECT_PRESETS.find((preset) => preset.id === aspectPreset);
   const selectedResolution = RESOLUTION_PRESETS.find((preset) => preset.id === resolutionPreset);
   const localAssetCount = assets.filter((asset) => asset.isLocal).length;
+  const imageModels = getImageModels(models);
+  const modelGroups = [
+    { id: "recommended", label: "推荐与通用", items: imageModels.filter((item) => item.group === "recommended") },
+    { id: "compatibility", label: "专项与兼容", items: imageModels.filter((item) => item.group !== "recommended") },
+  ].filter((group) => group.items.length);
+  const visibleModels = modelGroups.find((group) => group.id === modelGroupView)?.items || modelGroups[0]?.items || [];
+  const selectedModel = imageModels.find((item) => item.id === model) || {
+    id: model,
+    name: "自定义模型",
+    badge: "自定义",
+    description: "手动填写的模型 ID",
+  };
 
   function applySizePreset(nextAspect = aspectPreset, nextResolution = resolutionPreset) {
     const resolvedAspect = nextAspect === "custom" ? "1:1" : nextAspect;
@@ -238,7 +282,14 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     setResolutionPreset(matched.resolution);
   }
 
+  function selectImageModel(nextModel) {
+    setModel(nextModel);
+    if (nextModel === "qwen-image-3.0") applySizePreset(aspectPreset, "fine");
+    setModelMenuOpen(false);
+  }
+
   useEffect(() => {
+    refreshImageModels(false);
     Promise.all([
       getProvider(),
       apiRequest("/api/image-runs").catch(() => ({ runs: [] })),
@@ -271,14 +322,19 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   useEffect(() => {
     inputScroll.current?.scrollTo({ top: 0, behavior: "auto" });
     setPresetMenu(null);
+    setModelMenuOpen(false);
   }, [inputStage]);
 
   useEffect(() => {
     function closePresetMenu(event) {
       if (!presetMenuRoot.current?.contains(event.target)) setPresetMenu(null);
+      if (!modelMenuRoot.current?.contains(event.target)) setModelMenuOpen(false);
     }
     function closePresetMenuWithKeyboard(event) {
-      if (event.key === "Escape") setPresetMenu(null);
+      if (event.key === "Escape") {
+        setPresetMenu(null);
+        setModelMenuOpen(false);
+      }
     }
     document.addEventListener("pointerdown", closePresetMenu);
     document.addEventListener("keydown", closePresetMenuWithKeyboard);
@@ -287,6 +343,21 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       document.removeEventListener("keydown", closePresetMenuWithKeyboard);
     };
   }, []);
+
+  async function refreshImageModels(showNotice = true) {
+    setModelsLoading(true);
+    try {
+      const result = await apiRequest("/api/models");
+      const nextModels = result.models?.length ? result.models : STABLE_IMAGE_MODELS;
+      const nextImageModels = getImageModels(nextModels);
+      setModels(nextImageModels.length ? nextModels : STABLE_IMAGE_MODELS);
+      if (showNotice) notify(`已同步 ${nextImageModels.length} 个稳定图像模型，日期快照已隐藏`);
+    } catch (error) {
+      if (showNotice) notify(error.message);
+    } finally {
+      setModelsLoading(false);
+    }
+  }
 
   async function addReferences(fileList) {
     const available = Math.max(0, 3 - references.length);
@@ -407,19 +478,12 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     }
   }
 
-  async function archiveDetailAsset() {
-    if (!detailAsset || detailAsset.isLocal || archiving) return;
-    setArchiving(true);
-    try {
-      const saved = await apiRequest(`/api/assets/${encodeURIComponent(detailAsset.id)}/archive`, { method: "POST" });
-      setDetailAsset(saved);
-      setAssets((items) => items.map((item) => item.id === saved.id ? saved : item));
-      notify("原始图像已保存到本地资产库");
-    } catch (requestError) {
-      notify(requestError.message);
-    } finally {
-      setArchiving(false);
-    }
+  async function deleteDetailAsset(asset) {
+    await apiRequest(`/api/assets/${encodeURIComponent(asset.id)}`, { method: "DELETE" });
+    setAssets((items) => items.filter((item) => item.id !== asset.id));
+    setDetailAsset(null);
+    setDetailRun(null);
+    notify("图像作品已删除，模型调用审计记录已保留");
   }
 
   return <div className="text-tool-layout developer-playground image-playground">
@@ -434,8 +498,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
             <div className="text-card-title"><span><Settings2/></span><div><b>常用输出</b></div></div>
             <div className="image-compact-presets">
               <div className="image-popover-field">
-                <span><b>图像比例</b><small>画幅方向</small></span>
-                <button type="button" className="image-popover-trigger" aria-haspopup="menu" aria-expanded={presetMenu === "aspect"} onClick={() => setPresetMenu((current) => current === "aspect" ? null : "aspect")}><span><b>{selectedAspect ? `${selectedAspect.label} · ${selectedAspect.name}` : "自定义比例"}</b><small>{normalizedSize ? normalizedSize.replace("*", " × ") : "检查 size"}</small></span><ChevronDown/></button>
+                <button type="button" className="image-popover-trigger" aria-haspopup="menu" aria-expanded={presetMenu === "aspect"} onClick={() => setPresetMenu((current) => current === "aspect" ? null : "aspect")}><span><i>图像比例</i><b>{selectedAspect ? `${selectedAspect.label} · ${selectedAspect.name}` : "自定义比例"}</b><small>{normalizedSize ? normalizedSize.replace("*", " × ") : "检查 size"}</small></span><ChevronDown/></button>
                 {presetMenu === "aspect" && <div className="image-preset-menu" role="menu" aria-label="选择图像比例">{ASPECT_PRESETS.map((preset) => {
                   const previewResolution = resolutionPreset === "custom" ? "fast" : resolutionPreset;
                   return <button type="button" role="menuitemradio" aria-checked={aspectPreset === preset.id} className={aspectPreset === preset.id ? "active" : ""} key={preset.id} onClick={() => { applySizePreset(preset.id, resolutionPreset); setPresetMenu(null); }}><span><b>{preset.label} · {preset.name}</b><small>{SIZE_PRESET_MATRIX[previewResolution][preset.id].replace("*", " × ")}</small></span>{aspectPreset === preset.id && <Check/>}</button>;
@@ -443,8 +506,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
               </div>
 
               <div className="image-popover-field">
-                <span><b>图像质量</b><small>像素档位</small></span>
-                <button type="button" className="image-popover-trigger" aria-haspopup="menu" aria-expanded={presetMenu === "resolution"} onClick={() => setPresetMenu((current) => current === "resolution" ? null : "resolution")}><span><b>{selectedResolution?.label || "自定义尺寸"}</b><small>{normalizedSize ? `${normalizedSize.replace("*", " × ")} px` : "检查 size"}</small></span><ChevronDown/></button>
+                <button type="button" className="image-popover-trigger" aria-haspopup="menu" aria-expanded={presetMenu === "resolution"} onClick={() => setPresetMenu((current) => current === "resolution" ? null : "resolution")}><span><i>图像质量</i><b>{selectedResolution?.label || "自定义尺寸"}</b><small>{normalizedSize ? `${normalizedSize.replace("*", " × ")} px` : "检查 size"}</small></span><ChevronDown/></button>
                 {presetMenu === "resolution" && <div className="image-preset-menu image-quality-menu" role="menu" aria-label="选择图像质量">{RESOLUTION_PRESETS.map((preset) => {
                   const previewAspect = aspectPreset === "custom" ? "1:1" : aspectPreset;
                   return <button type="button" role="menuitemradio" aria-checked={resolutionPreset === preset.id} className={resolutionPreset === preset.id ? "active" : ""} key={preset.id} onClick={() => { applySizePreset(aspectPreset, preset.id); setPresetMenu(null); }}><span><b>{preset.label}</b><small>{preset.hint} · {SIZE_PRESET_MATRIX[preset.id][previewAspect].replace("*", " × ")}</small></span>{resolutionPreset === preset.id && <Check/>}</button>;
@@ -472,11 +534,21 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
         </div>}
 
         {inputStage === "advanced" && <div className="text-stage-content" key="image-advanced">
-          <section className="text-input-card options-card developer-options image-options-card">
-            <div className="text-card-title"><span><Settings2/></span><div><b>模型与输出参数</b></div></div>
-            <label className="model-field image-model-field"><span><code>model</code><small>可自由输入模型 ID</small></span><div><input list="image-models" value={model} onChange={(event) => setModel(event.target.value)} placeholder="qwen-image-2.0-pro"/></div></label>
-            <datalist id="image-models">{MODEL_SUGGESTIONS.map((item) => <option key={item} value={item}/>)}</datalist>
-            <div className="model-capability-row"><span className="supported"><Check/>文生图 / 图像编辑</span><span><Images/>1–3 张输入</span><span><Sparkles/>1–6 张输出</span></div>
+          <section className="text-input-card options-card developer-options image-options-card image-model-card" ref={modelMenuRoot}>
+            <div className="text-card-title"><span><Settings2/></span><div><b>模型与输出参数</b></div><button className="model-refresh-button" type="button" onClick={() => refreshImageModels()} aria-label="刷新图像模型目录">{modelsLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}</button></div>
+            <div className="image-popover-field image-model-selector">
+              <span className="image-model-field-label"><b>图像模型</b><small>{imageModels.length} 个稳定型号</small></span>
+              <button type="button" className="text-model-popover-trigger image-model-trigger" aria-haspopup="menu" aria-expanded={modelMenuOpen} onClick={() => setModelMenuOpen((open) => { if (!open) setModelGroupView(selectedModel.group === "compatibility" ? "compatibility" : "recommended"); return !open; })}><span><b>{selectedModel.name}<em>{selectedModel.badge}</em></b><small>{model}</small></span><ChevronDown/></button>
+              {modelMenuOpen && <div className="image-preset-menu image-model-menu" role="menu" aria-label="选择图像模型">
+                <div className="image-model-category-tabs" role="tablist" aria-label="稳定模型分类">{modelGroups.map((group) => <button type="button" role="tab" aria-selected={modelGroupView === group.id} className={modelGroupView === group.id ? "active" : ""} key={group.id} onClick={() => setModelGroupView(group.id)}>{group.label}<small>{group.items.length}</small></button>)}</div>
+                <div className="image-model-menu-list">
+                  {visibleModels.map((item) => <button type="button" role="menuitemradio" aria-checked={model === item.id} className={model === item.id ? "active" : ""} key={item.id} onClick={() => selectImageModel(item.id)}><span><b>{item.name}<em>{item.badge}</em></b><small>{item.description}</small><code>{item.id}</code></span>{model === item.id && <Check/>}</button>)}
+                  {!imageModels.length && <p>{modelsLoading ? "正在同步模型目录…" : "当前目录没有稳定图像模型"}</p>}
+                </div>
+              </div>}
+            </div>
+            <label className="model-field image-model-field image-custom-model-field"><span><code>model</code><small>测试其他服务商或新模型时可直接编辑</small></span><div><input value={model} onChange={(event) => setModel(event.target.value)} placeholder="qwen-image-3.0-pro"/></div></label>
+            <div className="model-capability-row"><span className="supported"><Check/>目录实时同步</span><span><Images/>{imageModels.length} 个稳定模型</span><span><Sparkles/>默认性价比模型</span></div>
             <div className="developer-parameter-grid image-main-parameters">
               <label className="developer-parameter image-size-field"><span><code>size</code><small>宽*高</small></span><input value={size} onChange={(event) => updateManualSize(event.target.value)} list="image-sizes" placeholder="1024*1024"/></label>
               <NumberParameter label="n" value={n} onChange={setN} min="1" max={effectiveProtocol === "bailian-native" ? "6" : "10"} hint={effectiveProtocol === "bailian-native" ? "1–6 张" : "1–10 张"}/>
@@ -534,12 +606,12 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
         {(pendingGeneration || assets.length) ? <div className={`image-gallery-grid ${galleryView === "list" ? "list-view" : "grid-view"}`}>
           {pendingGeneration && Array.from({ length: pendingGeneration.count }, (_, index) => <GenerationPlaceholder generation={pendingGeneration} index={index} key={`${pendingGeneration.id}-${index}`}/>)}
           {assets.map((asset) => <article className="image-gallery-card" key={asset.id}>
-          <button type="button" className="image-gallery-preview" onClick={() => openAsset(asset)}><img src={mediaSource(asset)} alt={asset.prompt || "模型生成图像"}/><span className={asset.isLocal ? "local" : "temporary"}>{asset.isLocal ? <Archive/> : <Database/>}{asset.isLocal ? "已保存" : "已完成"}</span><i><Maximize2/>查看大图与参数</i></button>
+          <div className="image-gallery-preview"><button type="button" className="image-gallery-open" aria-label="查看图像详情" onClick={() => openAsset(asset)}><img src={mediaSource(asset)} alt={asset.prompt || "模型生成图像"}/></button><span className="completed"><CircleCheck/>已完成</span><a className="image-gallery-download" {...assetDownloadProps(asset)} aria-label="下载原始图像" title="下载原始图像"><Download/></a></div>
           <footer><div><b>{asset.prompt || asset.title || "未命名图像"}</b><small>{asset.model} · {formatTime(asset.createdAt)}</small></div><button type="button" aria-label="查看详情" onClick={() => openAsset(asset)}><ChevronRight/></button></footer>
         </article>)}</div> : <div className="image-empty-state"><div className="image-empty-heading"><span><ImageIcon/></span><div><h3>尚无图像作品</h3><p>完成文生图或上传参考图进行图像编辑后，真实结果会出现在这里。点击作品可查看大图与完整参数。</p></div></div></div>}
       </div>
       <footer className="text-workspace-footer developer-footer image-workspace-footer"><span><Database/>历史索引保存在 SQLite，原图会自动尝试本地归档</span><b>{localAssetCount}/{assets.length} 已本地保存</b></footer>
     </section>
-    <AssetDetail asset={detailAsset} run={detailRun} archiving={archiving} onArchive={archiveDetailAsset} onClose={() => setDetailAsset(null)}/>
+    <AssetDetail asset={detailAsset} run={detailRun} notify={notify} onDelete={deleteDetailAsset} onClose={() => setDetailAsset(null)}/>
   </div>;
 }
