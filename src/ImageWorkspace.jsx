@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { apiRequest, getProvider } from "./api.js";
 import { AssetDetail, assetDownloadProps, mediaSource } from "./AssetLibrary.jsx";
+import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 
 const STABLE_IMAGE_MODELS = [
   { id: "qwen-image-3.0", name: "Qwen Image 3.0", badge: "性价比", description: "生成与编辑兼备，1K / 2K 输出同价", group: "recommended" },
@@ -67,6 +68,7 @@ function getImageModels(models) {
 }
 
 const ASPECT_PRESETS = [
+  { id: "auto", label: "自动", name: "智能构图" },
   { id: "1:1", label: "1:1", name: "方形" },
   { id: "4:3", label: "4:3", name: "横图" },
   { id: "3:4", label: "3:4", name: "竖图" },
@@ -157,6 +159,7 @@ function normalizeSize(value) {
 }
 
 function matchSizePreset(value) {
+  if (String(value).trim().toLowerCase() === "auto") return { aspect: "auto", resolution: "custom" };
   const normalized = normalizeSize(value);
   if (!normalized) return { aspect: "custom", resolution: "custom" };
   for (const resolution of RESOLUTION_PRESETS) {
@@ -211,10 +214,10 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   const [references, setReferences] = useState([]);
   const [mask, setMask] = useState(null);
   const [model, setModel] = useState("qwen-image-3.0");
-  const [size, setSize] = useState("2048*2048");
+  const [size, setSize] = useState("auto");
   const [n, setN] = useState("1");
-  const [aspectPreset, setAspectPreset] = useState("1:1");
-  const [resolutionPreset, setResolutionPreset] = useState("fine");
+  const [aspectPreset, setAspectPreset] = useState("auto");
+  const [resolutionPreset, setResolutionPreset] = useState("custom");
   const [promptExtend, setPromptExtend] = useState(true);
   const [watermark, setWatermark] = useState(false);
   const [seed, setSeed] = useState("");
@@ -250,6 +253,9 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   const modelMenuRoot = useRef(null);
 
   const effectiveProtocol = resolveProtocol(protocol, provider?.baseUrl);
+  const supportsAutoImageSize = protocol !== "openai-compatible" && /^qwen-image-3\.0(?:-pro)?$/.test(model);
+  const visibleAspectPresets = ASPECT_PRESETS.filter((preset) => preset.id !== "auto" || supportsAutoImageSize);
+  const autoImageSize = size.trim().toLowerCase() === "auto" && (supportsAutoImageSize || effectiveProtocol === "openai-compatible");
   const normalizedSize = normalizeSize(size);
   const selectedAspect = ASPECT_PRESETS.find((preset) => preset.id === aspectPreset);
   const selectedResolution = RESOLUTION_PRESETS.find((preset) => preset.id === resolutionPreset);
@@ -268,6 +274,12 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   };
 
   function applySizePreset(nextAspect = aspectPreset, nextResolution = resolutionPreset) {
+    if (nextAspect === "auto" && supportsAutoImageSize) {
+      setAspectPreset("auto");
+      setResolutionPreset("custom");
+      setSize("auto");
+      return;
+    }
     const resolvedAspect = nextAspect === "custom" ? "1:1" : nextAspect;
     const resolvedResolution = nextResolution === "custom" ? "fast" : nextResolution;
     setAspectPreset(resolvedAspect);
@@ -284,7 +296,8 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
 
   function selectImageModel(nextModel) {
     setModel(nextModel);
-    if (nextModel === "qwen-image-3.0") applySizePreset(aspectPreset, "fine");
+    if (nextModel === "qwen-image-3.0") applySizePreset(aspectPreset === "auto" ? "1:1" : aspectPreset, "fine");
+    else if (aspectPreset === "auto" && nextModel !== "qwen-image-3.0-pro") applySizePreset("1:1", "fast");
     setModelMenuOpen(false);
   }
 
@@ -408,7 +421,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       setInputStage("advanced");
       return;
     }
-    const requestSize = size.trim().toLowerCase() === "auto" ? "auto" : normalizeSize(size);
+    const requestSize = autoImageSize ? "auto" : normalizeSize(size);
     if (!requestSize) {
       notify("size 应使用宽*高格式，例如 768*1344");
       setInputStage("advanced");
@@ -498,15 +511,16 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
             <div className="text-card-title"><span><Settings2/></span><div><b>常用输出</b></div></div>
             <div className="image-compact-presets">
               <div className="image-popover-field">
-                <button type="button" className="image-popover-trigger" aria-haspopup="menu" aria-expanded={presetMenu === "aspect"} onClick={() => setPresetMenu((current) => current === "aspect" ? null : "aspect")}><span><i>图像比例</i><b>{selectedAspect ? `${selectedAspect.label} · ${selectedAspect.name}` : "自定义比例"}</b><small>{normalizedSize ? normalizedSize.replace("*", " × ") : "检查 size"}</small></span><ChevronDown/></button>
-                {presetMenu === "aspect" && <div className="image-preset-menu" role="menu" aria-label="选择图像比例">{ASPECT_PRESETS.map((preset) => {
+                <button type="button" className="image-popover-trigger ratio-popover-trigger" aria-haspopup="menu" aria-expanded={presetMenu === "aspect"} onClick={() => setPresetMenu((current) => current === "aspect" ? null : "aspect")}><AspectRatioGlyph ratio={selectedAspect?.id || "custom"}/><span><i>图像比例</i><b>{selectedAspect ? `${selectedAspect.label} · ${selectedAspect.name}` : "自定义比例"}</b><small>{autoImageSize ? "根据提示词自动决定" : normalizedSize ? normalizedSize.replace("*", " × ") : "检查 size"}</small></span><ChevronDown/></button>
+                {presetMenu === "aspect" && <div className="image-preset-menu ratio-preset-menu" role="menu" aria-label="选择图像比例">{visibleAspectPresets.map((preset) => {
                   const previewResolution = resolutionPreset === "custom" ? "fast" : resolutionPreset;
-                  return <button type="button" role="menuitemradio" aria-checked={aspectPreset === preset.id} className={aspectPreset === preset.id ? "active" : ""} key={preset.id} onClick={() => { applySizePreset(preset.id, resolutionPreset); setPresetMenu(null); }}><span><b>{preset.label} · {preset.name}</b><small>{SIZE_PRESET_MATRIX[previewResolution][preset.id].replace("*", " × ")}</small></span>{aspectPreset === preset.id && <Check/>}</button>;
+                  const sizeHint = preset.id === "auto" ? "根据提示词自动决定" : SIZE_PRESET_MATRIX[previewResolution][preset.id].replace("*", " × ");
+                  return <button type="button" role="menuitemradio" aria-checked={aspectPreset === preset.id} className={aspectPreset === preset.id ? "active" : ""} key={preset.id} onClick={() => { applySizePreset(preset.id, resolutionPreset); setPresetMenu(null); }}><AspectRatioGlyph ratio={preset.id}/><span><b>{preset.label} · {preset.name}</b><small>{sizeHint}</small></span>{aspectPreset === preset.id && <Check/>}</button>;
                 })}</div>}
               </div>
 
               <div className="image-popover-field">
-                <button type="button" className="image-popover-trigger" aria-haspopup="menu" aria-expanded={presetMenu === "resolution"} onClick={() => setPresetMenu((current) => current === "resolution" ? null : "resolution")}><span><i>图像质量</i><b>{selectedResolution?.label || "自定义尺寸"}</b><small>{normalizedSize ? `${normalizedSize.replace("*", " × ")} px` : "检查 size"}</small></span><ChevronDown/></button>
+                <button type="button" className="image-popover-trigger" aria-haspopup="menu" aria-expanded={presetMenu === "resolution"} onClick={() => setPresetMenu((current) => current === "resolution" ? null : "resolution")}><span><i>图像质量</i><b>{aspectPreset === "auto" ? "由模型决定" : selectedResolution?.label || "自定义尺寸"}</b><small>{aspectPreset === "auto" ? "不发送固定 size" : normalizedSize ? `${normalizedSize.replace("*", " × ")} px` : "检查 size"}</small></span><ChevronDown/></button>
                 {presetMenu === "resolution" && <div className="image-preset-menu image-quality-menu" role="menu" aria-label="选择图像质量">{RESOLUTION_PRESETS.map((preset) => {
                   const previewAspect = aspectPreset === "custom" ? "1:1" : aspectPreset;
                   return <button type="button" role="menuitemradio" aria-checked={resolutionPreset === preset.id} className={resolutionPreset === preset.id ? "active" : ""} key={preset.id} onClick={() => { applySizePreset(aspectPreset, preset.id); setPresetMenu(null); }}><span><b>{preset.label}</b><small>{preset.hint} · {SIZE_PRESET_MATRIX[preset.id][previewAspect].replace("*", " × ")}</small></span>{resolutionPreset === preset.id && <Check/>}</button>;
@@ -554,7 +568,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
               <NumberParameter label="n" value={n} onChange={setN} min="1" max={effectiveProtocol === "bailian-native" ? "6" : "10"} hint={effectiveProtocol === "bailian-native" ? "1–6 张" : "1–10 张"}/>
             </div>
             <datalist id="image-sizes">{Object.values(SIZE_PRESET_MATRIX).flatMap((values) => Object.values(values)).map((presetSize) => <option key={presetSize} value={presetSize}/>)}</datalist>
-            <div className={`image-final-size ${normalizedSize ? "valid" : "invalid"}`}><ImageIcon/><span><b>最终发送</b><code>{normalizedSize || size || "尚未填写"}</code></span><small>{normalizedSize ? `${normalizedSize.split("*").join(" × ")} px` : "请输入例如 1024*1024"}</small></div>
+            <div className={`image-final-size ${normalizedSize || autoImageSize ? "valid" : "invalid"}`}><ImageIcon/><span><b>最终发送</b><code>{autoImageSize ? "不发送 size" : normalizedSize || size || "尚未填写"}</code></span><small>{autoImageSize ? "模型自动推荐分辨率" : normalizedSize ? `${normalizedSize.split("*").join(" × ")} px` : "请输入例如 1024*1024"}</small></div>
           </section>
 
           <section className="text-input-card options-card developer-options image-options-card">

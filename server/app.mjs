@@ -263,7 +263,7 @@ function buildImageRequest(input, provider) {
   if (protocol === "bailian-native") {
     const parameters = { ...extra };
     if (input.negativePrompt?.trim()) parameters.negative_prompt = input.negativePrompt.trim();
-    if (size) parameters.size = size;
+    if (size && size !== "auto") parameters.size = size;
     parameters.n = n;
     if (typeof input.promptExtend === "boolean") parameters.prompt_extend = input.promptExtend;
     if (typeof input.watermark === "boolean") parameters.watermark = input.watermark;
