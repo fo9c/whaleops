@@ -11,6 +11,7 @@ import {
   Download,
   FileImage,
   FolderArchive,
+  FolderPlus,
   Grid2X2,
   Image as ImageIcon,
   Images,
@@ -24,9 +25,54 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { apiRequest, getProvider } from "./api.js";
-import { AssetDetail, assetDownloadProps, mediaSource } from "./AssetLibrary.jsx";
+import { apiRequest, fetchAuthenticatedMedia, getProvider } from "./api.js";
+import { AssetDetail, assetDownloadProps, useAssetMediaUrl } from "./AssetLibrary.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
+
+const GENERATED_IMAGE_DRAG_TYPE = "application/x-yingyan-generated-image";
+const IMAGE_PENDING_STORAGE_KEY = "yingyan.image.pending-generation";
+const IMAGE_PENDING_MAX_AGE = 30 * 60 * 1000;
+
+function readPendingGeneration() {
+  if (typeof window === "undefined") return null;
+  try {
+    const value = JSON.parse(window.sessionStorage.getItem(IMAGE_PENDING_STORAGE_KEY) || "null");
+    if (!value?.id || !["running", "failed"].includes(value.status) || !Number.isFinite(value.startedAt)) return null;
+    if (Date.now() - value.startedAt > IMAGE_PENDING_MAX_AGE) {
+      window.sessionStorage.removeItem(IMAGE_PENDING_STORAGE_KEY);
+      return null;
+    }
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+function storePendingGeneration(value) {
+  if (typeof window === "undefined") return;
+  if (!value) window.sessionStorage.removeItem(IMAGE_PENDING_STORAGE_KEY);
+  else window.sessionStorage.setItem(IMAGE_PENDING_STORAGE_KEY, JSON.stringify(value));
+}
+
+function ImageGalleryAsset({ asset, onOpen, onAddToMaterials, materialState = "idle" }) {
+  const source = useAssetMediaUrl(asset);
+  function startReferenceDrag(event) {
+    event.dataTransfer.effectAllowed = "copy";
+    event.dataTransfer.setData(GENERATED_IMAGE_DRAG_TYPE, JSON.stringify({
+      id: asset.id,
+      name: `生成作品-${asset.id}.png`,
+      mimeType: asset.mimeType || "image/png",
+      byteSize: asset.byteSize || 0,
+      source: `/api/assets/${encodeURIComponent(asset.id)}/media`,
+      isLocal: Boolean(asset.isLocal),
+    }));
+    event.currentTarget.classList.add("dragging-reference");
+  }
+  return <article className="image-gallery-card">
+    <div className="image-gallery-preview"><button type="button" className="image-gallery-open" draggable={Boolean(source)} aria-label="查看图像详情，可拖到左侧作为参考图" title="点击查看详情，或拖到左侧作为参考图" onDragStart={startReferenceDrag} onDragEnd={(event) => event.currentTarget.classList.remove("dragging-reference")} onClick={() => onOpen(asset)}><img src={source || undefined} alt={asset.prompt || "模型生成图像"}/></button><span className="completed"><CircleCheck/>已完成</span><div className="image-gallery-actions"><a className="image-gallery-action image-gallery-download" {...assetDownloadProps(asset)} href={source || undefined} aria-disabled={!source} aria-label="下载原始图像" title="下载原始图像"><Download/></a><button type="button" className={`image-gallery-action image-gallery-material ${materialState === "added" ? "added" : ""}`} disabled={!onAddToMaterials || materialState === "adding" || materialState === "added"} aria-label={materialState === "added" ? "已添加到素材库" : "添加到素材库"} title={materialState === "added" ? "已添加到素材库" : "添加到素材库"} onClick={() => onAddToMaterials?.(asset)}>{materialState === "adding" ? <LoaderCircle className="rotating"/> : materialState === "added" ? <Check/> : <FolderPlus/>}</button></div></div>
+    <footer><div><b>{asset.prompt || asset.title || "未命名图像"}</b><small>{asset.model} · {formatTime(asset.createdAt)}</small></div><button type="button" aria-label="查看详情" onClick={() => onOpen(asset)}><ChevronRight/></button></footer>
+  </article>;
+}
 
 const STABLE_IMAGE_MODELS = [
   { id: "qwen-image-3.0", name: "Qwen Image 3.0", badge: "性价比", description: "生成与编辑兼备，1K / 2K 输出同价", group: "recommended" },
@@ -121,6 +167,15 @@ function readImage(file) {
     reader.onerror = () => reject(new Error(`${file.name} 读取失败`));
     reader.onload = () => resolve(reader.result);
     reader.readAsDataURL(file);
+  });
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("历史参考图读取失败"));
+    reader.onload = () => resolve(reader.result);
+    reader.readAsDataURL(blob);
   });
 }
 
@@ -243,14 +298,16 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   const [presetMenu, setPresetMenu] = useState(null);
   const [detailAsset, setDetailAsset] = useState(null);
   const [detailRun, setDetailRun] = useState(null);
-  const [generating, setGenerating] = useState(false);
-  const [pendingGeneration, setPendingGeneration] = useState(null);
+  const [materialStates, setMaterialStates] = useState({});
+  const [pendingGeneration, setPendingGeneration] = useState(readPendingGeneration);
+  const [generating, setGenerating] = useState(() => readPendingGeneration()?.status === "running");
   const [dragging, setDragging] = useState(false);
   const referenceInput = useRef(null);
   const maskInput = useRef(null);
   const inputScroll = useRef(null);
   const presetMenuRoot = useRef(null);
   const modelMenuRoot = useRef(null);
+  const activeSubmissionId = useRef(null);
 
   const effectiveProtocol = resolveProtocol(protocol, provider?.baseUrl);
   const supportsAutoImageSize = protocol !== "openai-compatible" && /^qwen-image-3\.0(?:-pro)?$/.test(model);
@@ -313,6 +370,52 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       setAssets(assetHistory.assets || []);
     }).catch(() => setProvider({ hasApiKey: false, baseUrl: "", name: "服务商" }));
   }, []);
+
+  useEffect(() => {
+    if (!pendingGeneration || pendingGeneration.status !== "running" || activeSubmissionId.current === pendingGeneration.id) return undefined;
+    let disposed = false;
+    async function reconcilePendingGeneration() {
+      const stored = readPendingGeneration();
+      if (disposed) return;
+      if (!stored) {
+        await refreshRuns().catch(() => {});
+        if (!disposed) {
+          setPendingGeneration(null);
+          setGenerating(false);
+        }
+        return;
+      }
+      if (stored.status === "failed") {
+        setPendingGeneration(stored);
+        setGenerating(false);
+        return;
+      }
+      try {
+        const [history, assetHistory] = await Promise.all([
+          apiRequest("/api/image-runs"),
+          apiRequest("/api/assets?kind=image"),
+        ]);
+        if (disposed) return;
+        const historyRuns = history.runs || [];
+        setRuns(historyRuns);
+        setAssets(assetHistory.assets || []);
+        const completed = historyRuns.some((run) => run.model === stored.model
+          && run.prompt === stored.prompt
+          && new Date(run.createdAt).getTime() >= stored.startedAt - 2000);
+        if (completed) {
+          storePendingGeneration(null);
+          setPendingGeneration(null);
+          setGenerating(false);
+        }
+      } catch {}
+    }
+    reconcilePendingGeneration();
+    const timer = window.setInterval(reconcilePendingGeneration, 2500);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [pendingGeneration?.id, pendingGeneration?.status]);
 
   useEffect(() => {
     if (!pendingGeneration || pendingGeneration.status !== "running") return undefined;
@@ -391,6 +494,53 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     if (next.length) notify(`已加入 ${next.length} 张参考图，调用将切换为图像编辑`);
   }
 
+  async function addGeneratedReference(payload) {
+    if (!payload?.id || !payload.source) return;
+    if (references.some((item) => item.sourceAssetId === payload.id)) {
+      notify("这张生成作品已经在参考图中");
+      return;
+    }
+    if (references.length >= 3) {
+      notify("参考图最多 3 张，请先移除一张");
+      return;
+    }
+    try {
+      if (!payload.isLocal) {
+        await apiRequest(`/api/assets/${encodeURIComponent(payload.id)}/archive`, { method: "POST" });
+      }
+      const blob = await fetchAuthenticatedMedia(payload.source);
+      if (!blob.type.startsWith("image/")) throw new Error("拖入的作品不是可用图像");
+      if (blob.size > 10 * 1024 * 1024) throw new Error("这张作品超过 10MB，不能作为参考图");
+      const reference = {
+        id: crypto.randomUUID(),
+        sourceAssetId: payload.id,
+        name: payload.name || "历史生成作品.png",
+        type: blob.type || payload.mimeType || "image/png",
+        size: blob.size || payload.byteSize || 0,
+        dataUrl: await blobToDataUrl(blob),
+      };
+      setReferences((items) => [...items, reference]);
+      notify("已将右侧生成作品添加为参考图");
+    } catch (error) {
+      notify(`无法添加这张生成作品：${error.message}`);
+    }
+  }
+
+  function handleReferenceDrop(event) {
+    event.preventDefault();
+    setDragging(false);
+    const generatedPayload = event.dataTransfer.getData(GENERATED_IMAGE_DRAG_TYPE);
+    if (generatedPayload) {
+      try {
+        addGeneratedReference(JSON.parse(generatedPayload));
+      } catch {
+        notify("无法识别拖入的生成作品");
+      }
+      return;
+    }
+    addReferences(event.dataTransfer.files);
+  }
+
   async function addMask(file) {
     if (!file) return;
     if (!file.type.startsWith("image/") || file.size > 10 * 1024 * 1024) {
@@ -429,7 +579,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     }
     const requestedCount = Math.max(1, Math.min(effectiveProtocol === "bailian-native" ? 6 : 10, Number.parseInt(n, 10) || 1));
     const phase = GENERATION_PHASES[0];
-    setPendingGeneration({
+    const pending = {
       id: crypto.randomUUID(),
       status: "running",
       startedAt: Date.now(),
@@ -440,7 +590,10 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       model: model.trim(),
       size: requestSize,
       count: requestedCount,
-    });
+    };
+    activeSubmissionId.current = pending.id;
+    storePendingGeneration(pending);
+    setPendingGeneration(pending);
     setGenerating(true);
     try {
       const result = await apiRequest("/api/images/generate", {
@@ -470,12 +623,16 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       });
       setPendingGeneration((current) => current ? { ...current, status: "finishing", phaseIndex: 3, stage: "作品已生成，正在写入资产库", progress: 100 } : current);
       await refreshRuns();
+      storePendingGeneration(null);
       setPendingGeneration(null);
       notify(`图像调用完成，返回 ${result.run.resultImages.length} 张图并写入 SQLite`);
     } catch (requestError) {
-      setPendingGeneration((current) => current ? { ...current, status: "failed", error: requestError.message } : current);
+      const failed = { ...pending, status: "failed", error: requestError.message };
+      storePendingGeneration(failed);
+      setPendingGeneration(failed);
       notify(requestError.message);
     } finally {
+      if (activeSubmissionId.current === pending.id) activeSubmissionId.current = null;
       setGenerating(false);
     }
   }
@@ -499,6 +656,88 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     notify("图像作品已删除，模型调用审计记录已保留");
   }
 
+  async function recreateImage(asset, loadedRun = detailRun) {
+    const run = loadedRun || await apiRequest(`/api/image-runs/${encodeURIComponent(asset.sourceRunId)}`);
+    const parameters = run.parameters || {};
+    const restoredSize = parameters.size ? String(parameters.size).replace("x", "*") : "auto";
+    const matched = matchSizePreset(restoredSize);
+    const knownKeys = new Set([
+      "model", "prompt", "n", "size", "negative_prompt", "prompt_extend", "watermark", "seed",
+      "quality", "background", "output_format", "response_format", "moderation", "input_fidelity",
+      "output_compression", "user",
+    ]);
+    const extra = Object.fromEntries(Object.entries(parameters).filter(([key]) => !knownKeys.has(key)));
+
+    setPrompt(run.prompt || "");
+    setModel(run.model || "qwen-image-3.0");
+    setProtocol(run.protocol || "auto");
+    setSize(restoredSize);
+    setAspectPreset(matched.aspect);
+    setResolutionPreset(matched.resolution);
+    setN(String(parameters.n ?? 1));
+    setNegativePrompt(parameters.negative_prompt || "");
+    setPromptExtend(parameters.prompt_extend ?? true);
+    setWatermark(parameters.watermark ?? false);
+    setSeed(parameters.seed == null ? "" : String(parameters.seed));
+    setQuality(parameters.quality || "");
+    setBackground(parameters.background || "");
+    setOutputFormat(parameters.output_format || "");
+    setResponseFormat(parameters.response_format || "");
+    setModeration(parameters.moderation || "");
+    setInputFidelity(parameters.input_fidelity || "");
+    setOutputCompression(parameters.output_compression == null ? "" : String(parameters.output_compression));
+    setUser(parameters.user || "");
+    setExtraParameters(Object.keys(extra).length ? JSON.stringify(extra, null, 2) : "");
+    setMask(null);
+    setReferences([]);
+    setInputStage("basic");
+    setDetailAsset(null);
+    setDetailRun(null);
+    inputScroll.current?.scrollTo({ top: 0, behavior: "smooth" });
+
+    const archivedReferences = (run.inputImages || []).filter((item) => item.mediaPath);
+    const unavailableCount = (run.inputImages || []).length - archivedReferences.length;
+    if (archivedReferences.length) {
+      const restored = (await Promise.all(archivedReferences.map(async (item) => {
+        try {
+          const blob = await fetchAuthenticatedMedia(item.mediaPath);
+          return {
+            id: crypto.randomUUID(),
+            name: item.name || "历史参考图",
+            type: item.type || blob.type || "image/png",
+            size: item.byteSize || item.size || blob.size,
+            dataUrl: await blobToDataUrl(blob),
+          };
+        } catch {
+          return null;
+        }
+      }))).filter(Boolean);
+      setReferences(restored);
+      const failedCount = archivedReferences.length - restored.length;
+      notify(failedCount || unavailableCount
+        ? `参数已恢复，${restored.length} 张参考图可用，${failedCount + unavailableCount} 张需要重新上传`
+        : `参数和 ${restored.length} 张参考图已恢复`);
+    } else {
+      notify(unavailableCount ? `参数已恢复；${unavailableCount} 张旧参考图未归档，需要重新上传` : "图像参数已恢复，可以继续修改");
+    }
+  }
+
+  async function addToMaterials(asset) {
+    if (!asset?.id || ["adding", "added"].includes(materialStates[asset.id])) return;
+    setMaterialStates((states) => ({ ...states, [asset.id]: "adding" }));
+    try {
+      const result = await apiRequest("/api/materials/from-asset", {
+        method: "POST",
+        body: JSON.stringify({ assetId: asset.id }),
+      });
+      setMaterialStates((states) => ({ ...states, [asset.id]: "added" }));
+      notify(result.created === false ? "该作品已在素材库中" : "已添加到素材库");
+    } catch (error) {
+      setMaterialStates((states) => ({ ...states, [asset.id]: "idle" }));
+      notify(error.message);
+    }
+  }
+
   return <div className="text-tool-layout developer-playground image-playground">
     <aside className="text-input-panel">
       <nav className="text-input-stage-tabs" aria-label="图像调用配置阶段">
@@ -520,10 +759,11 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
               </div>
 
               <div className="image-popover-field">
-                <button type="button" className="image-popover-trigger" aria-haspopup="menu" aria-expanded={presetMenu === "resolution"} onClick={() => setPresetMenu((current) => current === "resolution" ? null : "resolution")}><span><i>图像质量</i><b>{aspectPreset === "auto" ? "由模型决定" : selectedResolution?.label || "自定义尺寸"}</b><small>{aspectPreset === "auto" ? "不发送固定 size" : normalizedSize ? `${normalizedSize.replace("*", " × ")} px` : "检查 size"}</small></span><ChevronDown/></button>
+                <button type="button" className="image-popover-trigger" disabled={aspectPreset === "auto"} aria-haspopup="menu" aria-expanded={presetMenu === "resolution"} onClick={() => setPresetMenu((current) => current === "resolution" ? null : "resolution")}><span><i>图像质量</i><b>{aspectPreset === "auto" ? "由模型决定" : selectedResolution?.label || "自定义尺寸"}</b><small>{aspectPreset === "auto" ? "智能构图不发送固定 size" : normalizedSize ? `${normalizedSize.replace("*", " × ")} px` : "检查 size"}</small></span><ChevronDown/></button>
                 {presetMenu === "resolution" && <div className="image-preset-menu image-quality-menu" role="menu" aria-label="选择图像质量">{RESOLUTION_PRESETS.map((preset) => {
                   const previewAspect = aspectPreset === "custom" ? "1:1" : aspectPreset;
-                  return <button type="button" role="menuitemradio" aria-checked={resolutionPreset === preset.id} className={resolutionPreset === preset.id ? "active" : ""} key={preset.id} onClick={() => { applySizePreset(aspectPreset, preset.id); setPresetMenu(null); }}><span><b>{preset.label}</b><small>{preset.hint} · {SIZE_PRESET_MATRIX[preset.id][previewAspect].replace("*", " × ")}</small></span>{resolutionPreset === preset.id && <Check/>}</button>;
+                  const previewSize = SIZE_PRESET_MATRIX[preset.id][previewAspect] || SIZE_PRESET_MATRIX[preset.id]["1:1"];
+                  return <button type="button" role="menuitemradio" aria-checked={resolutionPreset === preset.id} className={resolutionPreset === preset.id ? "active" : ""} key={preset.id} onClick={() => { applySizePreset(aspectPreset, preset.id); setPresetMenu(null); }}><span><b>{preset.label}</b><small>{preset.hint} · {previewSize.replace("*", " × ")}</small></span>{resolutionPreset === preset.id && <Check/>}</button>;
                 })}</div>}
               </div>
             </div>
@@ -531,8 +771,8 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
 
           <section className="text-input-card image-reference-card">
             <div className="text-card-title"><span><Images/></span><div><b>参考图像</b></div></div>
-            <button type="button" className={`text-dropzone image-dropzone ${dragging ? "dragging" : ""}`} disabled={references.length >= 3} onClick={() => referenceInput.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); addReferences(event.dataTransfer.files); }}>
-              <UploadCloud/><b>{references.length >= 3 ? "已达到 3 张上限" : "拖入参考图或点击选择"}</b><small>支持 1–3 张 · 单张不超过 10MB</small>
+            <button type="button" className={`text-dropzone image-dropzone ${dragging ? "dragging" : ""}`} disabled={references.length >= 3} onClick={() => referenceInput.current?.click()} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={handleReferenceDrop}>
+              <UploadCloud/><b>{references.length >= 3 ? "已达到 3 张上限" : "拖入参考图、右侧作品或点击选择"}</b><small>支持 1–3 张 · 单张不超过 10MB</small>
             </button>
             <input ref={referenceInput} className="sr-only" type="file" multiple accept="image/*" onChange={(event) => { addReferences(event.target.files); event.target.value = ""; }}/>
             {references.length > 0 && <div className="image-reference-grid">{references.map((item, index) => <article key={item.id}><img src={item.dataUrl} alt={`参考图 ${index + 1}`}/><span>{index + 1}</span><button type="button" aria-label={`移除 ${item.name}`} onClick={() => setReferences((items) => items.filter((entry) => entry.id !== item.id))}><X/></button><footer><b>{item.name}</b><small>{formatBytes(item.size)}</small></footer></article>)}</div>}
@@ -619,13 +859,10 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       <div className="image-preview-surface">
         {(pendingGeneration || assets.length) ? <div className={`image-gallery-grid ${galleryView === "list" ? "list-view" : "grid-view"}`}>
           {pendingGeneration && Array.from({ length: pendingGeneration.count }, (_, index) => <GenerationPlaceholder generation={pendingGeneration} index={index} key={`${pendingGeneration.id}-${index}`}/>)}
-          {assets.map((asset) => <article className="image-gallery-card" key={asset.id}>
-          <div className="image-gallery-preview"><button type="button" className="image-gallery-open" aria-label="查看图像详情" onClick={() => openAsset(asset)}><img src={mediaSource(asset)} alt={asset.prompt || "模型生成图像"}/></button><span className="completed"><CircleCheck/>已完成</span><a className="image-gallery-download" {...assetDownloadProps(asset)} aria-label="下载原始图像" title="下载原始图像"><Download/></a></div>
-          <footer><div><b>{asset.prompt || asset.title || "未命名图像"}</b><small>{asset.model} · {formatTime(asset.createdAt)}</small></div><button type="button" aria-label="查看详情" onClick={() => openAsset(asset)}><ChevronRight/></button></footer>
-        </article>)}</div> : <div className="image-empty-state"><div className="image-empty-heading"><span><ImageIcon/></span><div><h3>尚无图像作品</h3><p>完成文生图或上传参考图进行图像编辑后，真实结果会出现在这里。点击作品可查看大图与完整参数。</p></div></div></div>}
+          {assets.map((asset) => <ImageGalleryAsset asset={asset} onOpen={openAsset} onAddToMaterials={addToMaterials} materialState={materialStates[asset.id]} key={asset.id}/>)}</div> : <div className="image-empty-state"><div className="image-empty-heading"><span><ImageIcon/></span><div><h3>尚无图像作品</h3><p>完成文生图或上传参考图进行图像编辑后，真实结果会出现在这里。点击作品可查看大图与完整参数。</p></div></div></div>}
       </div>
       <footer className="text-workspace-footer developer-footer image-workspace-footer"><span><Database/>历史索引保存在 SQLite，原图会自动尝试本地归档</span><b>{localAssetCount}/{assets.length} 已本地保存</b></footer>
     </section>
-    <AssetDetail asset={detailAsset} run={detailRun} notify={notify} onDelete={deleteDetailAsset} onClose={() => setDetailAsset(null)}/>
+    <AssetDetail asset={detailAsset} run={detailRun} notify={notify} onDelete={deleteDetailAsset} onRecreate={recreateImage} onAddToMaterials={addToMaterials} materialState={detailAsset ? materialStates[detailAsset.id] : "idle"} onClose={() => setDetailAsset(null)}/>
   </div>;
 }

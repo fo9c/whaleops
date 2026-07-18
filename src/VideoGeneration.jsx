@@ -1,17 +1,27 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowUp, Archive, Check, ChevronDown, CircleHelp, Clock3, Code2, Database, FileAudio, FileImage,
+  ArrowUp, Archive, Check, ChevronDown, CircleCheck, CircleHelp, Clock3, Code2, Copy, Database, FileAudio, FileImage,
   FileText, Film, FolderArchive, HardDrive, LoaderCircle, Maximize2,
   Play, RefreshCw, Settings2, Sparkles, UploadCloud, Video,
-  WandSparkles, X, Zap,
+  TriangleAlert, WandSparkles, X, Zap,
 } from "lucide-react";
-import { apiRequest, getProvider } from "./api.js";
-import { AssetDetail, mediaSource } from "./AssetLibrary.jsx";
+import { apiRequest, fetchAuthenticatedMedia, getProvider } from "./api.js";
+import { AssetDetail, useAssetMediaUrl } from "./AssetLibrary.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 
+function VideoAssetPreview({ asset, onOpen }) {
+  const source = useAssetMediaUrl(asset);
+  return <button type="button" className="video-asset-preview" onClick={() => onOpen(asset)}>
+    <video src={source || undefined} muted preload="metadata"/>
+    <span className="video-asset-status"><CircleCheck/>已完成</span>
+    <span className={`video-asset-storage ${asset.isLocal ? "local" : "temporary"}`}>{asset.isLocal ? <HardDrive/> : <Clock3/>}{asset.isLocal ? "已保存" : "临时链接"}</span>
+    <i><Play/>播放与详情</i>
+  </button>;
+}
+
 const MODEL_OPTIONS = [
-  { id: "wan3.0-video", label: "Wan 3.0 Video", badge: "标准", hint: "全能视频生成，支持文字、首尾帧与多模态参考" },
-  { id: "wan3.0-video-prime", label: "Wan 3.0 Video Prime", badge: "增强", hint: "更高质量版本，是否可用取决于当前百炼账号权限" },
+  { id: "wan3.0-video", label: "Wan 3.0 Video", badge: "标准", hint: "标准版本 · 最长生成 30 秒", maxDuration: 30, maxReferenceDuration: 15 },
+  { id: "wan3.0-video-prime", label: "Wan 3.0 Video Prime", badge: "加速", hint: "能力相同 · 生成速度更快", maxDuration: 30, maxReferenceDuration: 15 },
 ];
 const RATIO_OPTIONS = [
   { id: "adaptive", label: "自适应画幅", hint: "跟随参考素材" },
@@ -52,12 +62,17 @@ const MEDIA_TYPES = {
   file: { label: "内容文件", accept: ".docx,.doc,.xlsx,.xls,.pptx,.ppt,.pdf,.txt,.key,.pages,.numbers,.md", icon: FileText, maxMb: 100 },
 };
 const IMAGE_MEDIA = new Set(["first_frame", "last_frame", "reference_image"]);
+const REFERENCE_LABEL_PREFIX = { reference_image: "图", reference_video: "视频", reference_audio: "音频" };
 const QUICK_PROMPT = "一只青绿色保温杯置于清晨的健身房窗边，镜头缓慢推进并环绕半周，柔和自然光突出杯身金属质感与便携吸管设计，产品广告风格，画面稳定。";
 const RUNNING_STATUSES = new Set(["PENDING", "RUNNING"]);
 const PROBLEM_STATUSES = new Set(["FAILED", "CANCELED", "UNKNOWN", "SUBMIT_FAILED"]);
 
+function modelLimits(modelId) {
+  return MODEL_OPTIONS.find((item) => item.id === modelId) || { maxDuration: 30, maxReferenceDuration: 15 };
+}
+
 function makeMedia(type) {
-  return { id: crypto.randomUUID(), type, url: "", name: "", size: 0, uploadedModel: "", uploadError: "" };
+  return { id: crypto.randomUUID(), type, url: "", name: "", size: 0, durationSeconds: null, uploadedModel: "", uploadError: "", validationError: "" };
 }
 
 function initialMedia(mode) {
@@ -69,12 +84,44 @@ function initialMedia(mode) {
   return [];
 }
 
+function referenceLabel(items, item) {
+  const prefix = REFERENCE_LABEL_PREFIX[item.type];
+  if (!prefix) return "";
+  const ordinal = items.filter((entry) => entry.type === item.type).findIndex((entry) => entry.id === item.id) + 1;
+  return `${prefix}${Math.max(1, ordinal)}`;
+}
+
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
     reader.onerror = () => reject(new Error(`无法读取 ${file.name}`));
     reader.readAsDataURL(file);
+  });
+}
+
+function readVideoDuration(file) {
+  return new Promise((resolve, reject) => {
+    const source = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    let settled = false;
+    const timeout = window.setTimeout(() => finish(new Error("读取视频时长超时")), 8000);
+    function finish(error, value) {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      video.removeAttribute("src");
+      video.load();
+      URL.revokeObjectURL(source);
+      if (error) reject(error);
+      else resolve(value);
+    }
+    video.preload = "metadata";
+    video.onloadedmetadata = () => Number.isFinite(video.duration) && video.duration > 0
+      ? finish(null, video.duration)
+      : finish(new Error("无法识别视频时长"));
+    video.onerror = () => finish(new Error("无法读取视频时长，请换用标准 MP4 文件"));
+    video.src = source;
   });
 }
 
@@ -108,24 +155,29 @@ function ToggleParameter({ label, checked, onChange, hint }) {
   return <button className="image-toggle-parameter" type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}><span><code>{label}</code><small>{hint}</small></span><i className={checked ? "on" : ""}><em/></i></button>;
 }
 
-function DirectMediaTile({ item, index, canRemove, uploading, onRemove, onSelectFile, inputRef }) {
+function DirectMediaTile({ item, index, canRemove, uploading, onRemove, onSelectFile, referenceName, inputRef, currentModel }) {
   const config = MEDIA_TYPES[item.type] || MEDIA_TYPES.file;
   const Icon = config.icon;
   const hasValue = typeof item.url === "string" && Boolean(item.url.trim());
   const showImage = IMAGE_MEDIA.has(item.type) && hasValue;
-  return <article className={`video-direct-media-tile ${hasValue ? "has-value" : "empty"} ${item.uploadError ? "has-error" : ""}`}>
+  const boundModelError = item.url?.startsWith("oss://") && item.uploadedModel && item.uploadedModel !== currentModel
+    ? `素材绑定于 ${item.uploadedModel}，请按当前模型重新上传`
+    : "";
+  const itemError = item.validationError || boundModelError || item.uploadError;
+  const durationLabel = Number.isFinite(item.durationSeconds) ? `${item.durationSeconds.toFixed(1)}s` : "";
+  return <article className={`video-direct-media-tile ${hasValue ? "has-value" : "empty"} ${itemError ? "has-error" : ""}`}>
     <button type="button" disabled={uploading} onClick={() => onSelectFile()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onSelectFile(event.dataTransfer.files?.[0]); }} aria-label={item.url ? `更换${config.label} ${index + 1}` : `上传${config.label} ${index + 1}`}>
-      {showImage ? <img src={item.url} alt={`${config.label} ${index + 1}`}/> : <span>{uploading ? <LoaderCircle className="rotating"/> : <Icon/>}<b>{uploading ? "正在上传素材" : item.uploadError ? "上传失败，点击重试" : config.label}</b><small>{item.uploadError || item.name || "拖入文件或点击选择"}</small></span>}
+      {showImage ? <img src={item.url} alt={`${config.label} ${index + 1}`}/> : <span>{uploading ? <LoaderCircle className="rotating"/> : <Icon/>}<b>{uploading ? "正在读取并上传" : item.validationError || boundModelError ? "素材不符合当前模型" : item.uploadError ? "上传失败，点击重试" : config.label}</b><small>{itemError || item.name || "拖入文件或点击选择"}</small></span>}
       {hasValue && <i><UploadCloud/>更换</i>}
     </button>
-    <em>{index + 1}</em>
+    <em>{referenceName || index + 1}</em>
     {canRemove && <button type="button" className="video-direct-media-remove" aria-label={`移除${config.label} ${index + 1}`} onClick={onRemove}><X/></button>}
-    {item.name && <footer><b>{item.name}</b><small>{formatBytes(item.size)}</small></footer>}
+    {item.name && <footer><b>{item.name}</b><small>{[durationLabel, formatBytes(item.size)].filter(Boolean).join(" · ")}</small></footer>}
     <input ref={inputRef} className="sr-only" type="file" accept={config.accept} onChange={(event) => { onSelectFile(event.target.files?.[0]); event.target.value = ""; }}/>
   </article>;
 }
 
-function VideoTaskPlaceholder({ run, refreshing, onRefresh, onEdit }) {
+function VideoTaskPlaceholder({ run, refreshing, onRefresh, onEdit, onViewDetails }) {
   const taskStatus = run.taskStatus || "SUBMITTING";
   const failed = PROBLEM_STATUSES.has(taskStatus);
   const taskDuration = run.parameters?.duration ?? run.duration;
@@ -136,10 +188,10 @@ function VideoTaskPlaceholder({ run, refreshing, onRefresh, onEdit }) {
     PENDING: "任务已进入队列，等待模型处理",
     RUNNING: "模型正在生成视频画面",
     SUCCEEDED: "视频已生成，正在写入作品列表",
-    FAILED: run.errorMessage || "本次视频生成没有完成",
-    CANCELED: run.errorMessage || "本次视频任务已取消",
-    UNKNOWN: run.errorMessage || "暂时无法获取本次任务状态",
-    SUBMIT_FAILED: run.errorMessage || "视频任务创建失败",
+    FAILED: "上游模型未返回视频，可在详情中查看完整错误",
+    CANCELED: "本次任务已取消，可在详情中查看调用记录",
+    UNKNOWN: "任务状态无法确认，可在详情中查看上游响应",
+    SUBMIT_FAILED: "任务未成功创建，可在详情中查看具体原因",
   }[taskStatus] || "正在准备视频结果";
   const badge = failed ? "未完成" : taskStatus === "SUBMITTING" ? "创建中" : taskStatus === "PENDING" ? "排队中" : taskStatus === "SUCCEEDED" ? "整理中" : "生成中";
   return <article className={`video-asset-card video-pending-card ${failed ? "failed" : ""}`}>
@@ -154,11 +206,69 @@ function VideoTaskPlaceholder({ run, refreshing, onRefresh, onEdit }) {
     </div>
     <div className="video-asset-meta"><span>{taskDuration === -1 || run.smartDuration ? "智能时长" : `${taskDuration || 5}s`}</span><span>{taskRatio}</span><span>{taskResolution}</span></div>
     <footer><div><b>{run.prompt || "未填写视频提示词"}</b><small>{run.model} · {modeLabel(run.mode)} · {formatTime(run.createdAt)}</small></div>
-      {!run.local && !failed && <button type="button" disabled={refreshing} onClick={() => onRefresh(run.id)}><RefreshCw className={refreshing ? "rotating" : ""}/>刷新</button>}
-      {!run.local && failed && <button type="button" onClick={() => onEdit(run.id)}><RefreshCw/>再次编辑</button>}
-      {run.local && <em className={failed ? "failed" : ""}>{failed ? "请检查参数" : "正在提交"}</em>}
+      {!run.local && !failed && <button type="button" className="video-card-refresh-action" disabled={refreshing} onClick={() => onRefresh(run.id)}><RefreshCw className={refreshing ? "rotating" : ""}/>刷新</button>}
+      {failed && <><button type="button" onClick={() => onEdit(run)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" title="查看详情" onClick={() => onViewDetails(run)}><Maximize2/></button></>}
+      {run.local && !failed && <em>正在提交</em>}
     </footer>
   </article>;
+}
+
+function VideoFailureDetail({ run, onClose, notify }) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    function closeOnEscape(event) {
+      if (event.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [onClose]);
+
+  if (!run) return null;
+  const errorText = String(run.errorMessage || run.response?.message || "上游服务未返回具体错误信息");
+  const responseText = run.response ? JSON.stringify(run.response, null, 2) : "";
+  const copyText = [
+    run.errorCode ? `Error code: ${run.errorCode}` : "",
+    errorText,
+    responseText ? `\nUpstream response:\n${responseText}` : "",
+  ].filter(Boolean).join("\n");
+
+  async function copyFailure() {
+    try {
+      await navigator.clipboard.writeText(copyText);
+      setCopied(true);
+      notify?.("已复制完整错误信息");
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      notify?.("复制失败，请手动选择错误内容");
+    }
+  }
+
+  return <div className="video-failure-backdrop" onMouseDown={onClose}>
+    <section className="video-failure-dialog" role="dialog" aria-modal="true" aria-label="视频生成失败详情" onMouseDown={(event) => event.stopPropagation()}>
+      <div className="video-failure-media">
+        <div className="video-failure-poster"><span><TriangleAlert/></span><b>本次视频没有生成</b><small>调用记录已保留，不会影响其他历史作品</small></div>
+      </div>
+      <aside className="video-failure-info">
+        <header><div><h2>视频任务详情</h2><p>{run.model || "未知模型"} · {formatTime(run.createdAt)}</p></div><button type="button" aria-label="关闭详情" onClick={onClose}><X/></button></header>
+        <section className="video-failure-error">
+          <header><span><TriangleAlert/>完整错误</span><button type="button" className={copied ? "copied" : ""} onClick={copyFailure}>{copied ? <Check/> : <Copy/>}{copied ? "已复制" : "复制错误"}</button></header>
+          {run.errorCode && <code>{run.errorCode}</code>}
+          <pre>{errorText}</pre>
+        </section>
+        <dl className="video-failure-facts">
+          <div><dt>任务状态</dt><dd>{statusLabel(run.taskStatus)}</dd></div>
+          <div><dt>任务 ID</dt><dd>{run.taskId || "未创建"}</dd></div>
+          <div><dt>调用模式</dt><dd>{modeLabel(run.mode)}</dd></div>
+          <div><dt>地域</dt><dd>{run.region || "—"}</dd></div>
+          <div><dt>模型</dt><dd>{run.model || "—"}</dd></div>
+          <div><dt>请求 ID</dt><dd>{run.requestId || "—"}</dd></div>
+        </dl>
+        <section className="video-failure-parameters"><header>本次参数</header><pre>{JSON.stringify(run.parameters || {}, null, 2)}</pre></section>
+        {responseText && <section className="video-failure-parameters"><header>上游响应</header><pre>{responseText}</pre></section>}
+      </aside>
+    </section>
+  </div>;
 }
 
 export function VideoGeneration({ notify, openAssets }) {
@@ -169,7 +279,9 @@ export function VideoGeneration({ notify, openAssets }) {
   const [lastRun, setLastRun] = useState(null);
   const [detailAsset, setDetailAsset] = useState(null);
   const [detailRun, setDetailRun] = useState(null);
+  const [failureDetailRun, setFailureDetailRun] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [restoringMedia, setRestoringMedia] = useState(false);
   const [pendingSubmission, setPendingSubmission] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [uploadingIds, setUploadingIds] = useState(new Set());
@@ -191,7 +303,9 @@ export function VideoGeneration({ notify, openAssets }) {
   const [draggingReference, setDraggingReference] = useState(false);
   const fileInputs = useRef({});
   const referenceInput = useRef(null);
+  const inputScroll = useRef(null);
   const popoverRoots = useRef({});
+  const backgroundRefreshActive = useRef(false);
   const [openMenu, setOpenMenu] = useState(null);
 
   const selectedMode = MODES.find((item) => item.id === mode) || MODES[0];
@@ -201,13 +315,26 @@ export function VideoGeneration({ notify, openAssets }) {
     label: "自定义模型",
     badge: "自定义",
     hint: "使用下方填写的模型 ID",
+    maxDuration: 30,
+    maxReferenceDuration: 15,
   };
   const selectedRatio = RATIO_OPTIONS.find((item) => item.id === (mode === "extend" ? "adaptive" : ratio)) || RATIO_OPTIONS[0];
   const selectedResolution = RESOLUTION_OPTIONS.find((item) => item.id === resolution) || RESOLUTION_OPTIONS[1];
+  const maxDuration = selectedModel.maxDuration || 30;
+  const maxReferenceDuration = selectedModel.maxReferenceDuration || 15;
+  const referenceVideoDuration = media.reduce((total, item) => item.type === "reference_video" && Number.isFinite(item.durationSeconds)
+    ? total + item.durationSeconds
+    : total, 0);
+  const displayedReferenceDuration = referenceVideoDuration > 0 ? Math.ceil(referenceVideoDuration) : 0;
+  const availableOutputDuration = referenceVideoDuration > 0
+    ? Math.max(2, Math.min(maxDuration, Math.floor(30 - referenceVideoDuration)))
+    : maxDuration;
   const parsedDuration = Number(duration);
-  const durationIsValid = smartDuration || (Number.isInteger(parsedDuration) && parsedDuration >= 2 && parsedDuration <= 30);
-  const durationValue = Math.min(30, Math.max(2, Number.parseInt(duration, 10) || 5));
-  const durationProgress = ((durationValue - 2) / 28) * 100;
+  const durationIsValid = smartDuration || (Number.isInteger(parsedDuration) && parsedDuration >= 2 && parsedDuration <= availableOutputDuration);
+  const durationValue = Math.min(availableOutputDuration, Math.max(2, Number.parseInt(duration, 10) || 5));
+  const durationProgress = ((durationValue - 2) / Math.max(1, maxDuration - 2)) * 100;
+  const availableDurationProgress = ((availableOutputDuration - 2) / Math.max(1, maxDuration - 2)) * 100;
+  const durationMarkers = DURATION_MARKERS.filter((marker) => marker <= maxDuration);
 
   async function refreshRuns() {
     const [history, assetHistory] = await Promise.all([
@@ -222,6 +349,30 @@ export function VideoGeneration({ notify, openAssets }) {
     getProvider().then(setProvider).catch(() => {});
     refreshRuns().catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const limits = modelLimits(model);
+    setDuration((current) => Number(current) > 30 ? "30" : current);
+    setMedia((items) => items.map((item) => {
+      if (item.type !== "reference_video") return item;
+      let validationError = "";
+      if (Number.isFinite(item.durationSeconds) && item.durationSeconds > limits.maxReferenceDuration) {
+        validationError = `参考视频时长 ${item.durationSeconds.toFixed(1)} 秒，超过官方 ${limits.maxReferenceDuration} 秒上限`;
+      } else if (referenceVideoDuration > limits.maxReferenceDuration) {
+        validationError = `参考视频合计 ${referenceVideoDuration.toFixed(1)} 秒，超过官方 ${limits.maxReferenceDuration} 秒上限`;
+      } else if (item.url?.startsWith("oss://") && item.uploadedModel && item.uploadedModel !== model) {
+        validationError = `素材绑定于 ${item.uploadedModel}，切换模型后需重新上传`;
+      }
+      return item.validationError === validationError ? item : { ...item, validationError };
+    }));
+  }, [model, referenceVideoDuration]);
+
+  useEffect(() => {
+    if (!smartDuration && Number(duration) > availableOutputDuration) {
+      setDuration(String(availableOutputDuration));
+      notify(`参考视频约占 ${displayedReferenceDuration} 秒，输出时长已调整为最多 ${availableOutputDuration} 秒`);
+    }
+  }, [availableOutputDuration, displayedReferenceDuration, smartDuration]);
 
   useEffect(() => {
     if (!openMenu) return undefined;
@@ -240,33 +391,55 @@ export function VideoGeneration({ notify, openAssets }) {
     };
   }, [openMenu]);
 
-  const validMedia = media.filter((item) => typeof item?.url === "string" && item.url.trim());
+  const validMedia = media.filter((item) => typeof item?.url === "string" && item.url.trim() && !item.validationError && (!item.url.startsWith("oss://") || !item.uploadedModel || item.uploadedModel === model));
 
-  async function handleFile(item, file) {
+  async function handleFile(item, file, overrides = {}) {
     if (!file) {
       fileInputs.current[item.id]?.click();
       return;
     }
     const config = MEDIA_TYPES[item.type] || MEDIA_TYPES.file;
     if (file.size > config.maxMb * 1024 * 1024) return notify(`${config.label}不能超过 ${config.maxMb}MB`);
+    const modelAtUpload = overrides.model || model;
+    const regionAtUpload = overrides.region || region;
+    const limitsAtUpload = modelLimits(modelAtUpload);
     setUploadingIds((ids) => new Set(ids).add(item.id));
     setMedia((items) => items.map((entry) => entry.id === item.id
-      ? { ...entry, url: "", name: file.name, size: file.size, uploadedModel: "", uploadError: "" }
+      ? { ...entry, url: "", name: file.name, size: file.size, durationSeconds: null, uploadedModel: "", uploadError: "", validationError: "" }
       : entry));
     try {
       if (IMAGE_MEDIA.has(item.type)) {
         const dataUrl = await fileToDataUrl(file);
-        setMedia((items) => items.map((entry) => entry.id === item.id ? { ...entry, url: dataUrl, name: file.name, size: file.size, uploadedModel: "", uploadError: "" } : entry));
+        setMedia((items) => items.map((entry) => entry.id === item.id ? { ...entry, url: dataUrl, name: file.name, size: file.size, uploadedModel: "", uploadError: "", validationError: "" } : entry));
         notify(`${file.name} 已添加`);
         return;
+      }
+
+      let durationSeconds = null;
+      if (item.type === "reference_video") {
+        try {
+          durationSeconds = await readVideoDuration(file);
+        } catch (durationError) {
+          durationError.validationFailure = true;
+          throw durationError;
+        }
+        const otherReferenceDuration = media.reduce((total, mediaItem) => mediaItem.id !== item.id && mediaItem.type === "reference_video" && Number.isFinite(mediaItem.durationSeconds)
+          ? total + mediaItem.durationSeconds
+          : total, 0);
+        if (durationSeconds > limitsAtUpload.maxReferenceDuration || otherReferenceDuration + durationSeconds > limitsAtUpload.maxReferenceDuration) {
+          const durationError = new Error(`参考视频合计 ${(otherReferenceDuration + durationSeconds).toFixed(1)} 秒，超过官方 ${limitsAtUpload.maxReferenceDuration} 秒上限`);
+          durationError.validationFailure = true;
+          durationError.durationSeconds = durationSeconds;
+          throw durationError;
+        }
       }
 
       const uploaded = await apiRequest("/api/videos/upload", {
         method: "POST",
         headers: {
           "Content-Type": file.type || "application/octet-stream",
-          "X-Upload-Model": model,
-          "X-Upload-Region": region,
+          "X-Upload-Model": modelAtUpload,
+          "X-Upload-Region": regionAtUpload,
           "X-Upload-Media-Type": item.type,
           "X-Upload-Name": encodeURIComponent(file.name),
           "X-Upload-Size": String(file.size),
@@ -279,10 +452,13 @@ export function VideoGeneration({ notify, openAssets }) {
         url: uploaded.url,
         name: typeof uploaded.name === "string" ? uploaded.name : file.name,
         size: Number(uploaded.size) || file.size,
-        uploadedModel: typeof uploaded.uploadedModel === "string" ? uploaded.uploadedModel : model,
+        durationSeconds,
+        uploadedModel: typeof uploaded.uploadedModel === "string" ? uploaded.uploadedModel : modelAtUpload,
         mimeType: typeof uploaded.mimeType === "string" ? uploaded.mimeType : file.type,
         expiresAt: uploaded.expiresAt || "",
+        archiveKey: uploaded.archiveKey || "",
         uploadError: "",
+        validationError: model === modelAtUpload ? "" : "上传期间模型已切换，请按当前模型重新上传",
       } : entry));
       notify(`${file.name} 已上传`);
     } catch (uploadError) {
@@ -290,7 +466,13 @@ export function VideoGeneration({ notify, openAssets }) {
       const message = /failed to fetch|load failed|networkerror/i.test(rawMessage)
         ? "上传服务暂时不可用，请稍后重试"
         : rawMessage;
-      setMedia((items) => items.map((entry) => entry.id === item.id ? { ...entry, url: "", uploadError: message } : entry));
+      setMedia((items) => items.map((entry) => entry.id === item.id ? {
+        ...entry,
+        url: "",
+        durationSeconds: Number.isFinite(uploadError.durationSeconds) ? uploadError.durationSeconds : entry.durationSeconds,
+        uploadError: uploadError.validationFailure ? "" : message,
+        validationError: uploadError.validationFailure ? message : "",
+      } : entry));
       notify(message);
     } finally {
       setUploadingIds((ids) => { const next = new Set(ids); next.delete(item.id); return next; });
@@ -309,10 +491,15 @@ export function VideoGeneration({ notify, openAssets }) {
     setDuration(value);
   }
 
+  function selectModel(nextModel) {
+    setModel(nextModel);
+    setOpenMenu(null);
+  }
+
   function snapDurationToMarker(value) {
     const numericValue = Number(value);
     const nearestMarker = Math.round(numericValue / 5) * 5;
-    if (nearestMarker >= 5 && nearestMarker <= 30 && Math.abs(numericValue - nearestMarker) <= 1) setDuration(String(nearestMarker));
+    if (nearestMarker >= 5 && nearestMarker <= availableOutputDuration && Math.abs(numericValue - nearestMarker) <= 1) setDuration(String(nearestMarker));
   }
 
   async function addReferenceFiles(fileList) {
@@ -378,7 +565,7 @@ export function VideoGeneration({ notify, openAssets }) {
         method: "POST",
         body: JSON.stringify({
           mode, model, region, prompt,
-          media: validMedia.map(({ type, url, name, size, uploadedModel }) => ({ type, url, name, size, uploadedModel })),
+          media: validMedia.map(({ type, url, name, size, durationSeconds, uploadedModel, mimeType, expiresAt, archiveKey }) => ({ type, url, name, size, durationSeconds, uploadedModel, mimeType, expiresAt, archiveKey })),
           resolution, ratio: mode === "extend" ? "adaptive" : ratio, duration, smartDuration,
           audio, promptExtend, watermark, seed, extraParameters,
         }),
@@ -412,18 +599,46 @@ export function VideoGeneration({ notify, openAssets }) {
     }
   }
 
-  useEffect(() => {
-    if (!lastRun?.id || !RUNNING_STATUSES.has(lastRun.taskStatus)) return undefined;
-    const timer = window.setTimeout(() => refreshRun(lastRun.id, true), 15000);
-    return () => window.clearTimeout(timer);
-  }, [lastRun?.id, lastRun?.taskStatus]);
+  const runningRunKey = [...new Set([lastRun, ...runs]
+    .filter((run) => run?.id && RUNNING_STATUSES.has(run.taskStatus))
+    .map((run) => run.id))].join("|");
 
-  async function openRun(id) {
+  useEffect(() => {
+    const ids = runningRunKey ? runningRunKey.split("|") : [];
+    if (!ids.length) return undefined;
+    let disposed = false;
+    async function refreshRunningRuns() {
+      if (backgroundRefreshActive.current) return;
+      backgroundRefreshActive.current = true;
+      try {
+        const refreshed = await Promise.allSettled(ids.map((id) => apiRequest(`/api/video-runs/${encodeURIComponent(id)}/refresh`, { method: "POST" })));
+        if (disposed) return;
+        const current = refreshed.find((result) => result.status === "fulfilled" && result.value?.id === lastRun?.id);
+        if (current?.status === "fulfilled") setLastRun(current.value);
+        await refreshRuns();
+      } finally {
+        backgroundRefreshActive.current = false;
+      }
+    }
+    refreshRunningRuns();
+    const timer = window.setInterval(refreshRunningRuns, 15000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [runningRunKey]);
+
+  async function openRun(id, { closeDetail = false } = {}) {
     try {
       const run = await apiRequest(`/api/video-runs/${encodeURIComponent(id)}`);
       setLastRun(run); setSelectedRunId(run.id); setMode(run.mode); setModel(run.model);
       setRegion(run.region); setPrompt(run.prompt || "");
-      const restored = (run.inputMedia || []).map((item) => ({ ...makeMedia(item.type), ...item, url: item.url?.startsWith("<base64") ? "" : item.url || "" }));
+      const restored = (run.inputMedia || []).map((item) => ({
+        ...makeMedia(item.type),
+        ...item,
+        url: "",
+        validationError: item.mediaPath ? "" : "历史原文件未归档，请重新上传",
+      }));
       setMedia(restored.length ? restored : initialMedia(run.mode));
       setResolution(run.parameters?.resolution || "720P"); setRatio(run.parameters?.ratio || "adaptive");
       setSmartDuration(run.parameters?.duration === -1); setDuration(run.parameters?.duration === -1 ? "5" : String(run.parameters?.duration || 5));
@@ -432,7 +647,46 @@ export function VideoGeneration({ notify, openAssets }) {
       const { resolution: _r, ratio: _a, duration: _d, audio: _au, prompt_extend: _p, watermark: _w, seed: _s, ...extra } = run.parameters || {};
       setExtraParameters(Object.keys(extra).length ? JSON.stringify(extra, null, 2) : "");
       setInputStage("basic");
+      if (closeDetail) {
+        setDetailAsset(null);
+        setDetailRun(null);
+      }
+      inputScroll.current?.scrollTo({ top: 0, behavior: "smooth" });
+
+      const archived = restored.filter((item) => item.mediaPath);
+      const unavailableCount = restored.length - archived.length;
+      if (!archived.length) {
+        notify(unavailableCount ? `参数已恢复；${unavailableCount} 项旧参考素材需要重新上传` : "视频参数已恢复，可以继续修改");
+        return run;
+      }
+      setRestoringMedia(true);
+      notify(`参数已恢复，正在恢复 ${archived.length} 项参考素材…`);
+      let restoredCount = 0;
+      await Promise.all(archived.map(async (item) => {
+        try {
+          const blob = await fetchAuthenticatedMedia(item.mediaPath);
+          const file = new File([blob], item.name || `历史参考素材-${restoredCount + 1}`, { type: item.mimeType || blob.type || "application/octet-stream" });
+          await handleFile(item, file, { model: run.model, region: run.region });
+          restoredCount += 1;
+        } catch (error) {
+          setMedia((items) => items.map((entry) => entry.id === item.id ? { ...entry, validationError: "本地参考素材恢复失败，请重新上传" } : entry));
+        }
+      }));
+      notify(restoredCount === archived.length && !unavailableCount
+        ? `参数和 ${restoredCount} 项参考素材已恢复`
+        : `参数已恢复，${restoredCount} 项素材可用，${archived.length - restoredCount + unavailableCount} 项需要重新上传`);
+      return run;
     } catch (requestError) { notify(requestError.message); }
+    finally { setRestoringMedia(false); }
+  }
+
+  function recreateRun(run) {
+    setFailureDetailRun(null);
+    if (run.local) {
+      setInputStage("basic");
+      return;
+    }
+    openRun(run.id);
   }
 
   async function openAsset(asset) {
@@ -445,6 +699,16 @@ export function VideoGeneration({ notify, openAssets }) {
     }
   }
 
+  async function openFailureDetails(run) {
+    setFailureDetailRun(run);
+    if (run.local) return;
+    try {
+      setFailureDetailRun(await apiRequest(`/api/video-runs/${encodeURIComponent(run.id)}`));
+    } catch (requestError) {
+      notify(requestError.message);
+    }
+  }
+
   async function deleteDetailAsset(asset) {
     await apiRequest(`/api/assets/${encodeURIComponent(asset.id)}`, { method: "DELETE" });
     setAssets((items) => items.filter((item) => item.id !== asset.id));
@@ -454,13 +718,13 @@ export function VideoGeneration({ notify, openAssets }) {
     notify("视频作品已删除，模型调用审计记录已保留");
   }
 
-  const missingMedia = mode !== "text" && (!media.length || media.some((item) => typeof item?.url !== "string" || !item.url.trim()));
-  const canSubmit = model.trim() && durationIsValid && (prompt.trim() || validMedia.length) && !missingMedia && !uploadingIds.size && !submitting;
+  const missingMedia = mode !== "text" && (!media.length || media.some((item) => typeof item?.url !== "string" || !item.url.trim() || item.validationError || (item.url.startsWith("oss://") && item.uploadedModel && item.uploadedModel !== model)));
+  const canSubmit = model.trim() && durationIsValid && (prompt.trim() || validMedia.length) && !missingMedia && !uploadingIds.size && !submitting && !restoringMedia;
   const referenceMedia = mode === "reference" ? media.filter((item) => item.url || item.name) : [];
   const assetRunIds = new Set(assets.map((asset) => asset.sourceRunId).filter(Boolean));
   const visibleRunMap = new Map();
   if (lastRun && (RUNNING_STATUSES.has(lastRun.taskStatus) || PROBLEM_STATUSES.has(lastRun.taskStatus) || lastRun.taskStatus === "SUCCEEDED") && !assetRunIds.has(lastRun.id)) visibleRunMap.set(lastRun.id, lastRun);
-  runs.filter((run) => RUNNING_STATUSES.has(run.taskStatus) && !assetRunIds.has(run.id)).forEach((run) => visibleRunMap.set(run.id, run));
+  runs.filter((run) => (RUNNING_STATUSES.has(run.taskStatus) || PROBLEM_STATUSES.has(run.taskStatus)) && !assetRunIds.has(run.id)).forEach((run) => visibleRunMap.set(run.id, run));
   const taskEntries = [...(pendingSubmission ? [pendingSubmission] : []), ...visibleRunMap.values()];
   const activeTaskCount = taskEntries.filter((run) => !PROBLEM_STATUSES.has(run.taskStatus)).length;
 
@@ -470,7 +734,7 @@ export function VideoGeneration({ notify, openAssets }) {
         <button type="button" className={inputStage === "basic" ? "active" : ""} onClick={() => { setInputStage("basic"); setOpenMenu(null); }}><span>1</span>基础参数</button>
         <button type="button" className={inputStage === "advanced" ? "active" : ""} onClick={() => { setInputStage("advanced"); setOpenMenu(null); }}><span>2</span>高级参数</button>
       </nav>
-      <div className="text-input-scroll">
+      <div className="text-input-scroll" ref={inputScroll}>
         {inputStage === "basic" && <div className="text-stage-content" key="video-basic">
           <section className="text-input-card video-mode-card video-popover-card" ref={(node) => { popoverRoots.current.mode = node; }}>
             <div className="text-card-title"><span><WandSparkles/></span><div><b>调用模式</b></div></div>
@@ -485,8 +749,8 @@ export function VideoGeneration({ notify, openAssets }) {
             {mode === "reference" ? <>
               <button type="button" className={`text-dropzone image-dropzone video-reference-dropzone ${draggingReference ? "dragging" : ""}`} onClick={() => referenceInput.current?.click()} onDragOver={(event) => { event.preventDefault(); setDraggingReference(true); }} onDragLeave={() => setDraggingReference(false)} onDrop={(event) => { event.preventDefault(); setDraggingReference(false); addReferenceFiles(event.dataTransfer.files); }}><UploadCloud/><b>拖入参考素材或点击选择</b><small>支持多选图片、视频和音频</small></button>
               <input ref={referenceInput} className="sr-only" type="file" multiple accept="image/jpeg,image/png,image/bmp,image/webp,video/mp4,video/quicktime,audio/wav,audio/mpeg" onChange={(event) => { addReferenceFiles(event.target.files); event.target.value = ""; }}/>
-              {referenceMedia.length > 0 && <div className="video-direct-media-grid reference-grid">{referenceMedia.map((item, index) => <DirectMediaTile key={item.id} item={item} index={index} canRemove uploading={uploadingIds.has(item.id)} inputRef={(node) => { fileInputs.current[item.id] = node; }} onRemove={() => setMedia((items) => items.filter((entry) => entry.id !== item.id))} onSelectFile={(file) => handleFile(item, file)}/>)}</div>}
-            </> : <div className={`video-direct-media-grid ${media.length === 2 ? "two-slots" : "single-slot"}`}>{media.map((item, index) => <DirectMediaTile key={item.id} item={item} index={index} canRemove={false} uploading={uploadingIds.has(item.id)} inputRef={(node) => { fileInputs.current[item.id] = node; }} onRemove={() => {}} onSelectFile={(file) => handleFile(item, file)}/>)}</div>}
+              {referenceMedia.length > 0 && <div className="video-direct-media-grid reference-grid">{referenceMedia.map((item, index) => <DirectMediaTile key={item.id} item={item} index={index} canRemove uploading={uploadingIds.has(item.id)} currentModel={model} referenceName={referenceLabel(referenceMedia, item)} inputRef={(node) => { fileInputs.current[item.id] = node; }} onRemove={() => setMedia((items) => items.filter((entry) => entry.id !== item.id))} onSelectFile={(file) => handleFile(item, file)}/>)}</div>}
+            </> : <div className={`video-direct-media-grid ${media.length === 2 ? "two-slots" : "single-slot"}`}>{media.map((item, index) => <DirectMediaTile key={item.id} item={item} index={index} canRemove={false} uploading={uploadingIds.has(item.id)} currentModel={model} inputRef={(node) => { fileInputs.current[item.id] = node; }} onRemove={() => {}} onSelectFile={(file) => handleFile(item, file)}/>)}</div>}
           </section>}
 
           <section className="text-input-card prompt-card video-prompt-card">
@@ -509,11 +773,12 @@ export function VideoGeneration({ notify, openAssets }) {
               </div>
             </div>
             <div className={`video-duration-control ${smartDuration ? "smart" : "fixed"}`}>
-              <header><span><b>视频时长</b><small>固定时长可沿时间轴精确选择</small></span><div className="video-duration-mode-switch" role="group" aria-label="视频时长方式"><button type="button" className={smartDuration ? "active" : ""} aria-pressed={smartDuration} onClick={() => setSmartDuration(true)}><Sparkles/>智能</button><button type="button" className={!smartDuration ? "active" : ""} aria-pressed={!smartDuration} onClick={() => setSmartDuration(false)}><Clock3/>固定</button></div></header>
-              <div className="video-duration-axis">
+              <header><span><b>视频时长</b><small>{referenceVideoDuration > 0 ? `参考视频约 ${displayedReferenceDuration} 秒 · 当前最多生成 ${availableOutputDuration} 秒` : `${selectedModel.label} 支持 2–30 秒`}</small></span><div className="video-duration-mode-switch" role="group" aria-label="视频时长方式"><button type="button" className={smartDuration ? "active" : ""} aria-pressed={smartDuration} onClick={() => setSmartDuration(true)}><Sparkles/>智能</button><button type="button" className={!smartDuration ? "active" : ""} aria-pressed={!smartDuration} onClick={() => setSmartDuration(false)}><Clock3/>固定</button></div></header>
+              <div className="video-duration-axis" style={{ "--video-duration-available": `${availableDurationProgress}%` }}>
                 {!smartDuration && <output className="video-duration-value" style={{ "--video-duration-position": `${durationProgress}%` }} aria-live="polite">{durationValue}s</output>}
-                <input type="range" min="2" max="30" step="1" value={durationValue} disabled={smartDuration} style={{ "--video-duration-progress": `${durationProgress}%` }} aria-label="固定视频时长" onInput={(event) => updateDurationFromSlider(event.target.value)} onChange={(event) => updateDurationFromSlider(event.target.value)} onPointerUp={(event) => snapDurationToMarker(event.currentTarget.value)} onKeyUp={(event) => snapDurationToMarker(event.currentTarget.value)} onBlur={(event) => snapDurationToMarker(event.currentTarget.value)}/>
-                <div className="video-duration-markers" aria-hidden="true">{DURATION_MARKERS.map((marker) => <i key={marker} style={{ left: `${((marker - 2) / 28) * 100}%` }}><em/><small>{marker}s</small></i>)}</div>
+                <input type="range" min="2" max={maxDuration} step="1" value={durationValue} disabled={smartDuration} style={{ "--video-duration-progress": `${durationProgress}%` }} aria-label={`固定视频时长，当前最长 ${availableOutputDuration} 秒`} onInput={(event) => updateDurationFromSlider(Math.min(Number(event.target.value), availableOutputDuration).toString())} onChange={(event) => updateDurationFromSlider(Math.min(Number(event.target.value), availableOutputDuration).toString())} onPointerUp={(event) => snapDurationToMarker(event.currentTarget.value)} onKeyUp={(event) => snapDurationToMarker(event.currentTarget.value)} onBlur={(event) => snapDurationToMarker(event.currentTarget.value)}/>
+                {referenceVideoDuration > 0 && availableOutputDuration < maxDuration && <div className="video-duration-limit-mask" style={{ left: `calc(${availableDurationProgress}% + ${19 - (availableDurationProgress * 0.38)}px)` }} data-reason={`参考视频约占 ${displayedReferenceDuration} 秒；参考视频与输出视频合计不能超过 30 秒，因此当前最多生成 ${availableOutputDuration} 秒。`} aria-label="不可选时长：参考视频与输出视频合计不能超过 30 秒"/>}
+                <div className="video-duration-markers" aria-hidden="true">{durationMarkers.map((marker) => <i key={marker} style={{ left: `${((marker - 2) / Math.max(1, maxDuration - 2)) * 100}%` }}><em/><small>{marker}s</small></i>)}</div>
               </div>
             </div>
             <div className="video-basic-audio"><ToggleParameter label="同步音频" checked={audio} onChange={setAudio} hint="同时生成画面声音"/><p>Wan 3.0 帧率固定为 30 fps；当前接口不提供独立帧率或批量生成数量参数。</p></div>
@@ -526,10 +791,10 @@ export function VideoGeneration({ notify, openAssets }) {
             <div className="image-popover-field video-model-selector">
               <span><b>推荐视频模型</b><small>可反复切换</small></span>
               <button type="button" className="text-model-popover-trigger video-model-trigger" aria-haspopup="menu" aria-expanded={openMenu === "model"} onClick={() => setOpenMenu((current) => current === "model" ? null : "model")}><span><b>{selectedModel.label}<em>{selectedModel.badge}</em></b><small>{model}</small></span><ChevronDown/></button>
-              {openMenu === "model" && <div className="image-preset-menu video-model-menu" role="menu" aria-label="选择视频模型">{MODEL_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={model === item.id} className={model === item.id ? "active" : ""} key={item.id} onClick={() => { setModel(item.id); setOpenMenu(null); }}><span><b>{item.label}<em>{item.badge}</em></b><small>{item.hint}</small><code>{item.id}</code></span>{model === item.id && <Check/>}</button>)}</div>}
+              {openMenu === "model" && <div className="image-preset-menu video-model-menu" role="menu" aria-label="选择视频模型">{MODEL_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={model === item.id} className={model === item.id ? "active" : ""} key={item.id} onClick={() => selectModel(item.id)}><span><b>{item.label}<em>{item.badge}</em></b><small>{item.hint}</small><code>{item.id}</code></span>{model === item.id && <Check/>}</button>)}</div>}
             </div>
             <label className="model-field video-custom-model-field"><span><code>model</code><small>需要测试其他版本时填写模型 ID</small></span><div><input value={model} onChange={(event) => setModel(event.target.value)} placeholder="wan3.0-video"/></div></label>
-            <div className="parameter-compatibility-note"><CircleHelp/><span><code>model</code> 决定可用的调用模式和素材类型。切换模型后，请重新选择视频、音频或内容文件，并确认新模型支持当前调用模式。</span></div>
+            <div className="parameter-compatibility-note"><CircleHelp/><span><code>model</code> 两个版本都支持最长 30 秒输出；Prime 的功能相同但生成更快。参考视频单段及合计最多 15 秒，有视频输入时，参考视频与输出视频合计不能超过 30 秒。</span></div>
           </section>
 
           <section className="text-input-card options-card developer-options video-options-card">
@@ -572,24 +837,20 @@ export function VideoGeneration({ notify, openAssets }) {
       </header>
       <div className="video-assets-surface">
         {(taskEntries.length || assets.length) ? <div className="video-assets-grid">
-          {taskEntries.map((run) => <VideoTaskPlaceholder run={run} refreshing={refreshing} onRefresh={refreshRun} onEdit={openRun} key={run.id}/>)}
+          {taskEntries.map((run) => <VideoTaskPlaceholder run={run} refreshing={refreshing} onRefresh={refreshRun} onEdit={recreateRun} onViewDetails={openFailureDetails} key={run.id}/>)}
           {assets.map((asset) => {
           const assetRatio = asset.metadata?.usage?.ratio || asset.metadata?.parameters?.ratio || "adaptive";
           const assetDuration = asset.metadata?.usage?.duration ?? asset.metadata?.parameters?.duration;
           return <article className="video-asset-card" key={asset.id}>
-            <button type="button" className="video-asset-preview" onClick={() => openAsset(asset)}>
-              <video src={mediaSource(asset)} muted preload="metadata"/>
-              <span className="video-asset-status"><Check/>已完成</span>
-              <span className={`video-asset-storage ${asset.isLocal ? "local" : "temporary"}`}>{asset.isLocal ? <HardDrive/> : <Clock3/>}{asset.isLocal ? "已保存" : "临时链接"}</span>
-              <i><Play/>播放与详情</i>
-            </button>
+            <VideoAssetPreview asset={asset} onOpen={openAsset}/>
             <div className="video-asset-meta"><span>{assetDuration === -1 || assetDuration == null ? "智能时长" : `${assetDuration}s`}</span><span>{assetRatio}</span></div>
-            <footer><div><b>{asset.prompt || asset.title || "未命名视频"}</b><small>{asset.model} · {formatTime(asset.createdAt)}</small></div><button type="button" onClick={() => openRun(asset.sourceRunId)}><RefreshCw/>再次创作</button><button type="button" aria-label="查看视频详情" onClick={() => openAsset(asset)}><Maximize2/></button></footer>
+            <footer><div><b>{asset.prompt || asset.title || "未命名视频"}</b><small>{asset.model} · {formatTime(asset.createdAt)}</small></div><button type="button" onClick={() => openRun(asset.sourceRunId)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" onClick={() => openAsset(asset)}><Maximize2/></button></footer>
           </article>;
         })}</div> : <div className="video-assets-empty"><span><Film/></span><h3>最近生成的视频会出现在这里</h3><p>点击生成后会先显示任务卡片与生成中画面，视频完成后原位替换为真实作品。</p><button type="button" onClick={openAssets}><Archive/>查看全局资产库</button></div>}
       </div>
       <footer className="text-workspace-footer developer-footer video-workspace-footer"><span><Database/>SQLite 已持久化 · video_runs / assets</span><b>{assets.filter((asset) => asset.isLocal).length}/{assets.length} 已保存原始视频</b></footer>
     </section>
-    <AssetDetail asset={detailAsset} run={detailRun} notify={notify} onDelete={deleteDetailAsset} onClose={() => setDetailAsset(null)}/>
+    <AssetDetail asset={detailAsset} run={detailRun} notify={notify} onDelete={deleteDetailAsset} onRecreate={(asset) => openRun(asset.sourceRunId, { closeDetail: true })} onClose={() => setDetailAsset(null)}/>
+    <VideoFailureDetail run={failureDetailRun} notify={notify} onClose={() => setFailureDetailRun(null)}/>
   </div>;
 }

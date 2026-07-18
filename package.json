@@ -21,6 +21,8 @@
     "build": "vite build && node scripts/prepare-sites-build.mjs",
     "preview": "vite preview",
     "test:references": "node --test tests/image-references.test.mjs",
+    "test:video-inputs": "node --test tests/video-inputs.test.mjs",
+    "test:libraries": "node --test tests/library-collections.test.mjs",
     "test:sites": "node --test tests/sites-worker.test.mjs"
   },
   "dependencies": {

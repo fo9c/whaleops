@@ -97,7 +97,7 @@ export function SettingsPage({ notify }) {
       <div><span>SETTINGS</span><h2>应用设置</h2><p>管理本地应用与外部服务连接。</p></div>
       <nav>
         <button className={activeSection === "provider" ? "active" : ""} onClick={() => setActiveSection("provider")}><Cloud/><span><b>模型服务商</b><small>API Key 与默认模型</small></span></button>
-        <button className={activeSection === "local" ? "active" : ""} onClick={() => setActiveSection("local")}><Database/><span><b>本地数据</b><small>对话与任务记录</small></span></button>
+        <button className={activeSection === "local" ? "active" : ""} onClick={() => setActiveSection("local")}><Database/><span><b>本地数据</b><small>对话与运行数据</small></span></button>
         <button className={activeSection === "security" ? "active" : ""} onClick={() => setActiveSection("security")}><ShieldCheck/><span><b>安全与隐私</b><small>本机加密存储</small></span></button>
       </nav>
       <div className="settings-local-note"><Database/><p><b>本地运行模式</b><small>配置和记录保存在本机 SQLite，不上传到平台服务器。</small></p></div>
