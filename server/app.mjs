@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { isIP } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { Transform } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import {
@@ -62,6 +62,7 @@ import {
   updateMaterial,
   updateVideoRun,
 } from "./store.mjs";
+import { assetDownloadName, attachmentDisposition } from "./download-name.mjs";
 
 const MAX_BODY_BYTES = 150 * 1024 * 1024;
 const SESSION_COOKIE = "yingyan_session";
@@ -612,7 +613,7 @@ async function archiveAssetRecord(asset) {
   return markAssetLocal(asset.id, { localFile, mimeType, byteSize: bytes.length });
 }
 
-function sendAssetMedia(response, asset) {
+function sendAssetMedia(response, asset, attachmentName = "") {
   if (!asset?.localFile) return json(response, 404, { error: "资产尚未保存到本地" });
   const safeName = path.basename(asset.localFile);
   const filePath = path.join(storageInfo.assetsDirectory, safeName);
@@ -622,8 +623,34 @@ function sendAssetMedia(response, asset) {
     "content-type": asset.mimeType || (asset.kind === "video" ? "video/mp4" : "image/png"),
     "content-length": fs.statSync(filePath).size,
     "cache-control": "private, max-age=31536000, immutable",
+    ...(attachmentName ? { "content-disposition": attachmentDisposition(attachmentName) } : {}),
   });
   fs.createReadStream(filePath).pipe(response);
+}
+
+async function sendAssetDownload(response, asset) {
+  if (!asset) return json(response, 404, { error: "资产不存在" });
+  const filename = assetDownloadName(asset);
+  if (asset.localFile) return sendAssetMedia(response, asset, filename);
+
+  let parsed;
+  try {
+    parsed = new URL(asset.mediaUrl);
+  } catch {
+    return json(response, 404, { error: "资产没有可用的下载地址" });
+  }
+  if (!/^https?:$/.test(parsed.protocol)) return json(response, 400, { error: "资产下载地址不受支持" });
+  const upstream = await fetch(parsed);
+  if (!upstream.ok || !upstream.body) return json(response, 502, { error: `上游媒体下载失败（${upstream.status}）` });
+  const contentLength = upstream.headers.get("content-length");
+  response.writeHead(200, {
+    ...responseCors(response),
+    "content-type": upstream.headers.get("content-type")?.split(";")[0] || asset.mimeType || (asset.kind === "video" ? "video/mp4" : "image/png"),
+    ...(contentLength ? { "content-length": contentLength } : {}),
+    "content-disposition": attachmentDisposition(filename),
+    "cache-control": "private, no-store",
+  });
+  Readable.fromWeb(upstream.body).pipe(response);
 }
 
 function apiError(message, statusCode = 400, code = null) {
@@ -2070,6 +2097,10 @@ export async function handleApi(request, response) {
     if (request.method === "GET" && /^\/api\/assets\/[^/]+\/media$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").at(-2));
       return sendAssetMedia(response, getAsset(id));
+    }
+    if (request.method === "GET" && /^\/api\/assets\/[^/]+\/download$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").at(-2));
+      return sendAssetDownload(response, getAsset(id));
     }
     if (request.method === "POST" && /^\/api\/assets\/[^/]+\/archive$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").at(-2));
