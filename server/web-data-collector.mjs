@@ -180,6 +180,95 @@ function authenticatedCookieEvidence(cookies) {
   };
 }
 
+function collectHttpUrls(value, output, depth = 0) {
+  if (depth > 6 || value == null) return;
+  if (typeof value === "string") {
+    try {
+      const url = new URL(value);
+      if (["http:", "https:"].includes(url.protocol)) output.add(url.href);
+    } catch {}
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.slice(0, 100).forEach((item) => collectHttpUrls(item, output, depth + 1));
+    return;
+  }
+  if (typeof value === "object") {
+    Object.values(value).slice(0, 100).forEach((item) => collectHttpUrls(item, output, depth + 1));
+  }
+}
+
+export function normalizeDouyinApiDetail(payload) {
+  const detail = payload?.aweme_detail || payload?.awemeDetail || payload?.item || null;
+  if (!detail || typeof detail !== "object") return null;
+  const video = detail.video && typeof detail.video === "object" ? detail.video : {};
+  const authorInfo = detail.author && typeof detail.author === "object" ? detail.author : {};
+  const control = detail.video_control && typeof detail.video_control === "object"
+    ? detail.video_control
+    : detail.videoControl && typeof detail.videoControl === "object"
+      ? detail.videoControl
+      : {};
+  const mediaUrls = new Set();
+  [
+    video.download_addr,
+    video.downloadAddr,
+    video.play_addr,
+    video.playAddr,
+    video.play_addr_h264,
+    video.play_addr_265,
+    video.misc_download_addrs,
+    video.bit_rate,
+    video.bitRate,
+  ].forEach((value) => collectHttpUrls(value, mediaUrls));
+  const coverUrls = new Set();
+  [video.cover, video.origin_cover, video.originCover, video.cover_original_scale]
+    .forEach((value) => collectHttpUrls(value, coverUrls));
+  const durationValue = Number(video.duration ?? detail.duration ?? 0);
+  const widthValue = Number(video.width ?? detail.width ?? 0);
+  const heightValue = Number(video.height ?? detail.height ?? 0);
+  const preventDownloadType = Number(control.prevent_download_type ?? control.preventDownloadType ?? 0);
+  const downloadAllowed = control.allow_download === true
+    && detail.prevent_download !== true
+    && (!Number.isFinite(preventDownloadType) || preventDownloadType === 0);
+  return {
+    detailFound: true,
+    metadata: {
+      id: String(detail.aweme_id || detail.awemeId || detail.id || ""),
+      title: String(detail.desc || detail.item_title || detail.title || ""),
+      author: {
+        id: String(authorInfo.uid || authorInfo.user_id || authorInfo.userId || ""),
+        secUid: String(authorInfo.sec_uid || authorInfo.secUid || ""),
+        nickname: String(authorInfo.nickname || authorInfo.nickName || ""),
+      },
+      durationMs: Number.isFinite(durationValue) && durationValue > 0 ? durationValue : null,
+      width: Number.isFinite(widthValue) && widthValue > 0 ? widthValue : null,
+      height: Number.isFinite(heightValue) && heightValue > 0 ? heightValue : null,
+      coverUrl: [...coverUrls][0] || "",
+      downloadAllowed,
+    },
+    mediaUrls: [...mediaUrls].slice(0, 32),
+  };
+}
+
+function waitForDouyinDetailResponse(page, expectedContentId, timeout = 12_000) {
+  if (typeof page?.waitForResponse !== "function") return Promise.resolve(null);
+  return page.waitForResponse((response) => {
+    try {
+      const url = new URL(response.url());
+      return response.status() === 200
+        && url.protocol === "https:"
+        && hostnameMatches(url.hostname, "douyin.com")
+        && url.pathname === "/aweme/v1/web/aweme/detail/"
+        && url.searchParams.get("aweme_id") === expectedContentId;
+    } catch {
+      return false;
+    }
+  }, { timeout }).then(async (response) => {
+    const payload = await response.json().catch(() => null);
+    return normalizeDouyinApiDetail(payload);
+  }).catch(() => null);
+}
+
 export function findBrowserExecutable(environment = process.env, platform = process.platform) {
   const explicit = String(environment.YINGYAN_BROWSER_EXECUTABLE || "").trim();
   if (explicit && fs.existsSync(explicit)) return explicit;
@@ -682,8 +771,20 @@ export class WebDataCollector {
         });
       }
       session.state = "resolving";
+      const apiDetailPromise = waitForDouyinDetailResponse(session.page, expectedVideoId(target));
       await session.page.goto(target.canonicalUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
-      const page = await inspectDouyinPage(session.page);
+      const [renderedPage, apiDetail] = await Promise.all([
+        inspectDouyinPage(session.page),
+        apiDetailPromise,
+      ]);
+      const page = apiDetail?.detailFound
+        ? {
+            ...renderedPage,
+            detailFound: true,
+            metadata: apiDetail.metadata,
+            mediaUrls: apiDetail.mediaUrls,
+          }
+        : renderedPage;
       const canonicalUrl = `https://www.douyin.com/video/${expectedVideoId(target)}`;
       const metadata = {
         ...(page.metadata || {}),

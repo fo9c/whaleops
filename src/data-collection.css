@@ -89,7 +89,7 @@
 .data-submit-bar > button:hover:not(:disabled) { transform: translateY(-1px); background: var(--brand-600); border-color: var(--brand-600); box-shadow: 0 9px 22px rgba(77,107,254,.22); }
 .data-submit-bar > button:disabled { color: #a3aab3; background: #edf0f3; border-color: #e2e6ea; box-shadow: none; cursor: not-allowed; }
 .data-submit-bar > button svg { width: 16px; }
-.data-submit-bar > button svg:last-child { margin-left: auto; }
+.data-submit-bar > button svg { flex: 0 0 16px; }
 
 .data-result-head > div { min-width: 0; display: flex; align-items: center; gap: 9px; }
 .data-result-head > div > span {
