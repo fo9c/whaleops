@@ -204,7 +204,8 @@ test("collector API parses the sample URL and enforces platform login before res
   assert.equal(parsed.platform, "douyin");
   assert.equal(parsed.contentId, "7679096768084069641");
   assert.equal(parsed.access.state, "login_required");
-  assert.equal(parsed.access.action, "open_platform_login");
+  assert.equal(parsed.access.action, "start_web_login");
+  assert.equal(parsed.access.transport, "web_managed_browser");
 
   const missingLoginResponse = await fetch(`${baseUrl}/api/collector/resolve`, {
     method: "POST",
@@ -216,7 +217,7 @@ test("collector API parses the sample URL and enforces platform login before res
     error: "请先登录抖音后再提取视频",
     code: "login_required",
     platform: "douyin",
-    action: "open_platform_login",
+    action: "start_web_login",
   });
 
   const verificationResponse = await fetch(`${baseUrl}/api/collector/resolve`, {

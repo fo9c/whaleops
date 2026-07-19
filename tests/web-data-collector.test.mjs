@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import {
+  WebDataCollector,
+  findBrowserExecutable,
+  isPublicNetworkAddress,
+  parseDouyinMediaUrl,
+  textIndicatesChallenge,
+  webCollectorInternals,
+} from "../server/web-data-collector.mjs";
+
+const TARGET = {
+  platform: "douyin",
+  platformLabel: "抖音",
+  contentId: "7679096768084069641",
+  canonicalUrl: "https://www.douyin.com/video/7679096768084069641",
+};
+
+class FakePage {
+  constructor() {
+    this.cookieRows = [];
+    this.mode = "login";
+    this.closed = false;
+  }
+
+  browserContext() {
+    return { cookies: async () => this.cookieRows };
+  }
+
+  async setUserAgent() {}
+  async setRequestInterception() {}
+  on() {}
+  isClosed() { return this.closed; }
+  mainFrame() { return this; }
+  async goto() {}
+
+  async evaluate(operation) {
+    const source = String(operation);
+    if (source.includes("parseRenderData")) {
+      if (this.mode === "resolved") {
+        return {
+          pageTitle: "PG小子是什么意思？",
+          pageDescription: "示例描述",
+          loginPromptDetected: false,
+          challengeDetected: false,
+          loginText: "",
+          qrCode: "",
+          detailFound: true,
+          metadata: {
+            id: TARGET.contentId,
+            title: "PG小子是什么意思？",
+            author: { nickname: "门老师" },
+            durationMs: 144684,
+            width: 3840,
+            height: 2160,
+            coverUrl: "https://p3-sign.douyinpic.com/example.webp",
+            downloadAllowed: false,
+          },
+          mediaUrls: [],
+        };
+      }
+      return {
+        pageTitle: "抖音",
+        pageDescription: "",
+        loginPromptDetected: true,
+        challengeDetected: false,
+        loginText: "扫码登录",
+        qrCode: `data:image/png;base64,${Buffer.from("fake-qr").toString("base64")}`,
+        detailFound: false,
+        metadata: null,
+        mediaUrls: [],
+      };
+    }
+    if (source.includes("document.body")) {
+      return { qr: "", scanned: false, expired: false };
+    }
+    return null;
+  }
+}
+
+function fakeBrowserLaunch(page) {
+  return async () => {
+    const listeners = new Map();
+    return {
+      connected: true,
+      pages: async () => [page],
+      userAgent: async () => "Mozilla/5.0 HeadlessChrome/140 Safari/537.36",
+      on: (event, handler) => listeners.set(event, handler),
+      close: async () => { page.closed = true; },
+    };
+  };
+}
+
+test("web collector URL and network policies fail closed", () => {
+  assert.ok(parseDouyinMediaUrl("https://www.douyin.com/aweme/v1/play/?video_id=test"));
+  assert.ok(parseDouyinMediaUrl("https://v3-web.douyinvod.com/video/file.mp4"));
+  for (const rejected of [
+    "http://www.douyin.com/aweme/v1/play/?video_id=test",
+    "https://www.douyin.com/video/7679096768084069641",
+    "https://v3-web.douyinvod.com.evil.example/video.mp4",
+    "https://127.0.0.1/video.mp4",
+  ]) assert.equal(parseDouyinMediaUrl(rejected), null, rejected);
+
+  for (const address of ["127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "fc00::1"]) {
+    assert.equal(isPublicNetworkAddress(address), false, address);
+  }
+  assert.equal(isPublicNetworkAddress("1.1.1.1"), true);
+  assert.equal(webCollectorInternals.isSyntheticProxyAddress("198.18.0.214"), true);
+  assert.equal(webCollectorInternals.loginNavigationAllowed("https://passport.douyin.com/login"), true);
+  assert.equal(webCollectorInternals.loginNavigationAllowed("https://douyin.com.evil.example/login"), false);
+});
+
+test("browser executable resolution honors an explicit existing path", () => {
+  assert.equal(findBrowserExecutable({ YINGYAN_BROWSER_EXECUTABLE: process.execPath }, process.platform), process.execPath);
+  assert.equal(findBrowserExecutable({ YINGYAN_BROWSER_EXECUTABLE: "/definitely/missing" }, "unknown"), "");
+});
+
+test("ordinary SMS login copy is not mistaken for a security challenge", () => {
+  assert.equal(textIndicatesChallenge("手机号登录 获取验证码 验证码登录"), false);
+  assert.equal(textIndicatesChallenge("请拖动下方滑块完成验证"), true);
+  assert.equal(textIndicatesChallenge("访问过于频繁，请稍后再试"), true);
+});
+
+test("web login exposes only a QR state and resumes with backend cookie evidence", async (context) => {
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-web-collector-"));
+  const page = new FakePage();
+  const collector = new WebDataCollector({
+    dataDirectory,
+    executablePath: process.execPath,
+    launch: fakeBrowserLaunch(page),
+  });
+  context.after(async () => {
+    await collector.close();
+    fs.rmSync(dataDirectory, { recursive: true, force: true });
+  });
+
+  const initial = await collector.status("user-1");
+  assert.equal(initial.authenticated, false);
+  assert.equal(initial.action, "start_web_login");
+  assert.equal(initial.qrCode, null);
+
+  const login = await collector.startLogin("user-1", TARGET);
+  assert.equal(login.state, "qr_ready");
+  assert.match(login.qrCode, /^data:image\/png;base64,/);
+  assert.equal(Object.hasOwn(login, "cookies"), false);
+
+  page.cookieRows = [
+    { name: "sessionid", value: "server-only", expires: -1 },
+    { name: "uid_tt", value: "server-only-user", expires: -1 },
+  ];
+  const authenticated = await collector.status("user-1");
+  assert.equal(authenticated.authenticated, true);
+  assert.equal(authenticated.requiresLogin, false);
+  assert.equal(authenticated.qrCode, null);
+
+  page.mode = "resolved";
+  const result = await collector.resolve("user-1", TARGET);
+  assert.equal(result.code, "DOWNLOAD_NOT_ALLOWED");
+  assert.equal(result.metadata.id, TARGET.contentId);
+  assert.equal(result.metadata.author.nickname, "门老师");
+  assert.equal(result.localAsset, undefined);
+});
