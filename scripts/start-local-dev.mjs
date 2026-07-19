@@ -8,7 +8,7 @@ const viteExecutable = path.join(root, "node_modules", "vite", "bin", "vite.js")
 const lanMode = process.argv.includes("--lan");
 const uiHost = lanMode ? "0.0.0.0" : "127.0.0.1";
 
-const api = spawn(nodeExecutable, [path.join(root, "server", "index.mjs")], {
+const api = spawn(nodeExecutable, ["--watch", path.join(root, "server", "index.mjs")], {
   cwd: root,
   env: {
     ...process.env,

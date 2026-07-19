@@ -6,6 +6,7 @@ import {
   TriangleAlert, WandSparkles, X, Zap,
 } from "lucide-react";
 import { apiRequest, fetchAuthenticatedMedia, getProvider } from "./api.js";
+import { newestFirst, visibleVideoTasks } from "./video-gallery-order.js";
 import { AssetDetail, useAssetMediaUrl } from "./AssetLibrary.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 
@@ -722,10 +723,8 @@ export function VideoGeneration({ notify, openAssets }) {
   const canSubmit = model.trim() && durationIsValid && (prompt.trim() || validMedia.length) && !missingMedia && !uploadingIds.size && !submitting && !restoringMedia;
   const referenceMedia = mode === "reference" ? media.filter((item) => item.url || item.name) : [];
   const assetRunIds = new Set(assets.map((asset) => asset.sourceRunId).filter(Boolean));
-  const visibleRunMap = new Map();
-  if (lastRun && (RUNNING_STATUSES.has(lastRun.taskStatus) || PROBLEM_STATUSES.has(lastRun.taskStatus) || lastRun.taskStatus === "SUCCEEDED") && !assetRunIds.has(lastRun.id)) visibleRunMap.set(lastRun.id, lastRun);
-  runs.filter((run) => (RUNNING_STATUSES.has(run.taskStatus) || PROBLEM_STATUSES.has(run.taskStatus)) && !assetRunIds.has(run.id)).forEach((run) => visibleRunMap.set(run.id, run));
-  const taskEntries = [...(pendingSubmission ? [pendingSubmission] : []), ...visibleRunMap.values()];
+  const taskEntries = visibleVideoTasks({ pendingSubmission, lastRun, runs, assetRunIds });
+  const orderedAssets = newestFirst(assets);
   const activeTaskCount = taskEntries.filter((run) => !PROBLEM_STATUSES.has(run.taskStatus)).length;
 
   return <div className="text-tool-layout developer-playground video-playground">
@@ -838,7 +837,7 @@ export function VideoGeneration({ notify, openAssets }) {
       <div className="video-assets-surface">
         {(taskEntries.length || assets.length) ? <div className="video-assets-grid">
           {taskEntries.map((run) => <VideoTaskPlaceholder run={run} refreshing={refreshing} onRefresh={refreshRun} onEdit={recreateRun} onViewDetails={openFailureDetails} key={run.id}/>)}
-          {assets.map((asset) => {
+          {orderedAssets.map((asset) => {
           const assetRatio = asset.metadata?.usage?.ratio || asset.metadata?.parameters?.ratio || "adaptive";
           const assetDuration = asset.metadata?.usage?.duration ?? asset.metadata?.parameters?.duration;
           return <article className="video-asset-card" key={asset.id}>
