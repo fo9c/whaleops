@@ -1,0 +1,645 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Clipboard,
+  Clock3,
+  Copy,
+  Download,
+  ExternalLink,
+  FileVideo2,
+  Info,
+  Link2,
+  LoaderCircle,
+  LockKeyhole,
+  MonitorUp,
+  RefreshCw,
+  ScanSearch,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import { parseCollectorUrl } from "./api.js";
+
+const SAMPLE_URL = "https://www.douyin.com/jingxuan?modal_id=7679096768084069641";
+
+const PLATFORM_RULES = Object.freeze({
+  "douyin.com": { platform: "douyin", label: "抖音", kind: "direct" },
+  "www.douyin.com": { platform: "douyin", label: "抖音", kind: "direct" },
+  "v.douyin.com": { platform: "douyin", label: "抖音", kind: "short" },
+  "kuaishou.com": { platform: "kuaishou", label: "快手", kind: "direct" },
+  "www.kuaishou.com": { platform: "kuaishou", label: "快手", kind: "direct" },
+  "v.kuaishou.com": { platform: "kuaishou", label: "快手", kind: "short" },
+  "xiaohongshu.com": { platform: "xiaohongshu", label: "小红书", kind: "direct" },
+  "www.xiaohongshu.com": { platform: "xiaohongshu", label: "小红书", kind: "direct" },
+  "xhslink.com": { platform: "xiaohongshu", label: "小红书", kind: "short" },
+  "www.xhslink.com": { platform: "xiaohongshu", label: "小红书", kind: "short" },
+});
+
+function identifyUrl(value) {
+  const input = String(value || "").trim();
+  if (!input) return { state: "empty", message: "粘贴作品链接后自动识别" };
+
+  let url;
+  try {
+    url = new URL(input);
+  } catch {
+    return { state: "invalid", message: "链接格式不完整，请粘贴完整的 HTTPS 地址" };
+  }
+
+  if (url.protocol !== "https:") {
+    return { state: "invalid", message: "仅支持 HTTPS 作品链接" };
+  }
+  if (url.username || url.password || url.port) {
+    return { state: "invalid", message: "链接不能包含登录信息或自定义端口" };
+  }
+
+  const rule = PLATFORM_RULES[url.hostname.toLowerCase().replace(/\.$/, "")];
+  if (!rule) {
+    return { state: "invalid", message: "目前仅支持抖音、快手和小红书的公开作品链接" };
+  }
+  if (rule.kind === "short") {
+    if (!url.pathname || url.pathname === "/") {
+      return { state: "invalid", platform: rule.platform, platformLabel: rule.label, message: `${rule.label}短链接缺少分享标识` };
+    }
+    return {
+      state: "valid",
+      platform: rule.platform,
+      platformLabel: rule.label,
+      linkType: "分享短链接",
+      contentId: null,
+      needsResolution: true,
+    };
+  }
+
+  let contentId = "";
+  let linkType = "";
+  if (rule.platform === "douyin") {
+    const videoMatch = url.pathname.match(/^\/video\/(\d{5,32})\/?$/);
+    if (videoMatch) {
+      contentId = videoMatch[1];
+      linkType = "作品视频";
+    } else if (/^\/jingxuan\/?$/.test(url.pathname) && /^\d{5,32}$/.test(url.searchParams.get("modal_id") || "")) {
+      contentId = url.searchParams.get("modal_id");
+      linkType = "精选视频";
+    }
+  } else if (rule.platform === "kuaishou") {
+    contentId = url.pathname.match(/^\/short-video\/([A-Za-z0-9_-]{5,80})\/?$/)?.[1] || "";
+    if (contentId) linkType = "作品视频";
+  } else {
+    contentId = url.pathname.match(/^\/explore\/([A-Za-z0-9_-]{5,80})\/?$/)?.[1] || "";
+    if (contentId) linkType = "笔记视频";
+  }
+
+  if (!contentId) {
+    return {
+      state: "invalid",
+      platform: rule.platform,
+      platformLabel: rule.label,
+      message: `已识别${rule.label}，但暂不支持这个链接类型`,
+    };
+  }
+
+  return {
+    state: "valid",
+    platform: rule.platform,
+    platformLabel: rule.label,
+    linkType,
+    contentId,
+    needsResolution: false,
+  };
+}
+
+function formatDuration(durationMs) {
+  const totalSeconds = Math.max(0, Math.round(Number(durationMs || 0) / 1000));
+  if (!totalSeconds) return "—";
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = String(totalSeconds % 60).padStart(2, "0");
+  return `${minutes}:${seconds}`;
+}
+
+function safeMediaUrl(value, protocols) {
+  try {
+    const parsed = new URL(String(value || ""));
+    return protocols.includes(parsed.protocol) ? parsed.href : "";
+  } catch {
+    return "";
+  }
+}
+
+function normalizedResult(payload, parsedTarget, sourceUrl) {
+  const metadata = payload?.metadata && typeof payload.metadata === "object" ? payload.metadata : {};
+  const author = metadata.author && typeof metadata.author === "object" ? metadata.author : {};
+  const localAsset = payload?.localAsset && typeof payload.localAsset === "object" ? payload.localAsset : null;
+  return {
+    code: payload?.code || "",
+    state: payload?.state || "resolved",
+    platform: payload?.platform || parsedTarget?.platform || "",
+    platformLabel: parsedTarget?.platformLabel || "短视频平台",
+    contentId: String(metadata.id || parsedTarget?.contentId || ""),
+    title: String(metadata.title || metadata.pageDescription || metadata.pageTitle || "未命名视频").trim(),
+    author: String(author.nickname || metadata.authorName || "未知作者").trim(),
+    durationMs: Number(metadata.durationMs || 0) || null,
+    width: Number(metadata.width || 0) || null,
+    height: Number(metadata.height || 0) || null,
+    coverUrl: safeMediaUrl(metadata.coverUrl, ["https:"]),
+    canonicalUrl: safeMediaUrl(metadata.canonicalUrl || parsedTarget?.canonicalUrl || sourceUrl, ["https:"]),
+    downloadAllowed: metadata.downloadAllowed === true,
+    localAsset: localAsset?.localUrl
+      ? { ...localAsset, localUrl: safeMediaUrl(localAsset.localUrl, ["yingyan-media:"]) }
+      : null,
+    message: String(payload?.message || ""),
+  };
+}
+
+function RecognitionSummary({ recognition, target, onCopy }) {
+  if (recognition.state !== "valid") {
+    return <div className={`data-url-feedback ${recognition.state}`} role="status">
+      {recognition.state === "invalid" ? <AlertCircle /> : <Link2 />}
+      <span>{recognition.message}</span>
+    </div>;
+  }
+
+  const resolved = target || recognition;
+  return <div className="data-recognition-card" role="status" aria-live="polite" aria-label="链接识别结果">
+    <div className="data-recognition-head">
+      <span><CheckCircle2 />已匹配链接规则</span>
+      <small>无需手动选择平台</small>
+    </div>
+    <dl>
+      <div><dt>来源平台</dt><dd><i className={`platform-dot ${resolved.platform}`} />{resolved.platformLabel}</dd></div>
+      <div><dt>链接类型</dt><dd>{resolved.linkType || (resolved.source === "short_redirect" ? "分享短链接" : "作品视频")}</dd></div>
+      <div>
+        <dt>内容 ID</dt>
+        <dd className="data-content-id">
+          <code>{resolved.contentId || "解析跳转后识别"}</code>
+          {resolved.contentId && <button type="button" aria-label="复制内容 ID" title="复制内容 ID" onClick={() => onCopy(resolved.contentId)}><Copy /></button>}
+        </dd>
+      </div>
+    </dl>
+  </div>;
+}
+
+function EmptyResult() {
+  return <div className="data-empty-result">
+    <div className="data-empty-icon"><ScanSearch /></div>
+    <h3>等待解析作品链接</h3>
+    <p>提交后会依次校验链接规则、平台登录态和页面渲染结果，只展示实际读取到的视频信息。</p>
+    <div className="data-flow" aria-label="解析流程">
+      <span><Link2 /><b>识别 URL</b><small>平台与内容 ID</small></span>
+      <ArrowRight />
+      <span><LockKeyhole /><b>校验登录</b><small>独立平台会话</small></span>
+      <ArrowRight />
+      <span><FileVideo2 /><b>读取作品</b><small>元数据与权限</small></span>
+    </div>
+    <div className="data-empty-note"><ShieldCheck /><span><b>登录信息留在平台窗口</b><small>本工具不会要求输入账号密码，也不会把 Cookie 暴露给页面。</small></span></div>
+  </div>;
+}
+
+function ProgressResult({ status, platformLabel }) {
+  const steps = [
+    ["parsing", "识别链接", "确认平台、链接类型和内容 ID"],
+    ["checking", "检查登录态", `读取${platformLabel || "平台"}独立会话状态`],
+    ["resolving", "解析作品页面", "读取已渲染的结构化视频信息"],
+  ];
+  const activeIndex = Math.max(0, steps.findIndex(([key]) => key === status));
+  return <div className="data-progress-result" aria-live="polite">
+    <LoaderCircle className="data-spinner" />
+    <h3>{steps[activeIndex]?.[1] || "正在处理"}</h3>
+    <p>{steps[activeIndex]?.[2] || "请稍候"}</p>
+    <ol>
+      {steps.map(([key, title], index) => <li key={key} className={index < activeIndex ? "done" : index === activeIndex ? "active" : ""}>
+        <span>{index < activeIndex ? <Check /> : index + 1}</span><b>{title}</b>
+      </li>)}
+    </ol>
+  </div>;
+}
+
+function ErrorResult({ error, retry }) {
+  return <div className="data-error-result" role="alert">
+    <span><AlertCircle /></span>
+    <h3>暂时无法完成解析</h3>
+    <p>{error?.message || "页面没有返回可验证的视频信息，请检查链接后重试。"}</p>
+    {error?.code && <code>{error.code}</code>}
+    <button type="button" onClick={retry}><RefreshCw />重新解析</button>
+  </div>;
+}
+
+function VideoResult({ result, onDownload, downloading, retry }) {
+  const hasVideo = Boolean(result.localAsset?.localUrl);
+  const dimensions = result.width && result.height ? `${result.width} × ${result.height}` : "—";
+  const downloadable = result.downloadAllowed && hasVideo;
+  return <div className="data-video-result">
+    <div className="data-media-stage">
+      {hasVideo
+        ? <video src={result.localAsset.localUrl} poster={result.coverUrl || undefined} controls preload="metadata" />
+        : result.coverUrl
+          ? <img src={result.coverUrl} alt={result.title ? `${result.title}封面` : "视频封面"} />
+          : <div className="data-media-unavailable"><FileVideo2 /><b>已读取作品信息</b><small>平台未提供可在本机播放的媒体文件</small></div>}
+      <div className="data-media-badges">
+        <span><CheckCircle2 />真实页面结果</span>
+        {!hasVideo && <span className="muted">{result.coverUrl ? "封面预览" : "无媒体预览"}</span>}
+      </div>
+    </div>
+    <div className="data-result-body">
+      <div className="data-result-title">
+        <div>
+          <small>{result.platformLabel} · {result.contentId || "内容 ID 未返回"}</small>
+          <h3 title={result.title}>{result.title}</h3>
+          <p>{result.author}</p>
+        </div>
+        <button type="button" aria-label="重新解析" title="重新解析" onClick={retry}><RefreshCw /></button>
+      </div>
+      <dl className="data-result-metrics">
+        <div><dt><Clock3 />视频时长</dt><dd>{formatDuration(result.durationMs)}</dd></div>
+        <div><dt><MonitorUp />画面尺寸</dt><dd>{dimensions}</dd></div>
+        <div><dt><Link2 />内容 ID</dt><dd>{result.contentId || "—"}</dd></div>
+      </dl>
+      <div className={`data-permission-card ${downloadable ? "allowed" : "blocked"}`}>
+        <span>{downloadable ? <CheckCircle2 /> : <LockKeyhole />}</span>
+        <div>
+          <b>{downloadable ? "允许下载" : "当前作品不可下载"}</b>
+          <small>{downloadable
+            ? "媒体已通过已登录会话解析并归档到本机。"
+            : result.message || "发布者或平台未开放该视频下载。"}</small>
+        </div>
+      </div>
+      <div className="data-result-actions">
+        <button type="button" className="primary" disabled={!downloadable || downloading} onClick={onDownload}>
+          {downloading ? <LoaderCircle className="data-spinner" /> : <Download />}
+          {downloading ? "正在保存" : "下载视频"}
+        </button>
+        {result.canonicalUrl && <button type="button" onClick={() => window.open(result.canonicalUrl, "_blank", "noopener,noreferrer")}><ExternalLink />查看原作品</button>}
+      </div>
+    </div>
+  </div>;
+}
+
+function LoginDialog({ dialog, onClose, onLogin, onRetry }) {
+  const dialogRef = useRef(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const waiting = dialog?.mode === "opening";
+  const desktopRequired = dialog?.mode === "desktop_required";
+  const verification = dialog?.mode === "verification";
+  const reauth = dialog?.mode === "reauth";
+  useEffect(() => {
+    if (!dialog) return undefined;
+    const background = [...document.querySelectorAll(".sidebar, .page-header, .data-input-panel, .data-result-panel")];
+    const previousState = background.map(element => ({
+      element,
+      inert: element.inert,
+      ariaHidden: element.getAttribute("aria-hidden"),
+    }));
+    background.forEach(element => {
+      element.inert = true;
+      element.setAttribute("aria-hidden", "true");
+    });
+
+    const focusTimer = requestAnimationFrame(() => {
+      const target = dialogRef.current?.querySelector("[autofocus]") || dialogRef.current;
+      target?.focus();
+    });
+    const handleKeys = event => {
+      if (event.key === "Escape" && !waiting) {
+        event.preventDefault();
+        closeRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = [...(dialogRef.current?.querySelectorAll(
+        "button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+      ) || [])].filter(element => element.getClientRects().length > 0);
+      if (!focusable.length) {
+        event.preventDefault();
+        dialogRef.current?.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable.at(-1);
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeys);
+    return () => {
+      cancelAnimationFrame(focusTimer);
+      document.removeEventListener("keydown", handleKeys);
+      previousState.forEach(({ element, inert, ariaHidden }) => {
+        element.inert = inert;
+        if (ariaHidden == null) element.removeAttribute("aria-hidden");
+        else element.setAttribute("aria-hidden", ariaHidden);
+      });
+    };
+  }, [dialog, waiting]);
+  if (!dialog) return null;
+  const title = desktopRequired
+    ? "请在桌面版完成登录"
+    : verification
+      ? `需要完成${dialog.platformLabel}安全验证`
+      : reauth
+        ? `需要重新登录${dialog.platformLabel}`
+      : `需要先登录${dialog.platformLabel}`;
+  return <div className="data-modal-backdrop" role="presentation" onMouseDown={event => event.target === event.currentTarget && !waiting && onClose()}>
+    <section ref={dialogRef} className="data-login-dialog" role="dialog" aria-modal="true" aria-labelledby="data-login-title" tabIndex="-1">
+      {!waiting && <button className="data-dialog-close" type="button" aria-label="关闭" onClick={onClose}><X /></button>}
+      <div className={`data-dialog-icon ${verification ? "warning" : ""}`}>{desktopRequired ? <MonitorUp /> : verification ? <AlertCircle /> : <LockKeyhole />}</div>
+      <h2 id="data-login-title">{title}</h2>
+      {waiting ? <>
+        <p>登录窗口已经打开，请在那里完成扫码、账号登录或验证码。窗口关闭后会自动继续解析。</p>
+        <div className="data-dialog-wait"><LoaderCircle className="data-spinner" /><span><b>正在等待登录结果</b><small>请勿在本工具内输入平台密码</small></span></div>
+      </> : desktopRequired ? <>
+        <p>浏览器预览不能安全持久化并复用第三方平台 Cookie。请在 Windows 桌面应用中打开此功能，再进入可见的{dialog.platformLabel}登录窗口。</p>
+        <div className="data-dialog-security"><ShieldCheck /><span>平台账号、密码与 Cookie 不会进入当前网页。</span></div>
+      </> : verification ? <>
+        <p>平台拦截了作品页面渲染。请在即将打开的可见窗口中手动完成验证码或安全校验，然后返回继续。</p>
+        <div className="data-dialog-security"><Info /><span>验证码只能由你本人在平台页面中完成。</span></div>
+      </> : reauth ? <>
+        <p>虽然检测到登录 Cookie，但作品页面仍显示登录墙，说明会话可能已经过期。请在可见的作品窗口中重新登录，关闭窗口后会再次校验。</p>
+        <div className="data-dialog-security"><ShieldCheck /><span>不会复用页面自报的登录状态，只以重新渲染的作品结果为准。</span></div>
+      </> : <>
+        <p>解析作品前需要确认有效的平台会话。登录会在独立的{dialog.platformLabel}窗口中完成，成功后系统会自动继续读取当前链接。</p>
+        <div className="data-dialog-security"><ShieldCheck /><span>不会收集账号密码，也不会向渲染页面暴露 Cookie。</span></div>
+      </>}
+      <footer>
+        {!waiting && <button type="button" className="secondary" autoFocus={desktopRequired} onClick={onClose}>{desktopRequired ? "我知道了" : "暂不登录"}</button>}
+        {!waiting && !desktopRequired && <button type="button" className="primary" autoFocus onClick={verification ? onRetry : onLogin}>
+          <ExternalLink />{verification ? `打开${dialog.platformLabel}验证窗口` : reauth ? `打开${dialog.platformLabel}重新登录` : `前往${dialog.platformLabel}登录`}
+        </button>}
+      </footer>
+    </section>
+  </div>;
+}
+
+export function DataCollection({ notify }) {
+  const [url, setUrl] = useState(SAMPLE_URL);
+  const [parsedTarget, setParsedTarget] = useState(null);
+  const [status, setStatus] = useState("idle");
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+  const [loginDialog, setLoginDialog] = useState(null);
+  const [downloading, setDownloading] = useState(false);
+  const requestId = useRef(0);
+  const submitButtonRef = useRef(null);
+  const recognition = useMemo(() => identifyUrl(url), [url]);
+  const collector = typeof window !== "undefined" ? window.desktopApp?.collector : null;
+
+  const copyValue = async value => {
+    try {
+      await navigator.clipboard.writeText(String(value));
+      notify?.("内容 ID 已复制");
+    } catch {
+      notify?.("复制失败，请手动选择内容 ID");
+    }
+  };
+
+  const pasteUrl = async () => {
+    try {
+      const value = await navigator.clipboard.readText();
+      if (!value.trim()) throw new Error();
+      requestId.current += 1;
+      setUrl(value.trim());
+      setParsedTarget(null);
+      setStatus("idle");
+      setError(null);
+      setResult(null);
+    } catch {
+      notify?.("无法读取剪贴板，请直接粘贴链接");
+    }
+  };
+
+  const openLoginDialog = (target, mode = "login") => {
+    setStatus("idle");
+    setLoginDialog({
+      mode,
+      platform: target.platform,
+      platformLabel: target.platformLabel || recognition.platformLabel || "平台",
+      target,
+    });
+  };
+
+  const dismissLoginDialog = () => {
+    setLoginDialog(null);
+    requestAnimationFrame(() => submitButtonRef.current?.focus());
+  };
+
+  const resolveDesktopPage = async (target, submittedUrl, currentRequest) => {
+    setStatus("resolving");
+    const payload = await collector.resolveAuthenticatedPage({
+      platform: target.platform,
+      url: target.canonicalUrl || submittedUrl,
+    });
+    if (currentRequest !== requestId.current) return;
+
+    if (payload?.ok || payload?.code === "DOWNLOAD_NOT_ALLOWED") {
+      setResult(normalizedResult(payload, target, submittedUrl));
+      setError(null);
+      setStatus("result");
+      return;
+    }
+    if (payload?.code === "LOGIN_REQUIRED" || payload?.state === "login_required") {
+      openLoginDialog(target, "reauth");
+      return;
+    }
+    if (payload?.code === "CHALLENGE_REQUIRED" || payload?.state === "challenge_required") {
+      openLoginDialog(target, "verification");
+      return;
+    }
+    throw Object.assign(new Error(payload?.message || "平台页面未返回可验证的视频信息"), {
+      code: payload?.code || "PAGE_RESOLUTION_FAILED",
+    });
+  };
+
+  const runExtraction = async () => {
+    const submittedUrl = url.trim();
+    if (recognition.state !== "valid") {
+      setError({ message: recognition.message || "请先输入受支持的视频链接", code: "INVALID_URL" });
+      setStatus("error");
+      return;
+    }
+
+    const currentRequest = requestId.current + 1;
+    requestId.current = currentRequest;
+    setError(null);
+    setResult(null);
+    setStatus("parsing");
+
+    try {
+      const target = await parseCollectorUrl(submittedUrl);
+      if (currentRequest !== requestId.current) return;
+      setParsedTarget({ ...target, linkType: recognition.linkType });
+      setStatus("checking");
+
+      if (!collector?.getPlatformLoginStatus || !collector?.resolveAuthenticatedPage) {
+        openLoginDialog(target, "login");
+        return;
+      }
+
+      const loginStatus = await collector.getPlatformLoginStatus(target.platform);
+      if (currentRequest !== requestId.current) return;
+      if (!loginStatus?.supported || loginStatus?.loginWindowSupported === false) {
+        setError({
+          message: `${target.platformLabel || "该平台"}登录窗口与页面解析尚未接入当前桌面版本`,
+          code: "PLATFORM_LOGIN_UNSUPPORTED",
+        });
+        setStatus("error");
+        return;
+      }
+      if (loginStatus?.state === "error") {
+        throw Object.assign(new Error(loginStatus.message || "无法读取平台登录状态"), { code: "LOGIN_STATUS_FAILED" });
+      }
+      if (!loginStatus?.authenticated) {
+        openLoginDialog(target, "login");
+        return;
+      }
+      await resolveDesktopPage(target, submittedUrl, currentRequest);
+    } catch (caught) {
+      if (currentRequest !== requestId.current) return;
+      setError({
+        message: caught?.message || "解析失败，请稍后重试",
+        code: caught?.code || caught?.payload?.code || "PARSE_FAILED",
+      });
+      setStatus("error");
+    }
+  };
+
+  const startLogin = async () => {
+    const current = loginDialog;
+    if (!current) return;
+    if (!collector?.openPlatformLogin) {
+      setLoginDialog({ ...current, mode: "desktop_required" });
+      return;
+    }
+
+    setLoginDialog({ ...current, mode: "opening" });
+    try {
+      const loginRequest = current.mode === "reauth"
+        ? { platform: current.platform, url: current.target.canonicalUrl || url.trim(), force: true }
+        : current.platform;
+      const loginStatus = await collector.openPlatformLogin(loginRequest);
+      if (!loginStatus?.authenticated) {
+        setLoginDialog({ ...current, mode: "login" });
+        notify?.("尚未检测到有效登录，请完成登录后再继续");
+        return;
+      }
+      setLoginDialog(null);
+      const currentRequest = requestId.current;
+      await resolveDesktopPage(current.target, url.trim(), currentRequest);
+    } catch (caught) {
+      setLoginDialog(null);
+      setError({ message: caught?.message || "无法打开平台登录窗口", code: "LOGIN_WINDOW_FAILED" });
+      setStatus("error");
+    }
+  };
+
+  const openVerification = async () => {
+    const current = loginDialog;
+    if (!current) return;
+    if (!collector?.openPlatformLogin) {
+      setLoginDialog({ ...current, mode: "desktop_required" });
+      return;
+    }
+    setLoginDialog({ ...current, mode: "opening" });
+    try {
+      const verificationRequest = { platform: current.platform, url: current.target.canonicalUrl || url.trim(), force: true };
+      const verificationStatus = await collector.openPlatformLogin(verificationRequest);
+      if (!verificationStatus?.authenticated) {
+        setLoginDialog({ ...current, mode: "verification" });
+        return;
+      }
+      setLoginDialog(null);
+      await resolveDesktopPage(current.target, url.trim(), requestId.current);
+    } catch (caught) {
+      setLoginDialog(null);
+      setError({ message: caught?.message || "无法打开平台验证窗口", code: "VERIFICATION_WINDOW_FAILED" });
+      setStatus("error");
+    }
+  };
+
+  const downloadVideo = async () => {
+    if (!result?.localAsset?.localUrl || !result.downloadAllowed || !collector?.saveMedia) return;
+    setDownloading(true);
+    try {
+      const saved = await collector.saveMedia({
+        localUrl: result.localAsset.localUrl,
+        suggestedName: result.title || "提取视频",
+      });
+      if (saved?.saved) notify?.("视频已保存到所选位置");
+      else if (saved?.state !== "cancelled") notify?.("未能保存视频，请重试");
+    } catch (caught) {
+      notify?.(caught?.message || "保存视频失败");
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const processing = ["parsing", "checking", "resolving"].includes(status);
+  return <section className="data-collection-layout">
+    <section className="data-input-panel">
+      <header className="data-panel-head">
+        <div><span><Link2 /></span><div><h2>链接解析</h2><p>按固定 URL 规则识别作品</p></div></div>
+        <small>单链接</small>
+      </header>
+      <div className="data-input-body">
+        <div className="data-url-field">
+          <span><label htmlFor="collector-video-url">视频链接</label><small>抖音解析 · 快手/小红书 URL 识别</small></span>
+          <div className={recognition.state === "invalid" ? "invalid" : recognition.state === "valid" ? "valid" : ""}>
+            <textarea
+              id="collector-video-url"
+              value={url}
+              spellCheck="false"
+              placeholder="粘贴完整的视频作品链接"
+              onChange={event => {
+                requestId.current += 1;
+                setUrl(event.target.value);
+                setParsedTarget(null);
+                setStatus("idle");
+                setError(null);
+                setResult(null);
+              }}
+            />
+            <button type="button" onClick={pasteUrl}><Clipboard />粘贴</button>
+          </div>
+        </div>
+        <RecognitionSummary recognition={recognition} target={parsedTarget} onCopy={copyValue} />
+        <div className="data-login-note">
+          <LockKeyhole />
+          <div><b>解析前需要平台登录</b><p>若平台登录墙阻止视频渲染，任务会立即停止并打开登录提示，不会返回模拟结果。</p></div>
+        </div>
+      </div>
+      <footer className="data-submit-bar">
+        <p><ShieldCheck />仅在独立平台会话中读取页面</p>
+        <button ref={submitButtonRef} type="button" disabled={processing || recognition.state !== "valid"} onClick={runExtraction}>
+          {processing ? <LoaderCircle className="data-spinner" /> : <ScanSearch />}
+          {processing ? "正在解析" : "开始解析"}
+          {!processing && <ArrowRight />}
+        </button>
+      </footer>
+    </section>
+
+    <section className="data-result-panel">
+      <header className="data-result-head">
+        <div><h2>解析结果</h2><span>{status === "result" ? "已完成" : processing ? "处理中" : "等待任务"}</span></div>
+        <small>只展示真实页面数据</small>
+      </header>
+      <div className="data-result-surface">
+        {status === "idle" && <EmptyResult />}
+        {processing && <ProgressResult status={status} platformLabel={(parsedTarget || recognition).platformLabel} />}
+        {status === "error" && <ErrorResult error={error} retry={runExtraction} />}
+        {status === "result" && result && <VideoResult result={result} onDownload={downloadVideo} downloading={downloading} retry={runExtraction} />}
+      </div>
+    </section>
+
+    <LoginDialog
+      dialog={loginDialog}
+      onClose={dismissLoginDialog}
+      onLogin={startLogin}
+      onRetry={openVerification}
+    />
+  </section>;
+}

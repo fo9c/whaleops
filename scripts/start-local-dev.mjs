@@ -5,10 +5,15 @@ import path from "node:path";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const nodeExecutable = process.execPath;
 const viteExecutable = path.join(root, "node_modules", "vite", "bin", "vite.js");
-const uiHost = process.argv.includes("--lan") ? "0.0.0.0" : "127.0.0.1";
+const lanMode = process.argv.includes("--lan");
+const uiHost = lanMode ? "0.0.0.0" : "127.0.0.1";
 
 const api = spawn(nodeExecutable, [path.join(root, "server", "index.mjs")], {
   cwd: root,
+  env: {
+    ...process.env,
+    ...(lanMode ? { YINGYAN_TRUST_PROXY: "1" } : {}),
+  },
   stdio: "inherit",
 });
 const vite = spawn(nodeExecutable, [viteExecutable, "--host", uiHost, "--port", "5174", "--strictPort"], {
