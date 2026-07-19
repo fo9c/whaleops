@@ -200,6 +200,17 @@
 .data-dialog-wait span { display: flex; flex-direction: column; gap: 3px; }
 .data-dialog-wait b { font-size: 11px; }
 .data-dialog-wait small { color: #64728b; font-size: 10.5px; }
+.data-dialog-qr {
+  width: 228px; height: 228px; margin: 18px auto 2px; padding: 11px; position: relative; display: grid; place-items: center;
+  background: #fff; border: 1px solid #dfe4ea; border-radius: 12px; box-shadow: 0 9px 28px rgba(35,45,63,.08);
+}
+.data-dialog-qr img { width: 100%; height: 100%; display: block; object-fit: contain; image-rendering: auto; }
+.data-dialog-qr > div { display: flex; flex-direction: column; align-items: center; gap: 9px; color: #687585; font-size: 11px; }
+.data-dialog-qr > div svg { width: 21px; }
+.data-dialog-qr.expired img { opacity: .15; filter: grayscale(1); }
+.data-dialog-qr.expired > span {
+  position: absolute; inset: 0; display: grid; place-items: center; color: #7a4c50; background: rgba(255,255,255,.56); font-size: 12px; font-weight: 720;
+}
 .data-login-dialog footer { margin-top: 22px; display: flex; justify-content: flex-end; gap: 9px; }
 .data-login-dialog footer button { min-height: 38px; padding: 0 13px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border-radius: 8px; cursor: pointer; font-size: 11px; font-weight: 690; }
 .data-login-dialog footer button.secondary { color: #59636f; background: #fff; border: 1px solid #dce1e7; }
@@ -249,6 +260,7 @@
   .data-progress-result li b { font-size: 10.5px; }
   .data-media-badges { max-width: calc(100% - 22px); flex-wrap: wrap; }
   .data-login-dialog { max-height: calc(100dvh - 24px); padding: 22px 17px 18px; }
+  .data-dialog-qr { width: 206px; height: 206px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .data-spinner { animation-duration: 1.8s; }
