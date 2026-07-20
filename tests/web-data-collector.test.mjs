@@ -96,6 +96,24 @@ function fakeBrowserLaunch(page) {
   };
 }
 
+function fakeConnectedBrowser(page, userDataDir) {
+  const listeners = new Map();
+  return {
+    connected: true,
+    pages: async () => [page],
+    userAgent: async () => "Mozilla/5.0 HeadlessChrome/140 Safari/537.36",
+    on: (event, handler) => listeners.set(event, handler),
+    close: async () => { page.closed = true; },
+    disconnect() {},
+    target: () => ({
+      createCDPSession: async () => ({
+        send: async () => ({ arguments: [`--user-data-dir=${userDataDir}`] }),
+        detach: async () => {},
+      }),
+    }),
+  };
+}
+
 test("web collector URL and network policies fail closed", () => {
   assert.ok(parseDouyinMediaUrl("https://www.douyin.com/aweme/v1/play/?video_id=test"));
   assert.ok(parseDouyinMediaUrl("https://v3-web.douyinvod.com/video/file.mp4"));
@@ -157,6 +175,60 @@ test("current Douyin detail responses normalize verified metadata and download p
     },
   });
   assert.equal(prevented.metadata.downloadAllowed, false);
+});
+
+test("web login safely adopts an existing isolated browser profile after a server restart", async (context) => {
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-web-collector-adopt-"));
+  const ownerUserId = "user-restart";
+  const userDataDir = path.join(
+    dataDirectory,
+    "collector-browser-sessions",
+    webCollectorInternals.safeOwnerKey(ownerUserId),
+    "douyin",
+  );
+  fs.mkdirSync(userDataDir, { recursive: true });
+  fs.writeFileSync(path.join(userDataDir, "DevToolsActivePort"), "45678\n/devtools/browser/fake\n");
+  const page = new FakePage();
+  let connectedUrl = "";
+  const collector = new WebDataCollector({
+    dataDirectory,
+    executablePath: process.execPath,
+    launch: async () => { throw new Error(`The browser is already running for ${userDataDir}`); },
+    connect: async ({ browserURL }) => {
+      connectedUrl = browserURL;
+      return fakeConnectedBrowser(page, userDataDir);
+    },
+  });
+  context.after(async () => {
+    await collector.close();
+    fs.rmSync(dataDirectory, { recursive: true, force: true });
+  });
+
+  const login = await collector.startLogin(ownerUserId, TARGET);
+  assert.equal(connectedUrl, "http://127.0.0.1:45678");
+  assert.equal(login.state, "qr_ready");
+  assert.match(login.qrCode, /^data:image\/png;base64,/);
+});
+
+test("browser launch failures never expose the local profile path", async (context) => {
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-web-collector-failure-"));
+  const collector = new WebDataCollector({
+    dataDirectory,
+    executablePath: process.execPath,
+    launch: async () => { throw new Error(`The browser is already running for ${dataDirectory}`); },
+    connect: async () => { throw new Error("connection failed"); },
+  });
+  context.after(async () => {
+    await collector.close();
+    fs.rmSync(dataDirectory, { recursive: true, force: true });
+  });
+
+  await assert.rejects(
+    collector.startLogin("user-failure", TARGET),
+    (error) => error.code === "browser_session_unavailable"
+      && !error.message.includes(dataDirectory)
+      && /\u5e73\u53f0\u767b\u5f55\u4f1a\u8bdd\u6682\u65f6\u4e0d\u53ef\u7528/.test(error.message),
+  );
 });
 
 test("web login exposes only a QR state and resumes with backend cookie evidence", async (context) => {
