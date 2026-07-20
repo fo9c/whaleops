@@ -38,7 +38,7 @@ test("parses supported direct video URLs into stable canonical targets", () => {
       contentType: "video",
       contentId: "7679096768084069641",
       canonicalUrl: "https://www.douyin.com/video/7679096768084069641",
-      source: "direct",
+      source: "selected_feed_modal",
       requiresResolution: false,
       redirectCount: 0,
     },
@@ -49,6 +49,28 @@ test("parses supported direct video URLs into stable canonical targets", () => {
   );
   assert.equal(parseDataCollectionUrl("https://www.kuaishou.com/short-video/3xfakeVideoId").platform, "kuaishou");
   assert.equal(parseDataCollectionUrl("https://www.xiaohongshu.com/explore/66abcdef1234567890abcdef").platform, "xiaohongshu");
+});
+
+test("normalizes Douyin profile modal URLs while retaining their entry context", () => {
+  const contentId = "7664686382040069859";
+  const authorProfile = parseDataCollectionUrl(
+    `https://www.douyin.com/user/MS4wLjABAAAAld8ZBkxRCl1efsKNhGjTs65vAUDUnde6uJnPCLS2VJMXdvu7tyCIOGYt2OugGtKk?from_tab_name=main&modal_id=${contentId}&relation=0&vid=${contentId}`,
+  );
+  const direct = parseDataCollectionUrl(`https://www.douyin.com/video/${contentId}`);
+  const selfLikes = parseDataCollectionUrl(
+    `https://www.douyin.com/user/self?from_tab_name=main&modal_id=${contentId}&showTab=like`,
+  );
+
+  assert.equal(authorProfile.canonicalUrl, `https://www.douyin.com/video/${contentId}`);
+  assert.equal(direct.canonicalUrl, `https://www.douyin.com/video/${contentId}`);
+  assert.equal(selfLikes.canonicalUrl, `https://www.douyin.com/video/${contentId}`);
+  assert.equal(authorProfile.source, "author_profile_modal");
+  assert.equal(direct.source, "direct_video");
+  assert.equal(selfLikes.source, "self_profile_likes_modal");
+  assert.throws(
+    () => parseDataCollectionUrl(`https://www.douyin.com/user/self?modal_id=${contentId}&vid=7664686382040069000`),
+    (error) => error instanceof DataCollectionError && error.code === "unsupported_url",
+  );
 });
 
 test("strict host and URL validation rejects lookalikes and unsupported paths", () => {

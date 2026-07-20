@@ -90,16 +90,59 @@ function identifyUrl(value) {
     };
   }
 
+  if (rule.platform === "douyin") {
+    const modalId = url.searchParams.get("modal_id") || "";
+    const videoId = url.searchParams.get("vid") || "";
+    if (modalId && videoId && modalId !== videoId) {
+      return {
+        state: "invalid",
+        platform: rule.platform,
+        platformLabel: rule.label,
+        message: "链接中的 modal_id 与 vid 不一致，为避免抓错作品已停止识别",
+      };
+    }
+  }
+
   let contentId = "";
   let linkType = "";
+  let source = "direct";
   if (rule.platform === "douyin") {
     const videoMatch = url.pathname.match(/^\/video\/(\d{5,32})\/?$/);
     if (videoMatch) {
       contentId = videoMatch[1];
-      linkType = "作品视频";
-    } else if (/^\/jingxuan\/?$/.test(url.pathname) && /^\d{5,32}$/.test(url.searchParams.get("modal_id") || "")) {
+      linkType = "作品直接链接";
+      source = "direct_video";
+    } else if (
+      /^\/jingxuan\/?$/.test(url.pathname)
+      && /^\d{5,32}$/.test(url.searchParams.get("modal_id") || "")
+      && (!url.searchParams.get("vid") || url.searchParams.get("vid") === url.searchParams.get("modal_id"))
+    ) {
       contentId = url.searchParams.get("modal_id");
-      linkType = "精选视频";
+      linkType = "精选页作品";
+      source = "selected_feed_modal";
+    } else {
+      const userMatch = url.pathname.match(/^\/user\/([^/]{1,240})\/?$/);
+      const modalId = url.searchParams.get("modal_id") || "";
+      const videoId = url.searchParams.get("vid") || "";
+      if (userMatch && /^\d{5,32}$/.test(modalId) && (!videoId || videoId === modalId)) {
+        contentId = modalId;
+        if (userMatch[1] !== "self") {
+          linkType = "作者主页作品";
+          source = "author_profile_modal";
+        } else {
+          const tab = String(url.searchParams.get("showTab") || "").toLowerCase();
+          if (tab === "like") {
+            linkType = "本人主页 · 喜欢列表";
+            source = "self_profile_likes_modal";
+          } else if (["collection", "collect", "favorite", "favourite"].includes(tab)) {
+            linkType = "本人主页 · 收藏列表";
+            source = "self_profile_collection_modal";
+          } else {
+            linkType = "本人主页作品";
+            source = "self_profile_modal";
+          }
+        }
+      }
     }
   } else if (rule.platform === "kuaishou") {
     contentId = url.pathname.match(/^\/short-video\/([A-Za-z0-9_-]{5,80})\/?$/)?.[1] || "";
@@ -124,6 +167,8 @@ function identifyUrl(value) {
     platformLabel: rule.label,
     linkType,
     contentId,
+    canonicalUrl: rule.platform === "douyin" ? `https://www.douyin.com/video/${contentId}` : undefined,
+    source,
     needsResolution: false,
   };
 }
@@ -254,9 +299,16 @@ function RecognitionSummary({ recognition, target, onCopy }) {
         <dt>内容 ID</dt>
         <dd className="data-content-id">
           <code>{resolved.contentId || "解析跳转后识别"}</code>
-          {resolved.contentId && <button type="button" aria-label="复制内容 ID" title="复制内容 ID" onClick={() => onCopy(resolved.contentId)}><Copy /></button>}
+          {resolved.contentId && <button type="button" aria-label="复制内容 ID" title="复制内容 ID" onClick={() => onCopy(resolved.contentId, "内容 ID")}><Copy /></button>}
         </dd>
       </div>
+      {resolved.canonicalUrl && <div>
+        <dt>规范链接</dt>
+        <dd className="data-content-id">
+          <code title={resolved.canonicalUrl}>{resolved.canonicalUrl}</code>
+          <button type="button" aria-label="复制规范链接" title="复制规范链接" onClick={() => onCopy(resolved.canonicalUrl, "规范链接")}><Copy /></button>
+        </dd>
+      </div>}
     </dl>
   </div>;
 }
@@ -563,13 +615,17 @@ export function DataCollection({ notify }) {
   const recognition = useMemo(() => identifyUrl(url), [url]);
   const collector = typeof window !== "undefined" ? window.desktopApp?.collector : null;
 
-  const targetFromRecord = record => ({
-    platform: record.platform,
-    platformLabel: record.platform === "douyin" ? "抖音" : "短视频平台",
-    linkType: record.platform === "douyin" ? "作品视频" : "历史作品",
-    contentId: record.contentId,
-    canonicalUrl: record.canonicalUrl,
-  });
+  const targetFromRecord = record => {
+    const sourceRecognition = identifyUrl(record.sourceUrl || record.canonicalUrl);
+    return {
+      platform: record.platform,
+      platformLabel: record.platform === "douyin" ? "抖音" : "短视频平台",
+      linkType: sourceRecognition.state === "valid" ? sourceRecognition.linkType : "历史作品",
+      source: sourceRecognition.state === "valid" ? sourceRecognition.source : "record",
+      contentId: record.contentId,
+      canonicalUrl: record.canonicalUrl,
+    };
+  };
 
   const upsertRecord = record => {
     if (!record?.id) return;
@@ -613,12 +669,12 @@ export function DataCollection({ notify }) {
     return () => { active = false; };
   }, []);
 
-  const copyValue = async value => {
+  const copyValue = async (value, label = "内容 ID") => {
     try {
       await navigator.clipboard.writeText(String(value));
-      notify?.("内容 ID 已复制");
+      notify?.(`${label} 已复制`);
     } catch {
-      notify?.("复制失败，请手动选择内容 ID");
+      notify?.(`复制失败，请手动选择${label}`);
     }
   };
 
