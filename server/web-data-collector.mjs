@@ -507,6 +507,7 @@ export class WebDataCollector {
     dataDirectory,
     executablePath,
     launch = puppeteer.launch,
+    connect = puppeteer.connect,
     lookup = dns.lookup,
     fetchImpl = fetch,
     allowSyntheticDns = process.env.YINGYAN_ALLOW_SYNTHETIC_DNS === "1",
@@ -516,6 +517,7 @@ export class WebDataCollector {
     this.mediaDirectory = path.join(this.dataDirectory, "collector-media");
     this.executablePath = executablePath || findBrowserExecutable();
     this.launch = launch;
+    this.connect = connect;
     this.lookup = lookup;
     this.fetchImpl = fetchImpl;
     this.allowSyntheticDns = allowSyntheticDns;
@@ -577,22 +579,35 @@ export class WebDataCollector {
     const ownerKey = safeOwnerKey(ownerUserId);
     const userDataDir = path.join(this.sessionsDirectory, ownerKey, PLATFORM);
     fs.mkdirSync(userDataDir, { recursive: true, mode: 0o700 });
-    const browser = await this.launch({
-      executablePath: this.executablePath,
-      headless: true,
-      userDataDir,
-      defaultViewport: { width: 1280, height: 900, deviceScaleFactor: 1 },
-      protocolTimeout: 30_000,
-      args: [
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-background-networking",
-        "--disable-component-update",
-        "--disable-features=Translate,MediaRouter,OptimizationHints",
-        "--disable-sync",
-        "--mute-audio",
-      ],
-    });
+    let browser;
+    try {
+      browser = await this.launch({
+        executablePath: this.executablePath,
+        headless: true,
+        userDataDir,
+        defaultViewport: { width: 1280, height: 900, deviceScaleFactor: 1 },
+        protocolTimeout: 30_000,
+        args: [
+          "--no-first-run",
+          "--no-default-browser-check",
+          "--disable-background-networking",
+          "--disable-component-update",
+          "--disable-features=Translate,MediaRouter,OptimizationHints",
+          "--disable-sync",
+          "--mute-audio",
+        ],
+      });
+    } catch {
+      browser = await this.connectExistingProfile(userDataDir).catch(() => null);
+      if (!browser) {
+        throw collectorError(
+          "browser_session_unavailable",
+          "平台登录会话暂时不可用，请稍后重试",
+          503,
+          { platform: PLATFORM },
+        );
+      }
+    }
     const pages = await browser.pages();
     const page = pages[0] || await browser.newPage();
     const originalUserAgent = await browser.userAgent();
@@ -632,6 +647,29 @@ export class WebDataCollector {
     return session;
   }
 
+  async connectExistingProfile(userDataDir) {
+    const activePortPath = path.join(userDataDir, "DevToolsActivePort");
+    const [portLine] = fs.readFileSync(activePortPath, "utf8").trim().split(/\s+/);
+    const port = Number(portLine);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Invalid browser debugging port");
+    const browser = await this.connect({ browserURL: `http://127.0.0.1:${port}` });
+    try {
+      const browserSession = await browser.target().createCDPSession();
+      const commandLine = await browserSession.send("Browser.getBrowserCommandLine");
+      await browserSession.detach().catch(() => {});
+      const directoryArgument = (commandLine.arguments || [])
+        .find((argument) => String(argument).startsWith("--user-data-dir="));
+      const actualDirectory = directoryArgument ? String(directoryArgument).slice("--user-data-dir=".length) : "";
+      if (!actualDirectory || path.resolve(actualDirectory) !== path.resolve(userDataDir)) {
+        throw new Error("Browser profile does not match the requested session");
+      }
+      return browser;
+    } catch (error) {
+      browser.disconnect();
+      throw error;
+    }
+  }
+
   async getSession(ownerUserId, { create = false } = {}) {
     const key = this.sessionKey(ownerUserId);
     let session = this.sessions.get(key);
@@ -640,7 +678,17 @@ export class WebDataCollector {
       session = null;
     }
     if (!session && create) {
-      session = await this.createSession(ownerUserId);
+      try {
+        session = await this.createSession(ownerUserId);
+      } catch (error) {
+        if (error instanceof DataCollectionError) throw error;
+        throw collectorError(
+          "browser_session_unavailable",
+          "平台登录会话暂时不可用，请稍后重试",
+          503,
+          { platform: PLATFORM },
+        );
+      }
       this.sessions.set(key, session);
     }
     if (session) session.lastActiveAt = Date.now();
