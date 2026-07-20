@@ -186,6 +186,22 @@ database.exec(`
   CREATE INDEX IF NOT EXISTS idx_device_bindings_user
   ON device_bindings(user_id);
 
+  CREATE TABLE IF NOT EXISTS collector_records (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL REFERENCES app_users(id),
+    platform TEXT NOT NULL,
+    content_id TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    canonical_url TEXT NOT NULL,
+    result_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(owner_user_id, platform, content_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_collector_records_owner_updated
+  ON collector_records(owner_user_id, updated_at DESC);
+
   CREATE TABLE IF NOT EXISTS audit_events (
     id TEXT PRIMARY KEY,
     action TEXT NOT NULL,
@@ -936,6 +952,82 @@ export function deleteConversation(id) {
 function parseJson(value, fallback) {
   if (!value) return fallback;
   try { return JSON.parse(value); } catch { return fallback; }
+}
+
+const COLLECTOR_RECORD_COLUMNS = `
+  id,
+  owner_user_id AS ownerUserId,
+  platform,
+  content_id AS contentId,
+  source_url AS sourceUrl,
+  canonical_url AS canonicalUrl,
+  result_json AS resultJson,
+  created_at AS createdAt,
+  updated_at AS updatedAt
+`;
+
+function mapCollectorRecord(row) {
+  if (!row) return null;
+  const { resultJson, ...record } = row;
+  return { ...record, result: parseJson(resultJson, {}) };
+}
+
+export function listCollectorRecords(ownerUserId, limit = 50) {
+  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
+  return database.prepare(`
+    SELECT ${COLLECTOR_RECORD_COLUMNS}
+    FROM collector_records
+    WHERE owner_user_id = ?
+    ORDER BY updated_at DESC
+    LIMIT ?
+  `).all(ownerUserId, safeLimit).map(mapCollectorRecord);
+}
+
+export function getCollectorRecord(id, ownerUserId) {
+  return mapCollectorRecord(database.prepare(`
+    SELECT ${COLLECTOR_RECORD_COLUMNS}
+    FROM collector_records
+    WHERE id = ? AND owner_user_id = ?
+  `).get(id, ownerUserId));
+}
+
+export function saveCollectorRecord({
+  ownerUserId,
+  platform,
+  contentId,
+  sourceUrl,
+  canonicalUrl,
+  result,
+}) {
+  const existing = database.prepare(`
+    SELECT id, created_at AS createdAt
+    FROM collector_records
+    WHERE owner_user_id = ? AND platform = ? AND content_id = ?
+  `).get(ownerUserId, platform, contentId);
+  const id = existing?.id || crypto.randomUUID();
+  const now = new Date().toISOString();
+  database.prepare(`
+    INSERT INTO collector_records (
+      id, owner_user_id, platform, content_id, source_url,
+      canonical_url, result_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(owner_user_id, platform, content_id) DO UPDATE SET
+      source_url = excluded.source_url,
+      canonical_url = excluded.canonical_url,
+      result_json = excluded.result_json,
+      updated_at = excluded.updated_at
+  `).run(
+    id,
+    ownerUserId,
+    platform,
+    contentId,
+    sourceUrl,
+    canonicalUrl,
+    JSON.stringify(result || {}),
+    existing?.createdAt || now,
+    now,
+  );
+  return getCollectorRecord(id, ownerUserId);
 }
 
 function mapImageRun(row) {
@@ -1822,6 +1914,7 @@ export function getDatabaseStats() {
     modelRuns: database.prepare("SELECT COUNT(*) AS count FROM model_runs").get().count,
     imageRuns: database.prepare("SELECT COUNT(*) AS count FROM image_runs").get().count,
     videoRuns: database.prepare("SELECT COUNT(*) AS count FROM video_runs").get().count,
+    collectorRecords: database.prepare("SELECT COUNT(*) AS count FROM collector_records").get().count,
     assets: database.prepare("SELECT COUNT(*) AS count FROM assets").get().count,
     localAssets: database.prepare("SELECT COUNT(*) AS count FROM assets WHERE local_file IS NOT NULL").get().count,
     materials: database.prepare("SELECT COUNT(*) AS count FROM materials").get().count,

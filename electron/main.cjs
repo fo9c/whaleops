@@ -561,6 +561,55 @@ function parseDouyinMediaUrl(value) {
   }
 }
 
+function collectorCandidateCodec(value) {
+  const codec = String(value || "").toLowerCase();
+  if (["h265", "hevc", "bytevc1", "bytevc2"].includes(codec)) return "h265";
+  if (["h264", "avc"].includes(codec)) return "h264";
+  return "unknown";
+}
+
+function selectCollectorMediaCandidates(values) {
+  const candidates = [];
+  const seen = new Set();
+  for (const value of Array.isArray(values) ? values : []) {
+    const parsed = parseDouyinMediaUrl(value?.url);
+    if (!parsed || seen.has(parsed.href) || value?.isDash) continue;
+    const descriptor = `${value?.container || ""} ${value?.source || ""} ${parsed.href}`.toLowerCase();
+    if (/m4s|audio\//.test(descriptor)) continue;
+    seen.add(parsed.href);
+    candidates.push({
+      url: parsed.href,
+      width: Number(value?.width) > 0 ? Number(value.width) : null,
+      height: Number(value?.height) > 0 ? Number(value.height) : null,
+      bitrate: Number(value?.bitrate) > 0 ? Number(value.bitrate) : null,
+      fps: Number(value?.fps) > 0 ? Number(value.fps) : null,
+      codec: collectorCandidateCodec(value?.codec),
+      container: String(value?.container || "mp4").slice(0, 24),
+    });
+  }
+  candidates.sort((left, right) => (
+    ((right.width || 0) * (right.height || 0)) - ((left.width || 0) * (left.height || 0))
+    || (right.bitrate || 0) - (left.bitrate || 0)
+    || (right.fps || 0) - (left.fps || 0)
+    || left.url.localeCompare(right.url)
+  ));
+  return {
+    downloadCandidates: candidates,
+    previewCandidates: candidates.filter((candidate) => candidate.codec !== "h265"),
+  };
+}
+
+function collectorMediaQuality(candidate) {
+  return candidate ? {
+    width: candidate.width,
+    height: candidate.height,
+    bitrate: candidate.bitrate,
+    fps: candidate.fps,
+    codec: candidate.codec,
+    container: candidate.container,
+  } : null;
+}
+
 function sanitizeDouyinCoverUrl(value) {
   if (typeof value !== "string" || !value.trim() || value.length > 8192) return "";
   try {
@@ -648,7 +697,7 @@ async function fetchAuthenticatedMedia(platform, pageUrl, initialMediaUrl) {
   throw new Error("Resolved media redirected too many times");
 }
 
-async function archiveAuthenticatedMedia(platform, pageUrl, mediaUrl) {
+async function archiveAuthenticatedMedia(platform, pageUrl, mediaUrl, { purpose = "download", quality = null } = {}) {
   const { response, finalUrl } = await fetchAuthenticatedMedia(platform, pageUrl, mediaUrl);
 
   if (!response.ok || !response.body) {
@@ -671,7 +720,7 @@ async function archiveAuthenticatedMedia(platform, pageUrl, mediaUrl) {
   }
 
   const id = createHash("sha256")
-    .update(`${platform.id}\0${pageUrl}\0${finalUrl}`)
+    .update(`${platform.id}\0${pageUrl}\0${purpose}\0${quality?.width || 0}x${quality?.height || 0}\0${quality?.codec || "unknown"}\0${quality?.bitrate || 0}`)
     .digest("hex");
   const fileName = `${id}.${extension}`;
   const mediaDirectory = getCollectorMediaDirectory();
@@ -715,6 +764,7 @@ async function archiveAuthenticatedMedia(platform, pageUrl, mediaUrl) {
     mimeType: mediaMimeType(fileName),
     bytes: stats.size,
     archivedAt: stats.mtime.toISOString(),
+    quality,
   };
 }
 
@@ -834,8 +884,33 @@ async function inspectDouyinPage(resolverWindow) {
     const video = detail?.video || detail?.videoInfo || {};
     const download = detail?.download || {};
     const authorInfo = detail?.authorInfo || detail?.author || {};
+    const statistics = detail?.statistics || detail?.stats || {};
     const detailMediaUrls = new Set();
+    const mediaCandidates = [];
     let hasBlobSource = false;
+
+    const codecFrom = (...values) => {
+      const source = values.map((value) => String(value || "").toLowerCase()).join(" ");
+      if (/h\.?(?:265)|hevc|bytevc1|bytevc2/.test(source)) return "h265";
+      if (/h\.?(?:264)|avc/.test(source)) return "h264";
+      return "unknown";
+    };
+    const addMediaCandidates = (address, defaults = {}) => {
+      const urls = new Set();
+      collectUrls(address, urls);
+      const object = address && typeof address === "object" && !Array.isArray(address) ? address : {};
+      urls.forEach((url) => mediaCandidates.push({
+        url,
+        width: Number(object.width ?? object.videoWidth ?? defaults.width) || null,
+        height: Number(object.height ?? object.videoHeight ?? defaults.height) || null,
+        bitrate: Number(defaults.bitrate ?? object.bitRate ?? object.bit_rate ?? object.dataRate ?? object.data_rate) || null,
+        fps: Number(defaults.fps ?? object.fps ?? object.FPS) || null,
+        codec: defaults.codec || codecFrom(defaults.gearName, object.urlKey, object.url_key, object.uri),
+        container: String(defaults.container || object.format || object.mimeType || object.mime_type || "mp4"),
+        source: String(defaults.source || "play"),
+        isDash: /dash|m4s|audio/.test(String(defaults.source || "") + " " + String(defaults.container || "") + " " + String(object.urlKey || object.url_key || "").toLowerCase()),
+      }));
+    };
 
     document.querySelectorAll("video").forEach((element) => {
       [element.currentSrc, element.src, ...[...element.querySelectorAll("source")].map((source) => source.src)]
@@ -861,6 +936,34 @@ async function inspectDouyinPage(resolverWindow) {
       video.bit_rate,
     ]
       .forEach((value) => collectUrls(value, detailMediaUrls));
+    addMediaCandidates(download.url || download.urlList || download.url_list || download.downloadUrl || download.download_url, {
+      width: null,
+      height: null,
+      source: "download",
+    });
+    addMediaCandidates(video.downloadAddr || video.download_addr, { width: null, height: null, source: "download" });
+    addMediaCandidates(video.playAddr || video.play_addr || video.playApi || video.playUrl || video.play_url, {
+      width: null,
+      height: null,
+      source: "play",
+    });
+    const bitRates = Array.isArray(video.bitRateList) ? video.bitRateList : Array.isArray(video.bit_rate) ? video.bit_rate : [];
+    bitRates.forEach((entry) => {
+      if (!entry || typeof entry !== "object") return;
+      const defaults = {
+        width: entry.width || video.width,
+        height: entry.height || video.height,
+        bitrate: entry.bitRate || entry.bit_rate || entry.dataRate || entry.data_rate,
+        fps: entry.fps || entry.FPS,
+        codec: codecFrom(entry.codecType, entry.codec_type, entry.format, entry.gearName, entry.gear_name, entry.videoExtra, entry.video_extra),
+        container: entry.format || entry.mimeType || entry.mime_type,
+        gearName: entry.gearName || entry.gear_name,
+        source: "bitrate",
+      };
+      addMediaCandidates(entry.playAddr || entry.play_addr, defaults);
+      addMediaCandidates(entry.playAddrH264 || entry.play_addr_h264, { ...defaults, codec: "h264", source: "bitrate_h264" });
+      addMediaCandidates(entry.playAddr265 || entry.play_addr_265, { ...defaults, codec: "h265", source: "bitrate_h265" });
+    });
 
     const coverUrls = new Set();
     [video.cover, video.originCover, video.origin_cover, detail?.cover]
@@ -878,11 +981,28 @@ async function inspectDouyinPage(resolverWindow) {
       detailFound: Boolean(detail),
       metadata: detail ? {
         id: String(detail.awemeId || detail.aweme_id || detail.id || ""),
-        title: String(detail.desc || detail.title || ""),
+        title: String(detail.itemTitle || detail.item_title || detail.title || detail.desc || ""),
+        description: String(detail.desc || detail.itemTitle || detail.item_title || detail.title || ""),
+        createdAt: (() => {
+          const value = Number(detail.createTime ?? detail.create_time);
+          if (!Number.isFinite(value) || value <= 0) return null;
+          const date = new Date(value > 10000000000 ? value : value * 1000);
+          return Number.isNaN(date.getTime()) ? null : date.toISOString();
+        })(),
         author: {
           id: String(authorInfo.uid || authorInfo.userId || authorInfo.user_id || ""),
           secUid: String(authorInfo.secUid || authorInfo.sec_uid || ""),
+          uniqueId: String(authorInfo.uniqueId || authorInfo.unique_id || authorInfo.shortId || authorInfo.short_id || ""),
           nickname: String(authorInfo.nickname || authorInfo.nickName || ""),
+          signature: String(authorInfo.signature || authorInfo.desc || ""),
+          followerCount: Number(authorInfo.followerCount ?? authorInfo.follower_count) || null,
+        },
+        statistics: {
+          playCount: Number(statistics.playCount ?? statistics.play_count) || null,
+          likeCount: Number(statistics.diggCount ?? statistics.digg_count) || null,
+          commentCount: Number(statistics.commentCount ?? statistics.comment_count) || null,
+          collectCount: Number(statistics.collectCount ?? statistics.collect_count) || null,
+          shareCount: Number(statistics.shareCount ?? statistics.share_count) || null,
         },
         durationMs: Number.isFinite(durationValue) && durationValue > 0 ? durationValue : null,
         width: Number.isFinite(widthValue) && widthValue > 0 ? widthValue : null,
@@ -902,6 +1022,7 @@ async function inspectDouyinPage(resolverWindow) {
           hasBlobSource,
         },
       } : null,
+      mediaCandidates: mediaCandidates.slice(0, 64),
       detailMediaUrls: [...detailMediaUrls].slice(0, 24),
     };
   })()`, true);
@@ -1046,36 +1167,54 @@ async function resolveAuthenticatedPage(request) {
       };
     }
 
-    const candidateUrls = [...new Set(
-      (Array.isArray(page.detailMediaUrls) ? page.detailMediaUrls : [])
-        .map((value) => parseDouyinMediaUrl(value)?.href || "")
-        .filter(Boolean),
-    )];
+    const structuredCandidates = Array.isArray(page.mediaCandidates) ? page.mediaCandidates : [];
+    const fallbackCandidates = (Array.isArray(page.detailMediaUrls) ? page.detailMediaUrls : [])
+      .map((url) => ({ url, codec: "unknown", container: "mp4", source: "fallback" }));
+    const { downloadCandidates, previewCandidates } = selectCollectorMediaCandidates([
+      ...structuredCandidates,
+      ...fallbackCandidates,
+    ]);
     const archiveErrors = [];
-    for (const candidateUrl of candidateUrls.slice(0, 8)) {
-      try {
-        const localAsset = await archiveAuthenticatedMedia(platform, canonicalUrl, candidateUrl);
-        return {
-          ok: true,
-          platform: platform.id,
-          state: "resolved",
-          code: "VIDEO_ARCHIVED",
-          metadata: publicMetadata,
-          localAsset,
-          resolvedAt,
-        };
-      } catch (error) {
-        archiveErrors.push(error.message);
+    const archiveFirst = async (candidates, purpose) => {
+      for (const candidate of candidates.slice(0, 12)) {
+        try {
+          const asset = await archiveAuthenticatedMedia(platform, canonicalUrl, candidate.url, {
+            purpose,
+            quality: collectorMediaQuality(candidate),
+          });
+          return { asset, candidate };
+        } catch (error) {
+          archiveErrors.push(error.message);
+        }
       }
+      return null;
+    };
+    const download = await archiveFirst(downloadCandidates, "download");
+    let preview = null;
+    if (download && previewCandidates.some((candidate) => candidate.url === download.candidate.url)) preview = download;
+    if (!preview) preview = await archiveFirst(previewCandidates, "preview");
+    const resolvedDownload = download || preview;
+    const resolvedPreview = preview || (download?.candidate.codec !== "h265" ? download : null);
+    if (resolvedDownload) {
+      return {
+        ok: true,
+        platform: platform.id,
+        state: "resolved",
+        code: "VIDEO_ARCHIVED",
+        metadata: publicMetadata,
+        localAsset: resolvedPreview?.asset || null,
+        downloadAsset: resolvedDownload.asset,
+        resolvedAt,
+      };
     }
 
     return {
       ok: false,
       platform: platform.id,
-      state: candidateUrls.length ? "archive_failed" : "media_not_found",
-      code: candidateUrls.length ? "VIDEO_ARCHIVE_FAILED" : "VIDEO_MEDIA_NOT_FOUND",
+      state: downloadCandidates.length ? "archive_failed" : "media_not_found",
+      code: downloadCandidates.length ? "VIDEO_ARCHIVE_FAILED" : "VIDEO_MEDIA_NOT_FOUND",
       metadata: publicMetadata,
-      message: candidateUrls.length
+      message: downloadCandidates.length
         ? "已解析视频信息，但无法安全归档媒体文件"
         : "已解析视频信息，但未找到可下载的视频流",
       attempts: archiveErrors.length,

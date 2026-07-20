@@ -207,6 +207,44 @@ test("collector API parses the sample URL and enforces platform login before res
   assert.equal(parsed.access.action, "start_web_login");
   assert.equal(parsed.access.transport, "web_managed_browser");
 
+  const savedRecordResponse = await fetch(`${baseUrl}/api/collector/records`, {
+    method: "POST",
+    headers: authenticatedAppHeaders,
+    body: JSON.stringify({
+      url: sampleUrl,
+      result: {
+        ok: false,
+        state: "download_not_allowed",
+        code: "DOWNLOAD_NOT_ALLOWED",
+        metadata: {
+          id: "7679096768084069641",
+          title: "测试作品",
+          description: "可持久化的视频简介",
+          author: { nickname: "测试作者" },
+          statistics: { playCount: 123, likeCount: 45, commentCount: 6, collectCount: 7, shareCount: 8 },
+          downloadAllowed: false,
+          canonicalUrl: "https://attacker.example/forged",
+          coverUrl: "https://attacker.example/forged-cover.webp",
+        },
+        localAsset: { localUrl: "https://v3-web.douyinvod.com/signed.mp4" },
+      },
+    }),
+  });
+  assert.equal(savedRecordResponse.status, 201);
+  const savedRecord = (await savedRecordResponse.json()).record;
+  assert.equal(savedRecord.result.metadata.title, "测试作品");
+  assert.equal(savedRecord.result.metadata.canonicalUrl, "https://www.douyin.com/video/7679096768084069641");
+  assert.equal(savedRecord.result.metadata.coverUrl, "");
+  assert.equal(savedRecord.result.localAsset, null);
+
+  const recordsResponse = await fetch(`${baseUrl}/api/collector/records`, {
+    headers: authenticatedAppHeaders,
+  });
+  assert.equal(recordsResponse.status, 200);
+  const records = (await recordsResponse.json()).records;
+  assert.equal(records.length, 1);
+  assert.equal(records[0].contentId, "7679096768084069641");
+
   const missingLoginResponse = await fetch(`${baseUrl}/api/collector/resolve`, {
     method: "POST",
     headers: authenticatedAppHeaders,
