@@ -43,11 +43,13 @@ import {
   listAppUsers,
   listAuditEvents,
   listCharacters,
+  listCollectorRecords,
   listImageRuns,
   listConversations,
   listMaterials,
   listVideoRuns,
   saveExchange,
+  saveCollectorRecord,
   saveImageRun,
   saveProvider,
   saveVideoRun,
@@ -1714,6 +1716,9 @@ function routeAction(request, url) {
   if (url.pathname === "/api/collector/parse") return "data_collection.url.parse";
   if (url.pathname === "/api/collector/login/start") return "data_collection.platform.login.start";
   if (url.pathname === "/api/collector/login/status") return "data_collection.platform.login.status";
+  if (url.pathname === "/api/collector/records") return request.method === "POST"
+    ? "data_collection.record.save"
+    : "data_collection.record.list";
   if (url.pathname === "/api/collector/resolve") return "data_collection.video.resolve";
   if (url.pathname.startsWith("/api/collector/media/")) return "data_collection.video.media";
   if (url.pathname === "/api/images/generate") return "model.image.generate";
@@ -1737,6 +1742,168 @@ function routeAction(request, url) {
   if (request.method === "DELETE" && url.pathname.startsWith("/api/image-runs/")) return "image_run.delete";
   if (request.method === "DELETE" && url.pathname.startsWith("/api/video-runs/")) return "video_run.delete";
   return "api.write";
+}
+
+function collectorRecordText(value, limit = 2000) {
+  return typeof value === "string" ? value.trim().slice(0, limit) : "";
+}
+
+function collectorRecordCount(value) {
+  if (value == null || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? Math.round(number) : null;
+}
+
+function collectorRecordDate(value) {
+  const date = new Date(String(value || ""));
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function collectorRecordCover(value) {
+  try {
+    const parsed = new URL(String(value || ""));
+    const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    return parsed.protocol === "https:"
+      && !parsed.username
+      && !parsed.password
+      && !parsed.port
+      && (hostname === "douyinpic.com" || hostname.endsWith(".douyinpic.com"))
+      ? parsed.href
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+function collectorRecordLocalUrl(value) {
+  const localUrl = String(value || "").trim();
+  if (/^\/api\/collector\/media\/[a-f0-9]{64}$/.test(localUrl)) return localUrl;
+  if (/^yingyan-media:\/\/asset\/[a-f0-9]{64}\.(?:mp4|webm|mov)$/.test(localUrl)) return localUrl;
+  return "";
+}
+
+function sanitizeCollectorQuality(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const positive = (candidate) => {
+    const number = Number(candidate);
+    return Number.isFinite(number) && number > 0 ? number : null;
+  };
+  return {
+    width: positive(value.width),
+    height: positive(value.height),
+    bitrate: positive(value.bitrate),
+    fps: positive(value.fps),
+    codec: ["h264", "h265", "unknown"].includes(value.codec) ? value.codec : "unknown",
+    container: collectorRecordText(value.container, 24) || "mp4",
+  };
+}
+
+function sanitizeCollectorAsset(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const localUrl = collectorRecordLocalUrl(value.localUrl);
+  if (!localUrl) return null;
+  return {
+    id: /^[a-f0-9]{64}$/.test(String(value.id || "")) ? String(value.id) : "",
+    localUrl,
+    fileName: collectorRecordText(value.fileName, 180),
+    mimeType: ["video/mp4", "video/webm", "video/quicktime"].includes(value.mimeType) ? value.mimeType : "video/mp4",
+    bytes: collectorRecordCount(value.bytes),
+    archivedAt: collectorRecordDate(value.archivedAt),
+    quality: sanitizeCollectorQuality(value.quality),
+  };
+}
+
+function sanitizeCollectorResult(result, target) {
+  const source = result && typeof result === "object" && !Array.isArray(result) ? result : {};
+  const metadata = source.metadata && typeof source.metadata === "object" && !Array.isArray(source.metadata)
+    ? source.metadata
+    : {};
+  const author = metadata.author && typeof metadata.author === "object" && !Array.isArray(metadata.author)
+    ? metadata.author
+    : {};
+  const statistics = metadata.statistics && typeof metadata.statistics === "object" && !Array.isArray(metadata.statistics)
+    ? metadata.statistics
+    : {};
+  const contentId = collectorRecordText(metadata.id || target.contentId, 80);
+  if (!target.contentId || contentId !== target.contentId) {
+    throw new DataCollectionError("video_id_mismatch", "记录内容与作品链接不一致", 400, {
+      platform: target.platform,
+      contentId: target.contentId,
+    });
+  }
+  const positive = (value) => {
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 ? number : null;
+  };
+  return {
+    ok: source.ok === true,
+    platform: target.platform,
+    state: collectorRecordText(source.state, 80) || "resolved",
+    code: collectorRecordText(source.code, 80),
+    metadata: {
+      id: target.contentId,
+      title: collectorRecordText(metadata.title, 500),
+      description: collectorRecordText(metadata.description || metadata.pageDescription, 5000),
+      createdAt: collectorRecordDate(metadata.createdAt),
+      author: {
+        id: collectorRecordText(author.id, 160),
+        secUid: collectorRecordText(author.secUid, 240),
+        uniqueId: collectorRecordText(author.uniqueId, 160),
+        nickname: collectorRecordText(author.nickname, 180),
+        signature: collectorRecordText(author.signature, 1000),
+        followerCount: collectorRecordCount(author.followerCount),
+      },
+      statistics: {
+        playCount: collectorRecordCount(statistics.playCount),
+        likeCount: collectorRecordCount(statistics.likeCount),
+        commentCount: collectorRecordCount(statistics.commentCount),
+        collectCount: collectorRecordCount(statistics.collectCount),
+        shareCount: collectorRecordCount(statistics.shareCount),
+      },
+      durationMs: positive(metadata.durationMs),
+      width: positive(metadata.width),
+      height: positive(metadata.height),
+      coverUrl: collectorRecordCover(metadata.coverUrl),
+      downloadAllowed: metadata.downloadAllowed === true,
+      pageTitle: collectorRecordText(metadata.pageTitle, 500),
+      pageDescription: collectorRecordText(metadata.pageDescription, 5000),
+      canonicalUrl: target.canonicalUrl,
+    },
+    localAsset: sanitizeCollectorAsset(source.localAsset),
+    downloadAsset: sanitizeCollectorAsset(source.downloadAsset || source.localAsset),
+    message: collectorRecordText(source.message, 1000),
+    resolvedAt: collectorRecordDate(source.resolvedAt) || new Date().toISOString(),
+  };
+}
+
+function assertCollectorRecordRequest(body) {
+  const validObject = body && typeof body === "object" && !Array.isArray(body);
+  const keys = validObject ? Object.keys(body) : [];
+  if (!validObject || keys.some((key) => !["url", "result"].includes(key))) {
+    throw new DataCollectionError("invalid_request", "解析记录请求格式不正确", 400);
+  }
+  const inspect = (value, depth = 0) => {
+    if (depth > 8 || value == null) return;
+    if (typeof value === "string") {
+      if (value.length > 20_000 || /^data:/i.test(value)) {
+        throw new DataCollectionError("invalid_request", "解析记录不能包含大型数据或内联文件", 400);
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.slice(0, 100).forEach((item) => inspect(item, depth + 1));
+      return;
+    }
+    if (typeof value === "object") {
+      Object.entries(value).slice(0, 200).forEach(([key, item]) => {
+        if (/(?:cookie|authorization|password|passwd|secret|access[_-]?token|refresh[_-]?token|session[_-]?token)/i.test(key)) {
+          throw new DataCollectionError("invalid_request", "解析记录不能包含平台凭据", 400);
+        }
+        inspect(item, depth + 1);
+      });
+    }
+  };
+  inspect(body.result);
 }
 
 function recordModelCallStart(context, action, operationId, targetType, details) {
@@ -2015,6 +2182,42 @@ export async function handleApi(request, response) {
       return json(response, 200, await webDataCollector.status(context.session.user.id));
     }
 
+    if (request.method === "GET" && url.pathname === "/api/collector/records") {
+      return json(response, 200, {
+        records: listCollectorRecords(context.session.user.id, url.searchParams.get("limit") || 50),
+      });
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/collector/records") {
+      let body = {};
+      let target = null;
+      const record = await audited(context, {
+        action: "data_collection.record.save",
+        targetType: "external_video",
+        targetId: () => target?.contentId || null,
+        details: () => ({
+          platform: target?.platform || null,
+          contentId: target?.contentId || null,
+          source: "desktop_resolver",
+          billableCall: false,
+        }),
+      }, async () => {
+        body = await readBody(request);
+        assertCollectorRecordRequest(body);
+        target = await resolveDataCollectionUrl(body.url);
+        const storedResult = sanitizeCollectorResult(body.result, target);
+        return saveCollectorRecord({
+          ownerUserId: context.session.user.id,
+          platform: target.platform,
+          contentId: target.contentId,
+          sourceUrl: String(body.url || "").trim(),
+          canonicalUrl: target.canonicalUrl,
+          result: storedResult,
+        });
+      });
+      return json(response, 201, { record });
+    }
+
     if (request.method === "GET" && /^\/api\/collector\/media\/[a-f0-9]{64}$/.test(url.pathname)) {
       const id = url.pathname.split("/").pop();
       const media = webDataCollector.mediaForOwner(context.session.user.id, id);
@@ -2051,7 +2254,17 @@ export async function handleApi(request, response) {
         body = await readBody(request);
         assertNoRawPlatformSecrets(body);
         target = await resolveDataCollectionUrl(body.url);
-        return webDataCollector.resolve(context.session.user.id, target);
+        const resolved = await webDataCollector.resolve(context.session.user.id, target);
+        const storedResult = sanitizeCollectorResult(resolved, target);
+        const record = saveCollectorRecord({
+          ownerUserId: context.session.user.id,
+          platform: target.platform,
+          contentId: target.contentId,
+          sourceUrl: String(body.url || "").trim(),
+          canonicalUrl: target.canonicalUrl,
+          result: storedResult,
+        });
+        return { ...resolved, record };
       });
       return json(response, 200, result);
     }
