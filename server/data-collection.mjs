@@ -5,10 +5,26 @@ const PLATFORM_DEFINITIONS = Object.freeze({
     shortHosts: new Set(["v.douyin.com"]),
     match(url) {
       const videoMatch = url.pathname.match(/^\/video\/(\d{5,32})\/?$/);
-      if (videoMatch) return videoMatch[1];
+      if (videoMatch) return { contentId: videoMatch[1], source: "direct_video" };
       if (/^\/jingxuan\/?$/.test(url.pathname)) {
         const modalId = url.searchParams.get("modal_id") || "";
-        if (/^\d{5,32}$/.test(modalId)) return modalId;
+        const videoId = url.searchParams.get("vid") || "";
+        if (/^\d{5,32}$/.test(modalId) && (!videoId || videoId === modalId)) {
+          return { contentId: modalId, source: "selected_feed_modal" };
+        }
+      }
+      const userMatch = url.pathname.match(/^\/user\/([^/]{1,240})\/?$/);
+      if (userMatch) {
+        const modalId = url.searchParams.get("modal_id") || "";
+        const videoId = url.searchParams.get("vid") || "";
+        if (!/^\d{5,32}$/.test(modalId) || (videoId && videoId !== modalId)) return null;
+        if (userMatch[1] !== "self") return { contentId: modalId, source: "author_profile_modal" };
+        const tab = String(url.searchParams.get("showTab") || "").toLowerCase();
+        if (tab === "like") return { contentId: modalId, source: "self_profile_likes_modal" };
+        if (["collection", "collect", "favorite", "favourite"].includes(tab)) {
+          return { contentId: modalId, source: "self_profile_collection_modal" };
+        }
+        return { contentId: modalId, source: "self_profile_modal" };
       }
       return null;
     },
@@ -101,13 +117,21 @@ function classifySupportedUrl(value) {
     return { url, platform: supported.platform, kind: "short", definition };
   }
 
-  const contentId = definition.match(url);
+  const match = definition.match(url);
+  const contentId = typeof match === "string" ? match : match?.contentId;
   if (!contentId) {
     throw collectionError("unsupported_url", `暂不支持该${definition.label}链接类型`, 400, {
       platform: supported.platform,
     });
   }
-  return { url, platform: supported.platform, kind: "direct", definition, contentId };
+  return {
+    url,
+    platform: supported.platform,
+    kind: "direct",
+    definition,
+    contentId,
+    source: typeof match === "object" ? match.source : "direct",
+  };
 }
 
 function publicTarget(classification, options = {}) {
@@ -117,7 +141,7 @@ function publicTarget(classification, options = {}) {
     contentType: "video",
     contentId: classification.contentId,
     canonicalUrl: classification.definition.canonicalUrl(classification.contentId),
-    source: options.source || "direct",
+    source: options.source || classification.source || "direct",
     redirectCount: options.redirectCount || 0,
   };
 }
