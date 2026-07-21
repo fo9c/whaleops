@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { apiRequest, apiUrl, fetchAuthenticatedMedia, usesHeaderAuthTransport } from "./api.js";
+import { assetDownloadName } from "../server/download-name.mjs";
 
 const ASSET_TIME_FILTERS = [
   { id: "all", label: "全部时间" },
@@ -76,29 +77,28 @@ export function mediaSource(asset) {
   return asset?.isLocal ? apiUrl(`/api/assets/${encodeURIComponent(asset.id)}/media`) : asset?.mediaUrl;
 }
 
-function downloadName(asset) {
-  const extensionByMime = {
-    "image/png": "png",
-    "image/jpeg": "jpg",
-    "image/webp": "webp",
-    "image/gif": "gif",
-    "video/mp4": "mp4",
-    "video/webm": "webm",
-    "video/quicktime": "mov",
-  };
-  let extension = extensionByMime[asset?.mimeType];
-  if (!extension) {
-    try {
-      extension = new URL(asset?.mediaUrl).pathname.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase();
-    } catch {}
-  }
-  return `${asset?.kind === "video" ? "video" : "image"}-${asset?.id || "asset"}.${extension || (asset?.kind === "video" ? "mp4" : "png")}`;
-}
-
 export function assetDownloadProps(asset) {
+  const filename = assetDownloadName(asset);
+  const href = asset?.id ? apiUrl(`/api/assets/${encodeURIComponent(asset.id)}/download`) : "";
   return {
     href: mediaSource(asset),
-    download: downloadName(asset),
+    download: filename,
+    onClick: async (event) => {
+      event.preventDefault();
+      if (!href) return;
+      const link = document.createElement("a");
+      if (usesHeaderAuthTransport()) {
+        const blob = await fetchAuthenticatedMedia(href);
+        const objectUrl = URL.createObjectURL(blob);
+        link.href = objectUrl;
+        link.download = filename;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+        return;
+      }
+      link.href = href;
+      link.click();
+    },
   };
 }
 
