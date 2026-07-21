@@ -7,13 +7,14 @@ import {
 } from "lucide-react";
 import { apiRequest, getProvider } from "./api.js";
 import { AssetDetail, mediaSource } from "./AssetLibrary.jsx";
+import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 
 const MODEL_OPTIONS = [
   { id: "wan3.0-video", label: "Wan 3.0 Video", badge: "标准", hint: "全能视频生成，支持文字、首尾帧与多模态参考" },
   { id: "wan3.0-video-prime", label: "Wan 3.0 Video Prime", badge: "增强", hint: "更高质量版本，是否可用取决于当前百炼账号权限" },
 ];
 const RATIO_OPTIONS = [
-  { id: "adaptive", label: "自动匹配素材", hint: "按参考图或视频的画幅自动生成" },
+  { id: "adaptive", label: "自适应画幅", hint: "跟随参考素材" },
   { id: "9:16", label: "竖屏短视频", hint: "9:16 · 手机全屏" },
   { id: "16:9", label: "横屏视频", hint: "16:9 · 电脑与大屏" },
   { id: "1:1", label: "方形画面", hint: "1:1 · 商品与信息流" },
@@ -499,8 +500,8 @@ export function VideoGeneration({ notify, openAssets }) {
             <div className="text-card-title"><span><Film/></span><div><b>常用输出</b></div></div>
             <div className="image-compact-presets video-output-presets">
               <div className="image-popover-field">
-                <button type="button" className="image-popover-trigger" disabled={mode === "extend"} aria-label="视频比例" aria-haspopup="menu" aria-expanded={openMenu === "ratio"} onClick={() => setOpenMenu((current) => current === "ratio" ? null : "ratio")}><span><b>{selectedRatio.label}</b><small>{mode === "extend" ? "延长模式固定自动匹配" : selectedRatio.hint}</small></span><ChevronDown/></button>
-                {openMenu === "ratio" && <div className="image-preset-menu" role="menu" aria-label="选择视频画面比例">{RATIO_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={ratio === item.id} className={ratio === item.id ? "active" : ""} key={item.id} onClick={() => { setRatio(item.id); setOpenMenu(null); }}><span><b>{item.label}</b><small>{item.hint}</small></span>{ratio === item.id && <Check/>}</button>)}</div>}
+                <button type="button" className="image-popover-trigger ratio-popover-trigger" disabled={mode === "extend"} aria-label="视频比例" aria-haspopup="menu" aria-expanded={openMenu === "ratio"} onClick={() => setOpenMenu((current) => current === "ratio" ? null : "ratio")}><AspectRatioGlyph ratio={selectedRatio.id}/><span><b>{selectedRatio.label}</b><small>{mode === "extend" ? "延长模式固定自适应画幅" : selectedRatio.hint}</small></span><ChevronDown/></button>
+                {openMenu === "ratio" && <div className="image-preset-menu ratio-preset-menu" role="menu" aria-label="选择视频画面比例">{RATIO_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={ratio === item.id} className={ratio === item.id ? "active" : ""} key={item.id} onClick={() => { setRatio(item.id); setOpenMenu(null); }}><AspectRatioGlyph ratio={item.id}/><span><b>{item.id === "adaptive" ? item.label : item.id}</b><small>{item.id === "adaptive" ? item.hint : item.label}</small></span>{ratio === item.id && <Check/>}</button>)}</div>}
               </div>
               <div className="image-popover-field">
                 <button type="button" className="image-popover-trigger" aria-label="视频画质" aria-haspopup="menu" aria-expanded={openMenu === "resolution"} onClick={() => setOpenMenu((current) => current === "resolution" ? null : "resolution")}><span><b>{selectedResolution.label}</b><small>{selectedResolution.hint}</small></span><ChevronDown/></button>
