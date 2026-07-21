@@ -12,6 +12,7 @@ const api = spawn(nodeExecutable, ["--watch", path.join(root, "server", "index.m
   cwd: root,
   env: {
     ...process.env,
+    YINGYAN_ALLOW_SYNTHETIC_DNS: process.env.YINGYAN_ALLOW_SYNTHETIC_DNS || "1",
     ...(lanMode ? { YINGYAN_TRUST_PROXY: "1" } : {}),
   },
   stdio: "inherit",

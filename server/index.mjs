@@ -1,5 +1,5 @@
 import http from "node:http";
-import { handleApi } from "./app.mjs";
+import { closeApiResources, handleApi } from "./app.mjs";
 
 const port = Number(process.env.YINGYAN_API_PORT || 8787);
 const host = process.env.YINGYAN_API_HOST || "127.0.0.1";
@@ -10,5 +10,8 @@ server.listen(port, host, () => {
 });
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.on(signal, () => server.close(() => process.exit(0)));
+  process.on(signal, () => server.close(async () => {
+    await closeApiResources();
+    process.exit(0);
+  }));
 }

@@ -20,7 +20,12 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { parseCollectorUrl } from "./api.js";
+import {
+  getCollectorWebLoginStatus,
+  parseCollectorUrl,
+  resolveCollectorVideo,
+  startCollectorWebLogin,
+} from "./api.js";
 
 const SAMPLE_URL = "https://www.douyin.com/jingxuan?modal_id=7679096768084069641";
 
@@ -128,6 +133,21 @@ function safeMediaUrl(value, protocols) {
   }
 }
 
+function safeLocalAssetUrl(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  const electronMedia = safeMediaUrl(raw, ["yingyan-media:"]);
+  if (electronMedia) return electronMedia;
+  try {
+    const parsed = new URL(raw, window.location.origin);
+    if (parsed.origin !== window.location.origin) return "";
+    if (!/^\/api\/collector\/media\/[a-f0-9]{64}$/.test(parsed.pathname)) return "";
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return "";
+  }
+}
+
 function normalizedResult(payload, parsedTarget, sourceUrl) {
   const metadata = payload?.metadata && typeof payload.metadata === "object" ? payload.metadata : {};
   const author = metadata.author && typeof metadata.author === "object" ? metadata.author : {};
@@ -147,7 +167,7 @@ function normalizedResult(payload, parsedTarget, sourceUrl) {
     canonicalUrl: safeMediaUrl(metadata.canonicalUrl || parsedTarget?.canonicalUrl || sourceUrl, ["https:"]),
     downloadAllowed: metadata.downloadAllowed === true,
     localAsset: localAsset?.localUrl
-      ? { ...localAsset, localUrl: safeMediaUrl(localAsset.localUrl, ["yingyan-media:"]) }
+      ? { ...localAsset, localUrl: safeLocalAssetUrl(localAsset.localUrl) }
       : null,
     message: String(payload?.message || ""),
   };
@@ -282,6 +302,10 @@ function LoginDialog({ dialog, onClose, onLogin, onRetry }) {
   closeRef.current = onClose;
   const waiting = dialog?.mode === "opening";
   const desktopRequired = dialog?.mode === "desktop_required";
+  const webQr = ["web_qr", "waiting_confirmation", "qr_expired"].includes(dialog?.mode);
+  const webFlow = webQr || dialog?.transport === "web";
+  const qrExpired = dialog?.mode === "qr_expired";
+  const waitingConfirmation = dialog?.mode === "waiting_confirmation";
   const verification = dialog?.mode === "verification";
   const reauth = dialog?.mode === "reauth";
   useEffect(() => {
@@ -340,36 +364,59 @@ function LoginDialog({ dialog, onClose, onLogin, onRetry }) {
   if (!dialog) return null;
   const title = desktopRequired
     ? "请在桌面版完成登录"
+    : webQr
+      ? qrExpired
+        ? `${dialog.platformLabel}登录二维码已过期`
+        : waitingConfirmation
+          ? `请在${dialog.platformLabel} App 中确认登录`
+          : `扫码登录${dialog.platformLabel}`
     : verification
       ? `需要完成${dialog.platformLabel}安全验证`
       : reauth
         ? `需要重新登录${dialog.platformLabel}`
-      : `需要先登录${dialog.platformLabel}`;
+      : webFlow
+        ? `需要扫码登录${dialog.platformLabel}`
+        : `需要先登录${dialog.platformLabel}`;
   return <div className="data-modal-backdrop" role="presentation" onMouseDown={event => event.target === event.currentTarget && !waiting && onClose()}>
     <section ref={dialogRef} className="data-login-dialog" role="dialog" aria-modal="true" aria-labelledby="data-login-title" tabIndex="-1">
       {!waiting && <button className="data-dialog-close" type="button" aria-label="关闭" onClick={onClose}><X /></button>}
       <div className={`data-dialog-icon ${verification ? "warning" : ""}`}>{desktopRequired ? <MonitorUp /> : verification ? <AlertCircle /> : <LockKeyhole />}</div>
       <h2 id="data-login-title">{title}</h2>
       {waiting ? <>
-        <p>登录窗口已经打开，请在那里完成扫码、账号登录或验证码。窗口关闭后会自动继续解析。</p>
-        <div className="data-dialog-wait"><LoaderCircle className="data-spinner" /><span><b>正在等待登录结果</b><small>请勿在本工具内输入平台密码</small></span></div>
+        <p>{webFlow ? "正在由后端建立隔离的平台会话并获取登录二维码。" : "登录窗口已经打开，请在那里完成扫码、账号登录或验证码。窗口关闭后会自动继续解析。"}</p>
+        <div className="data-dialog-wait"><LoaderCircle className="data-spinner" /><span><b>{webFlow ? "正在生成安全登录二维码" : "正在等待登录结果"}</b><small>请勿在本工具内输入平台密码</small></span></div>
+      </> : webQr ? <>
+        <p>{qrExpired
+          ? "本次二维码已经失效，请刷新后重新扫码。"
+          : waitingConfirmation
+            ? `已检测到扫码，请在${dialog.platformLabel} App 中确认本次网页登录。`
+            : `使用${dialog.platformLabel} App 扫描二维码。确认后会自动继续解析当前视频。`}</p>
+        <div className={`data-dialog-qr ${qrExpired ? "expired" : ""}`}>
+          {dialog.qrCode
+            ? <img src={dialog.qrCode} alt={`${dialog.platformLabel}登录二维码`} />
+            : <div><LoaderCircle className="data-spinner" /><span>正在获取二维码</span></div>}
+          {qrExpired && <span>二维码已过期</span>}
+        </div>
+        <div className="data-dialog-security"><ShieldCheck /><span>Cookie 仅保存在后端隔离会话，不会返回给网页或写入前端存储。</span></div>
       </> : desktopRequired ? <>
         <p>浏览器预览不能安全持久化并复用第三方平台 Cookie。请在 Windows 桌面应用中打开此功能，再进入可见的{dialog.platformLabel}登录窗口。</p>
         <div className="data-dialog-security"><ShieldCheck /><span>平台账号、密码与 Cookie 不会进入当前网页。</span></div>
       </> : verification ? <>
-        <p>平台拦截了作品页面渲染。请在即将打开的可见窗口中手动完成验证码或安全校验，然后返回继续。</p>
-        <div className="data-dialog-security"><Info /><span>验证码只能由你本人在平台页面中完成。</span></div>
+        <p>{webFlow ? "平台拦截了作品页面渲染。请重新获取二维码；如果仍要求滑块或验证码，本次网页解析会停止并明确提示。" : "平台拦截了作品页面渲染。请在即将打开的可见窗口中手动完成验证码或安全校验，然后返回继续。"}</p>
+        <div className="data-dialog-security"><Info /><span>{webFlow ? "系统不会自动绕过平台安全验证。" : "验证码只能由你本人在平台页面中完成。"}</span></div>
       </> : reauth ? <>
         <p>虽然检测到登录 Cookie，但作品页面仍显示登录墙，说明会话可能已经过期。请在可见的作品窗口中重新登录，关闭窗口后会再次校验。</p>
         <div className="data-dialog-security"><ShieldCheck /><span>不会复用页面自报的登录状态，只以重新渲染的作品结果为准。</span></div>
       </> : <>
-        <p>解析作品前需要确认有效的平台会话。登录会在独立的{dialog.platformLabel}窗口中完成，成功后系统会自动继续读取当前链接。</p>
-        <div className="data-dialog-security"><ShieldCheck /><span>不会收集账号密码，也不会向渲染页面暴露 Cookie。</span></div>
+        <p>{webFlow
+          ? `解析作品前需要有效的${dialog.platformLabel}会话。二维码会直接显示在当前网页中，扫码确认后系统自动继续读取原链接。`
+          : `解析作品前需要确认有效的平台会话。登录会在独立的${dialog.platformLabel}窗口中完成，成功后系统会自动继续读取当前链接。`}</p>
+        <div className="data-dialog-security"><ShieldCheck /><span>{webFlow ? "不需要额外窗口；Cookie 仅由后端隔离保存。" : "不会收集账号密码，也不会向渲染页面暴露 Cookie。"}</span></div>
       </>}
       <footer>
         {!waiting && <button type="button" className="secondary" autoFocus={desktopRequired} onClick={onClose}>{desktopRequired ? "我知道了" : "暂不登录"}</button>}
-        {!waiting && !desktopRequired && <button type="button" className="primary" autoFocus onClick={verification ? onRetry : onLogin}>
-          <ExternalLink />{verification ? `打开${dialog.platformLabel}验证窗口` : reauth ? `打开${dialog.platformLabel}重新登录` : `前往${dialog.platformLabel}登录`}
+        {!waiting && !desktopRequired && <button type="button" className="primary" autoFocus={!webQr} onClick={verification ? onRetry : onLogin}>
+          {webFlow ? <RefreshCw /> : <ExternalLink />}{webQr ? "刷新二维码" : webFlow ? "获取登录二维码" : verification ? `打开${dialog.platformLabel}验证窗口` : reauth ? `打开${dialog.platformLabel}重新登录` : `前往${dialog.platformLabel}登录`}
         </button>}
       </footer>
     </section>
@@ -385,6 +432,7 @@ export function DataCollection({ notify }) {
   const [loginDialog, setLoginDialog] = useState(null);
   const [downloading, setDownloading] = useState(false);
   const requestId = useRef(0);
+  const loginPollId = useRef(0);
   const submitButtonRef = useRef(null);
   const recognition = useMemo(() => identifyUrl(url), [url]);
   const collector = typeof window !== "undefined" ? window.desktopApp?.collector : null;
@@ -403,11 +451,13 @@ export function DataCollection({ notify }) {
       const value = await navigator.clipboard.readText();
       if (!value.trim()) throw new Error();
       requestId.current += 1;
+      loginPollId.current += 1;
       setUrl(value.trim());
       setParsedTarget(null);
       setStatus("idle");
       setError(null);
       setResult(null);
+      setLoginDialog(null);
     } catch {
       notify?.("无法读取剪贴板，请直接粘贴链接");
     }
@@ -417,6 +467,7 @@ export function DataCollection({ notify }) {
     setStatus("idle");
     setLoginDialog({
       mode,
+      transport: collector ? "desktop" : "web",
       platform: target.platform,
       platformLabel: target.platformLabel || recognition.platformLabel || "平台",
       target,
@@ -424,6 +475,7 @@ export function DataCollection({ notify }) {
   };
 
   const dismissLoginDialog = () => {
+    loginPollId.current += 1;
     setLoginDialog(null);
     requestAnimationFrame(() => submitButtonRef.current?.focus());
   };
@@ -455,6 +507,77 @@ export function DataCollection({ notify }) {
     });
   };
 
+  const resolveWebPage = async (target, submittedUrl, currentRequest) => {
+    setStatus("resolving");
+    try {
+      const payload = await resolveCollectorVideo(target.canonicalUrl || submittedUrl);
+      if (currentRequest !== requestId.current) return;
+      if (payload?.ok || payload?.code === "DOWNLOAD_NOT_ALLOWED") {
+        setResult(normalizedResult(payload, target, submittedUrl));
+        setError(null);
+        setStatus("result");
+        return;
+      }
+      throw Object.assign(new Error(payload?.message || "网页解析服务没有返回视频结果"), {
+        code: payload?.code || "WEB_RESOLUTION_FAILED",
+      });
+    } catch (caught) {
+      if (currentRequest !== requestId.current) return;
+      const code = caught?.payload?.code || caught?.code || "WEB_RESOLUTION_FAILED";
+      if (["login_required", "LOGIN_REQUIRED"].includes(code)) {
+        openLoginDialog(target, "login");
+        return;
+      }
+      if (["challenge_required", "CHALLENGE_REQUIRED"].includes(code)) {
+        openLoginDialog(target, "verification");
+        return;
+      }
+      throw caught;
+    }
+  };
+
+  const waitForWebLogin = async (dialogState, currentRequest) => {
+    const pollId = loginPollId.current + 1;
+    loginPollId.current = pollId;
+    let consecutiveFailures = 0;
+    for (let attempt = 0; attempt < 90; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 1800));
+      if (pollId !== loginPollId.current || currentRequest !== requestId.current) return;
+      try {
+        const loginStatus = await getCollectorWebLoginStatus(dialogState.platform);
+        consecutiveFailures = 0;
+        if (pollId !== loginPollId.current || currentRequest !== requestId.current) return;
+        if (loginStatus?.authenticated) {
+          loginPollId.current += 1;
+          setLoginDialog(null);
+          await resolveWebPage(dialogState.target, url.trim(), currentRequest);
+          return;
+        }
+        setLoginDialog(previous => previous ? {
+          ...previous,
+          mode: loginStatus?.state === "waiting_confirmation"
+            ? "waiting_confirmation"
+            : loginStatus?.state === "qr_expired"
+              ? "qr_expired"
+              : "web_qr",
+          qrCode: loginStatus?.qrCode || previous.qrCode,
+          expiresAt: loginStatus?.expiresAt || previous.expiresAt,
+        } : previous);
+      } catch (caught) {
+        if (pollId !== loginPollId.current) return;
+        consecutiveFailures += 1;
+        if ((!caught?.status || caught.status >= 500) && consecutiveFailures < 3) continue;
+        setLoginDialog(null);
+        setError({ message: caught?.message || "无法检查平台登录状态", code: caught?.payload?.code || "LOGIN_STATUS_FAILED" });
+        setStatus("error");
+        return;
+      }
+    }
+    if (pollId === loginPollId.current) {
+      setLoginDialog(previous => previous ? { ...previous, mode: "qr_expired" } : previous);
+    }
+  };
+
   const runExtraction = async () => {
     const submittedUrl = url.trim();
     if (recognition.state !== "valid") {
@@ -476,7 +599,7 @@ export function DataCollection({ notify }) {
       setStatus("checking");
 
       if (!collector?.getPlatformLoginStatus || !collector?.resolveAuthenticatedPage) {
-        openLoginDialog(target, "login");
+        await resolveWebPage(target, submittedUrl, currentRequest);
         return;
       }
 
@@ -512,7 +635,27 @@ export function DataCollection({ notify }) {
     const current = loginDialog;
     if (!current) return;
     if (!collector?.openPlatformLogin) {
-      setLoginDialog({ ...current, mode: "desktop_required" });
+      setLoginDialog({ ...current, mode: "opening" });
+      try {
+        const loginStatus = await startCollectorWebLogin(current.target.canonicalUrl || url.trim());
+        if (loginStatus?.authenticated) {
+          setLoginDialog(null);
+          await resolveWebPage(current.target, url.trim(), requestId.current);
+          return;
+        }
+        const nextDialog = {
+          ...current,
+          mode: loginStatus?.state === "waiting_confirmation" ? "waiting_confirmation" : "web_qr",
+          qrCode: loginStatus?.qrCode || "",
+          expiresAt: loginStatus?.expiresAt || null,
+        };
+        setLoginDialog(nextDialog);
+        void waitForWebLogin(nextDialog, requestId.current);
+      } catch (caught) {
+        setLoginDialog(null);
+        setError({ message: caught?.message || "无法启动网页登录", code: caught?.payload?.code || "WEB_LOGIN_FAILED" });
+        setStatus("error");
+      }
       return;
     }
 
@@ -541,7 +684,7 @@ export function DataCollection({ notify }) {
     const current = loginDialog;
     if (!current) return;
     if (!collector?.openPlatformLogin) {
-      setLoginDialog({ ...current, mode: "desktop_required" });
+      await startLogin();
       return;
     }
     setLoginDialog({ ...current, mode: "opening" });
@@ -562,9 +705,22 @@ export function DataCollection({ notify }) {
   };
 
   const downloadVideo = async () => {
-    if (!result?.localAsset?.localUrl || !result.downloadAllowed || !collector?.saveMedia) return;
+    if (!result?.localAsset?.localUrl || !result.downloadAllowed) return;
     setDownloading(true);
     try {
+      if (!collector?.saveMedia) {
+        const downloadUrl = new URL(result.localAsset.localUrl, window.location.href);
+        downloadUrl.searchParams.set("download", "1");
+        downloadUrl.searchParams.set("filename", result.title || "提取视频");
+        const anchor = document.createElement("a");
+        anchor.href = downloadUrl.href;
+        anchor.download = "";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        notify?.("已开始下载视频");
+        return;
+      }
       const saved = await collector.saveMedia({
         localUrl: result.localAsset.localUrl,
         suggestedName: result.title || "提取视频",
@@ -596,11 +752,13 @@ export function DataCollection({ notify }) {
               placeholder="粘贴完整的视频作品链接"
               onChange={event => {
                 requestId.current += 1;
+                loginPollId.current += 1;
                 setUrl(event.target.value);
                 setParsedTarget(null);
                 setStatus("idle");
                 setError(null);
                 setResult(null);
+                setLoginDialog(null);
               }}
             />
             <button type="button" onClick={pasteUrl}><Clipboard />粘贴</button>
