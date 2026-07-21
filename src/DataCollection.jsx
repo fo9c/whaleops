@@ -13,7 +13,6 @@ import {
   ExternalLink,
   Eye,
   FileVideo2,
-  Gauge,
   Heart,
   History,
   Info,
@@ -21,7 +20,6 @@ import {
   LoaderCircle,
   LockKeyhole,
   MessageCircle,
-  MonitorUp,
   PlayCircle,
   RefreshCw,
   ScanSearch,
@@ -124,13 +122,27 @@ function identifyUrl(value) {
       const userMatch = url.pathname.match(/^\/user\/([^/]{1,240})\/?$/);
       const modalId = url.searchParams.get("modal_id") || "";
       const videoId = url.searchParams.get("vid") || "";
+      const tab = String(url.searchParams.get("showTab") || "").toLowerCase();
+      if (userMatch?.[1] === "self" && tab === "like" && !modalId && !videoId) {
+        return {
+          state: "selection_required",
+          platform: rule.platform,
+          platformLabel: rule.label,
+          linkType: "本人主页 · 喜欢列表",
+          contentId: null,
+          canonicalUrl: "https://www.douyin.com/user/self?showTab=like",
+          source: "self_profile_likes_index",
+          selectionRequired: true,
+          message: "这是喜欢列表入口，请先打开目标作品，再复制带 modal_id 的链接",
+          needsResolution: false,
+        };
+      }
       if (userMatch && /^\d{5,32}$/.test(modalId) && (!videoId || videoId === modalId)) {
         contentId = modalId;
         if (userMatch[1] !== "self") {
           linkType = "作者主页作品";
           source = "author_profile_modal";
         } else {
-          const tab = String(url.searchParams.get("showTab") || "").toLowerCase();
           if (tab === "like") {
             linkType = "本人主页 · 喜欢列表";
             source = "self_profile_likes_modal";
@@ -195,6 +207,19 @@ function formatDate(value, includeTime = false) {
   return new Intl.DateTimeFormat("zh-CN", includeTime
     ? { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }
     : { year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+}
+
+function formatPublishedAt(value) {
+  const date = new Date(String(value || ""));
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
 }
 
 function formatQuality(asset) {
@@ -279,7 +304,8 @@ function normalizedResult(payload, parsedTarget, sourceUrl) {
 }
 
 function RecognitionSummary({ recognition, target, onCopy }) {
-  if (recognition.state !== "valid") {
+  const selectionRequired = recognition.state === "selection_required";
+  if (recognition.state !== "valid" && !selectionRequired) {
     return <div className={`data-url-feedback ${recognition.state}`} role="status">
       {recognition.state === "invalid" ? <AlertCircle /> : <Link2 />}
       <span>{recognition.message}</span>
@@ -289,8 +315,8 @@ function RecognitionSummary({ recognition, target, onCopy }) {
   const resolved = target || recognition;
   return <div className="data-recognition-card" role="status" aria-live="polite" aria-label="链接识别结果">
     <div className="data-recognition-head">
-      <span><CheckCircle2 />已匹配链接规则</span>
-      <small>无需手动选择平台</small>
+      <span>{selectionRequired ? <Info /> : <CheckCircle2 />}{selectionRequired ? "已规范化列表入口" : "已匹配链接规则"}</span>
+      <small>{selectionRequired ? "需打开具体作品" : "无需手动选择平台"}</small>
     </div>
     <dl>
       <div><dt>来源平台</dt><dd><i className={`platform-dot ${resolved.platform}`} />{resolved.platformLabel}</dd></div>
@@ -298,7 +324,7 @@ function RecognitionSummary({ recognition, target, onCopy }) {
       <div>
         <dt>内容 ID</dt>
         <dd className="data-content-id">
-          <code>{resolved.contentId || "解析跳转后识别"}</code>
+          <code>{resolved.contentId || (selectionRequired ? "打开具体作品后识别" : "解析跳转后识别")}</code>
           {resolved.contentId && <button type="button" aria-label="复制内容 ID" title="复制内容 ID" onClick={() => onCopy(resolved.contentId, "内容 ID")}><Copy /></button>}
         </dd>
       </div>
@@ -398,10 +424,12 @@ function RecordRail({ records, selectedRecordId, loading, onSelect }) {
   </section>;
 }
 
-function VideoResult({ result, onDownload, downloading, retry }) {
+function VideoResult({ result, onDownload, downloading }) {
   const hasVideo = Boolean(result.localAsset?.localUrl);
-  const dimensions = result.width && result.height ? `${result.width} × ${result.height}` : "—";
   const downloadable = result.downloadAllowed && Boolean(result.downloadAsset?.localUrl);
+  const downloadWidth = Number(result.downloadAsset?.quality?.width || result.width || 0);
+  const downloadHeight = Number(result.downloadAsset?.quality?.height || result.height || 0);
+  const downloadDimensions = downloadWidth && downloadHeight ? `${downloadWidth} × ${downloadHeight}` : "—";
   const author = result.author && typeof result.author === "object"
     ? result.author
     : { nickname: String(result.author || "未知作者"), uniqueId: "", signature: "" };
@@ -421,7 +449,6 @@ function VideoResult({ result, onDownload, downloading, retry }) {
           ? <img src={result.coverUrl} alt={result.title ? `${result.title}封面` : "视频封面"} />
           : <div className="data-media-unavailable"><FileVideo2 /><b>已读取作品信息</b><small>平台未提供可在本机播放的媒体文件</small></div>}
       <div className="data-media-badges">
-        <span><CheckCircle2 />真实页面结果</span>
         {hasVideo && <span className="muted">预览 {formatQuality(result.localAsset)}</span>}
         {!hasVideo && <span className="muted">{result.coverUrl ? "封面预览" : "无媒体预览"}</span>}
       </div>
@@ -429,37 +456,31 @@ function VideoResult({ result, onDownload, downloading, retry }) {
     <div className="data-result-body">
       <div className="data-result-title">
         <div>
-          <small>{result.platformLabel} · {result.contentId || "内容 ID 未返回"}</small>
           <h3 title={result.title}>{result.title}</h3>
-          <p><UserRound />{author.nickname}{author.uniqueId ? ` · ${author.uniqueId}` : ""}</p>
+          <p><CalendarDays />发布于 {formatPublishedAt(result.createdAt)}</p>
         </div>
-        <button type="button" aria-label="重新解析" title="重新解析" onClick={retry}><RefreshCw /></button>
       </div>
       <div className="data-result-description">
         <span>作品简介</span>
         <p>{result.description || "页面未返回作品简介。"}</p>
-        {author.signature && <small>作者签名：{author.signature}</small>}
+      </div>
+      <div className="data-author-card">
+        <span><UserRound /></span>
+        <div>
+          <small>作者详情</small>
+          <b>{author.nickname}</b>
+          <p>{author.signature || "页面未返回作者签名"}</p>
+        </div>
+        {author.uniqueId && <code title={author.uniqueId}>抖音号 {author.uniqueId}</code>}
       </div>
       <dl className="data-social-metrics">
         {socialMetrics.map(([Icon, label, value]) => <div key={label}><dt><Icon />{label}</dt><dd>{formatCount(value)}</dd></div>)}
       </dl>
       <dl className="data-result-metrics">
         <div><dt><Clock3 />视频时长</dt><dd>{formatDuration(result.durationMs)}</dd></div>
-        <div><dt><MonitorUp />原始尺寸</dt><dd>{dimensions}</dd></div>
-        <div><dt><Gauge />预览画质</dt><dd title={formatQuality(result.localAsset)}>{formatQuality(result.localAsset)}</dd></div>
-        <div><dt><Download />下载画质</dt><dd title={formatQuality(result.downloadAsset)}>{formatQuality(result.downloadAsset)}</dd></div>
-        <div><dt><CalendarDays />发布时间</dt><dd>{formatDate(result.createdAt)}</dd></div>
+        <div><dt><Download />下载尺寸</dt><dd>{downloadDimensions}</dd></div>
         <div><dt><Link2 />内容 ID</dt><dd>{result.contentId || "—"}</dd></div>
       </dl>
-      <div className={`data-permission-card ${downloadable ? "allowed" : "blocked"}`}>
-        <span>{downloadable ? <CheckCircle2 /> : <LockKeyhole />}</span>
-        <div>
-          <b>{downloadable ? "允许下载" : "当前作品不可下载"}</b>
-          <small>{downloadable
-            ? `已归档可获取的最高分辨率版本：${formatQuality(result.downloadAsset)}。`
-            : result.message || "发布者或平台未开放该视频下载。"}</small>
-        </div>
-      </div>
       <div className="data-result-actions">
         <button type="button" className="primary" disabled={!downloadable || downloading} onClick={onDownload}>
           {downloading ? <LoaderCircle className="data-spinner" /> : <Download />}
@@ -988,7 +1009,7 @@ export function DataCollection({ notify }) {
       <div className="data-input-body">
         <div className="data-url-field">
           <span><label htmlFor="collector-video-url">视频链接</label><small>抖音解析 · 快手/小红书 URL 识别</small></span>
-          <div className={recognition.state === "invalid" ? "invalid" : recognition.state === "valid" ? "valid" : ""}>
+          <div className={recognition.state === "invalid" ? "invalid" : recognition.state === "valid" ? "valid" : recognition.state === "selection_required" ? "selection-required" : ""}>
             <textarea
               id="collector-video-url"
               value={url}
@@ -1016,11 +1037,11 @@ export function DataCollection({ notify }) {
         </div>
       </div>
       <footer className="data-submit-bar">
-        <p><ShieldCheck />仅在独立平台会话中读取页面</p>
+        <p>{recognition.state === "selection_required" ? <Info /> : <ShieldCheck />}{recognition.state === "selection_required" ? "请先在列表中打开目标作品，再复制带 modal_id 的链接" : "仅在独立平台会话中读取页面"}</p>
         <button ref={submitButtonRef} type="button" disabled={processing || recognition.state !== "valid"} onClick={runExtraction}>
           {processing ? <LoaderCircle className="data-spinner" /> : <ScanSearch />}
-          {processing ? "正在解析" : "开始解析"}
-          {!processing && <ArrowRight />}
+          {processing ? "正在解析" : recognition.state === "selection_required" ? "需先打开具体作品" : "开始解析"}
+          {!processing && recognition.state !== "selection_required" && <ArrowRight />}
         </button>
       </footer>
     </section>
@@ -1040,7 +1061,7 @@ export function DataCollection({ notify }) {
         {status === "idle" && <EmptyResult />}
         {processing && <ProgressResult status={status} platformLabel={(parsedTarget || recognition).platformLabel} />}
         {status === "error" && <ErrorResult error={error} retry={runExtraction} />}
-        {status === "result" && result && <VideoResult result={result} onDownload={downloadVideo} downloading={downloading} retry={runExtraction} />}
+        {status === "result" && result && <VideoResult result={result} onDownload={downloadVideo} downloading={downloading} />}
       </div>
     </section>
 
