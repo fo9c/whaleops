@@ -1,0 +1,211 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import vm from "node:vm";
+import { createRequire } from "node:module";
+
+const nativeRequire = createRequire(import.meta.url);
+const mainPath = path.resolve("electron/main.cjs");
+const mainDirectory = path.dirname(mainPath);
+const mainSource = fs.readFileSync(mainPath, "utf8");
+
+function loadMainPolicy({ lookup, fetchImpl } = {}) {
+  const collectorSession = {
+    cookies: { get: async () => [] },
+    fetch: fetchImpl || (async () => new Response(null, { status: 404 })),
+    getUserAgent: () => "collector-security-test",
+    on(event, handler) {
+      this.events ||= new Map();
+      this.events.set(event, handler);
+    },
+    setPermissionCheckHandler(handler) {
+      this.permissionCheckHandler = handler;
+    },
+    setPermissionRequestHandler(handler) {
+      this.permissionRequestHandler = handler;
+    },
+  };
+  const electronMock = {
+    app: {
+      disableHardwareAcceleration() {},
+      getPath: () => mainDirectory,
+      on() {},
+      setAppUserModelId() {},
+      setName() {},
+      whenReady: () => ({ then() {} }),
+      isPackaged: false,
+    },
+    BrowserWindow: class BrowserWindow {},
+    dialog: {},
+    ipcMain: { handle() {} },
+    Menu: {},
+    protocol: { registerSchemesAsPrivileged() {} },
+    shell: {},
+    session: { fromPartition: () => collectorSession },
+  };
+  electronMock.BrowserWindow.fromWebContents = () => null;
+  const customRequire = (specifier) => {
+    if (specifier === "electron") return electronMock;
+    if (specifier === "node:dns") {
+      return { promises: { lookup: lookup || (async () => [{ address: "1.1.1.1", family: 4 }]) } };
+    }
+    return nativeRequire(specifier);
+  };
+  const module = { exports: {} };
+  const appendedSource = `${mainSource}\nmodule.exports.__collectorSecurityTestHooks = {\n`
+    + "  COLLECTOR_PLATFORMS, fetchAuthenticatedMedia, getCollectorSession, isExternalUrl,\n"
+    + "  isPublicNetworkAddress, parseCollectorResolverUrl, parseDouyinMediaUrl,\n"
+    + "  parsePlatformLoginNavigationUrl, sanitizeDouyinCoverUrl,\n"
+    + "};\n";
+  const wrapper = vm.runInThisContext(
+    `(function (exports, require, module, __filename, __dirname) { ${appendedSource}\n})`,
+    { filename: mainPath },
+  );
+  wrapper(module.exports, customRequire, module, mainPath, mainDirectory);
+  return { ...module.exports.__collectorSecurityTestHooks, collectorSession };
+}
+
+test("collector resolver URLs use the same fixed-link boundary as the backend", () => {
+  const previousDevUrl = process.env.ELECTRON_RENDERER_URL;
+  process.env.ELECTRON_RENDERER_URL = "http://127.0.0.1:5174";
+  try {
+    const policy = loadMainPolicy();
+    const douyin = policy.COLLECTOR_PLATFORMS.douyin;
+    const sample = "https://www.douyin.com/jingxuan?modal_id=7679096768084069641";
+    assert.equal(policy.parseCollectorResolverUrl(sample, douyin)?.href, sample);
+    assert.equal(
+      policy.parseCollectorResolverUrl("https://www.douyin.com/video/7679096768084069641", douyin)?.pathname,
+      "/video/7679096768084069641",
+    );
+
+    for (const rejected of [
+      "http://www.douyin.com/video/7679096768084069641",
+      "https://m.douyin.com/video/7679096768084069641",
+      "https://www.douyin.com.evil.example/video/7679096768084069641",
+      "https://user:secret@www.douyin.com/video/7679096768084069641",
+      "https://www.douyin.com:444/video/7679096768084069641",
+      "https://www.douyin.com/video/7679096768084069641/extra",
+      "https://www.douyin.com/search/7679096768084069641",
+      "https://www.douyin.com/jingxuan?modal_id=not-a-video",
+    ]) {
+      assert.equal(policy.parseCollectorResolverUrl(rejected, douyin), null, rejected);
+    }
+
+    assert.ok(policy.parsePlatformLoginNavigationUrl("https://passport.douyin.com/login", douyin));
+    assert.equal(policy.parsePlatformLoginNavigationUrl("http://passport.douyin.com/login", douyin), null);
+    assert.equal(policy.parsePlatformLoginNavigationUrl("https://douyin.com.evil.example/login", douyin), null);
+
+    assert.equal(policy.isExternalUrl("http://127.0.0.1:5174/data"), false);
+    assert.equal(policy.isExternalUrl("http://127.0.0.1:5174@evil.example/data"), true);
+    assert.equal(policy.isExternalUrl("https://127.0.0.1:5174/data"), true);
+  } finally {
+    if (previousDevUrl === undefined) delete process.env.ELECTRON_RENDERER_URL;
+    else process.env.ELECTRON_RENDERER_URL = previousDevUrl;
+  }
+});
+
+test("Douyin media, cover, and public-network policies fail closed", () => {
+  const policy = loadMainPolicy();
+  assert.ok(policy.parseDouyinMediaUrl("https://www.douyin.com/aweme/v1/play/?video_id=test"));
+  assert.ok(policy.parseDouyinMediaUrl("https://www.douyin.com/aweme/v1/play/dash/?video_id=test"));
+  assert.ok(policy.parseDouyinMediaUrl("https://v3-web.douyinvod.com/video/tos/cn/file.mp4?sign=test"));
+  for (const rejected of [
+    "http://v3-web.douyinvod.com/file.mp4",
+    "https://v3-web.douyinvod.com.evil.example/file.mp4",
+    "https://user:secret@v3-web.douyinvod.com/file.mp4",
+    "https://v3-web.douyinvod.com:444/file.mp4",
+    "https://www.douyin.com/video/7679096768084069641",
+    "https://www.douyin.com/aweme/v1/other/?video_id=test",
+    "https://www.douyin.com/aweme/v1/play/dash/extra?video_id=test",
+    "https://127.0.0.1/video.mp4",
+  ]) {
+    assert.equal(policy.parseDouyinMediaUrl(rejected), null, rejected);
+  }
+
+  assert.match(
+    policy.sanitizeDouyinCoverUrl("https://p3-sign.douyinpic.com/tos-cn-i/test.webp?x=1"),
+    /^https:\/\/p3-sign\.douyinpic\.com\//,
+  );
+  assert.equal(policy.sanitizeDouyinCoverUrl("https://douyinpic.com.evil.example/test.webp"), "");
+  assert.equal(policy.sanitizeDouyinCoverUrl("http://p3-sign.douyinpic.com/test.webp"), "");
+
+  for (const address of [
+    "0.0.0.0",
+    "10.0.0.1",
+    "100.64.0.1",
+    "127.0.0.1",
+    "169.254.169.254",
+    "172.16.0.1",
+    "192.168.0.1",
+    "198.18.0.1",
+    "::",
+    "::1",
+    "::ffff:127.0.0.1",
+    "fc00::1",
+    "fe80::1",
+  ]) assert.equal(policy.isPublicNetworkAddress(address), false, address);
+  assert.equal(policy.isPublicNetworkAddress("1.1.1.1"), true);
+  assert.equal(policy.isPublicNetworkAddress("2606:4700:4700::1111"), true);
+});
+
+test("authenticated media fetch validates DNS and every redirect manually", async () => {
+  const calls = [];
+  const responses = [
+    new Response(null, {
+      status: 302,
+      headers: { location: "https://v3-web.douyinvod.com/video/final.mp4" },
+    }),
+    new Response(new Uint8Array([0]), {
+      status: 200,
+      headers: { "content-type": "video/mp4" },
+    }),
+  ];
+  const policy = loadMainPolicy({
+    lookup: async () => [{ address: "1.1.1.1", family: 4 }],
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      return responses.shift();
+    },
+  });
+  const result = await policy.fetchAuthenticatedMedia(
+    policy.COLLECTOR_PLATFORMS.douyin,
+    "https://www.douyin.com/video/7679096768084069641",
+    "https://www.douyin.com/aweme/v1/play/?video_id=test",
+  );
+  assert.equal(result.finalUrl, "https://v3-web.douyinvod.com/video/final.mp4");
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((call) => call.options.redirect === "manual"));
+
+  const privatePolicy = loadMainPolicy({
+    lookup: async () => [
+      { address: "1.1.1.1", family: 4 },
+      { address: "127.0.0.1", family: 4 },
+    ],
+    fetchImpl: async () => {
+      throw new Error("fetch must not run for private DNS answers");
+    },
+  });
+  await assert.rejects(
+    privatePolicy.fetchAuthenticatedMedia(
+      privatePolicy.COLLECTOR_PLATFORMS.douyin,
+      "https://www.douyin.com/video/7679096768084069641",
+      "https://v3-web.douyinvod.com/video.mp4",
+    ),
+    /not publicly routable/,
+  );
+});
+
+test("collector sessions deny permissions and cancel page-initiated downloads", () => {
+  const policy = loadMainPolicy();
+  policy.getCollectorSession(policy.COLLECTOR_PLATFORMS.douyin);
+  assert.equal(policy.collectorSession.permissionCheckHandler(), false);
+  let permissionGranted = true;
+  policy.collectorSession.permissionRequestHandler(null, "media", (allowed) => {
+    permissionGranted = allowed;
+  });
+  assert.equal(permissionGranted, false);
+  let prevented = false;
+  policy.collectorSession.events.get("will-download")({ preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+});

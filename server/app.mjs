@@ -1,49 +1,255 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { isIP } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import {
+  DataCollectionError,
+  assertNoRawPlatformSecrets,
+  platformAccessState,
+  requirePlatformAccess,
+  resolveDataCollectionUrl,
+} from "./data-collection.mjs";
+
+import {
+  createAuthSession,
+  createCharacter,
+  createDeviceBoundUser,
+  createMaterial,
   deleteConversation,
   deleteAsset,
+  deleteCharacter,
   deleteImageRun,
+  deleteMaterial,
   deleteVideoRun,
   getAsset,
+  getAppUser,
+  getAuthSession,
+  getCharacter,
   getConversation,
   getDatabaseStats,
+  getDeviceBinding,
+  hasBoundAdminIdentity,
   getImageRun,
+  getMaterial,
+  getMaterialBySource,
   getProvider,
+  getSuggestedUser,
   getVideoRun,
   listAssets,
   listAssetsBySource,
+  listAppUsers,
+  listAuditEvents,
+  listCharacters,
   listImageRuns,
   listConversations,
+  listMaterials,
   listVideoRuns,
   saveExchange,
   saveImageRun,
   saveProvider,
   saveVideoRun,
+  setCharacterMedia,
+  setMaterialMedia,
   storageInfo,
   markAssetLocal,
+  recordAuditEvent,
+  revokeAuthSession,
+  updateCharacter,
+  updateMaterial,
   updateVideoRun,
 } from "./store.mjs";
 
 const MAX_BODY_BYTES = 150 * 1024 * 1024;
-const CORS_HEADERS = {
-  "access-control-allow-origin": "*",
-  "access-control-allow-headers": "content-type,x-upload-model,x-upload-region,x-upload-media-type,x-upload-name,x-upload-size",
+const SESSION_COOKIE = "yingyan_session";
+const DEVICE_COOKIE = "yingyan_device";
+const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
+const DEVICE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
+const BASE_CORS_HEADERS = {
+  "access-control-allow-headers": "content-type,authorization,range,x-session-token,x-auth-transport,x-device-id,x-upload-model,x-upload-region,x-upload-media-type,x-upload-name,x-upload-size",
   "access-control-allow-methods": "GET,PUT,POST,DELETE,OPTIONS",
+  "access-control-expose-headers": "content-length,content-range,accept-ranges",
+  "access-control-allow-credentials": "true",
+  vary: "Origin",
 };
+
+function originAllowed(request) {
+  const origin = request.headers.origin;
+  if (!origin) return null;
+  if (origin === "null") {
+    const electronRequest = /\bElectron\//i.test(String(request.headers["user-agent"] || ""));
+    return electronRequest || process.env.YINGYAN_ALLOW_FILE_ORIGIN === "1" ? "null" : false;
+  }
+  const explicit = new Set(String(process.env.YINGYAN_ALLOWED_ORIGINS || "").split(",").map((item) => item.trim()).filter(Boolean));
+  if (explicit.has(origin)) return origin;
+  try {
+    const parsed = new URL(origin);
+    if (!["http:", "https:"].includes(parsed.protocol)) return false;
+    const socketAddress = String(request.socket.remoteAddress || "").replace(/^::ffff:/, "");
+    const proxyIsLoopback = socketAddress === "127.0.0.1" || socketAddress === "::1";
+    const forwardedProtocol = process.env.YINGYAN_TRUST_PROXY === "1" && proxyIsLoopback
+      ? String(request.headers["x-forwarded-proto"] || "").split(",").at(-1)?.trim().toLowerCase()
+      : "";
+    const protocol = forwardedProtocol === "https" || forwardedProtocol === "http"
+      ? `${forwardedProtocol}:`
+      : request.socket.encrypted ? "https:" : "http:";
+    const requestOrigin = new URL(`${protocol}//${request.headers.host || "invalid"}`).origin;
+    return parsed.origin === requestOrigin ? origin : false;
+  } catch {
+    return false;
+  }
+}
+
+function attachCors(request, response) {
+  const allowedOrigin = originAllowed(request);
+  response.yingyanCorsHeaders = {
+    ...BASE_CORS_HEADERS,
+    ...(typeof allowedOrigin === "string" ? { "access-control-allow-origin": allowedOrigin } : {}),
+  };
+  return allowedOrigin !== false;
+}
+
+function responseCors(response) {
+  return response.yingyanCorsHeaders || BASE_CORS_HEADERS;
+}
 
 function json(response, status, body) {
   response.writeHead(status, {
-    ...CORS_HEADERS,
+    ...responseCors(response),
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
   });
   response.end(JSON.stringify(body));
+}
+
+function parseCookies(request) {
+  const cookies = {};
+  for (const part of String(request.headers.cookie || "").split(";")) {
+    const separator = part.indexOf("=");
+    if (separator < 1) continue;
+    const key = part.slice(0, separator).trim();
+    try { cookies[key] = decodeURIComponent(part.slice(separator + 1).trim()); } catch {}
+  }
+  return cookies;
+}
+
+function secureCookieRequest(request) {
+  const socketAddress = String(request.socket.remoteAddress || "").replace(/^::ffff:/, "");
+  const proxyIsLoopback = socketAddress === "127.0.0.1" || socketAddress === "::1";
+  return Boolean(request.socket.encrypted)
+    || (process.env.YINGYAN_TRUST_PROXY === "1" && proxyIsLoopback && request.headers["x-forwarded-proto"] === "https");
+}
+
+function cookieValue(name, value, request, maxAgeSeconds) {
+  const expires = new Date(Date.now() + Math.max(0, maxAgeSeconds) * 1000).toUTCString();
+  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.max(0, maxAgeSeconds)}; Expires=${expires}${secureCookieRequest(request) ? "; Secure" : ""}`;
+}
+
+function appendSetCookie(response, value) {
+  const existing = response.getHeader("set-cookie");
+  response.setHeader("set-cookie", existing ? [...(Array.isArray(existing) ? existing : [existing]), value] : value);
+}
+
+function clientInstanceId(request) {
+  const value = String(request.headers["x-device-id"] || "").trim();
+  return value && value.length <= 160 ? value : null;
+}
+
+function requestIp(request) {
+  const socketAddress = String(request.socket.remoteAddress || "").replace(/^::ffff:/, "");
+  const proxyIsLoopback = socketAddress === "127.0.0.1" || socketAddress === "::1";
+  if (process.env.YINGYAN_TRUST_PROXY === "1" && proxyIsLoopback) {
+    const forwarded = String(request.headers["x-forwarded-for"] || "").split(",").at(-1)?.trim() || "";
+    if (isIP(forwarded)) return { address: forwarded, source: "x-forwarded-for:last-hop" };
+    const real = String(request.headers["x-real-ip"] || "").trim();
+    if (isIP(real)) return { address: real, source: "x-real-ip" };
+  }
+  return { address: socketAddress.slice(0, 128), source: "socket.remoteAddress" };
+}
+
+function isLoopbackAddress(address) {
+  const value = String(address || "").toLowerCase();
+  return value === "::1" || /^127(?:\.\d{1,3}){3}$/.test(value);
+}
+
+function sessionTokenFromRequest(request, cookies) {
+  const explicit = String(request.headers["x-session-token"] || "").trim();
+  const headerTransport = String(request.headers["x-auth-transport"] || "").toLowerCase() === "header";
+  if (headerTransport && explicit) return { token: explicit, transport: "x-session-token" };
+  if (cookies[SESSION_COOKIE]) return { token: cookies[SESSION_COOKIE], transport: "cookie" };
+  if (explicit) return { token: explicit, transport: "x-session-token" };
+  const authorization = String(request.headers.authorization || "");
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  return match ? { token: match[1].trim(), transport: "authorization" } : { token: null, transport: null };
+}
+
+function requestContext(request, response) {
+  const cookies = parseCookies(request);
+  const instanceId = clientInstanceId(request);
+  let deviceToken = cookies[DEVICE_COOKIE];
+  const hadDeviceCookie = /^[A-Za-z0-9_-]{32,256}$/.test(deviceToken || "");
+  if (!hadDeviceCookie) {
+    deviceToken = crypto.randomBytes(32).toString("base64url");
+    appendSetCookie(response, cookieValue(DEVICE_COOKIE, deviceToken, request, DEVICE_MAX_AGE_SECONDS));
+  }
+  const fileFallback = request.headers.origin === "null"
+    && (/\bElectron\//i.test(String(request.headers["user-agent"] || "")) || process.env.YINGYAN_ALLOW_FILE_ORIGIN === "1");
+  const useInstanceFallback = !hadDeviceCookie && fileFallback && instanceId;
+  const deviceId = useInstanceFallback
+    ? `device_fallback_${crypto.createHash("sha256").update(instanceId).digest("hex").slice(0, 32)}`
+    : `device_${crypto.createHash("sha256").update(deviceToken).digest("hex").slice(0, 32)}`;
+  const ip = requestIp(request);
+  const sessionToken = sessionTokenFromRequest(request, cookies);
+  const presentedSession = sessionToken.token ? getAuthSession(sessionToken.token) : null;
+  const deviceBinding = getDeviceBinding(deviceId);
+  let session = presentedSession;
+  let sessionRejection = null;
+  if (presentedSession && presentedSession.deviceId !== deviceId) {
+    session = null;
+    sessionRejection = "SESSION_DEVICE_MISMATCH";
+  } else if (presentedSession && (!deviceBinding || deviceBinding.userId !== presentedSession.userId)) {
+    session = null;
+    sessionRejection = "SESSION_BINDING_MISMATCH";
+  }
+  return {
+    session,
+    presentedSession,
+    sessionRejection,
+    sessionToken: sessionToken.token,
+    sessionTransport: sessionToken.transport,
+    deviceId,
+    deviceBinding,
+    deviceSource: useInstanceFallback ? "browser-instance-fallback" : "server-http-only-cookie",
+    clientInstanceId: instanceId,
+    ipAddress: ip.address,
+    ipSource: ip.source,
+    userAgent: String(request.headers["user-agent"] || "").slice(0, 1024),
+  };
+}
+
+function auditIdentity(context, overrides = {}) {
+  return {
+    actorUserId: context.session?.user?.id || null,
+    actorName: context.session?.user?.name || null,
+    actorRole: context.session?.user?.role || null,
+    sessionId: context.session?.id || null,
+    deviceId: context.deviceId,
+    clientInstanceId: context.clientInstanceId,
+    ipAddress: context.ipAddress,
+    userAgent: context.userAgent,
+    ...overrides,
+  };
+}
+
+function audit(context, event) {
+  return recordAuditEvent({
+    ...auditIdentity(context),
+    ...event,
+    details: { ipSource: context.ipSource, deviceSource: context.deviceSource, ...(event.details || {}) },
+  });
 }
 
 function sse(response, event, data) {
@@ -352,6 +558,8 @@ function imageUrlsFrom(payload, outputFormat = "png") {
 }
 
 const ASSET_MAX_BYTES = 250 * 1024 * 1024;
+const LIBRARY_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+const LIBRARY_VIDEO_MAX_BYTES = 250 * 1024 * 1024;
 const ASSET_EXTENSIONS = new Map([
   ["image/png", "png"],
   ["image/jpeg", "jpg"],
@@ -410,12 +618,247 @@ function sendAssetMedia(response, asset) {
   const filePath = path.join(storageInfo.assetsDirectory, safeName);
   if (!fs.existsSync(filePath)) return json(response, 404, { error: "本地资产文件不存在" });
   response.writeHead(200, {
-    ...CORS_HEADERS,
+    ...responseCors(response),
     "content-type": asset.mimeType || (asset.kind === "video" ? "video/mp4" : "image/png"),
     "content-length": fs.statSync(filePath).size,
     "cache-control": "private, max-age=31536000, immutable",
   });
   fs.createReadStream(filePath).pipe(response);
+}
+
+function apiError(message, statusCode = 400, code = null) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  if (code) error.code = code;
+  return error;
+}
+
+function requireOwnedRecord(context, record, label = "记录") {
+  if (!record) throw apiError(`${label}不存在`, 404, "NOT_FOUND");
+  if (context.session.user.role === "admin" || record.ownerUserId === context.session.user.id) return record;
+  throw apiError(`无权修改其他用户的${label}`, 403, "OWNER_REQUIRED");
+}
+
+function publicMaterial(material) {
+  if (!material) return null;
+  const { localFile, ...publicRecord } = material;
+  return {
+    ...publicRecord,
+    isLocal: Boolean(localFile),
+    mediaPath: localFile ? `/api/materials/${encodeURIComponent(material.id)}/media` : null,
+  };
+}
+
+function publicCharacter(character) {
+  if (!character) return null;
+  const { localFile, ...publicRecord } = character;
+  return {
+    ...publicRecord,
+    isLocal: Boolean(localFile),
+    mediaPath: localFile ? `/api/characters/${encodeURIComponent(character.id)}/media` : null,
+  };
+}
+
+function parseDateFilter(value, label, endOfDay = false) {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) return null;
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+    ? `${raw}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z`
+    : raw;
+  const parsed = new Date(normalized);
+  if (Number.isNaN(parsed.getTime())) throw apiError(`${label}必须是有效日期`, 400, "INVALID_DATE_FILTER");
+  return parsed.toISOString();
+}
+
+function readFileHeader(filePath, length = 32) {
+  const descriptor = fs.openSync(filePath, "r");
+  try {
+    const buffer = Buffer.alloc(length);
+    const bytesRead = fs.readSync(descriptor, buffer, 0, length, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
+function detectLibraryMedia(filePath, declaredMimeType = "") {
+  const header = readFileHeader(filePath);
+  const ascii = header.toString("ascii");
+  if (header.length >= 8 && header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return { kind: "image", mimeType: "image/png", extension: "png" };
+  }
+  if (header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) {
+    return { kind: "image", mimeType: "image/jpeg", extension: "jpg" };
+  }
+  if (ascii.startsWith("GIF87a") || ascii.startsWith("GIF89a")) {
+    return { kind: "image", mimeType: "image/gif", extension: "gif" };
+  }
+  if (ascii.startsWith("RIFF") && ascii.slice(8, 12) === "WEBP") {
+    return { kind: "image", mimeType: "image/webp", extension: "webp" };
+  }
+  if (header.length >= 4 && header.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) {
+    return { kind: "video", mimeType: "video/webm", extension: "webm" };
+  }
+  if (header.length >= 12 && ascii.slice(4, 8) === "ftyp") {
+    const quickTime = ascii.slice(8, 12) === "qt  " || declaredMimeType === "video/quicktime";
+    return quickTime
+      ? { kind: "video", mimeType: "video/quicktime", extension: "mov" }
+      : { kind: "video", mimeType: "video/mp4", extension: "mp4" };
+  }
+  throw apiError("文件内容不是受支持的图像或视频", 415, "UNSUPPORTED_MEDIA_TYPE");
+}
+
+async function receiveLibraryMedia(request, {
+  recordId,
+  directory,
+  allowedKinds,
+  maxBytes = LIBRARY_VIDEO_MAX_BYTES,
+}) {
+  const declaredSize = Number(request.headers["x-upload-size"]) || Number(request.headers["content-length"]) || 0;
+  if (declaredSize > maxBytes) throw apiError(`文件不能超过 ${Math.round(maxBytes / 1024 / 1024)}MB`, 413, "UPLOAD_TOO_LARGE");
+  const originalName = decodeUploadHeader(request.headers["x-upload-name"], "upload.bin").slice(-240);
+  const declaredMimeType = typeof request.headers["content-type"] === "string"
+    ? request.headers["content-type"].split(";")[0].trim().toLowerCase()
+    : "application/octet-stream";
+  const { temporaryPath, receivedBytes } = await writeUploadToTemporaryFile(request, maxBytes, {
+    directory,
+    prefix: `${recordId}-upload`,
+  });
+  let finalPath = null;
+  try {
+    const detected = detectLibraryMedia(temporaryPath, declaredMimeType);
+    if (!allowedKinds.includes(detected.kind)) {
+      throw apiError(allowedKinds.length === 1 && allowedKinds[0] === "image"
+        ? "角色库只支持上传图像"
+        : "不支持这种素材类型", 415, "UNSUPPORTED_MEDIA_TYPE");
+    }
+    if (detected.kind === "image" && receivedBytes > LIBRARY_IMAGE_MAX_BYTES) {
+      throw apiError("图像不能超过 20MB", 413, "UPLOAD_TOO_LARGE");
+    }
+    const localFile = `${recordId}-${crypto.randomUUID()}.${detected.extension}`;
+    finalPath = path.join(directory, localFile);
+    fs.renameSync(temporaryPath, finalPath);
+    fs.chmodSync(finalPath, 0o600);
+    return {
+      localFile,
+      originalName,
+      kind: detected.kind,
+      mimeType: detected.mimeType,
+      byteSize: receivedBytes,
+    };
+  } catch (error) {
+    try { if (fs.existsSync(temporaryPath)) fs.rmSync(temporaryPath, { force: true }); } catch {}
+    try { if (finalPath && fs.existsSync(finalPath)) fs.rmSync(finalPath, { force: true }); } catch {}
+    throw error;
+  }
+}
+
+function parseByteRange(value, totalBytes) {
+  if (!value) return null;
+  const match = String(value).match(/^bytes=(\d*)-(\d*)$/);
+  if (!match || (!match[1] && !match[2])) return false;
+  let start;
+  let end;
+  if (!match[1]) {
+    const suffixLength = Number(match[2]);
+    if (!Number.isInteger(suffixLength) || suffixLength <= 0) return false;
+    start = Math.max(0, totalBytes - suffixLength);
+    end = totalBytes - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Number(match[2]) : totalBytes - 1;
+  }
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= totalBytes || end < start) return false;
+  return { start, end: Math.min(end, totalBytes - 1) };
+}
+
+function sendLibraryMedia(request, response, record, directory, label) {
+  if (!record?.localFile) return json(response, 404, { error: `${label}尚未上传媒体文件` });
+  const filePath = path.join(directory, path.basename(record.localFile));
+  if (!fs.existsSync(filePath)) return json(response, 404, { error: `${label}媒体文件不存在` });
+  const totalBytes = fs.statSync(filePath).size;
+  const range = parseByteRange(request.headers.range, totalBytes);
+  if (range === false) {
+    response.writeHead(416, {
+      ...responseCors(response),
+      "content-range": `bytes */${totalBytes}`,
+      "accept-ranges": "bytes",
+      "cache-control": "private, no-store",
+    });
+    return response.end();
+  }
+  const headers = {
+    ...responseCors(response),
+    "content-type": record.mimeType || "application/octet-stream",
+    "accept-ranges": "bytes",
+    "cache-control": "private, max-age=3600",
+  };
+  if (range) {
+    headers["content-range"] = `bytes ${range.start}-${range.end}/${totalBytes}`;
+    headers["content-length"] = range.end - range.start + 1;
+    response.writeHead(206, headers);
+    return fs.createReadStream(filePath, range).pipe(response);
+  }
+  headers["content-length"] = totalBytes;
+  response.writeHead(200, headers);
+  return fs.createReadStream(filePath).pipe(response);
+}
+
+async function createMaterialFromAsset(asset, ownerUserId, input = {}) {
+  const existing = getMaterialBySource(ownerUserId, asset.id);
+  if (existing) return { material: existing, created: false };
+  const archived = await archiveAssetRecord(asset);
+  if (!archived.localFile) throw apiError("生成资产尚未完成本地归档", 409, "ASSET_NOT_ARCHIVED");
+  const sourcePath = path.join(storageInfo.assetsDirectory, path.basename(archived.localFile));
+  if (!fs.existsSync(sourcePath)) throw apiError("生成资产的本地原文件不存在", 404, "ASSET_MEDIA_MISSING");
+  const mimeType = archived.mimeType || mediaTypeFromUrl(`https://local.invalid/${encodeURIComponent(path.basename(archived.localFile))}`, archived.kind === "video" ? "video/mp4" : "image/png");
+  const extension = ASSET_EXTENSIONS.get(mimeType)
+    || path.extname(path.basename(archived.localFile)).replace(/^\./, "").toLowerCase()
+    || (archived.kind === "video" ? "mp4" : "png");
+  const id = crypto.randomUUID();
+  const localFile = `${id}.${extension.replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin"}`;
+  const temporaryPath = path.join(storageInfo.materialsDirectory, `${id}-${crypto.randomUUID()}.part`);
+  const finalPath = path.join(storageInfo.materialsDirectory, localFile);
+  try {
+    fs.copyFileSync(sourcePath, temporaryPath, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(temporaryPath, 0o600);
+    fs.renameSync(temporaryPath, finalPath);
+    const result = createMaterial({
+      id,
+      ownerUserId,
+      sourceAssetId: archived.id,
+      sourceType: "generated",
+      kind: archived.kind,
+      status: "ready",
+      title: input.title || archived.title || archived.prompt || `未命名${archived.kind === "video" ? "视频" : "图像"}素材`,
+      description: input.description || archived.prompt || "",
+      tags: input.tags,
+      originalName: path.basename(archived.localFile),
+      localFile,
+      mimeType,
+      byteSize: archived.byteSize ?? fs.statSync(finalPath).size,
+      metadata: {
+        sourceAssetKind: archived.kind,
+        sourceRunId: archived.sourceRunId,
+        sourceIndex: archived.sourceIndex,
+      },
+    });
+    if (!result.created) {
+      fs.rmSync(finalPath, { force: true });
+    }
+    return result;
+  } catch (error) {
+    try { fs.rmSync(temporaryPath, { force: true }); } catch {}
+    try { fs.rmSync(finalPath, { force: true }); } catch {}
+    throw error;
+  }
+}
+
+function removeReplacedLibraryFile(directory, previousLocalFile, nextLocalFile) {
+  if (!previousLocalFile || path.basename(previousLocalFile) === path.basename(nextLocalFile || "")) return;
+  try { fs.rmSync(path.join(directory, path.basename(previousLocalFile)), { force: true }); } catch (error) {
+    console.warn(`[library] replaced file cleanup: ${error.message}`);
+  }
 }
 
 function archiveImageReferences(images, runId) {
@@ -469,7 +912,7 @@ function sendImageReference(response, run, index) {
   const filePath = path.join(storageInfo.referencesDirectory, path.basename(reference.localFile));
   if (!fs.existsSync(filePath)) return json(response, 404, { error: "本地参考图文件不存在" });
   response.writeHead(200, {
-    ...CORS_HEADERS,
+    ...responseCors(response),
     "content-type": reference.type || "image/png",
     "content-length": fs.statSync(filePath).size,
     "cache-control": "private, max-age=31536000, immutable",
@@ -477,7 +920,7 @@ function sendImageReference(response, run, index) {
   fs.createReadStream(filePath).pipe(response);
 }
 
-async function completeImage(input) {
+async function completeImage(input, ownerUserId = null, { onCallStart = null } = {}) {
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
   const request = buildImageRequest(input, provider);
@@ -504,6 +947,7 @@ async function completeImage(input) {
   }
 
   const startedAt = Date.now();
+  onCallStart?.();
   const upstream = await fetch(request.endpoint, { method: "POST", headers, body });
   const payload = await upstream.json().catch(() => ({}));
   if (!upstream.ok) throw upstreamError(payload, upstream.status);
@@ -534,6 +978,7 @@ async function completeImage(input) {
       usage: payload.usage || null,
       latencyMs,
       requestId,
+      ownerUserId,
     });
   } catch (error) {
     removeArchivedImageReferences(inputImages);
@@ -586,12 +1031,84 @@ function summarizeVideoMedia(media) {
       : item.url,
     ...(item.name ? { name: item.name } : {}),
     ...(item.size ? { size: item.size } : {}),
+    ...(Number.isFinite(item.durationSeconds) ? { durationSeconds: item.durationSeconds } : {}),
+    ...(item.mimeType ? { mimeType: item.mimeType } : {}),
+    ...(item.uploadedModel ? { uploadedModel: item.uploadedModel } : {}),
+    ...(item.expiresAt ? { expiresAt: item.expiresAt } : {}),
   }));
+}
+
+function videoInputExtension(item, mimeType) {
+  const known = ASSET_EXTENSIONS.get(mimeType);
+  if (known) return known;
+  const extension = path.extname(item.name || "").slice(1).toLowerCase().replace(/[^a-z0-9]/g, "");
+  return extension.slice(0, 8) || "bin";
+}
+
+function archiveVideoInputs(media, runId) {
+  return media.map((item, index) => {
+    const summary = summarizeVideoMedia([item])[0];
+    try {
+      let bytes = null;
+      let sourcePath = null;
+      let mimeType = item.mimeType || "application/octet-stream";
+      if (typeof item.url === "string" && item.url.startsWith("data:")) {
+        const decoded = decodeDataUrl(item.url, mimeType);
+        bytes = decoded.bytes;
+        mimeType = decoded.type;
+      } else if (item.archiveKey) {
+        sourcePath = path.join(storageInfo.videoInputsDirectory, path.basename(item.archiveKey));
+        if (!fs.existsSync(sourcePath)) throw new Error("上传素材的本地副本不存在");
+      } else {
+        return summary;
+      }
+      const localFile = `${runId}-input-${index + 1}.${videoInputExtension(item, mimeType)}`;
+      const targetPath = path.join(storageInfo.videoInputsDirectory, localFile);
+      if (bytes) fs.writeFileSync(targetPath, bytes, { mode: 0o600 });
+      else fs.copyFileSync(sourcePath, targetPath);
+      if (sourcePath && sourcePath !== targetPath) fs.rmSync(sourcePath, { force: true });
+      const byteSize = fs.statSync(targetPath).size;
+      return { ...summary, mimeType, size: summary.size || byteSize, byteSize, localFile };
+    } catch (error) {
+      console.warn(`[video-input] archive ${index + 1}: ${error.message}`);
+      return summary;
+    }
+  });
+}
+
+function removeArchivedVideoInputs(media) {
+  for (const item of media || []) {
+    if (!item.localFile) continue;
+    try { fs.rmSync(path.join(storageInfo.videoInputsDirectory, path.basename(item.localFile)), { force: true }); } catch {}
+  }
+}
+
+function publicVideoRun(run) {
+  if (!run) return run;
+  return {
+    ...run,
+    inputMedia: (run.inputMedia || []).map(({ localFile, archiveKey, ...item }, index) => ({
+      ...item,
+      archived: Boolean(localFile),
+      mediaPath: localFile ? `/api/video-runs/${encodeURIComponent(run.id)}/media/${index}` : null,
+    })),
+  };
+}
+
+function sendVideoInput(request, response, run, index) {
+  const input = run?.inputMedia?.[index];
+  if (!input?.localFile) return json(response, 404, { error: "这项历史参考素材没有本地归档" });
+  return sendLibraryMedia(request, response, input, storageInfo.videoInputsDirectory, "参考素材");
+}
+
+function videoModelLimits(model) {
+  return { maxDuration: 30, maxReferenceDuration: 15 };
 }
 
 function buildVideoRequest(input, provider) {
   const model = typeof input.model === "string" ? input.model.trim() : "";
   if (!model) throw new Error("请输入视频模型 ID");
+  const modelLimits = videoModelLimits(model);
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
   if (prompt.length > 20000) throw new Error("prompt 不能超过 20000 个字符");
   const mode = typeof input.mode === "string" ? input.mode : "text";
@@ -604,7 +1121,11 @@ function buildVideoRequest(input, provider) {
       url: item.url.trim(),
       name: typeof item.name === "string" ? item.name : "",
       size: Number(item.size) || 0,
+      durationSeconds: item.durationSeconds != null && Number.isFinite(Number(item.durationSeconds)) ? Number(item.durationSeconds) : null,
       uploadedModel: typeof item.uploadedModel === "string" ? item.uploadedModel : "",
+      mimeType: typeof item.mimeType === "string" ? item.mimeType : "",
+      expiresAt: typeof item.expiresAt === "string" ? item.expiresAt : "",
+      archiveKey: typeof item.archiveKey === "string" ? path.basename(item.archiveKey) : "",
     }));
   if (!prompt && !media.length) throw new Error("prompt 与 media 至少填写一项");
   for (const item of media) {
@@ -619,6 +1140,9 @@ function buildVideoRequest(input, provider) {
     }
     if (item.url.startsWith("oss://") && item.uploadedModel && item.uploadedModel !== model) {
       throw new Error(`${item.name || item.type} 的临时 URL 绑定了模型 ${item.uploadedModel}，请按当前模型重新上传`);
+    }
+    if (item.type === "reference_video" && item.durationSeconds != null && item.durationSeconds > modelLimits.maxReferenceDuration) {
+      throw new Error(`${item.name || "参考视频"} 时长 ${item.durationSeconds.toFixed(1)} 秒，超过当前模型 ${modelLimits.maxReferenceDuration} 秒上限`);
     }
   }
 
@@ -642,13 +1166,23 @@ function buildVideoRequest(input, provider) {
   }
   if (mode === "document" && !(count("file") || count("link"))) throw new Error("文件 / 网页模式需要有效素材");
 
+  const totalReferenceVideoDuration = media.reduce((total, item) => item.type === "reference_video" && Number.isFinite(item.durationSeconds)
+    ? total + item.durationSeconds
+    : total, 0);
+  if (totalReferenceVideoDuration > modelLimits.maxReferenceDuration) {
+    throw new Error(`参考视频合计 ${totalReferenceVideoDuration.toFixed(1)} 秒，超过官方 ${modelLimits.maxReferenceDuration} 秒上限`);
+  }
+
   const extra = parseExtraParameters(input.extraParameters);
   const resolution = ["1080P", "720P", "480P"].includes(input.resolution) ? input.resolution : "1080P";
   let ratio = ["adaptive", "16:9", "4:3", "1:1", "3:4", "9:16"].includes(input.ratio) ? input.ratio : "adaptive";
   if (mode === "extend") ratio = "adaptive";
   const duration = input.smartDuration
     ? -1
-    : finiteNumber(input.duration, { label: "duration", min: 2, max: 30, integer: true }) ?? 5;
+    : finiteNumber(input.duration, { label: "duration", min: 2, max: modelLimits.maxDuration, integer: true }) ?? 5;
+  if (duration !== -1 && totalReferenceVideoDuration > 0 && totalReferenceVideoDuration + duration > 30) {
+    throw new Error(`参考视频 ${totalReferenceVideoDuration.toFixed(1)} 秒与输出视频 ${duration} 秒合计不能超过 30 秒`);
+  }
   const seed = finiteNumber(input.seed, { label: "seed", min: 0, max: 2147483647, integer: true });
   const parameters = {
     ...extra,
@@ -705,8 +1239,8 @@ function decodeUploadHeader(value, fallback = "") {
   try { return decodeURIComponent(value); } catch { return value; }
 }
 
-async function writeUploadToTemporaryFile(request, maxBytes) {
-  const temporaryPath = path.join(os.tmpdir(), `yingyan-video-upload-${crypto.randomUUID()}`);
+async function writeUploadToTemporaryFile(request, maxBytes, { directory = os.tmpdir(), prefix = "yingyan-video-upload" } = {}) {
+  const temporaryPath = path.join(directory, `${prefix}-${crypto.randomUUID()}.part`);
   let receivedBytes = 0;
   const limiter = new Transform({
     transform(chunk, _encoding, callback) {
@@ -772,12 +1306,16 @@ async function uploadVideoAsset(request) {
       const message = await uploadResponse.text().catch(() => "");
       throw new Error(message || `临时文件上传失败（${uploadResponse.status}）`);
     }
+    const extension = videoInputExtension({ name }, fileType);
+    const archiveKey = `upload-${crypto.randomUUID()}.${extension}`;
+    fs.copyFileSync(temporaryPath, path.join(storageInfo.videoInputsDirectory, archiveKey));
     return {
       url: `oss://${key}`,
       name,
       mimeType: fileType,
       size: receivedBytes,
       uploadedModel: model,
+      archiveKey,
       expiresAt: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
     };
   } finally {
@@ -787,7 +1325,7 @@ async function uploadVideoAsset(request) {
   }
 }
 
-async function createVideoTask(input) {
+async function createVideoTask(input, ownerUserId = null, { onCallStart = null } = {}) {
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
   const request = buildVideoRequest(input, provider);
@@ -798,6 +1336,7 @@ async function createVideoTask(input) {
     ...(request.hasOssMedia ? { "X-DashScope-OssResourceResolve": "enable" } : {}),
   };
   const startedAt = Date.now();
+  onCallStart?.();
   const upstream = await fetch(request.createEndpoint, {
     method: "POST",
     headers,
@@ -809,20 +1348,25 @@ async function createVideoTask(input) {
   if (!taskId) throw new Error("任务创建成功，但响应中没有 task_id");
   const latencyMs = Date.now() - startedAt;
   const requestId = payload.request_id || requestIdFrom(upstream);
+  const runId = crypto.randomUUID();
+  const inputMedia = archiveVideoInputs(request.media, runId);
   const inspectedHeaders = {
     Authorization: "Bearer <saved API key>",
     "Content-Type": "application/json",
     "X-DashScope-Async": "enable",
     ...(request.hasOssMedia ? { "X-DashScope-OssResourceResolve": "enable" } : {}),
   };
-  const run = saveVideoRun({
+  let run;
+  try {
+    run = saveVideoRun({
+    id: runId,
     prompt: request.prompt,
     model: request.model,
     mode: request.mode,
     region: request.region,
     taskId,
     taskStatus: payload.output?.task_status || "PENDING",
-    inputMedia: summarizeVideoMedia(request.media),
+    inputMedia,
     request: { method: "POST", url: request.createEndpoint, headers: inspectedHeaders, body: request.inspectedPayload },
     parameters: request.parameters,
     response: { creation: payload, latest: payload },
@@ -830,8 +1374,13 @@ async function createVideoTask(input) {
     requestId,
     createEndpoint: request.createEndpoint,
     queryEndpoint: `${request.queryEndpoint}/${taskId}`,
-  });
-  return { run };
+    ownerUserId,
+    });
+  } catch (error) {
+    removeArchivedVideoInputs(inputMedia);
+    throw error;
+  }
+  return { run: publicVideoRun(run) };
 }
 
 async function refreshVideoTask(id) {
@@ -901,7 +1450,7 @@ async function openCompletion(provider, payload) {
   return response;
 }
 
-function exchangeMeta(input, request, answer, usage, latencyMs, requestId, response) {
+function exchangeMeta(input, request, answer, usage, latencyMs, requestId, response, ownerUserId = null) {
   const attachmentMeta = (input.attachments || []).map(({ name, type, size, kind }) => ({ name, type, size, kind }));
   return saveExchange({
     conversationId: input.conversationId,
@@ -917,14 +1466,16 @@ function exchangeMeta(input, request, answer, usage, latencyMs, requestId, respo
     usage,
     latencyMs,
     requestId,
+    ownerUserId,
   });
 }
 
-async function completeChat(input) {
+async function completeChat(input, ownerUserId = null, { onCallStart = null } = {}) {
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
   const request = buildCompletionRequest(input, provider, false);
   const startedAt = Date.now();
+  onCallStart?.();
   const upstream = await openCompletion(provider, request.payload);
   const payload = await upstream.json().catch(() => ({}));
   if (!upstream.ok) throw upstreamError(payload, upstream.status);
@@ -932,15 +1483,16 @@ async function completeChat(input) {
   if (!answer) throw new Error("模型没有返回可显示的文本");
   const latencyMs = Date.now() - startedAt;
   const requestId = requestIdFrom(upstream);
-  const conversation = exchangeMeta(input, request, answer, payload.usage || null, latencyMs, requestId, payload);
+  const conversation = exchangeMeta(input, request, answer, payload.usage || null, latencyMs, requestId, payload, ownerUserId);
   return { conversation, usage: payload.usage || null, latencyMs, requestId, request: request.payload, response: payload };
 }
 
-async function streamChat(input, response) {
+async function streamChat(input, response, ownerUserId = null, { onCallStart = null } = {}) {
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
   const request = buildCompletionRequest(input, provider, true);
   const startedAt = Date.now();
+  onCallStart?.();
   const upstream = await openCompletion(provider, request.payload);
   if (!upstream.ok) {
     const payload = await upstream.json().catch(() => ({}));
@@ -948,7 +1500,7 @@ async function streamChat(input, response) {
   }
 
   response.writeHead(200, {
-    ...CORS_HEADERS,
+    ...responseCors(response),
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-cache, no-transform",
     connection: "keep-alive",
@@ -997,7 +1549,7 @@ async function streamChat(input, response) {
   if (!answer) throw new Error("模型流已结束，但没有返回正文内容");
   const latencyMs = Date.now() - startedAt;
   const responseSummary = { answer, reasoning: reasoning || null, chunks: rawChunks.length };
-  const conversation = exchangeMeta(input, request, answer, usage, latencyMs, requestId, responseSummary);
+  const conversation = exchangeMeta(input, request, answer, usage, latencyMs, requestId, responseSummary, ownerUserId);
   const assistant = conversation.messages.at(-1);
   sse(response, "done", {
     conversationId: conversation.id,
@@ -1009,42 +1561,485 @@ async function streamChat(input, response) {
     rawChunkCount: rawChunks.length,
   });
   response.end();
+  return { conversation, usage, latencyMs, requestId };
+}
+
+function materialMetadata(items) {
+  return (Array.isArray(items) ? items : []).slice(0, 20).map((item) => ({
+    name: item?.name || null,
+    type: item?.type || item?.kind || null,
+    mimeType: item?.mimeType || (String(item?.type || "").includes("/") ? item.type : null),
+    size: Number(item?.size) || null,
+  }));
+}
+
+function parametersWithout(input, omittedKeys) {
+  const omitted = new Set(omittedKeys);
+  return Object.fromEntries(Object.entries(input || {}).filter(([key]) => !omitted.has(key)));
+}
+
+function textAuditDetails(input = {}) {
+  return {
+    model: input.model || null,
+    prompt: typeof input.prompt === "string" ? input.prompt : "",
+    systemPrompt: typeof input.systemPrompt === "string" ? input.systemPrompt : "",
+    conversationId: input.conversationId || null,
+    references: materialMetadata(input.attachments),
+    parameters: parametersWithout(input, ["prompt", "systemPrompt", "conversationId", "history", "attachments"]),
+  };
+}
+
+function imageAuditDetails(input = {}) {
+  return {
+    model: input.model || null,
+    prompt: typeof input.prompt === "string" ? input.prompt : "",
+    references: materialMetadata(input.images),
+    mask: input.mask ? materialMetadata([input.mask])[0] : null,
+    parameters: parametersWithout(input, ["prompt", "images", "mask"]),
+  };
+}
+
+function videoAuditDetails(input = {}) {
+  return {
+    model: input.model || null,
+    mode: input.mode || null,
+    region: input.region || null,
+    prompt: typeof input.prompt === "string" ? input.prompt : "",
+    references: materialMetadata(input.media),
+    parameters: parametersWithout(input, ["prompt", "media"]),
+  };
+}
+
+async function audited(context, descriptor, operation) {
+  try {
+    const result = await operation();
+    const details = typeof descriptor.details === "function" ? descriptor.details(result) : descriptor.details;
+    const targetId = typeof descriptor.targetId === "function" ? descriptor.targetId(result) : descriptor.targetId;
+    audit(context, {
+      action: descriptor.action,
+      outcome: "success",
+      targetType: descriptor.targetType || null,
+      targetId: targetId || null,
+      details: details || {},
+    });
+    return result;
+  } catch (error) {
+    const details = typeof descriptor.failureDetails === "function"
+      ? descriptor.failureDetails(error)
+      : typeof descriptor.details === "function"
+        ? descriptor.details(null)
+        : descriptor.details;
+    audit(context, {
+      action: descriptor.action,
+      outcome: "failure",
+      targetType: descriptor.targetType || null,
+      targetId: typeof descriptor.targetId === "string" ? descriptor.targetId : null,
+      details: details || {},
+      errorMessage: error.message || "请求失败",
+    });
+    error.auditRecorded = true;
+    throw error;
+  }
+}
+
+function sessionResponse(session, transport, extras = {}) {
+  return {
+    authenticated: Boolean(session?.user),
+    user: session?.user || null,
+    session: session ? {
+      id: session.id,
+      expiresAt: session.expiresAt,
+      transport: transport || "cookie",
+    } : null,
+    ...extras,
+  };
+}
+
+function identityBindingState(binding) {
+  return {
+    boundUserId: binding?.userId || null,
+    canCreateIdentity: !binding,
+    deviceBinding: binding ? {
+      userId: binding.userId,
+      source: binding.source,
+      createdAt: binding.createdAt,
+      updatedAt: binding.updatedAt,
+    } : null,
+  };
+}
+
+function usersForBinding(binding) {
+  return listAppUsers().map((user) => ({
+    ...user,
+    selectable: Boolean(binding && binding.userId === user.id),
+    isDeviceIdentity: Boolean(binding && binding.userId === user.id),
+  }));
+}
+
+function fallbackSessionRequested(request) {
+  return request.headers.origin === "null"
+    || String(request.headers["x-auth-transport"] || "").toLowerCase() === "header";
+}
+
+function routeAction(request, url) {
+  if (url.pathname === "/api/collector/parse") return "data_collection.url.parse";
+  if (url.pathname === "/api/collector/resolve") return "data_collection.video.resolve";
+  if (url.pathname === "/api/images/generate") return "model.image.generate";
+  if (url.pathname === "/api/videos/tasks") return "model.video.generate";
+  if (url.pathname === "/api/chat" || url.pathname === "/api/chat/stream") return "model.text.generate";
+  if (request.method === "DELETE" && url.pathname.startsWith("/api/assets/")) return "asset.delete";
+  if (url.pathname.startsWith("/api/materials")) {
+    if (request.method === "DELETE") return "material.delete";
+    if (request.method === "PUT" && url.pathname.endsWith("/media")) return "material.upload";
+    if (request.method === "PUT") return "material.update";
+    if (url.pathname.endsWith("/from-asset")) return "material.create.from_asset";
+    if (request.method === "POST") return "material.create";
+  }
+  if (url.pathname.startsWith("/api/characters")) {
+    if (request.method === "DELETE") return "character.delete";
+    if (request.method === "PUT" && url.pathname.endsWith("/media")) return "character.upload";
+    if (request.method === "PUT") return "character.update";
+    if (request.method === "POST") return "character.create";
+  }
+  if (request.method === "DELETE" && url.pathname.startsWith("/api/conversations/")) return "conversation.delete";
+  if (request.method === "DELETE" && url.pathname.startsWith("/api/image-runs/")) return "image_run.delete";
+  if (request.method === "DELETE" && url.pathname.startsWith("/api/video-runs/")) return "video_run.delete";
+  return "api.write";
+}
+
+function recordModelCallStart(context, action, operationId, targetType, details) {
+  audit(context, {
+    action,
+    outcome: "success",
+    targetType,
+    targetId: operationId,
+    details: {
+      phase: "started",
+      operationId,
+      providerCallAttempted: true,
+      billableCall: true,
+      ...details,
+    },
+  });
 }
 
 export async function handleApi(request, response) {
+  if (!attachCors(request, response)) return json(response, 403, { error: "请求来源不在允许范围内" });
   if (request.method === "OPTIONS") return json(response, 204, {});
   const url = new URL(request.url, "http://127.0.0.1");
+  const context = requestContext(request, response);
 
   try {
     if (request.method === "GET" && url.pathname === "/api/health") {
-      return json(response, 200, { ok: true, database: storageInfo.databasePath, stats: getDatabaseStats() });
+      return json(response, 200, context.session
+        ? { ok: true, database: storageInfo.databasePath, stats: getDatabaseStats() }
+        : { ok: true });
+    }
+    if (request.method === "GET" && ["/api/users", "/api/auth/users"].includes(url.pathname)) {
+      return json(response, 200, {
+        users: usersForBinding(context.deviceBinding),
+        ...identityBindingState(context.deviceBinding),
+      });
+    }
+    if (request.method === "POST" && ["/api/users", "/api/auth/users"].includes(url.pathname)) {
+      let body = {};
+      const created = await audited(context, {
+        action: "user.create",
+        targetType: "user",
+        targetId: (result) => result?.user?.id,
+        details: (result) => ({
+          requestedName: body.name || body.displayName || null,
+          createdUser: result?.user || null,
+          deviceBound: Boolean(result?.binding),
+        }),
+      }, async () => {
+        body = await readBody(request);
+        const bootstrapAdmin = isLoopbackAddress(context.ipAddress) && !hasBoundAdminIdentity();
+        return createDeviceBoundUser({
+          deviceId: context.deviceId,
+          name: body.name || body.displayName,
+          role: bootstrapAdmin ? "admin" : "member",
+          avatarColor: body.avatarColor,
+        });
+      });
+      audit(context, {
+        actorUserId: created.user.id,
+        actorName: created.user.name,
+        actorRole: created.user.role,
+        action: "device.identity.bind",
+        outcome: "success",
+        targetType: "user",
+        targetId: created.user.id,
+        details: {
+          bindingSource: created.binding.source,
+          createdWithIdentity: true,
+        },
+      });
+      return json(response, 201, {
+        user: created.user,
+        ...identityBindingState(created.binding),
+      });
+    }
+    if (request.method === "GET" && url.pathname === "/api/auth/session") {
+      if (context.session) {
+        return json(response, 200, sessionResponse(context.session, context.sessionTransport, {
+          ...identityBindingState(context.deviceBinding),
+          ip: context.ipAddress,
+          ipSource: context.ipSource,
+          device: { id: context.deviceId, source: context.deviceSource, clientInstanceId: context.clientInstanceId },
+        }));
+      }
+      if (context.sessionRejection) {
+        const presented = context.presentedSession;
+        audit(context, {
+          actorUserId: presented?.user?.id || null,
+          actorName: presented?.user?.name || null,
+          actorRole: presented?.user?.role || null,
+          sessionId: presented?.id || null,
+          action: "auth.session.denied",
+          outcome: "failure",
+          targetType: "session",
+          targetId: presented?.id || null,
+          details: {
+            denialCode: context.sessionRejection,
+            presentedUserId: presented?.userId || null,
+          },
+          errorMessage: "会话与当前设备绑定不匹配",
+        });
+      }
+      const suggestedUser = context.deviceBinding?.user
+        || getSuggestedUser({ deviceId: context.deviceId, ipAddress: context.ipAddress });
+      return json(response, 200, sessionResponse(null, null, {
+        ...identityBindingState(context.deviceBinding),
+        suggestedUserId: suggestedUser?.id || null,
+        suggestedUser,
+        ...(context.sessionRejection ? { sessionRejection: context.sessionRejection } : {}),
+        ip: context.ipAddress,
+        ipSource: context.ipSource,
+        device: { id: context.deviceId, source: context.deviceSource, clientInstanceId: context.clientInstanceId },
+      }));
+    }
+    if (request.method === "POST" && url.pathname === "/api/auth/login") {
+      let body = {};
+      try {
+        body = await readBody(request);
+        if (!context.deviceBinding) {
+          const error = new Error("这是一台新设备，请先创建本机身份");
+          error.statusCode = 403;
+          error.code = "DEVICE_IDENTITY_REQUIRED";
+          throw error;
+        }
+        if (body.userId !== context.deviceBinding.userId) {
+          const error = new Error("当前设备不能登录该身份");
+          error.statusCode = 403;
+          error.code = "DEVICE_IDENTITY_MISMATCH";
+          throw error;
+        }
+        const user = getAppUser(body.userId);
+        if (!user) throw new Error("请选择有效的用户身份");
+        const created = createAuthSession({
+          userId: user.id,
+          deviceId: context.deviceId,
+          clientInstanceId: context.clientInstanceId,
+          ipAddress: context.ipAddress,
+          userAgent: context.userAgent,
+          maxAgeSeconds: SESSION_MAX_AGE_SECONDS,
+        });
+        appendSetCookie(response, cookieValue(SESSION_COOKIE, created.token, request, SESSION_MAX_AGE_SECONDS));
+        recordAuditEvent({
+          ...auditIdentity(context, {
+            actorUserId: user.id,
+            actorName: user.name,
+            actorRole: user.role,
+            sessionId: created.session.id,
+          }),
+          action: "auth.login",
+          outcome: "success",
+          targetType: "user",
+          targetId: user.id,
+          details: {
+            ipSource: context.ipSource,
+            deviceSource: context.deviceSource,
+            sessionTransport: fallbackSessionRequested(request) ? "header-fallback" : "cookie",
+          },
+        });
+        return json(response, 200, sessionResponse(created.session, "cookie", {
+          ...identityBindingState(context.deviceBinding),
+          ip: context.ipAddress,
+          ipSource: context.ipSource,
+          device: { id: context.deviceId, source: context.deviceSource, clientInstanceId: context.clientInstanceId },
+          ...(fallbackSessionRequested(request) ? { sessionToken: created.token, fallbackTransport: "x-session-token" } : {}),
+        }));
+      } catch (error) {
+        audit(context, {
+          action: error.statusCode === 403 ? "auth.login.denied" : "auth.login",
+          outcome: "failure",
+          targetType: "user",
+          targetId: body.userId || null,
+          details: {
+            requestedUserId: body.userId || null,
+            boundUserId: context.deviceBinding?.userId || null,
+            denialCode: error.code || null,
+          },
+          errorMessage: error.message,
+        });
+        error.auditRecorded = true;
+        throw error;
+      }
+    }
+    if (request.method === "POST" && url.pathname === "/api/auth/logout") {
+      appendSetCookie(response, cookieValue(SESSION_COOKIE, "", request, 0));
+      const revoked = context.session && context.sessionToken ? revokeAuthSession(context.sessionToken) : null;
+      audit(context, {
+        action: "auth.logout",
+        outcome: revoked ? "success" : "failure",
+        targetType: "session",
+        targetId: revoked?.id || null,
+        details: { previousTransport: context.sessionTransport || null },
+        ...(!revoked ? { errorMessage: "当前没有有效会话" } : {}),
+      });
+      return json(response, 200, {
+        ok: true,
+        authenticated: false,
+        suggestedUserId: context.deviceBinding?.userId || null,
+        ...identityBindingState(context.deviceBinding),
+      });
+    }
+
+    if (!context.session) {
+      audit(context, {
+        action: "auth.denied",
+        outcome: "failure",
+        targetType: "api_route",
+        targetId: url.pathname,
+        details: {
+          method: request.method,
+          attemptedAction: routeAction(request, url),
+          sessionRejection: context.sessionRejection,
+        },
+        errorMessage: "未登录或会话已过期",
+      });
+      return json(response, 401, { error: "请先选择身份登录", code: "AUTH_REQUIRED" });
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/collector/parse") {
+      let body = {};
+      let target = null;
+      const result = await audited(context, {
+        action: "data_collection.url.parse",
+        targetType: "external_video",
+        targetId: () => target?.contentId || null,
+        details: () => ({
+          platform: target?.platform || null,
+          contentId: target?.contentId || null,
+          source: target?.source || null,
+        }),
+      }, async () => {
+        body = await readBody(request);
+        assertNoRawPlatformSecrets(body);
+        target = await resolveDataCollectionUrl(body.url);
+        return {
+          ...target,
+          access: platformAccessState(target.platform),
+        };
+      });
+      return json(response, 200, result);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/collector/resolve") {
+      let body = {};
+      let target = null;
+      const result = await audited(context, {
+        action: "data_collection.video.resolve",
+        targetType: "external_video",
+        targetId: () => target?.contentId || null,
+        details: () => ({
+          platform: target?.platform || null,
+          contentId: target?.contentId || null,
+          source: target?.source || null,
+          billableCall: false,
+        }),
+      }, async () => {
+        body = await readBody(request);
+        assertNoRawPlatformSecrets(body);
+        target = await resolveDataCollectionUrl(body.url);
+        requirePlatformAccess(target.platform);
+        return target;
+      });
+      return json(response, 200, result);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/audit-events") {
+      if (context.session.user.role !== "admin") {
+        return json(response, 403, { error: "仅管理员可查看审计日志", code: "ADMIN_REQUIRED" });
+      }
+      return json(response, 200, { events: listAuditEvents({
+        userId: url.searchParams.get("userId") || null,
+        action: url.searchParams.get("action") || null,
+        outcome: url.searchParams.get("outcome") || null,
+        before: url.searchParams.get("before") || null,
+        limit: url.searchParams.get("limit") || 100,
+      }) });
     }
     if (request.method === "GET" && url.pathname === "/api/settings/provider") {
       return json(response, 200, getProvider());
     }
     if (request.method === "PUT" && url.pathname === "/api/settings/provider") {
-      const body = await readBody(request);
-      validateProvider(body);
-      return json(response, 200, saveProvider(body));
+      let body = {};
+      const provider = await audited(context, {
+        action: "provider.update",
+        targetType: "provider",
+        targetId: "primary",
+        details: () => ({
+          name: body.name || null,
+          baseUrl: body.baseUrl || null,
+          workspaceId: body.workspaceId || null,
+          defaultModel: body.defaultModel || null,
+          apiKeyChanged: Boolean(body.apiKey),
+        }),
+      }, async () => {
+        body = await readBody(request);
+        validateProvider(body);
+        return saveProvider(body);
+      });
+      return json(response, 200, provider);
     }
     if (request.method === "POST" && url.pathname === "/api/settings/provider/test") {
-      const candidate = await readBody(request);
-      const models = await fetchModelCatalog(candidate);
-      const provider = { ...getProvider(), ...candidate };
-      return json(response, 200, {
-        ok: true,
-        modelCount: models.length,
-        defaultModelAvailable: models.some((model) => model.id === provider.defaultModel),
+      let candidate = {};
+      const result = await audited(context, {
+        action: "provider.test",
+        targetType: "provider",
+        targetId: "primary",
+        details: (tested) => ({
+          baseUrl: candidate.baseUrl || null,
+          defaultModel: candidate.defaultModel || null,
+          apiKeyProvided: Boolean(candidate.apiKey),
+          modelCount: tested?.modelCount || null,
+        }),
+      }, async () => {
+        candidate = await readBody(request);
+        const models = await fetchModelCatalog(candidate);
+        const provider = { ...getProvider(), ...candidate };
+        return {
+          ok: true,
+          modelCount: models.length,
+          defaultModelAvailable: models.some((model) => model.id === provider.defaultModel),
+        };
       });
+      return json(response, 200, result);
     }
     if (request.method === "GET" && url.pathname === "/api/models") {
       return json(response, 200, { models: await fetchModelCatalog() });
     }
     if (request.method === "GET" && url.pathname === "/api/conversations") {
-      return json(response, 200, { conversations: listConversations() });
+      const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
+      const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
+      return json(response, 200, { conversations: listConversations(ownerUserId || null) });
     }
     if (request.method === "GET" && url.pathname === "/api/image-runs") {
-      return json(response, 200, { runs: listImageRuns() });
+      const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
+      const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
+      return json(response, 200, { runs: listImageRuns(ownerUserId || null) });
     }
     if (request.method === "GET" && /^\/api\/image-runs\/[^/]+\/references\/\d+$/.test(url.pathname)) {
       const parts = url.pathname.split("/");
@@ -1052,10 +2047,25 @@ export async function handleApi(request, response) {
       return sendImageReference(response, run, Number(parts[5]));
     }
     if (request.method === "GET" && url.pathname === "/api/video-runs") {
-      return json(response, 200, { runs: listVideoRuns() });
+      const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
+      const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
+      return json(response, 200, { runs: listVideoRuns(ownerUserId || null).map(publicVideoRun) });
     }
     if (request.method === "GET" && url.pathname === "/api/assets") {
-      return json(response, 200, { assets: listAssets(url.searchParams.get("kind") || "all") });
+      const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
+      const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
+      const createdFrom = parseDateFilter(url.searchParams.get("createdFrom") || url.searchParams.get("from"), "createdFrom");
+      const createdTo = parseDateFilter(url.searchParams.get("createdTo") || url.searchParams.get("to"), "createdTo", true);
+      return json(response, 200, { assets: listAssets(
+        url.searchParams.get("kind") || "all",
+        ownerUserId || null,
+        {
+          q: url.searchParams.get("q") || "",
+          createdFrom,
+          createdTo,
+          limit: url.searchParams.get("limit") || 300,
+        },
+      ) });
     }
     if (request.method === "GET" && /^\/api\/assets\/[^/]+\/media$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").at(-2));
@@ -1063,50 +2073,485 @@ export async function handleApi(request, response) {
     }
     if (request.method === "POST" && /^\/api\/assets\/[^/]+\/archive$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").at(-2));
-      const asset = getAsset(id);
-      return asset
-        ? json(response, 200, await archiveAssetRecord(asset))
-        : json(response, 404, { error: "资产不存在" });
+      const asset = await audited(context, {
+        action: "asset.archive",
+        targetType: "asset",
+        targetId: id,
+        details: (archived) => ({ kind: archived?.kind || null, sourceRunId: archived?.sourceRunId || null }),
+      }, async () => {
+        const current = requireOwnedRecord(context, getAsset(id), "资产");
+        return archiveAssetRecord(current);
+      });
+      return json(response, 200, asset);
     }
     if (request.method === "DELETE" && /^\/api\/assets\/[^/]+$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").pop());
-      const deleted = deleteAsset(id);
-      return deleted
-        ? json(response, 200, { ok: true, id, kind: deleted.kind, localFileRemoved: deleted.localFileRemoved })
-        : json(response, 404, { error: "资产不存在" });
+      const before = getAsset(id);
+      const deleted = await audited(context, {
+        action: "asset.delete",
+        targetType: "asset",
+        targetId: id,
+        details: () => before ? {
+          kind: before.kind,
+          sourceRunId: before.sourceRunId,
+          sourceIndex: before.sourceIndex,
+          ownerUserId: before.ownerUserId || null,
+          model: before.model,
+          prompt: before.prompt,
+          hadLocalFile: Boolean(before.localFile),
+        } : {},
+      }, async () => {
+        requireOwnedRecord(context, before, "资产");
+        const result = deleteAsset(id);
+        if (!result) {
+          const error = new Error("资产不存在");
+          error.statusCode = 404;
+          throw error;
+        }
+        return result;
+      });
+      return json(response, 200, { ok: true, id, kind: deleted.kind, localFileRemoved: deleted.localFileRemoved });
     }
     if (request.method === "GET" && url.pathname.startsWith("/api/assets/")) {
       const asset = getAsset(decodeURIComponent(url.pathname.split("/").pop()));
       return asset ? json(response, 200, asset) : json(response, 404, { error: "资产不存在" });
     }
+
+    if (request.method === "GET" && url.pathname === "/api/materials") {
+      const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
+      const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
+      const materials = listMaterials({
+        kind: url.searchParams.get("kind") || "all",
+        source: url.searchParams.get("source") || "all",
+        ownerUserId: ownerUserId || null,
+        q: url.searchParams.get("q") || "",
+        createdFrom: parseDateFilter(url.searchParams.get("createdFrom") || url.searchParams.get("from"), "createdFrom"),
+        createdTo: parseDateFilter(url.searchParams.get("createdTo") || url.searchParams.get("to"), "createdTo", true),
+        limit: url.searchParams.get("limit") || 300,
+      }).map(publicMaterial);
+      return json(response, 200, { materials });
+    }
+    if (request.method === "POST" && url.pathname === "/api/materials/from-asset") {
+      let body = {};
+      const result = await audited(context, {
+        action: "material.create.from_asset",
+        targetType: "material",
+        targetId: (created) => created?.material?.id || null,
+        details: (created) => ({
+          sourceAssetId: body.assetId || null,
+          materialId: created?.material?.id || null,
+          kind: created?.material?.kind || null,
+          created: Boolean(created?.created),
+          byteSize: created?.material?.byteSize || null,
+        }),
+      }, async () => {
+        body = await readBody(request);
+        const asset = requireOwnedRecord(context, getAsset(body.assetId), "资产");
+        return createMaterialFromAsset(asset, context.session.user.id, body);
+      });
+      return json(response, result.created ? 201 : 200, { material: publicMaterial(result.material), created: result.created });
+    }
+    if (request.method === "POST" && url.pathname === "/api/materials") {
+      let body = {};
+      const material = await audited(context, {
+        action: "material.create",
+        targetType: "material",
+        targetId: (created) => created?.id || null,
+        details: (created) => ({
+          materialId: created?.id || null,
+          kind: created?.kind || null,
+          title: created?.title || null,
+          status: created?.status || null,
+        }),
+      }, async () => {
+        body = await readBody(request);
+        const result = createMaterial({
+          ownerUserId: context.session.user.id,
+          kind: body.kind,
+          status: "pending",
+          title: body.title,
+          description: body.description,
+          tags: body.tags,
+          originalName: body.originalName,
+        });
+        return result.material;
+      });
+      return json(response, 201, { material: publicMaterial(material) });
+    }
+    if (request.method === "PUT" && /^\/api\/materials\/[^/]+\/media$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").at(-2));
+      const before = getMaterial(id);
+      const material = await audited(context, {
+        action: "material.upload",
+        targetType: "material",
+        targetId: id,
+        details: (updated) => ({
+          materialId: id,
+          name: updated?.originalName || null,
+          kind: updated?.kind || null,
+          mimeType: updated?.mimeType || null,
+          byteSize: updated?.byteSize || null,
+        }),
+      }, async () => {
+        requireOwnedRecord(context, before, "素材");
+        const uploaded = await receiveLibraryMedia(request, {
+          recordId: id,
+          directory: storageInfo.materialsDirectory,
+          allowedKinds: ["image", "video"],
+        });
+        try {
+          const updated = setMaterialMedia(id, uploaded);
+          if (!updated) throw apiError("素材不存在", 404, "NOT_FOUND");
+          removeReplacedLibraryFile(storageInfo.materialsDirectory, before.localFile, uploaded.localFile);
+          return updated;
+        } catch (error) {
+          try { fs.rmSync(path.join(storageInfo.materialsDirectory, path.basename(uploaded.localFile)), { force: true }); } catch {}
+          throw error;
+        }
+      });
+      return json(response, 200, { material: publicMaterial(material) });
+    }
+    if (request.method === "GET" && /^\/api\/materials\/[^/]+\/media$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").at(-2));
+      return sendLibraryMedia(request, response, getMaterial(id), storageInfo.materialsDirectory, "素材");
+    }
+    if (request.method === "PUT" && /^\/api\/materials\/[^/]+$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").pop());
+      const before = getMaterial(id);
+      let body = {};
+      const material = await audited(context, {
+        action: "material.update",
+        targetType: "material",
+        targetId: id,
+        details: (updated) => ({ materialId: id, title: updated?.title || null, kind: updated?.kind || null }),
+      }, async () => {
+        requireOwnedRecord(context, before, "素材");
+        body = await readBody(request);
+        return updateMaterial(id, body);
+      });
+      return json(response, 200, { material: publicMaterial(material) });
+    }
+    if (request.method === "DELETE" && /^\/api\/materials\/[^/]+$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").pop());
+      const before = getMaterial(id);
+      const deleted = await audited(context, {
+        action: "material.delete",
+        targetType: "material",
+        targetId: id,
+        details: () => before ? {
+          materialId: id,
+          title: before.title,
+          kind: before.kind,
+          sourceAssetId: before.sourceAssetId,
+          ownerUserId: before.ownerUserId,
+          hadLocalFile: Boolean(before.localFile),
+        } : {},
+      }, async () => {
+        requireOwnedRecord(context, before, "素材");
+        return deleteMaterial(id);
+      });
+      return json(response, 200, { ok: true, id, localFileRemoved: deleted.localFileRemoved });
+    }
+    if (request.method === "GET" && /^\/api\/materials\/[^/]+$/.test(url.pathname)) {
+      const material = getMaterial(decodeURIComponent(url.pathname.split("/").pop()));
+      return material ? json(response, 200, { material: publicMaterial(material) }) : json(response, 404, { error: "素材不存在" });
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/characters") {
+      const scope = ["all", "mine", "system"].includes(url.searchParams.get("scope")) ? url.searchParams.get("scope") : "all";
+      const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
+      const ownerUserId = scope === "mine" || requestedOwner === "me" ? context.session.user.id : requestedOwner;
+      const characters = listCharacters({
+        scope,
+        ownerUserId: ownerUserId || null,
+        q: url.searchParams.get("q") || "",
+        category: url.searchParams.get("category") || "",
+        limit: url.searchParams.get("limit") || 300,
+      }).map(publicCharacter);
+      return json(response, 200, { characters });
+    }
+    if (request.method === "POST" && url.pathname === "/api/characters") {
+      let body = {};
+      const character = await audited(context, {
+        action: "character.create",
+        targetType: "character",
+        targetId: (created) => created?.id || null,
+        details: (created) => ({
+          characterId: created?.id || null,
+          name: created?.name || null,
+          category: created?.category || null,
+          status: created?.status || null,
+        }),
+      }, async () => {
+        body = await readBody(request);
+        return createCharacter({
+          ownerUserId: context.session.user.id,
+          name: body.name,
+          category: body.category,
+          description: body.description,
+          tags: body.tags,
+          status: "pending",
+          originalName: body.originalName,
+        });
+      });
+      return json(response, 201, { character: publicCharacter(character) });
+    }
+    if (request.method === "PUT" && /^\/api\/characters\/[^/]+\/media$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").at(-2));
+      const before = getCharacter(id);
+      const character = await audited(context, {
+        action: "character.upload",
+        targetType: "character",
+        targetId: id,
+        details: (updated) => ({
+          characterId: id,
+          name: updated?.originalName || null,
+          mimeType: updated?.mimeType || null,
+          byteSize: updated?.byteSize || null,
+        }),
+      }, async () => {
+        if (before?.isSystem) throw apiError("系统默认角色为只读", 403, "SYSTEM_CHARACTER_READ_ONLY");
+        requireOwnedRecord(context, before, "角色");
+        const uploaded = await receiveLibraryMedia(request, {
+          recordId: id,
+          directory: storageInfo.charactersDirectory,
+          allowedKinds: ["image"],
+          maxBytes: LIBRARY_IMAGE_MAX_BYTES,
+        });
+        try {
+          const updated = setCharacterMedia(id, uploaded);
+          if (!updated) throw apiError("角色不存在", 404, "NOT_FOUND");
+          removeReplacedLibraryFile(storageInfo.charactersDirectory, before.localFile, uploaded.localFile);
+          return updated;
+        } catch (error) {
+          try { fs.rmSync(path.join(storageInfo.charactersDirectory, path.basename(uploaded.localFile)), { force: true }); } catch {}
+          throw error;
+        }
+      });
+      return json(response, 200, { character: publicCharacter(character) });
+    }
+    if (request.method === "GET" && /^\/api\/characters\/[^/]+\/media$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").at(-2));
+      return sendLibraryMedia(request, response, getCharacter(id), storageInfo.charactersDirectory, "角色");
+    }
+    if (request.method === "PUT" && /^\/api\/characters\/[^/]+$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").pop());
+      const before = getCharacter(id);
+      let body = {};
+      const character = await audited(context, {
+        action: "character.update",
+        targetType: "character",
+        targetId: id,
+        details: (updated) => ({ characterId: id, name: updated?.name || null, category: updated?.category || null }),
+      }, async () => {
+        if (before?.isSystem) throw apiError("系统默认角色为只读", 403, "SYSTEM_CHARACTER_READ_ONLY");
+        requireOwnedRecord(context, before, "角色");
+        body = await readBody(request);
+        return updateCharacter(id, body);
+      });
+      return json(response, 200, { character: publicCharacter(character) });
+    }
+    if (request.method === "DELETE" && /^\/api\/characters\/[^/]+$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").pop());
+      const before = getCharacter(id);
+      const deleted = await audited(context, {
+        action: "character.delete",
+        targetType: "character",
+        targetId: id,
+        details: () => before ? {
+          characterId: id,
+          name: before.name,
+          category: before.category,
+          isSystem: before.isSystem,
+          ownerUserId: before.ownerUserId,
+          hadLocalFile: Boolean(before.localFile),
+        } : {},
+      }, async () => {
+        if (before?.isSystem) throw apiError("系统默认角色为只读", 403, "SYSTEM_CHARACTER_READ_ONLY");
+        requireOwnedRecord(context, before, "角色");
+        return deleteCharacter(id);
+      });
+      return json(response, 200, { ok: true, id, localFileRemoved: deleted.localFileRemoved });
+    }
+    if (request.method === "GET" && /^\/api\/characters\/[^/]+$/.test(url.pathname)) {
+      const character = getCharacter(decodeURIComponent(url.pathname.split("/").pop()));
+      return character ? json(response, 200, { character: publicCharacter(character) }) : json(response, 404, { error: "角色不存在" });
+    }
     if (request.method === "POST" && url.pathname === "/api/videos/upload") {
-      return json(response, 200, await uploadVideoAsset(request));
+      const uploaded = await audited(context, {
+        action: "video.material.upload",
+        targetType: "upload",
+        targetId: (result) => result?.name || null,
+        details: (result) => ({
+          name: request.headers["x-upload-name"] || result?.name || null,
+          type: request.headers["x-upload-media-type"] || null,
+          mimeType: request.headers["content-type"] || result?.mimeType || null,
+          size: Number(request.headers["x-upload-size"]) || result?.size || null,
+          model: request.headers["x-upload-model"] || null,
+        }),
+      }, () => uploadVideoAsset(request));
+      return json(response, 200, uploaded);
     }
     if (request.method === "POST" && url.pathname === "/api/videos/tasks") {
-      return json(response, 200, await createVideoTask(await readBody(request)));
+      let body = {};
+      const operationId = crypto.randomUUID();
+      let providerCallAttempted = false;
+      const result = await audited(context, {
+        action: "model.video.generate",
+        targetType: "video_run",
+        targetId: (created) => created?.run?.id,
+        details: (created) => ({
+          phase: "finished",
+          operationId,
+          providerCallAttempted,
+          billableCall: providerCallAttempted,
+          ...videoAuditDetails(body),
+          runId: created?.run?.id || null,
+          taskId: created?.run?.taskId || null,
+          taskStatus: created?.run?.taskStatus || null,
+          requestId: created?.run?.requestId || null,
+        }),
+      }, async () => {
+        body = await readBody(request);
+        return createVideoTask(body, context.session.user.id, {
+          onCallStart: () => {
+            providerCallAttempted = true;
+            recordModelCallStart(context, "model.video.generate", operationId, "video_run", videoAuditDetails(body));
+          },
+        });
+      });
+      return json(response, 200, result);
     }
     if (request.method === "POST" && /^\/api\/video-runs\/[^/]+\/refresh$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").at(-2));
-      return json(response, 200, await refreshVideoTask(id));
+      const previous = getVideoRun(id);
+      try {
+        const refreshed = await refreshVideoTask(id);
+        const terminalStatuses = new Set(["SUCCEEDED", "FAILED", "CANCELED", "UNKNOWN"]);
+        const firstTerminal = terminalStatuses.has(refreshed?.taskStatus) && !terminalStatuses.has(previous?.taskStatus);
+        if (firstTerminal) {
+          audit(context, {
+            action: refreshed.taskStatus === "SUCCEEDED" ? "model.video.completed" : "model.video.failed",
+            outcome: refreshed.taskStatus === "SUCCEEDED" ? "success" : "failure",
+            targetType: "video_run",
+            targetId: id,
+            details: {
+              taskId: refreshed.taskId,
+              taskStatus: refreshed.taskStatus,
+              requestId: refreshed.requestId,
+              latencyMs: refreshed.latencyMs,
+              errorCode: refreshed.errorCode,
+              errorMessage: refreshed.errorMessage,
+            },
+            ...(refreshed.taskStatus === "SUCCEEDED" ? {} : { errorMessage: refreshed.errorMessage || refreshed.taskStatus }),
+          });
+        }
+        return json(response, 200, publicVideoRun(refreshed));
+      } catch (error) {
+        audit(context, {
+          action: "model.video.refresh",
+          outcome: "failure",
+          targetType: "video_run",
+          targetId: id,
+          details: { taskId: previous?.taskId || null, previousStatus: previous?.taskStatus || null },
+          errorMessage: error.message,
+        });
+        error.auditRecorded = true;
+        throw error;
+      }
     }
     if (request.method === "DELETE" && url.pathname.startsWith("/api/video-runs/")) {
       const id = decodeURIComponent(url.pathname.split("/").pop());
-      return deleteVideoRun(id)
-        ? json(response, 200, { ok: true, id })
-        : json(response, 404, { error: "视频调用记录不存在" });
+      const run = getVideoRun(id);
+      await audited(context, {
+        action: "video_run.delete",
+        targetType: "video_run",
+        targetId: id,
+        details: () => run ? {
+          model: run.model,
+          mode: run.mode,
+          region: run.region,
+          prompt: run.prompt,
+          references: materialMetadata(run.inputMedia),
+          parameters: run.parameters,
+          taskId: run.taskId,
+          taskStatus: run.taskStatus,
+          ownerUserId: run.ownerUserId || null,
+        } : {},
+      }, async () => {
+        if (!deleteVideoRun(id)) {
+          const error = new Error("视频调用记录不存在");
+          error.statusCode = 404;
+          throw error;
+        }
+      });
+      return json(response, 200, { ok: true, id });
     }
     if (request.method === "GET" && url.pathname.startsWith("/api/video-runs/")) {
+      if (/^\/api\/video-runs\/[^/]+\/media\/\d+$/.test(url.pathname)) {
+        const parts = url.pathname.split("/");
+        return sendVideoInput(request, response, getVideoRun(decodeURIComponent(parts[3])), Number(parts[5]));
+      }
       const run = getVideoRun(decodeURIComponent(url.pathname.split("/").pop()));
-      return run ? json(response, 200, run) : json(response, 404, { error: "视频调用记录不存在" });
+      return run ? json(response, 200, publicVideoRun(run)) : json(response, 404, { error: "视频调用记录不存在" });
     }
     if (request.method === "POST" && url.pathname === "/api/images/generate") {
-      return json(response, 200, await completeImage(await readBody(request)));
+      let body = {};
+      const operationId = crypto.randomUUID();
+      let providerCallAttempted = false;
+      const result = await audited(context, {
+        action: "model.image.generate",
+        targetType: "image_run",
+        targetId: (created) => created?.run?.id,
+        details: (created) => ({
+          phase: "finished",
+          operationId,
+          providerCallAttempted,
+          billableCall: providerCallAttempted,
+          ...imageAuditDetails(body),
+          runId: created?.run?.id || null,
+          assetIds: (created?.assets || []).map((asset) => asset.id),
+          resultCount: created?.assets?.length || 0,
+          usage: created?.run?.usage || null,
+          latencyMs: created?.run?.latencyMs || null,
+          requestId: created?.run?.requestId || null,
+        }),
+      }, async () => {
+        body = await readBody(request);
+        return completeImage(body, context.session.user.id, {
+          onCallStart: () => {
+            providerCallAttempted = true;
+            recordModelCallStart(context, "model.image.generate", operationId, "image_run", imageAuditDetails(body));
+          },
+        });
+      });
+      return json(response, 200, result);
     }
     if (request.method === "DELETE" && url.pathname.startsWith("/api/image-runs/")) {
       const id = decodeURIComponent(url.pathname.split("/").pop());
-      return deleteImageRun(id)
-        ? json(response, 200, { ok: true, id })
-        : json(response, 404, { error: "图像调用记录不存在" });
+      const run = getImageRun(id);
+      await audited(context, {
+        action: "image_run.delete",
+        targetType: "image_run",
+        targetId: id,
+        details: () => run ? {
+          model: run.model,
+          mode: run.mode,
+          protocol: run.protocol,
+          prompt: run.prompt,
+          references: materialMetadata(run.inputImages),
+          parameters: run.parameters,
+          resultCount: run.resultImages?.length || 0,
+          ownerUserId: run.ownerUserId || null,
+        } : {},
+      }, async () => {
+        if (!deleteImageRun(id)) {
+          const error = new Error("图像调用记录不存在");
+          error.statusCode = 404;
+          throw error;
+        }
+      });
+      return json(response, 200, { ok: true, id });
     }
     if (request.method === "GET" && url.pathname.startsWith("/api/image-runs/")) {
       const run = getImageRun(decodeURIComponent(url.pathname.split("/").pop()));
@@ -1114,27 +2559,119 @@ export async function handleApi(request, response) {
     }
     if (request.method === "DELETE" && url.pathname.startsWith("/api/conversations/")) {
       const id = decodeURIComponent(url.pathname.split("/").pop());
-      return deleteConversation(id)
-        ? json(response, 200, { ok: true, id })
-        : json(response, 404, { error: "对话不存在" });
+      const conversation = getConversation(id);
+      await audited(context, {
+        action: "conversation.delete",
+        targetType: "conversation",
+        targetId: id,
+        details: () => conversation ? {
+          title: conversation.title,
+          model: conversation.model,
+          ownerUserId: conversation.ownerUserId || null,
+          messageCount: conversation.messages?.length || 0,
+        } : {},
+      }, async () => {
+        if (!deleteConversation(id)) {
+          const error = new Error("对话不存在");
+          error.statusCode = 404;
+          throw error;
+        }
+      });
+      return json(response, 200, { ok: true, id });
     }
     if (request.method === "GET" && url.pathname.startsWith("/api/conversations/")) {
       const conversation = getConversation(decodeURIComponent(url.pathname.split("/").pop()));
       return conversation ? json(response, 200, conversation) : json(response, 404, { error: "对话不存在" });
     }
     if (request.method === "POST" && url.pathname === "/api/chat/stream") {
-      return await streamChat(await readBody(request), response);
+      let body = {};
+      const operationId = crypto.randomUUID();
+      let providerCallAttempted = false;
+      return await audited(context, {
+        action: "model.text.generate",
+        targetType: "conversation",
+        targetId: (created) => created?.conversation?.id,
+        details: (created) => ({
+          phase: "finished",
+          operationId,
+          providerCallAttempted,
+          billableCall: providerCallAttempted,
+          ...textAuditDetails(body),
+          conversationId: created?.conversation?.id || body.conversationId || null,
+          usage: created?.usage || null,
+          latencyMs: created?.latencyMs || null,
+          requestId: created?.requestId || null,
+          streaming: true,
+        }),
+      }, async () => {
+        body = await readBody(request);
+        return streamChat(body, response, context.session.user.id, {
+          onCallStart: () => {
+            providerCallAttempted = true;
+            recordModelCallStart(context, "model.text.generate", operationId, "conversation", textAuditDetails(body));
+          },
+        });
+      });
     }
     if (request.method === "POST" && url.pathname === "/api/chat") {
-      return json(response, 200, await completeChat(await readBody(request)));
+      let body = {};
+      const operationId = crypto.randomUUID();
+      let providerCallAttempted = false;
+      const result = await audited(context, {
+        action: "model.text.generate",
+        targetType: "conversation",
+        targetId: (created) => created?.conversation?.id,
+        details: (created) => ({
+          phase: "finished",
+          operationId,
+          providerCallAttempted,
+          billableCall: providerCallAttempted,
+          ...textAuditDetails(body),
+          conversationId: created?.conversation?.id || body.conversationId || null,
+          usage: created?.usage || null,
+          latencyMs: created?.latencyMs || null,
+          requestId: created?.requestId || null,
+          streaming: false,
+        }),
+      }, async () => {
+        body = await readBody(request);
+        return completeChat(body, context.session.user.id, {
+          onCallStart: () => {
+            providerCallAttempted = true;
+            recordModelCallStart(context, "model.text.generate", operationId, "conversation", textAuditDetails(body));
+          },
+        });
+      });
+      return json(response, 200, result);
     }
     return json(response, 404, { error: "接口不存在" });
   } catch (error) {
     console.error(`[api] ${request.method} ${url.pathname}:`, error.message);
+    if (!error.auditRecorded && !["GET", "OPTIONS"].includes(request.method)) {
+      try {
+        audit(context, {
+          action: routeAction(request, url),
+          outcome: "failure",
+          targetType: "api_route",
+          targetId: url.pathname,
+          details: { method: request.method },
+          errorMessage: error.message || "请求失败",
+        });
+      } catch (auditError) {
+        console.error(`[audit] ${request.method} ${url.pathname}:`, auditError.message);
+      }
+    }
     if (response.headersSent) {
       sse(response, "error", { error: error.message || "流式请求处理失败" });
       return response.end();
     }
-    return json(response, 400, { error: error.message || "请求处理失败" });
+    const collectionDetails = error instanceof DataCollectionError ? error.details : null;
+    return json(response, error.statusCode || 400, {
+      error: error.message || "请求处理失败",
+      ...(error.code ? { code: error.code } : {}),
+      ...(collectionDetails?.platform ? { platform: collectionDetails.platform } : {}),
+      ...(collectionDetails?.contentId ? { contentId: collectionDetails.contentId } : {}),
+      ...(collectionDetails?.action ? { action: collectionDetails.action } : {}),
+    });
   }
 }

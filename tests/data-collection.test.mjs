@@ -1,0 +1,273 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import {
+  DataCollectionError,
+  assertNoRawPlatformSecrets,
+  parseDataCollectionUrl,
+  platformAccessState,
+  requirePlatformAccess,
+  resolveDataCollectionUrl,
+} from "../server/data-collection.mjs";
+
+function listen(server) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve(server.address().port));
+  });
+}
+
+function close(server) {
+  return new Promise((resolve) => server.close(resolve));
+}
+
+function assertCollectionError(operation, code) {
+  assert.throws(operation, (error) => error instanceof DataCollectionError && error.code === code);
+}
+
+test("parses supported direct video URLs into stable canonical targets", () => {
+  assert.deepEqual(
+    parseDataCollectionUrl("https://www.douyin.com/jingxuan?modal_id=7679096768084069641"),
+    {
+      platform: "douyin",
+      platformLabel: "抖音",
+      contentType: "video",
+      contentId: "7679096768084069641",
+      canonicalUrl: "https://www.douyin.com/video/7679096768084069641",
+      source: "direct",
+      requiresResolution: false,
+      redirectCount: 0,
+    },
+  );
+  assert.equal(
+    parseDataCollectionUrl("https://www.douyin.com/video/7679096768084069641?utm_source=share").contentId,
+    "7679096768084069641",
+  );
+  assert.equal(parseDataCollectionUrl("https://www.kuaishou.com/short-video/3xfakeVideoId").platform, "kuaishou");
+  assert.equal(parseDataCollectionUrl("https://www.xiaohongshu.com/explore/66abcdef1234567890abcdef").platform, "xiaohongshu");
+});
+
+test("strict host and URL validation rejects lookalikes and unsupported paths", () => {
+  assertCollectionError(
+    () => parseDataCollectionUrl("https://www.douyin.com.evil.example/video/7679096768084069641"),
+    "unsupported_host",
+  );
+  assertCollectionError(
+    () => parseDataCollectionUrl("https://user:password@www.douyin.com/video/7679096768084069641"),
+    "invalid_url",
+  );
+  assertCollectionError(
+    () => parseDataCollectionUrl("http://www.douyin.com/video/7679096768084069641"),
+    "invalid_url",
+  );
+  assertCollectionError(
+    () => parseDataCollectionUrl("https://www.douyin.com:444/video/7679096768084069641"),
+    "invalid_url",
+  );
+  assertCollectionError(
+    () => parseDataCollectionUrl("https://www.douyin.com/search/7679096768084069641"),
+    "unsupported_url",
+  );
+  assertCollectionError(
+    () => parseDataCollectionUrl("https://www.douyin.com/jingxuan?modal_id=not-a-video-id"),
+    "unsupported_url",
+  );
+});
+
+test("short-link resolution follows only manual, same-platform, allowlisted redirects", async () => {
+  const requests = [];
+  const redirects = new Map([
+    ["https://v.douyin.com/first/", "https://v.douyin.com/second/"],
+    ["https://v.douyin.com/second/", "https://www.douyin.com/video/7679096768084069641?share_app_name=douyin"],
+  ]);
+  const target = await resolveDataCollectionUrl("https://v.douyin.com/first/", {
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      return new Response(null, { status: 302, headers: { location: redirects.get(url) } });
+    },
+  });
+
+  assert.equal(target.platform, "douyin");
+  assert.equal(target.contentId, "7679096768084069641");
+  assert.equal(target.canonicalUrl, "https://www.douyin.com/video/7679096768084069641");
+  assert.equal(target.source, "short_redirect");
+  assert.equal(target.redirectCount, 2);
+  assert.ok(requests.every((request) => request.options.redirect === "manual"));
+  assert.ok(requests.every((request) => !JSON.stringify(request).toLowerCase().includes("cookie")));
+
+  await assert.rejects(
+    resolveDataCollectionUrl("https://v.douyin.com/escape/", {
+      fetchImpl: async () => new Response(null, {
+        status: 302,
+        headers: { location: "https://www.douyin.com.evil.example/video/7679096768084069641" },
+      }),
+    }),
+    (error) => error instanceof DataCollectionError && error.code === "unsupported_host",
+  );
+  await assert.rejects(
+    resolveDataCollectionUrl("https://v.douyin.com/downgrade/", {
+      fetchImpl: async () => new Response(null, {
+        status: 302,
+        headers: { location: "http://www.douyin.com/video/7679096768084069641" },
+      }),
+    }),
+    (error) => error instanceof DataCollectionError && error.code === "invalid_url",
+  );
+});
+
+test("platform access gate never trusts renderer-supplied platform session headers", () => {
+  assert.deepEqual(platformAccessState("douyin"), {
+    state: "login_required",
+    requiresLogin: true,
+    action: "open_platform_login",
+  });
+  const forged = platformAccessState("douyin", {
+    "x-platform-session-platform": "douyin",
+    "x-platform-session-state": "authenticated",
+    "x-platform-session-token": "opaque-platform-session-1234567890",
+  });
+  assert.deepEqual(forged, {
+    state: "login_required",
+    requiresLogin: true,
+    action: "open_platform_login",
+  });
+
+  assertCollectionError(() => requirePlatformAccess("douyin"), "login_required");
+  assertCollectionError(() => assertNoRawPlatformSecrets({
+    url: "https://www.douyin.com/video/7679096768084069641",
+    platformCookie: "secret-cookie-value",
+  }), "invalid_request");
+});
+
+test("collector API parses the sample URL and enforces platform login before resolution", async (context) => {
+  const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-data-collection-"));
+  process.env.YINGYAN_DATA_DIR = dataDirectory;
+  const originalConsoleError = console.error;
+  const errorLogs = [];
+  console.error = (...parts) => errorLogs.push(parts.map(String).join(" "));
+
+  const { handleApi } = await import(`../server/app.mjs?data-collection-test=${Date.now()}`);
+  const api = http.createServer(handleApi);
+  const apiPort = await listen(api);
+  const baseUrl = `http://127.0.0.1:${apiPort}`;
+  context.after(async () => {
+    console.error = originalConsoleError;
+    await close(api);
+    if (previousDataDirectory === undefined) delete process.env.YINGYAN_DATA_DIR;
+    else process.env.YINGYAN_DATA_DIR = previousDataDirectory;
+    fs.rmSync(dataDirectory, { recursive: true, force: true });
+  });
+
+  const deviceHeaders = {
+    origin: "null",
+    "user-agent": "Mozilla/5.0 Electron/44.0.0",
+    "x-auth-transport": "header",
+    "x-device-id": "collector-test-browser",
+  };
+  const identityResponse = await fetch(`${baseUrl}/api/auth/users`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...deviceHeaders },
+    body: JSON.stringify({ name: "Collector Tester" }),
+  });
+  assert.equal(identityResponse.status, 201);
+  const identity = (await identityResponse.json()).user;
+
+  const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...deviceHeaders,
+    },
+    body: JSON.stringify({ userId: identity.id }),
+  });
+  assert.equal(loginResponse.status, 200);
+  const { sessionToken } = await loginResponse.json();
+  const authenticatedAppHeaders = {
+    "content-type": "application/json",
+    ...deviceHeaders,
+    "x-session-token": sessionToken,
+  };
+  const sampleUrl = "https://www.douyin.com/jingxuan?modal_id=7679096768084069641";
+
+  const parsedResponse = await fetch(`${baseUrl}/api/collector/parse`, {
+    method: "POST",
+    headers: authenticatedAppHeaders,
+    body: JSON.stringify({ url: sampleUrl }),
+  });
+  assert.equal(parsedResponse.status, 200);
+  const parsed = await parsedResponse.json();
+  assert.equal(parsed.platform, "douyin");
+  assert.equal(parsed.contentId, "7679096768084069641");
+  assert.equal(parsed.access.state, "login_required");
+  assert.equal(parsed.access.action, "open_platform_login");
+
+  const missingLoginResponse = await fetch(`${baseUrl}/api/collector/resolve`, {
+    method: "POST",
+    headers: authenticatedAppHeaders,
+    body: JSON.stringify({ url: sampleUrl }),
+  });
+  assert.equal(missingLoginResponse.status, 428);
+  assert.deepEqual(await missingLoginResponse.json(), {
+    error: "请先登录抖音后再提取视频",
+    code: "login_required",
+    platform: "douyin",
+    action: "open_platform_login",
+  });
+
+  const verificationResponse = await fetch(`${baseUrl}/api/collector/resolve`, {
+    method: "POST",
+    headers: {
+      ...authenticatedAppHeaders,
+      "x-platform-session-platform": "douyin",
+      "x-platform-session-state": "verification_required",
+    },
+    body: JSON.stringify({ url: sampleUrl }),
+  });
+  assert.equal(verificationResponse.status, 428);
+  assert.equal((await verificationResponse.json()).code, "login_required");
+
+  const opaqueToken = "opaque-platform-session-1234567890";
+  const authenticatedPlatformResponse = await fetch(`${baseUrl}/api/collector/resolve`, {
+    method: "POST",
+    headers: {
+      ...authenticatedAppHeaders,
+      "x-platform-session-platform": "douyin",
+      "x-platform-session-state": "authenticated",
+      "x-platform-session-token": opaqueToken,
+    },
+    body: JSON.stringify({ url: sampleUrl }),
+  });
+  assert.equal(authenticatedPlatformResponse.status, 428);
+  assert.equal((await authenticatedPlatformResponse.json()).code, "login_required");
+
+  const rawSecret = "must-never-appear-in-logs";
+  const rejectedSecretResponse = await fetch(`${baseUrl}/api/collector/resolve`, {
+    method: "POST",
+    headers: authenticatedAppHeaders,
+    body: JSON.stringify({ url: sampleUrl, cookie: rawSecret }),
+  });
+  assert.equal(rejectedSecretResponse.status, 400);
+  assert.equal((await rejectedSecretResponse.json()).code, "invalid_request");
+
+  const nestedSecretResponse = await fetch(`${baseUrl}/api/collector/resolve`, {
+    method: "POST",
+    headers: authenticatedAppHeaders,
+    body: JSON.stringify({ url: sampleUrl, headers: { Authorization: rawSecret } }),
+  });
+  assert.equal(nestedSecretResponse.status, 400);
+  assert.equal((await nestedSecretResponse.json()).code, "invalid_request");
+  assert.doesNotMatch(errorLogs.join("\n"), new RegExp(`${rawSecret}|${opaqueToken}`));
+
+  const { listAuditEvents } = await import("../server/store.mjs");
+  const auditPayload = JSON.stringify(listAuditEvents({
+    action: "data_collection.video.resolve",
+    limit: 20,
+  }));
+  assert.doesNotMatch(auditPayload, new RegExp(`${rawSecret}|${opaqueToken}`));
+  assert.match(auditPayload, /7679096768084069641/);
+});
