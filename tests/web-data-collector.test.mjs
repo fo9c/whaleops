@@ -10,6 +10,7 @@ import {
   isPublicNetworkAddress,
   normalizeDouyinApiDetail,
   parseDouyinMediaUrl,
+  selectDouyinMediaCandidates,
   textIndicatesChallenge,
   webCollectorInternals,
 } from "../server/web-data-collector.mjs";
@@ -150,7 +151,9 @@ test("current Douyin detail responses normalize verified metadata and download p
     aweme_detail: {
       aweme_id: TARGET.contentId,
       desc: "PG小子是什么意思？",
+      create_time: 1767225600,
       author: { uid: "author-1", sec_uid: "secure-author-1", nickname: "门老师" },
+      statistics: { play_count: 120000, digg_count: 8634, comment_count: 219, collect_count: 118, share_count: 72 },
       video_control: { allow_download: true, prevent_download_type: 0 },
       video: {
         duration: 144684,
@@ -165,6 +168,15 @@ test("current Douyin detail responses normalize verified metadata and download p
   assert.equal(normalized.metadata.author.nickname, "门老师");
   assert.equal(normalized.metadata.downloadAllowed, true);
   assert.equal(normalized.metadata.durationMs, 144684);
+  assert.equal(normalized.metadata.description, "PG小子是什么意思？");
+  assert.equal(normalized.metadata.createdAt, "2026-01-01T00:00:00.000Z");
+  assert.deepEqual(normalized.metadata.statistics, {
+    playCount: 120000,
+    likeCount: 8634,
+    commentCount: 219,
+    collectCount: 118,
+    shareCount: 72,
+  });
   assert.deepEqual(normalized.mediaUrls, ["https://www.douyin.com/aweme/v1/play/?video_id=verified"]);
 
   const prevented = normalizeDouyinApiDetail({
@@ -175,6 +187,52 @@ test("current Douyin detail responses normalize verified metadata and download p
     },
   });
   assert.equal(prevented.metadata.downloadAllowed, false);
+});
+
+test("media selection keeps the highest MP4 for download and the highest H.264 asset for preview", () => {
+  const normalized = normalizeDouyinApiDetail({
+    aweme_detail: {
+      aweme_id: TARGET.contentId,
+      video_control: { allow_download: true, prevent_download_type: 0 },
+      video: {
+        width: 3840,
+        height: 2160,
+        download_addr: { url_list: ["https://www.douyin.com/aweme/v1/play/?video_id=fallback-720"] },
+        bit_rate: [
+          {
+            gear_name: "h264_1080p",
+            bit_rate: 4300000,
+            width: 1918,
+            height: 1080,
+            format: "mp4",
+            play_addr: { url_list: ["https://v3-web.douyinvod.com/h264-1080.mp4"] },
+          },
+          {
+            gear_name: "bytevc1_1440p",
+            bit_rate: 3490000,
+            width: 2556,
+            height: 1440,
+            format: "mp4",
+            play_addr: { url_list: ["https://v3-web.douyinvod.com/h265-1440.mp4"] },
+          },
+          {
+            gear_name: "h264_dash_2160p",
+            bit_rate: 6100000,
+            width: 3840,
+            height: 2160,
+            format: "dash",
+            play_addr: { url_list: ["https://www.douyin.com/aweme/v1/play/dash/?video_id=dash-2160"] },
+          },
+        ],
+      },
+    },
+  });
+  const selected = selectDouyinMediaCandidates(normalized.mediaCandidates);
+  assert.equal(selected.downloadCandidates[0].url, "https://v3-web.douyinvod.com/h265-1440.mp4");
+  assert.equal(selected.downloadCandidates[0].codec, "h265");
+  assert.equal(selected.previewCandidates[0].url, "https://v3-web.douyinvod.com/h264-1080.mp4");
+  assert.equal(selected.previewCandidates[0].codec, "h264");
+  assert.ok(selected.downloadCandidates.every((candidate) => !candidate.isDash));
 });
 
 test("web login safely adopts an existing isolated browser profile after a server restart", async (context) => {
