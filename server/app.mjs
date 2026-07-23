@@ -80,6 +80,17 @@ const BASE_CORS_HEADERS = {
   vary: "Origin",
 };
 
+function trustedProxyRequest(request) {
+  if (process.env.YINGYAN_TRUST_PROXY !== "1") return false;
+  const address = String(request.socket.remoteAddress || "").replace(/^::ffff:/, "").toLowerCase();
+  if (address === "::1" || /^127(?:\.\d{1,3}){3}$/.test(address)) return true;
+  if (process.env.YINGYAN_TRUST_PRIVATE_PROXY !== "1") return false;
+  return /^10\./.test(address)
+    || /^192\.168\./.test(address)
+    || /^172\.(?:1[6-9]|2\d|3[01])\./.test(address)
+    || /^(?:fc|fd)[0-9a-f]{2}:/.test(address);
+}
+
 function originAllowed(request) {
   const origin = request.headers.origin;
   if (!origin) return null;
@@ -92,9 +103,7 @@ function originAllowed(request) {
   try {
     const parsed = new URL(origin);
     if (!["http:", "https:"].includes(parsed.protocol)) return false;
-    const socketAddress = String(request.socket.remoteAddress || "").replace(/^::ffff:/, "");
-    const proxyIsLoopback = socketAddress === "127.0.0.1" || socketAddress === "::1";
-    const forwardedProtocol = process.env.YINGYAN_TRUST_PROXY === "1" && proxyIsLoopback
+    const forwardedProtocol = trustedProxyRequest(request)
       ? String(request.headers["x-forwarded-proto"] || "").split(",").at(-1)?.trim().toLowerCase()
       : "";
     const protocol = forwardedProtocol === "https" || forwardedProtocol === "http"
@@ -141,10 +150,8 @@ function parseCookies(request) {
 }
 
 function secureCookieRequest(request) {
-  const socketAddress = String(request.socket.remoteAddress || "").replace(/^::ffff:/, "");
-  const proxyIsLoopback = socketAddress === "127.0.0.1" || socketAddress === "::1";
   return Boolean(request.socket.encrypted)
-    || (process.env.YINGYAN_TRUST_PROXY === "1" && proxyIsLoopback && request.headers["x-forwarded-proto"] === "https");
+    || (trustedProxyRequest(request) && request.headers["x-forwarded-proto"] === "https");
 }
 
 function cookieValue(name, value, request, maxAgeSeconds) {
@@ -164,8 +171,7 @@ function clientInstanceId(request) {
 
 function requestIp(request) {
   const socketAddress = String(request.socket.remoteAddress || "").replace(/^::ffff:/, "");
-  const proxyIsLoopback = socketAddress === "127.0.0.1" || socketAddress === "::1";
-  if (process.env.YINGYAN_TRUST_PROXY === "1" && proxyIsLoopback) {
+  if (trustedProxyRequest(request)) {
     const forwarded = String(request.headers["x-forwarded-for"] || "").split(",").at(-1)?.trim() || "";
     if (isIP(forwarded)) return { address: forwarded, source: "x-forwarded-for:last-hop" };
     const real = String(request.headers["x-real-ip"] || "").trim();

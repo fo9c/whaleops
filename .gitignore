@@ -9,7 +9,9 @@ release/
 .env
 .env.*
 !.env.example
+!.env.docker.example
 .data/
+backups/
 .pnpm-store/
 
 # Runtime logs and temporary files
