@@ -586,6 +586,7 @@ function selectCollectorMediaCandidates(values) {
       fps: Number(value?.fps) > 0 ? Number(value.fps) : null,
       codec: collectorCandidateCodec(value?.codec),
       container: String(value?.container || "mp4").slice(0, 24),
+      source: String(value?.source || "play").slice(0, 32),
     });
   }
   candidates.sort((left, right) => (
@@ -598,6 +599,15 @@ function selectCollectorMediaCandidates(values) {
     downloadCandidates: candidates,
     previewCandidates: candidates.filter((candidate) => candidate.codec !== "h265"),
   };
+}
+
+function prioritizeCollectorPlaybackCandidates(candidates, platformDownloadAllowed) {
+  if (platformDownloadAllowed) return candidates;
+  const values = Array.isArray(candidates) ? candidates : [];
+  return [
+    ...values.filter((candidate) => candidate.source !== "download"),
+    ...values.filter((candidate) => candidate.source === "download"),
+  ];
 }
 
 function collectorMediaQuality(candidate) {
@@ -1156,18 +1166,6 @@ async function resolveAuthenticatedPage(request) {
         resolvedAt,
       };
     }
-    if (page.metadata.downloadAllowed !== true) {
-      return {
-        ok: false,
-        platform: platform.id,
-        state: "download_not_allowed",
-        code: "DOWNLOAD_NOT_ALLOWED",
-        metadata: publicMetadata,
-        message: "发布者或平台未允许下载该视频",
-        resolvedAt,
-      };
-    }
-
     const structuredCandidates = Array.isArray(page.mediaCandidates) ? page.mediaCandidates : [];
     const fallbackCandidates = (Array.isArray(page.detailMediaUrls) ? page.detailMediaUrls : [])
       .map((url) => ({ url, codec: "unknown", container: "mp4", source: "fallback" }));
@@ -1175,6 +1173,10 @@ async function resolveAuthenticatedPage(request) {
       ...structuredCandidates,
       ...fallbackCandidates,
     ]);
+    const rankedDownloadCandidates = prioritizeCollectorPlaybackCandidates(
+      downloadCandidates,
+      page.metadata.downloadAllowed === true,
+    );
     const archiveErrors = [];
     const archiveFirst = async (candidates, purpose) => {
       for (const candidate of candidates.slice(0, 12)) {
@@ -1190,7 +1192,7 @@ async function resolveAuthenticatedPage(request) {
       }
       return null;
     };
-    const download = await archiveFirst(downloadCandidates, "download");
+    const download = await archiveFirst(rankedDownloadCandidates, "download");
     let preview = null;
     if (download && previewCandidates.some((candidate) => candidate.url === download.candidate.url)) preview = download;
     if (!preview) preview = await archiveFirst(previewCandidates, "preview");
@@ -1212,12 +1214,12 @@ async function resolveAuthenticatedPage(request) {
     return {
       ok: false,
       platform: platform.id,
-      state: downloadCandidates.length ? "archive_failed" : "media_not_found",
-      code: downloadCandidates.length ? "VIDEO_ARCHIVE_FAILED" : "VIDEO_MEDIA_NOT_FOUND",
+      state: rankedDownloadCandidates.length ? "archive_failed" : "media_not_found",
+      code: rankedDownloadCandidates.length ? "VIDEO_ARCHIVE_FAILED" : "VIDEO_MEDIA_NOT_FOUND",
       metadata: publicMetadata,
-      message: downloadCandidates.length
+      message: rankedDownloadCandidates.length
         ? "已解析视频信息，但无法安全归档媒体文件"
-        : "已解析视频信息，但未找到可下载的视频流",
+        : "已解析视频信息，但未找到可归档的播放视频流",
       attempts: archiveErrors.length,
       resolvedAt,
     };
