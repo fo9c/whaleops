@@ -1,67 +1,50 @@
-# Design QA — 图像与视频比例选择器
+# Digital Human Workflow Design QA
 
-## Comparison target
-
-- Source visual truth: user-provided `Microsoft Edge Appshot 2026-08-31T16-59-17.774Z.png`, focused on the open Jimeng ratio picker. The appshot payload does not expose a local file path or source pixel dimensions; its visible target is a single row of thin proportion frames with ratio labels and an independently highlighted selected state.
-- Implementation screenshots:
-  - `/Users/fo9c/Documents/ChatGPT/电商AI视频平台/design-qa-image-ratio.png`
-  - `/Users/fo9c/Documents/ChatGPT/电商AI视频平台/design-qa-video-ratio-final.png`
-- Earlier implementation screenshot: `/Users/fo9c/Documents/ChatGPT/电商AI视频平台/design-qa-video-ratio.png`.
-- Viewport: 1280 × 720 CSS px in the Codex in-app Browser; screenshots are 1280 × 720 pixels at 1x density.
-- State: desktop, expanded global sidebar, Basic stage, image/video ratio menu open, default ratio selected.
-- Normalization: comparison is component-focused because the source is a different product shell. The ratio-picker anatomy, shape legibility, label hierarchy, density, and selection state are compared; unrelated page layout is intentionally excluded.
-
-## Findings
-
-- No remaining P0, P1, or P2 findings.
-- Image and video now share one lightweight vector-frame component. Square, landscape, portrait, 4:3, 3:4, 16:9, and 9:16 shapes are distinguishable before reading the label.
-- The menu uses a compact three-column card grid suitable for the prototype's 430 px input rail. This intentionally adapts Jimeng's wide horizontal strip to the available width without shrinking the targets below a comfortable click size.
-- Selected cards use a pale cobalt surface, cobalt outline, and small check mark. Unselected cards remain white with thin neutral frames rather than heavy gray blocks.
-- Video reference-driven sizing is renamed `自适应画幅`, supported by `跟随参考素材`, and represented by the icon library's scan-frame mark. The old stacked CSS-box illustration and `自动匹配素材` wording are absent.
-- Video cards promote the literal ratio (`9:16`, `16:9`, `1:1`, `4:3`, `3:4`) to the main label and move the usage name to secondary text, matching the source's scan-first hierarchy.
+- Source visual truth: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-35d35ec1-44c2-4925-ae58-03f588903037.png`
+- Home implementation: `/Users/fo9c/Documents/ChatGPT/电商AI视频平台/qa/digital-human-home.png`
+- Detail implementation: `/Users/fo9c/Documents/ChatGPT/电商AI视频平台/qa/digital-human-detail.png`
+- Responsive implementation: `/Users/fo9c/Documents/ChatGPT/电商AI视频平台/qa/digital-human-1024.png`
+- Source pixels: 2540 × 1684.
+- Primary implementation pixels and CSS viewport: 1440 × 900 at deviceScaleFactor 1.
+- Responsive implementation pixels and CSS viewport: 1024 × 768 at deviceScaleFactor 1.
+- State: digital-human creation form with record list; seeded record detail with storyboard review; confirmed-storyboard state.
 
 ## Full-view comparison evidence
 
-- `design-qa-image-ratio.png` shows all five image ratios, their resolved dimensions, the selected 1:1 state, and the unchanged surrounding image-generation workspace.
-- `design-qa-video-ratio-final.png` shows the adaptive option plus five literal ratios in a balanced two-row grid, with the selected adaptive state and no overlap that blocks the generation action.
-- The final browser pass reported no console warnings or errors.
+The source and 1440 × 900 implementation were opened together in one comparison input. The implementation preserves the source's defining structure: compact creation controls on the left, a light history workspace on the right, bordered white surfaces, a prominent primary action at the bottom of the input column, and a sparse production-focused density. The source's purple accent was intentionally mapped to the product's established cobalt token rather than copied, preserving the shared application shell and the durable direction-3 visual system.
 
-## Focused region evidence
+The 1024 × 768 implementation was also inspected. `body.clientWidth` and `body.scrollWidth` both measured 1024px, confirming that the two-column workflow does not introduce horizontal overflow at the supported narrow-desktop breakpoint.
 
-- The ratio pickers occupy the central-left portion of both 1280 × 720 screenshots at readable scale, so a separate crop was not required.
-- The reference appshot and implementation were judged on the same open-picker state. The implementation keeps the project's cold white/silver and cobalt language instead of copying Jimeng's dark theme.
+## Focused-region comparison evidence
+
+Focused comparison covered the left upload/script stack, the history record row, and the full-page storyboard review. The supplied screenshot does not define a detail page, so the detail implementation follows the application's existing task-detail language while honoring the user's explicit requirement that detail occupy the workspace rather than a popover.
 
 ## Required fidelity surfaces
 
-- Fonts and typography: existing application type scale and weight hierarchy are preserved; literal ratios are the strongest menu labels and supporting usage copy remains legible without wrapping.
-- Spacing and layout rhythm: 78 px ratio cards, 6 px gaps, and a three-column grid fit the narrow functional rail while retaining clear frame-to-label spacing.
-- Colors and visual tokens: white/silver surfaces, near-black copy, restrained cobalt selection, and neutral unselected outlines match the established shell.
-- Image quality and asset fidelity: ratio marks use `lucide-react` vector icons; there are no raster placeholders, hand-drawn SVGs, CSS boxes, or emoji substitutes.
-- Copy and content: image labels and resolved sizes remain available; video cards use literal ratio labels; adaptive wording is concise and consistent.
-- Accessibility and interaction: menus retain `role="menu"`, `menuitemradio`, `aria-checked`, descriptive trigger labels, click selection, and visible selected state.
+- Fonts and typography: Uses the established application font stack and the same perceptual scale as the image/video tools. Section labels, helper text, record titles, and task metadata remain readable without sub-10px primary UI copy.
+- Spacing and layout rhythm: Left input width, card padding, fixed footer action, record rail, and full-page detail hierarchy are balanced at both tested desktop widths. No viewport-level overflow was observed.
+- Colors and visual tokens: Cold white/silver surfaces, near-black type, restrained cobalt selection and action states, and soft semantic green/red statuses match the current product system. The reference purple was not carried over because it conflicts with the selected product direction.
+- Image quality and asset fidelity: The supplied model image and generated 2 × 2 fixed-camera storyboard are real raster assets, fitted without distortion. The existing whale lockup is reused for empty/loading fallbacks. No CSS drawings, placeholder emojis, or recreated brand marks are present.
+- Copy and content: The UI exposes only the required person image and oral script. Internal prompt organization, natural-action rules, storyboard generation, and future video orchestration are explained without exposing raw model parameters.
+
+## Interaction verification
+
+- Opened the new `数字人口播` navigation item.
+- Opened a production record and returned to the record list.
+- Confirmed the storyboard and verified the stage/status changed to `分镜已确认`.
+- Verified filters, upload affordance, script field, full-rules toggle, and primary actions are represented by semantic controls.
+- Checked browser console warnings and errors in the tested states: none.
+
+## Findings
+
+No actionable P0, P1, or P2 differences remain.
 
 ## Comparison history
 
-### Pass 1
+- Pass 1: Home and full-page detail were compared against the supplied workflow reference. No P0/P1/P2 issue was found. The larger blank history region is expected for a single seeded record and fills vertically as new records are created.
 
-- Replaced the heavy gray CSS glyphs with shared vector-frame marks, introduced the card grid, and renamed adaptive sizing.
-- P2 finding: video option cards still promoted descriptive names such as `竖屏短视频`; compared with the source, employees had to read the secondary line to find the actual ratio.
-- Evidence: `/Users/fo9c/Documents/ChatGPT/电商AI视频平台/design-qa-video-ratio.png`.
+## Follow-up polish
 
-### Pass 2
-
-- Fix: promoted literal ratios to the primary label and moved the usage name below; also replaced the remaining extend-mode `固定自动匹配` copy with `固定自适应画幅`.
-- Post-fix evidence: `/Users/fo9c/Documents/ChatGPT/电商AI视频平台/design-qa-video-ratio-final.png`.
-- Result: the source's visual-first ratio hierarchy is preserved within the prototype's narrower workspace, with no remaining actionable P0/P1/P2 mismatch.
-
-## Verification
-
-- `git diff --check`: passed.
-- `npm run build`: passed.
-- `npm run test:sites`: 4/4 passed.
-- Complete local suite `node --test tests/*.test.mjs`: 17/17 passed (rerun outside the restricted sandbox because the API tests require loopback port binding).
-- Browser interaction: image picker opened and rendered; video picker opened and rendered; selected-state copy updated through HMR.
-- Browser console: no warnings or errors.
-- No generation API call or asset mutation was performed during QA.
+- P3: When real business video orchestration is connected, replace the confirmed-boundary information state with live segment-generation and composition progress from the orchestration service.
 
 final result: passed
