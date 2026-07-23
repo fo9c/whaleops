@@ -73,6 +73,23 @@ test("normalizes Douyin profile modal URLs while retaining their entry context",
   );
 });
 
+test("normalizes a Douyin self likes index without inventing a video ID", () => {
+  assert.deepEqual(
+    parseDataCollectionUrl("https://www.douyin.com/user/self?from_tab_name=main&showTab=like"),
+    {
+      platform: "douyin",
+      platformLabel: "抖音",
+      contentType: "video_list",
+      contentId: null,
+      canonicalUrl: "https://www.douyin.com/user/self?showTab=like",
+      source: "self_profile_likes_index",
+      redirectCount: 0,
+      requiresSelection: true,
+      requiresResolution: false,
+    },
+  );
+});
+
 test("strict host and URL validation rejects lookalikes and unsupported paths", () => {
   assertCollectionError(
     () => parseDataCollectionUrl("https://www.douyin.com.evil.example/video/7679096768084069641"),
@@ -228,6 +245,26 @@ test("collector API parses the sample URL and enforces platform login before res
   assert.equal(parsed.access.state, "login_required");
   assert.equal(parsed.access.action, "start_web_login");
   assert.equal(parsed.access.transport, "web_managed_browser");
+
+  const likesListUrl = "https://www.douyin.com/user/self?from_tab_name=main&showTab=like";
+  const likesListParsedResponse = await fetch(`${baseUrl}/api/collector/parse`, {
+    method: "POST",
+    headers: authenticatedAppHeaders,
+    body: JSON.stringify({ url: likesListUrl }),
+  });
+  assert.equal(likesListParsedResponse.status, 200);
+  const likesListParsed = await likesListParsedResponse.json();
+  assert.equal(likesListParsed.contentId, null);
+  assert.equal(likesListParsed.canonicalUrl, "https://www.douyin.com/user/self?showTab=like");
+  assert.equal(likesListParsed.requiresSelection, true);
+
+  const likesListResolveResponse = await fetch(`${baseUrl}/api/collector/resolve`, {
+    method: "POST",
+    headers: authenticatedAppHeaders,
+    body: JSON.stringify({ url: likesListUrl }),
+  });
+  assert.equal(likesListResolveResponse.status, 400);
+  assert.equal((await likesListResolveResponse.json()).code, "content_selection_required");
 
   const savedRecordResponse = await fetch(`${baseUrl}/api/collector/records`, {
     method: "POST",
