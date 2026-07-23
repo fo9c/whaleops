@@ -178,10 +178,7 @@ function parseCollectorResolverUrl(value, platform) {
   if (!parsed) return null;
 
   if (platform.id === "douyin") {
-    const videoId = /^\/video\/(\d{5,32})\/?$/.exec(parsed.pathname)?.[1]
-      || (/^\/jingxuan\/?$/.test(parsed.pathname) && /^\d{5,32}$/.test(parsed.searchParams.get("modal_id") || "")
-        ? parsed.searchParams.get("modal_id")
-        : "");
+    const videoId = douyinVideoIdFromUrl(parsed);
     return videoId ? parsed : null;
   }
   if (platform.id === "kuaishou") {
@@ -195,9 +192,13 @@ function parseCollectorResolverUrl(value, platform) {
 
 function douyinVideoIdFromUrl(url) {
   if (!url) return "";
+  const directVideoId = /^\/video\/(\d{5,32})\/?$/.exec(url.pathname)?.[1] || "";
+  if (directVideoId) return directVideoId;
   const modalId = url.searchParams.get("modal_id");
-  if (/^\d{5,32}$/.test(modalId || "") && /^\/jingxuan\/?$/.test(url.pathname)) return modalId;
-  return /^\/video\/(\d{5,32})\/?$/.exec(url.pathname)?.[1] || "";
+  const videoId = url.searchParams.get("vid") || "";
+  if (!/^\d{5,32}$/.test(modalId || "") || (videoId && videoId !== modalId)) return "";
+  if (/^\/jingxuan\/?$/.test(url.pathname) || /^\/user\/[^/]{1,240}\/?$/.test(url.pathname)) return modalId;
+  return "";
 }
 
 function getCollectorSession(platform) {
