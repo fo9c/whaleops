@@ -17,9 +17,17 @@ const PLATFORM_DEFINITIONS = Object.freeze({
       if (userMatch) {
         const modalId = url.searchParams.get("modal_id") || "";
         const videoId = url.searchParams.get("vid") || "";
+        const tab = String(url.searchParams.get("showTab") || "").toLowerCase();
+        if (userMatch[1] === "self" && tab === "like" && !modalId && !videoId) {
+          return {
+            contentId: null,
+            source: "self_profile_likes_index",
+            canonicalUrl: "https://www.douyin.com/user/self?showTab=like",
+            requiresSelection: true,
+          };
+        }
         if (!/^\d{5,32}$/.test(modalId) || (videoId && videoId !== modalId)) return null;
         if (userMatch[1] !== "self") return { contentId: modalId, source: "author_profile_modal" };
-        const tab = String(url.searchParams.get("showTab") || "").toLowerCase();
         if (tab === "like") return { contentId: modalId, source: "self_profile_likes_modal" };
         if (["collection", "collect", "favorite", "favourite"].includes(tab)) {
           return { contentId: modalId, source: "self_profile_collection_modal" };
@@ -119,7 +127,8 @@ function classifySupportedUrl(value) {
 
   const match = definition.match(url);
   const contentId = typeof match === "string" ? match : match?.contentId;
-  if (!contentId) {
+  const requiresSelection = typeof match === "object" && match?.requiresSelection === true;
+  if (!contentId && !requiresSelection) {
     throw collectionError("unsupported_url", `暂不支持该${definition.label}链接类型`, 400, {
       platform: supported.platform,
     });
@@ -131,19 +140,23 @@ function classifySupportedUrl(value) {
     definition,
     contentId,
     source: typeof match === "object" ? match.source : "direct",
+    canonicalUrl: typeof match === "object" ? match.canonicalUrl : null,
+    requiresSelection,
   };
 }
 
 function publicTarget(classification, options = {}) {
-  return {
+  const target = {
     platform: classification.platform,
     platformLabel: classification.definition.label,
-    contentType: "video",
+    contentType: classification.requiresSelection ? "video_list" : "video",
     contentId: classification.contentId,
-    canonicalUrl: classification.definition.canonicalUrl(classification.contentId),
+    canonicalUrl: classification.canonicalUrl || classification.definition.canonicalUrl(classification.contentId),
     source: options.source || classification.source || "direct",
     redirectCount: options.redirectCount || 0,
   };
+  if (classification.requiresSelection) target.requiresSelection = true;
+  return target;
 }
 
 export function parseDataCollectionUrl(value) {
