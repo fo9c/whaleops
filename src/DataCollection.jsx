@@ -179,7 +179,11 @@ function identifyUrl(value) {
     platformLabel: rule.label,
     linkType,
     contentId,
-    canonicalUrl: rule.platform === "douyin" ? `https://www.douyin.com/video/${contentId}` : undefined,
+    canonicalUrl: rule.platform === "douyin"
+      ? `https://www.douyin.com/video/${contentId}`
+      : rule.platform === "xiaohongshu"
+        ? `https://www.xiaohongshu.com/explore/${contentId}`
+        : `https://www.kuaishou.com/short-video/${contentId}`,
     source,
     needsResolution: false,
   };
@@ -399,7 +403,7 @@ function RecordRail({ records, selectedRecordId, loading, onSelect }) {
           : records.map((record) => {
               const target = {
                 platform: record.platform,
-                platformLabel: record.platform === "douyin" ? "抖音" : "短视频平台",
+                platformLabel: record.platform === "douyin" ? "抖音" : record.platform === "xiaohongshu" ? "小红书" : "短视频平台",
                 contentId: record.contentId,
                 canonicalUrl: record.canonicalUrl,
               };
@@ -641,7 +645,7 @@ export function DataCollection({ notify }) {
     const sourceRecognition = identifyUrl(record.sourceUrl || record.canonicalUrl);
     return {
       platform: record.platform,
-      platformLabel: record.platform === "douyin" ? "抖音" : "短视频平台",
+      platformLabel: record.platform === "douyin" ? "抖音" : record.platform === "xiaohongshu" ? "小红书" : "短视频平台",
       linkType: sourceRecognition.state === "valid" ? sourceRecognition.linkType : "历史作品",
       source: sourceRecognition.state === "valid" ? sourceRecognition.source : "record",
       contentId: record.contentId,
@@ -722,7 +726,7 @@ export function DataCollection({ notify }) {
     setStatus("idle");
     setLoginDialog({
       mode,
-      transport: collector ? "desktop" : "web",
+      transport: collector && target.platform === "douyin" ? "desktop" : "web",
       platform: target.platform,
       platformLabel: target.platformLabel || recognition.platformLabel || "平台",
       target,
@@ -772,7 +776,12 @@ export function DataCollection({ notify }) {
   const resolveWebPage = async (target, submittedUrl, currentRequest) => {
     setStatus("resolving");
     try {
-      const payload = await resolveCollectorVideo(target.canonicalUrl || submittedUrl);
+      // Xiaohongshu's short-lived xsec query is useful only for the authenticated
+      // source navigation. The backend strips it before persistence or response.
+      const resolutionUrl = target.platform === "xiaohongshu"
+        ? submittedUrl
+        : target.canonicalUrl || submittedUrl;
+      const payload = await resolveCollectorVideo(resolutionUrl);
       if (currentRequest !== requestId.current) return;
       if (payload?.ok || payload?.code === "DOWNLOAD_NOT_ALLOWED") {
         setResult(normalizedResult(payload, target, submittedUrl));
@@ -811,6 +820,12 @@ export function DataCollection({ notify }) {
         const loginStatus = await getCollectorWebLoginStatus(dialogState.platform);
         consecutiveFailures = 0;
         if (pollId !== loginPollId.current || currentRequest !== requestId.current) return;
+        if (loginStatus?.state === "challenge_required") {
+          loginPollId.current += 1;
+          setStatus("idle");
+          setLoginDialog(previous => previous ? { ...previous, mode: "verification" } : previous);
+          return;
+        }
         if (loginStatus?.authenticated) {
           loginPollId.current += 1;
           setLoginDialog(null);
@@ -863,7 +878,7 @@ export function DataCollection({ notify }) {
       setParsedTarget({ ...target, linkType: recognition.linkType });
       setStatus("checking");
 
-      if (!collector?.getPlatformLoginStatus || !collector?.resolveAuthenticatedPage) {
+      if (target.platform !== "douyin" || !collector?.getPlatformLoginStatus || !collector?.resolveAuthenticatedPage) {
         await resolveWebPage(target, submittedUrl, currentRequest);
         return;
       }
@@ -899,7 +914,7 @@ export function DataCollection({ notify }) {
   const startLogin = async () => {
     const current = loginDialog;
     if (!current) return;
-    if (!collector?.openPlatformLogin) {
+    if (current.transport === "web" || !collector?.openPlatformLogin) {
       setLoginDialog({ ...current, mode: "opening" });
       try {
         const loginStatus = await startCollectorWebLogin(current.target.canonicalUrl || url.trim());
@@ -917,6 +932,12 @@ export function DataCollection({ notify }) {
         setLoginDialog(nextDialog);
         void waitForWebLogin(nextDialog, requestId.current);
       } catch (caught) {
+        const code = caught?.payload?.code || caught?.code;
+        if (["challenge_required", "CHALLENGE_REQUIRED"].includes(code)) {
+          setStatus("idle");
+          setLoginDialog({ ...current, mode: "verification" });
+          return;
+        }
         setLoginDialog(null);
         setError({ message: caught?.message || "无法启动网页登录", code: caught?.payload?.code || "WEB_LOGIN_FAILED" });
         setStatus("error");
@@ -948,7 +969,7 @@ export function DataCollection({ notify }) {
   const openVerification = async () => {
     const current = loginDialog;
     if (!current) return;
-    if (!collector?.openPlatformLogin) {
+    if (current.transport === "web" || !collector?.openPlatformLogin) {
       await startLogin();
       return;
     }
@@ -1009,7 +1030,7 @@ export function DataCollection({ notify }) {
       </header>
       <div className="data-input-body">
         <div className="data-url-field">
-          <span><label htmlFor="collector-video-url">视频链接</label><small>抖音解析 · 快手/小红书 URL 识别</small></span>
+          <span><label htmlFor="collector-video-url">视频链接</label><small>抖音 / 小红书网页解析 · 快手 URL 识别</small></span>
           <div className={recognition.state === "invalid" ? "invalid" : recognition.state === "valid" ? "valid" : recognition.state === "selection_required" ? "selection-required" : ""}>
             <textarea
               id="collector-video-url"
