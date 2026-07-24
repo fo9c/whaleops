@@ -5,6 +5,7 @@ import "./styles.css";
 import "./video-generation.css";
 import "./text-tool.css";
 import "./image-tool.css";
+import "./image-decomposer.css";
 import "./asset-library.css";
 import "./collection-libraries.css";
 import "./auth.css";

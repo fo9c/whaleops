@@ -4,12 +4,13 @@ import {
   CircleHelp, ClipboardList, Download, FolderOpen,
   Database,
   GripVertical, House, Image, Layers3, List, Maximize2, MoreHorizontal, Pause,
-  LogOut, Mic2, Pencil, Play, Plus, RefreshCw, Scissors, Settings, Settings2, Sparkles, Trash2,
+  LogOut, Mic2, Pencil, Play, Plus, RefreshCw, ScanSearch, Scissors, Settings, Settings2, Sparkles, Trash2,
   Type, Upload, Users, Video, Volume2, WandSparkles, X,
 } from "lucide-react";
 import { VideoGeneration } from "./VideoGeneration.jsx";
 import { TextWorkspace } from "./TextWorkspace.jsx";
 import { ImageWorkspace } from "./ImageWorkspace.jsx";
+import { ImageDecomposer } from "./ImageDecomposer.jsx";
 import { AssetLibrary } from "./AssetLibrary.jsx";
 import { CharacterLibrary, MaterialLibrary } from "./CollectionLibraries.jsx";
 import { SettingsPage } from "./SettingsPage.jsx";
@@ -47,6 +48,14 @@ const TOOL_GUIDES = {
       ["01", "确定比例、画质与提示词", "在基础参数中先选择画面比例和画质，再描述主体、场景、风格及需要保留的细节。"],
       ["02", "按需添加参考图", "不上传参考图时执行文生图；可直接上传 1–3 张参考图进行编辑或融合，无需先存入资产库。"],
       ["03", "跟踪生成并查看详情", "提交后任务卡会立即出现在历史作品中；完成后可预览、下载，并在详情里核对参数、参考图和运行信息。"],
+    ],
+  },
+  "image-decompose": {
+    title: "图片拆解使用指南",
+    steps: [
+      ["01", "上传普通图片或详情长图", "系统读取原始尺寸并自动判断是否为长图；详情长图会保留原始阅读顺序，不会压缩成一次识别。"],
+      ["02", "选择分析类型与精度", "智能识别适合多数图片；商品详情长图会着重提取页面结构、文案、商品卖点和转化逻辑。"],
+      ["03", "核对并复用提示词", "查看主体、构图、光线、文字和卖点拆解，复制完整提示词用于后续图像生成。"],
     ],
   },
   generate: {
@@ -139,9 +148,10 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, curr
           <button aria-label="商品标题" title="商品标题" onClick={() => future("商品标题生成")}><Type/><span>商品标题</span></button>
           <button aria-label="营销脚本" title="营销脚本" onClick={() => future("营销脚本")}><ClipboardList/><span>营销脚本</span></button>
         </div>}
-        <button className={`nav-item nav-section ${activeTool === "image-call" ? "section-active" : ""}`} aria-label="图像工具" title="图像工具" aria-expanded={expanded && imageOpen} onClick={() => toggleSection(setImageOpen)}><Image/><span>图像工具</span><ChevronDown className="nav-tail"/></button>
+        <button className={`nav-item nav-section ${activeTool === "image-call" || activeTool === "image-decompose" ? "section-active" : ""}`} aria-label="图像工具" title="图像工具" aria-expanded={expanded && imageOpen} onClick={() => toggleSection(setImageOpen)}><Image/><span>图像工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && imageOpen && <div className="nav-children">
           <button className={activeTool === "image-call" ? "active" : ""} aria-label="图像模型调用" title="图像模型调用" onClick={() => setActiveTool("image-call")}><Code2/><span>图像模型调用</span></button>
+          <button className={activeTool === "image-decompose" ? "active" : ""} aria-label="图片拆解" title="图片拆解" onClick={() => setActiveTool("image-decompose")}><ScanSearch/><span>图片拆解</span></button>
           <button aria-label="商品图生成" title="商品图生成" onClick={() => future("商品图生成")}><Sparkles/><span>商品图生成</span></button>
           <button aria-label="背景替换" title="背景替换" onClick={() => future("背景替换")}><RefreshCw/><span>背景替换</span></button>
         </div>}
@@ -332,6 +342,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
   const isDigitalHuman = activeTool === "digital-human";
   const isText = activeTool === "text-chat";
   const isImage = activeTool === "image-call";
+  const isImageDecompose = activeTool === "image-decompose";
   const isAssets = activeTool === "assets";
   const isMaterials = activeTool === "materials";
   const isCharacters = activeTool === "characters";
@@ -342,6 +353,8 @@ function WorkspaceApp({ currentUser, onLogout }) {
     ? ["文字工具 · Developer Playground", "文本模型调用", "直接调用 OpenAI Compatible API，调试模型、原始参数、Thinking、SSE 流与 Token 指标。"]
     : isImage
       ? ["图像工具 · Developer Playground", "图像模型调用", "直接调用百炼原生图像 API，支持文生图、多参考图编辑、完整参数与请求审计。"]
+    : isImageDecompose
+      ? ["图像工具 · 视觉分析", "图片拆解", "分析普通图片与电商详情长图，提取画面结构、商品卖点、文字内容和可复用生成提示词。"]
     : isAssets
       ? ["本地生产资产", "资产库", "统一浏览并保存所有图像与视频模型的历史输出。"]
     : isMaterials
@@ -362,7 +375,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={setActiveTool} currentUser={currentUser} onLogout={onLogout}/>
     <main className="main-shell">
       <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1><p>{pageMeta[2]}</p></div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>
-      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials ? <MaterialLibrary notify={notify}/> : isCharacters ? <CharacterLibrary notify={notify}/> : isData ? <DataCollection notify={notify}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : isDigitalHuman ? <DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : <>
+      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isImageDecompose ? <ImageDecomposer notify={notify}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials ? <MaterialLibrary notify={notify}/> : isCharacters ? <CharacterLibrary notify={notify}/> : isData ? <DataCollection notify={notify}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : isDigitalHuman ? <DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">
           <SettingsPanel ratio={ratio} setRatio={setRatio} advanced={advanced} setAdvanced={setAdvanced} status={status} generate={generate} toast={notify}/>
