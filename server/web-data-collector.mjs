@@ -841,6 +841,9 @@ export class WebDataCollector {
     fs.mkdirSync(userDataDir, { recursive: true, mode: 0o700 });
     let browser;
     try {
+      const sandboxArgs = process.env.YINGYAN_BROWSER_NO_SANDBOX === "1"
+        ? ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]
+        : [];
       browser = await this.launch({
         executablePath: this.executablePath,
         headless: true,
@@ -848,6 +851,7 @@ export class WebDataCollector {
         defaultViewport: { width: 1280, height: 900, deviceScaleFactor: 1 },
         protocolTimeout: 30_000,
         args: [
+          ...sandboxArgs,
           "--no-first-run",
           "--no-default-browser-check",
           "--disable-background-networking",

@@ -60,6 +60,28 @@ http://<Windows IPv4>:5174/
 
 例如：`http://192.168.1.108:5174/`。不要在路由器上做公网端口映射；这个模式只用于可信任的内部 Wi-Fi 和开发预览。
 
+## Windows 10 Docker 部署（推荐）
+
+这个方式不需要在 Windows 上单独安装 Node.js、Nginx 或 Chromium。Docker Compose 会自动构建两个镜像：网页容器和 API 容器；无需在 Docker Desktop 界面里手动创建镜像。
+
+### 第一次部署
+
+1. 安装并启动 [Docker Desktop](https://www.docker.com/products/docker-desktop/)，安装时使用 WSL 2 后端。Windows 10 需为 64 位并启用虚拟化。
+2. 安装 Git，或先从 GitHub 下载并解压项目。
+3. 双击 `deploy\windows\01-first-deploy-and-start.cmd`。它会检查 Docker、创建数据目录、构建镜像、启动服务并打开页面。首次构建需下载 Node、Nginx 和 Chromium 镜像层，会比以后慢。
+
+本机打开 `http://localhost:5174/`。同一 Wi-Fi 的其他电脑打开 `http://<Windows 主机 IPv4>:5174/`。可在 Windows 终端运行 `ipconfig`，在 Wi-Fi 网卡下查看 IPv4。如果 Windows 防火墙询问，只允许“专用网络”。
+
+### 以后双击哪个文件
+
+- `02-start.cmd`：启动当前版本并打开页面。
+- `03-update-backup-and-start.cmd`：先停止服务并备份数据，然后拉取 GitHub 最新代码、重建并启动。
+- `04-stop.cmd`：停止容器，不删除数据。
+
+SQLite 数据库、加密密钥、设置、审计记录、生成素材和平台登录会话默认保存在项目的 `.data` 目录，不在 Docker 镜像中。重建或更新镜像不会删除它们。备份位于 `backups\data-日期时间`。要改网页端口或数据位置，先复制 `.env.docker.example` 为 `.env` 后修改；Windows 自定义数据路径请使用正斜杠，例如 `D:/YingyanData`。
+
+> 不要执行 `docker compose down -v`，也不要手动删除 `.data`。本项目只适合放在可信任的局域网，不要直接映射到公网。
+
 ## 常用命令
 
 ```bash
