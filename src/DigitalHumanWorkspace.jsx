@@ -49,6 +49,9 @@ const DEFAULT_RULES = {
   avoid: ["持续挥手", "频繁点头", "夸张表演", "机械重复"],
 };
 const ANALYSIS_SYSTEM_PROMPT = "你是固定镜头数字人口播的导演与动作规划器。请结合人物图和口播稿判断人物特征、演绎身份、内容类型、表达目的、语气、动作频率与演绎风格。没有明确展示或操作动作时，回退为自然口播；不得凭空添加商品、机器或关键道具。只输出 JSON，不要 Markdown。";
+const ACTION_SCRIPT_SYSTEM_PROMPT = "你是固定镜头数字人口播的动作脚本设计师。请把用户已经确认的演绎规则与口播稿转化为四个可被图像模型画出的静态动作节点。动作节点用于人工审核人物、衣服、场景一致性和动作方向，不是视频逐秒时间轴。除非口播稿明确要求展示、拿起、翻开、指向或操作某个对象，否则不得凭空添加道具或写死具体秒数。只输出 JSON，不要 Markdown。";
+const VIDEO_PROMPT_SYSTEM_PROMPT = "你是专业的 AI 视频导演。请把人物身份描述、已确认演绎规则、四格动作脚本和口播稿翻译成一段可以直接发送给视频生成模型的完整中文提示词。提示词应描述连续、自然、具有呼吸感的表演原则，不要把四格机械改写成逐秒动作清单，不要规定 1-3 秒做什么、3-5 秒做什么；只有口播稿明确要求某个展示或操作动作时，才保留该动作约束。只输出最终提示词正文，不要 Markdown、标题、解释或 JSON。";
+const STORYBOARD_NEGATIVE_PROMPT = "字幕，文字，标题，台词，编号，标签，说明文字，排版，信息图，漫画对话框，Logo，水印，乱码，字母，数字，手部遮挡，多余手指，畸形手指，多余肢体，身份变化，脸型变化，服装变化，背景变化，重复姿势";
 const SAMPLE_SCRIPT = "做 GEO 优化，千万别只看报价。真正重要的是服务商有没有持续交付的能力，以及能不能把品牌内容长期沉淀为可被 AI 理解和引用的企业资产。";
 
 function ratioOption(ratio) { return RATIO_OPTIONS.find((item) => item.id === ratio) || RATIO_OPTIONS[0]; }
@@ -100,22 +103,72 @@ function defaultScenes(duration = 10, rules = DEFAULT_RULES) {
     ["回看收尾", "句间短暂停顿后重新看向镜头，稳定完成本段表达。", `${points[3]}–${points[4]}s`],
   ];
 }
+function fallbackActionScript(rules = DEFAULT_RULES) {
+  const normalizedRules = normalizeRules(rules);
+  return {
+    summary: `${normalizedRules.speakerRole}以${normalizedRules.performanceStyle}风格完成自然固定镜头口播`,
+    continuity: "固定人物、固定服装、固定背景、固定机位和固定景别，动作前后自然衔接",
+    panels: [
+      { title: "自然开场", purpose: "建立稳定可信的第一印象", visualAction: "人物自然坐稳并看向镜头，肩颈放松，双手处于自然休息位置", gaze: "稳定看向镜头", expression: "自然平静", hands: "双手放松且至少露出部分手部" },
+      { title: "信息展开", purpose: "进入主要表达内容", visualAction: "人物保持固定坐姿，用一只手做克制的开放式说明手势", gaze: "持续看向镜头", expression: normalizedRules.performanceStyle, hands: "单手抬至胸口下方，手指自然，完整入镜" },
+      { title: "自然转折", purpose: "表现思考或语义转折", visualAction: "人物短暂改变视线和头部角度，身体保留轻微呼吸与重心变化", gaze: "短暂低头或侧移后准备回看", expression: "自然思考", hands: "抬起的手自然收回，另一只手保持放松" },
+      { title: "稳定收尾", purpose: "完成总结并重新建立镜头交流", visualAction: "人物重新看向镜头，身体回正，以很小的总结手势结束表达", gaze: "回到镜头", expression: "稳定可信", hands: "小幅手势后自然回落，不持续挥动" },
+    ],
+    avoid: [...normalizedRules.avoid, "字幕或任何可读文字", "凭空添加道具"],
+  };
+}
+function normalizeActionScript(value = {}, rules = DEFAULT_RULES) {
+  const fallback = fallbackActionScript(rules);
+  const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const sourcePanels = Array.isArray(source.panels) ? source.panels : Array.isArray(source.beats) ? source.beats : [];
+  return {
+    summary: String(source.summary || fallback.summary).slice(0, 180),
+    continuity: String(source.continuity || fallback.continuity).slice(0, 220),
+    panels: fallback.panels.map((base, index) => {
+      const panel = sourcePanels[index] || {};
+      return {
+        title: String(panel.title || base.title).slice(0, 30),
+        purpose: String(panel.purpose || panel.meaning || base.purpose).slice(0, 100),
+        visualAction: String(panel.visualAction || panel.visual_action || panel.action || base.visualAction).slice(0, 220),
+        gaze: String(panel.gaze || base.gaze).slice(0, 80),
+        expression: String(panel.expression || base.expression).slice(0, 80),
+        hands: String(panel.hands || panel.handAction || panel.hand_action || base.hands).slice(0, 140),
+      };
+    }),
+    avoid: Array.isArray(source.avoid) ? source.avoid.slice(0, 10).map(String) : fallback.avoid,
+  };
+}
+function scenesFromActionScript(actionScript, rules = DEFAULT_RULES) {
+  return normalizeActionScript(actionScript, rules).panels.map((panel, index) => [panel.title, `${panel.visualAction}；视线：${panel.gaze}；手部：${panel.hands}`, `动作 ${index + 1}`]);
+}
 function normalizeRecord(record) {
   const migratedStatus = record.status === "review" ? "storyboard-review" : record.status === "video-ready" ? "storyboard-review" : record.status;
   const settings = { ...DEFAULT_SETTINGS, ...(record.settings || {}) };
   const rules = normalizeRules(record.rules);
   const failedStage = record.errorStage === "video" ? 2 : record.errorStage === "storyboard" ? 1 : 0;
-  return { ...record, status: migratedStatus || "rules-review", stage: migratedStatus === "failed" ? failedStage : stageForStatus(migratedStatus), settings, rules, scenes: record.scenes || defaultScenes(settings.storyboardDuration, rules) };
+  const actionScript = record.actionScript ? normalizeActionScript(record.actionScript, rules) : null;
+  return { ...record, status: migratedStatus || "rules-review", stage: migratedStatus === "failed" ? failedStage : stageForStatus(migratedStatus), settings, rules, actionScript, scenes: record.scenes || (actionScript ? scenesFromActionScript(actionScript, rules) : defaultScenes(settings.storyboardDuration, rules)) };
 }
 
-export function buildDigitalHumanStoryboardPrompt(script, rules = DEFAULT_RULES, settings = DEFAULT_SETTINGS) {
+export function buildDigitalHumanStoryboardPrompt(script, rules = DEFAULT_RULES, settings = DEFAULT_SETTINGS, actionScript = null) {
   const normalizedRules = normalizeRules(rules);
   const ratio = ratioOption(settings.ratio).id;
-  return `用途：固定镜头数字人口播动作分镜审核。\n\n图1是人物身份、五官、年龄、发型、服装和基础场景的唯一参考，必须全程保持一致。输出一张 2×2 四宫格分镜图，整张画布为 ${ratio}，每一格也保持完整 ${ratio} 构图。\n\n演绎身份：${normalizedRules.speakerRole}\n内容类型：${normalizedRules.contentType}\n表达目的：${normalizedRules.purpose}\n演绎风格：${normalizedRules.performanceStyle}\n动作频率：${normalizedRules.motionFrequency}\n语气：${normalizedRules.tone}\n视线：${normalizedRules.gazePolicy}\n动作建议：${normalizedRules.actionNotes.join("、")}\n禁止动作：${normalizedRules.avoid.join("、")}\n\n四格分别表现自然开场、信息展开、重点强调和回看收尾。固定机位、固定景别、固定背景，不添加文字、字幕、编号、Logo 或水印。避免变脸、服装变化、多余肢体和机械重复。\n\n本段口播：${script.trim()}`;
+  const plan = normalizeActionScript(actionScript, normalizedRules);
+  const panels = plan.panels.map((panel, index) => `${index + 1}. ${panel.title}\n表达目的：${panel.purpose}\n人物动作：${panel.visualAction}\n视线与表情：${panel.gaze}；${panel.expression}\n手部要求：${panel.hands}`).join("\n\n");
+  return `【任务目标】\n生成一张用于视频动作审核的 2×2 四宫格人物动作参考图。整张画布保持 ${ratio}，每个小格也保持完整的 ${ratio} 构图。它是纯视觉动作蓝图，不是带说明文字的分镜脚本、海报、漫画或信息图。\n\n【素材参考】\n图1是人物身份、五官、年龄、发型、服装、背景和基础构图的唯一参考，必须保持一致。\n人物特征：${normalizedRules.personFeatures}\n演绎身份：${normalizedRules.speakerRole}\n演绎风格：${normalizedRules.performanceStyle}\n连续性：${plan.continuity}\n\n【四格动作节点】\n${panels}\n\n【输出要求】\n四格必须保持同一个人物、同一服装、同一背景、同一固定机位、同一镜头焦段和接近一致的主体大小。动作差异应清晰但自然，至少两格完整露出手部，手指自然且数量正确。画面只能包含人物、原场景和原有物品。\n\n【禁止项目】\n画面中绝对不得出现字幕、标题、台词、编号、标签、说明文字、字母、数字、Logo、水印或任何可读字符。不得生成分镜卡片排版、字幕栏或画外文字区域。避免${[...normalizedRules.avoid, ...plan.avoid, "变脸", "服装变化", "背景变化", "多余肢体", "重复姿势"].join("、")}。`;
 }
 function buildDigitalHumanVideoPrompt(record) {
   const rules = normalizeRules(record.rules);
   return `生成一段固定镜头真人口播视频。图1是人物身份唯一基准；图2是已经由用户确认的动作分镜，仅参考构图、视线和动作节奏。严格保持图1人物的脸型、五官、年龄、发型、肤色、服装和基础场景，不混入分镜图中可能产生的身份偏差。\n\n演绎身份：${rules.speakerRole}\n演绎风格：${rules.performanceStyle}\n动作频率：${rules.motionFrequency}\n语气：${rules.tone}\n视线：${rules.gazePolicy}\n动作：${rules.actionNotes.join("、")}\n避免：${rules.avoid.join("、")}、变脸、镜头推拉、突然切景。\n\n人物自然口播并保持嘴型与中文台词同步。口播台词：“${record.script.trim()}”`;
+}
+function buildActionScriptPrompt(script, rules = DEFAULT_RULES, settings = DEFAULT_SETTINGS) {
+  const normalizedRules = normalizeRules(rules);
+  return `【输入素材】\n口播稿：${script.trim()}\n人物特征：${normalizedRules.personFeatures}\n演绎身份：${normalizedRules.speakerRole}\n内容类型：${normalizedRules.contentType}\n表达目的：${normalizedRules.purpose}\n演绎风格：${normalizedRules.performanceStyle}\n动作频率：${normalizedRules.motionFrequency}\n语气：${normalizedRules.tone}\n视线规则：${normalizedRules.gazePolicy}\n动作建议：${normalizedRules.actionNotes.join("、")}\n禁止动作：${normalizedRules.avoid.join("、")}\n输出比例：${settings.ratio}\n总时长：${settings.storyboardDuration} 秒\n\n【输出要求】\n将口播内容按语义拆解为四个可被画出的静态动作节点，供用户审核动作方向与连续性。每个节点必须描述表达目的、身体姿态、视线、表情和手部状态；至少两个节点要有清晰但克制的手部变化。节点之间能够自然衔接，但不要写具体秒数，不要把视频动作写死。只有口播稿明确要求展示、拿起、翻开、指向或操作对象时，才保留该明确动作。不得添加稿件和人物图中不存在的关键道具。\n\n【输出格式】\n{\n  "summary": "整体动作设计摘要",\n  "continuity": "人物、服装、背景、机位与动作衔接规则",\n  "panels": [\n    { "title": "动作节点名称", "purpose": "该节点表达目的", "visualAction": "可被画出的身体姿态", "gaze": "视线", "expression": "表情", "hands": "左右手状态与是否完整入镜" },\n    { "title": "动作节点名称", "purpose": "该节点表达目的", "visualAction": "可被画出的身体姿态", "gaze": "视线", "expression": "表情", "hands": "左右手状态与是否完整入镜" },\n    { "title": "动作节点名称", "purpose": "该节点表达目的", "visualAction": "可被画出的身体姿态", "gaze": "视线", "expression": "表情", "hands": "左右手状态与是否完整入镜" },\n    { "title": "动作节点名称", "purpose": "该节点表达目的", "visualAction": "可被画出的身体姿态", "gaze": "视线", "expression": "表情", "hands": "左右手状态与是否完整入镜" }\n  ],\n  "avoid": ["禁止项目"]\n}`;
+}
+function buildVideoPromptTranslationInput(record) {
+  const rules = normalizeRules(record.rules);
+  const actionScript = normalizeActionScript(record.actionScript, rules);
+  return `【输入素材】\nA1 人物描述：${rules.personFeatures}\nS1 演绎身份：${rules.speakerRole}\nS1 内容类型：${rules.contentType}\nS1 表达目的：${rules.purpose}\nS1 演绎风格：${rules.performanceStyle}\nS1 动作频率：${rules.motionFrequency}\nS1 语气：${rules.tone}\nS1 视线规则：${rules.gazePolicy}\nS1 禁止动作：${rules.avoid.join("、")}\nB1 动作脚本：${JSON.stringify(actionScript)}\nT1 口播稿：${record.script.trim()}\n输出比例：${record.settings.ratio}\n输出画质：${record.settings.resolution}\n视频时长：${record.settings.storyboardDuration} 秒\n同步音频：${record.settings.audio ? "开启" : "关闭"}\n\n【输出要求】\n生成一段可直接发送给视频模型的完整中文提示词。明确图1是人物身份基准，图2是已经审核通过的动作参考。保持固定机位、固定人物、固定服装、固定背景和连续单镜头。把四格动作理解为整体动作范围和表演参考，不要机械地逐格播放，不要写成逐秒时间表，不要要求人物在固定秒数完成动作。动作应随语义自然发生，保留眨眼、呼吸、轻微重心变化和自然收手。只有 T1 明确要求展示或操作某个对象时，才将该动作作为必须完成的约束。包含完整口播台词、自然中文语气、口型同步、身份一致性、手部质量、禁止字幕和禁止画面文字要求。\n\n【输出格式】\n只输出一段连续的自然语言视频提示词，不要标题、解释、Markdown、JSON 或参数表。`;
 }
 function buildAnalysisPrompt(script, settings) {
   return `请分析图片中的人物与下面的口播任务。\n\n口播稿：${script.trim()}\n输出比例：${settings.ratio}\n分镜时长：${settings.storyboardDuration} 秒\n\n请输出以下 JSON：\n{\n  "personFeatures": "人物可见特征与气质，不猜测敏感属性",\n  "speakerRole": "只能从：${ROLE_OPTIONS.join("、")} 中选择",\n  "contentType": "例如知识介绍、企业介绍、产品带货、工厂讲解、生活分享",\n  "purpose": "这段口播要达成的表达目的",\n  "tone": "适合该身份与目的的语气",\n  "motionFrequency": "只能是低、中、高",\n  "performanceStyle": "只能从：${STYLE_OPTIONS.join("、")} 中选择",\n  "gazePolicy": "看镜头与停顿策略",\n  "actionNotes": ["3至6项自然动作建议；明确动作必须来自稿件或合理口播动作"],\n  "avoid": ["3至6项禁止动作"]\n}`;
@@ -278,24 +331,28 @@ export function DigitalHumanWorkspace({ notify, openSettings }) {
       const result = await apiRequest("/api/chat", { method: "POST", body: JSON.stringify({ systemPrompt: ANALYSIS_SYSTEM_PROMPT, prompt: buildAnalysisPrompt(pendingRecord.script, nextSettings), attachments: [{ name: avatar.name, type: avatar.type || "image/png", size: avatar.size, kind: "image", dataUrl: avatar.dataUrl }], model: "qwen3.5-omni-flash", temperature: "0.15", topP: "0.8", maxTokens: "1800", thinking: "off", responseFormat: "json_object", history: [] }) });
       const answer = result.conversation?.messages?.at(-1)?.content || result.response?.choices?.[0]?.message?.content;
       const analyzedRules = normalizeRules(parseJsonAnswer(answer));
-      updateRecord(id, { status: "rules-review", rules: analyzedRules, analysisConversationId: result.conversation?.id || null, scenes: defaultScenes(nextSettings.storyboardDuration, analyzedRules), storyboardPrompt: buildDigitalHumanStoryboardPrompt(pendingRecord.script, analyzedRules, nextSettings) });
+      updateRecord(id, { status: "rules-review", rules: analyzedRules, analysisConversationId: result.conversation?.id || null, actionScript: null, scenes: defaultScenes(nextSettings.storyboardDuration, analyzedRules), storyboardPrompt: "", videoPrompt: "" });
       notify("内容整理完成，请确认演绎身份、动作频率和演绎风格");
     } catch (error) { updateRecord(id, { status: "failed", errorStage: "analysis", error: error.message }); notify(error.message); } finally { setBusy(false); }
   }
   async function generateStoryboard(record) {
     if (busy || !await requireProvider()) return;
     const rules = normalizeRules(record.rules);
-    const prompt = buildDigitalHumanStoryboardPrompt(record.script, rules, record.settings);
-    updateRecord(record.id, { status: "storyboarding", rules, storyboardPrompt: prompt, error: "", errorStage: "" });
+    updateRecord(record.id, { status: "storyboarding", rules, storyboardPrompt: "", videoPrompt: "", error: "", errorStage: "" });
     setBusy(true);
     try {
+      const actionResult = await apiRequest("/api/chat", { method: "POST", body: JSON.stringify({ systemPrompt: ACTION_SCRIPT_SYSTEM_PROMPT, prompt: buildActionScriptPrompt(record.script, rules, record.settings), model: "qwen3.8-flash", temperature: "0.2", topP: "0.8", maxTokens: "2200", thinking: "off", responseFormat: "json_object", history: [] }) });
+      const actionAnswer = actionResult.conversation?.messages?.at(-1)?.content || actionResult.response?.choices?.[0]?.message?.content;
+      const actionScript = normalizeActionScript(parseJsonAnswer(actionAnswer), rules);
+      const prompt = buildDigitalHumanStoryboardPrompt(record.script, rules, record.settings, actionScript);
+      updateRecord(record.id, { actionScript, actionConversationId: actionResult.conversation?.id || null, storyboardPrompt: prompt, scenes: scenesFromActionScript(actionScript, rules) });
       const avatarDataUrl = await ensureDataUrl(record.avatarUrl);
-      const result = await apiRequest("/api/images/generate", { method: "POST", body: JSON.stringify({ prompt, images: [{ name: record.avatarName || "主体人物.png", type: record.avatarType || "image/png", size: record.avatarSize, dataUrl: avatarDataUrl }], model: "qwen-image-3.0", size: ratioOption(record.settings.ratio).size, n: 1, promptExtend: false, watermark: false, protocol: "bailian-native" }) });
+      const result = await apiRequest("/api/images/generate", { method: "POST", body: JSON.stringify({ prompt, images: [{ name: record.avatarName || "主体人物.png", type: record.avatarType || "image/png", size: record.avatarSize, dataUrl: avatarDataUrl }], model: "qwen-image-3.0", size: ratioOption(record.settings.ratio).size, n: 1, negativePrompt: STORYBOARD_NEGATIVE_PROMPT, promptExtend: false, watermark: false, protocol: "bailian-native" }) });
       const resultAsset = result.assets?.[0];
       const storyboardUrl = resultAsset?.isLocal && resultAsset?.id ? apiUrl(`/api/assets/${encodeURIComponent(resultAsset.id)}/media`) : resultAsset?.mediaUrl || result.run?.resultImages?.[0] || "";
       if (!storyboardUrl) throw new Error("分镜已返回，但没有可显示的图像");
       const archivedAvatarUrl = result.run?.inputImages?.[0]?.mediaPath ? apiUrl(result.run.inputImages[0].mediaPath) : record.avatarUrl;
-      updateRecord(record.id, { status: "storyboard-review", avatarUrl: archivedAvatarUrl, storyboardUrl, imageRunId: result.run?.id || null, scenes: defaultScenes(record.settings.storyboardDuration, rules) });
+      updateRecord(record.id, { status: "storyboard-review", avatarUrl: archivedAvatarUrl, storyboardUrl, imageRunId: result.run?.id || null, actionScript, scenes: scenesFromActionScript(actionScript, rules) });
       notify("动作分镜已生成，请检查人物、构图和动作节奏");
     } catch (error) { updateRecord(record.id, { status: "failed", errorStage: "storyboard", error: error.message }); notify(error.message); } finally { setBusy(false); }
   }
@@ -304,8 +361,12 @@ export function DigitalHumanWorkspace({ notify, openSettings }) {
     updateRecord(record.id, { status: "video-generating", error: "", errorStage: "" });
     setBusy(true);
     try {
+      const promptResult = await apiRequest("/api/chat", { method: "POST", body: JSON.stringify({ systemPrompt: VIDEO_PROMPT_SYSTEM_PROMPT, prompt: buildVideoPromptTranslationInput(record), model: "qwen3.8-flash", temperature: "0.3", topP: "0.85", maxTokens: "1800", thinking: "off", history: [] }) });
+      const translatedPrompt = String(promptResult.conversation?.messages?.at(-1)?.content || promptResult.response?.choices?.[0]?.message?.content || "").trim();
+      const videoPrompt = translatedPrompt || buildDigitalHumanVideoPrompt(record);
+      updateRecord(record.id, { videoPrompt, videoPromptConversationId: promptResult.conversation?.id || null });
       const [avatarDataUrl, storyboardDataUrl] = await Promise.all([ensureDataUrl(record.avatarUrl), ensureDataUrl(record.storyboardUrl)]);
-      const result = await apiRequest("/api/videos/tasks", { method: "POST", body: JSON.stringify({ mode: "reference", model: "wan3.0-video", region: "cn-beijing", prompt: buildDigitalHumanVideoPrompt(record), media: [{ type: "reference_image", url: avatarDataUrl, name: record.avatarName || "主体人物A.png", size: record.avatarSize, mimeType: record.avatarType || "image/png" }, { type: "reference_image", url: storyboardDataUrl, name: "确认分镜B.png", mimeType: "image/png" }], resolution: record.settings.resolution, ratio: record.settings.ratio, duration: String(record.settings.storyboardDuration), smartDuration: false, audio: record.settings.audio, promptExtend: false, watermark: false, seed: "", extraParameters: "" }) });
+      const result = await apiRequest("/api/videos/tasks", { method: "POST", body: JSON.stringify({ mode: "reference", model: "wan3.0-video", region: "cn-beijing", prompt: videoPrompt, media: [{ type: "reference_image", url: avatarDataUrl, name: record.avatarName || "主体人物A.png", size: record.avatarSize, mimeType: record.avatarType || "image/png" }, { type: "reference_image", url: storyboardDataUrl, name: "确认分镜B.png", mimeType: "image/png" }], resolution: record.settings.resolution, ratio: record.settings.ratio, duration: String(record.settings.storyboardDuration), smartDuration: false, audio: record.settings.audio, promptExtend: false, watermark: false, seed: "", extraParameters: "" }) });
       updateRecord(record.id, { status: "video-generating", videoRunId: result.run?.id, videoTaskId: result.run?.taskId, videoTaskStatus: result.run?.taskStatus });
       notify("视频异步任务已创建，完成后会回到当前生产记录");
     } catch (error) { updateRecord(record.id, { status: "failed", errorStage: "video", error: error.message }); notify(error.message); } finally { setBusy(false); }
@@ -326,14 +387,14 @@ export function DigitalHumanWorkspace({ notify, openSettings }) {
     return () => window.clearInterval(timer);
   }, [runningVideoKey]);
   function updateRules(id, patch) {
-    setRecords((current) => current.map((record) => record.id === id ? normalizeRecord({ ...record, rules: normalizeRules({ ...record.rules, ...patch }), scenes: defaultScenes(record.settings.storyboardDuration, { ...record.rules, ...patch }), storyboardPrompt: buildDigitalHumanStoryboardPrompt(record.script, { ...record.rules, ...patch }, record.settings) }) : record));
+    setRecords((current) => current.map((record) => record.id === id ? normalizeRecord({ ...record, rules: normalizeRules({ ...record.rules, ...patch }), actionScript: null, scenes: defaultScenes(record.settings.storyboardDuration, { ...record.rules, ...patch }), storyboardPrompt: "", videoPrompt: "" }) : record));
   }
   async function editInputs(record) {
     setScript(record.script || ""); setSettings({ ...DEFAULT_SETTINGS, ...record.settings });
     try { setAvatar({ name: record.avatarName || "人物图.png", type: record.avatarType || "image/png", size: record.avatarSize, dataUrl: await ensureDataUrl(record.avatarUrl) }); setActiveRecordId(null); notify("人物、口播稿和生成参数已带回创建区"); }
     catch (error) { setActiveRecordId(null); notify(`${error.message}，请重新选择人物图`); }
   }
-  function returnToRules(record) { updateRecord(record.id, { status: "rules-review", previousStoryboardUrl: record.storyboardUrl }); notify("演绎规则已重新开放，确认后会生成新的分镜版本"); }
+  function returnToRules(record) { updateRecord(record.id, { status: "rules-review", previousStoryboardUrl: record.storyboardUrl, actionScript: null, storyboardPrompt: "", videoPrompt: "" }); notify("演绎规则已重新开放，确认后会重新设计动作脚本与分镜"); }
   async function retry(record, stage) { if (stage === "analysis") return editInputs(record); if (stage === "video") return startVideo(record); return generateStoryboard(record); }
   return <div className="dh-workspace">{activeRecord ? <DetailPage record={activeRecord} back={() => setActiveRecordId(null)} editInputs={editInputs} updateRules={updateRules} confirmRules={generateStoryboard} confirmStoryboard={startVideo} retry={retry} returnToRules={returnToRules} refreshVideo={refreshVideo} busy={busy}/> : <><CreatePanel avatar={avatar} setAvatar={setAvatar} script={script} setScript={setScript} settings={settings} setSettings={setSettings} busy={busy} submit={analyzeAndCreateRecord} notify={notify}/><RecordsList records={records} openRecord={setActiveRecordId}/></>}</div>;
 }
