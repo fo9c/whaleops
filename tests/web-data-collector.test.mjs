@@ -62,7 +62,18 @@ class FakePage {
             coverUrl: "https://p3-sign.douyinpic.com/example.webp",
             downloadAllowed: false,
           },
-          mediaUrls: [],
+          mediaCandidates: [{
+            url: "https://v3-web.douyinvod.com/playback-only.mp4",
+            width: 1920,
+            height: 1080,
+            bitrate: 4_000_000,
+            fps: 30,
+            codec: "h264",
+            container: "mp4",
+            source: "play",
+            isDash: false,
+          }],
+          mediaUrls: ["https://v3-web.douyinvod.com/playback-only.mp4"],
         };
       }
       return {
@@ -296,6 +307,11 @@ test("web login exposes only a QR state and resumes with backend cookie evidence
     dataDirectory,
     executablePath: process.execPath,
     launch: fakeBrowserLaunch(page),
+    lookup: async () => [{ address: "1.1.1.1", family: 4 }],
+    fetchImpl: async () => new Response(new Uint8Array([0, 1, 2, 3]), {
+      status: 200,
+      headers: { "content-type": "video/mp4", "content-length": "4" },
+    }),
   });
   context.after(async () => {
     await collector.close();
@@ -323,8 +339,10 @@ test("web login exposes only a QR state and resumes with backend cookie evidence
 
   page.mode = "resolved";
   const result = await collector.resolve("user-1", TARGET);
-  assert.equal(result.code, "DOWNLOAD_NOT_ALLOWED");
+  assert.equal(result.code, "VIDEO_ARCHIVED");
   assert.equal(result.metadata.id, TARGET.contentId);
   assert.equal(result.metadata.author.nickname, "门老师");
-  assert.equal(result.localAsset, undefined);
+  assert.equal(result.metadata.downloadAllowed, false);
+  assert.match(result.localAsset.localUrl, /^\/api\/collector\/media\/[a-f0-9]{64}$/);
+  assert.equal(result.downloadAsset.localUrl, result.localAsset.localUrl);
 });

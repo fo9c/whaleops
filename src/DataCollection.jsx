@@ -296,7 +296,8 @@ function normalizedResult(payload, parsedTarget, sourceUrl) {
     height: Number(metadata.height || 0) || null,
     coverUrl: safeMediaUrl(metadata.coverUrl, ["https:"]),
     canonicalUrl: safeMediaUrl(metadata.canonicalUrl || parsedTarget?.canonicalUrl || sourceUrl, ["https:"]),
-    downloadAllowed: metadata.downloadAllowed === true,
+    platformDownloadAllowed: metadata.downloadAllowed === true,
+    downloadAllowed: Boolean(downloadAsset?.localUrl),
     localAsset,
     downloadAsset,
     message: String(payload?.message || ""),
@@ -426,7 +427,7 @@ function RecordRail({ records, selectedRecordId, loading, onSelect }) {
 
 function VideoResult({ result, onDownload, downloading }) {
   const hasVideo = Boolean(result.localAsset?.localUrl);
-  const downloadable = result.downloadAllowed && Boolean(result.downloadAsset?.localUrl);
+  const downloadable = Boolean(result.downloadAsset?.localUrl);
   const downloadWidth = Number(result.downloadAsset?.quality?.width || result.width || 0);
   const downloadHeight = Number(result.downloadAsset?.quality?.height || result.height || 0);
   const downloadDimensions = downloadWidth && downloadHeight ? `${downloadWidth} × ${downloadHeight}` : "—";
@@ -970,7 +971,7 @@ export function DataCollection({ notify }) {
 
   const downloadVideo = async () => {
     const asset = result?.downloadAsset || result?.localAsset;
-    if (!asset?.localUrl || !result.downloadAllowed) return;
+    if (!asset?.localUrl) return;
     setDownloading(true);
     try {
       if (!collector?.saveMedia) {
