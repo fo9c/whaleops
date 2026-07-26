@@ -427,7 +427,7 @@ export function DigitalHumanWorkspace({ notify, openSettings }) {
       const prompt = buildDigitalHumanStoryboardPrompt(record.script, rules, record.settings, actionScript);
       updateRecord(record.id, { actionScript, actionConversationId: actionResult.conversation?.id || null, storyboardPrompt: prompt, scenes: scenesFromActionScript(actionScript, rules) });
       const avatarDataUrl = await ensureDataUrl(record.avatarUrl);
-      const result = await apiRequest("/api/images/generate", { method: "POST", body: JSON.stringify({ prompt, images: [{ name: record.avatarName || "主体人物.png", type: record.avatarType || "image/png", size: record.avatarSize, dataUrl: avatarDataUrl }], model: "qwen-image-3.0", size: ratioOption(record.settings.ratio).size, n: 1, negativePrompt: STORYBOARD_NEGATIVE_PROMPT, promptExtend: false, watermark: false, protocol: "bailian-native" }) });
+      const result = await apiRequest("/api/images/generate", { method: "POST", body: JSON.stringify({ digitalHumanRecordId: record.id, prompt, images: [{ name: record.avatarName || "主体人物.png", type: record.avatarType || "image/png", size: record.avatarSize, dataUrl: avatarDataUrl }], model: "qwen-image-3.0", size: ratioOption(record.settings.ratio).size, n: 1, negativePrompt: STORYBOARD_NEGATIVE_PROMPT, promptExtend: false, watermark: false, protocol: "bailian-native" }) });
       const resultAsset = result.assets?.[0];
       const storyboardUrl = resultAsset?.isLocal && resultAsset?.id ? apiUrl(`/api/assets/${encodeURIComponent(resultAsset.id)}/media`) : resultAsset?.mediaUrl || result.run?.resultImages?.[0] || "";
       if (!storyboardUrl) throw new Error("分镜已返回，但没有可显示的图像");
