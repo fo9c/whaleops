@@ -246,7 +246,7 @@ export function ImageDecomposer({ notify }) {
           <dl><div><dt>原始尺寸</dt><dd>{source.width} × {source.height}</dd></div><div><dt>宽高关系</dt><dd>{ratioLabel}</dd></div><div><dt>文件格式</dt><dd>{source.file.type.replace("image/", "").toUpperCase()}</dd></div><div><dt>分析片段</dt><dd>{prepared?.isLong ? `${prepared.slices.length} 段 + 整图` : "整图"}</dd></div></dl>
         </section>}
       </div>
-      <footer><button type="button" disabled={!source || busy} onClick={analyze}>{busy ? <><LoaderCircle/>正在拆解</> : <><ScanSearch/>开始图片拆解</>}</button><small>{prepared?.isLong ? "将按长图阅读顺序进行分段分析" : "分析不会修改或覆盖原图片"}</small></footer>
+      <footer><button type="button" className={busy ? "is-busy" : ""} disabled={!source || busy} onClick={analyze}>{busy ? <><LoaderCircle/>正在拆解</> : <><ScanSearch/>开始图片拆解</>}</button><small>{prepared?.isLong ? "将按长图阅读顺序进行分段分析" : "分析不会修改或覆盖原图片"}</small></footer>
     </aside>
     <section className="decompose-result-panel">
       <header><div><h2>拆解结果</h2><span>{result ? "已完成" : busy ? "分析中" : "等待图片"}</span></div>{source && <small>{source.width} × {source.height} · {prepared?.isLong ? "详情长图" : "常规图片"}</small>}</header>
