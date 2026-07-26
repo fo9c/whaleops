@@ -80,6 +80,8 @@ http://<Windows IPv4>:5174/
 
 SQLite 数据库、加密密钥、设置、审计记录、生成素材和平台登录会话默认保存在项目的 `.data` 目录，不在 Docker 镜像中。重建或更新镜像不会删除它们。备份位于 `backups\data-日期时间`。要改网页端口或数据位置，先复制 `.env.docker.example` 为 `.env` 后修改；Windows 自定义数据路径请使用正斜杠，例如 `D:/YingyanData`。
 
+如果还在 Docker 前面配置了另一层 HTTPS 反向代理，并且外部域名或端口与本机入口不同，请在 `.env` 中设置完整来源，例如 `YINGYAN_ALLOWED_ORIGINS=https://ai.example.internal`；多个来源用英文逗号分隔，不支持通配符。直接使用 `http://localhost:5174/` 或局域网 `http://<Windows IPv4>:5174/` 时无需填写。
+
 > 不要执行 `docker compose down -v`，也不要手动删除 `.data`。本项目只适合放在可信任的局域网，不要直接映射到公网。
 
 ## 常用命令
