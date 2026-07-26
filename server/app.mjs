@@ -1483,6 +1483,21 @@ async function openCompletion(provider, payload) {
 
 function exchangeMeta(input, request, answer, usage, latencyMs, requestId, response, ownerUserId = null) {
   const attachmentMeta = (input.attachments || []).map(({ name, type, size, kind }) => ({ name, type, size, kind }));
+  const imageAttachments = (input.attachments || []).filter((item) => item?.kind === "image");
+  let imageIndex = 0;
+  const inspectedRequest = {
+    ...request.payload,
+    messages: (request.payload.messages || []).map((message) => ({
+      ...message,
+      content: Array.isArray(message.content) ? message.content.map((part) => {
+        if (part?.type !== "image_url" || !part.image_url?.url) return part;
+        const attachment = imageAttachments[imageIndex];
+        const url = summarizeDataUrl(part.image_url.url, attachment, imageIndex);
+        imageIndex += 1;
+        return { ...part, image_url: { ...part.image_url, url } };
+      }) : message.content,
+    })),
+  };
   return saveExchange({
     conversationId: input.conversationId,
     title: request.prompt.trim().slice(0, 28),
@@ -1491,7 +1506,7 @@ function exchangeMeta(input, request, answer, usage, latencyMs, requestId, respo
     prompt: request.prompt,
     attachments: attachmentMeta,
     answer,
-    request: request.payload,
+    request: inspectedRequest,
     parameters: request.parameters,
     response,
     usage,
