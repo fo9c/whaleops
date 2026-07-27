@@ -174,18 +174,63 @@ function buildAnalysisPrompt(script, settings) {
   return `请分析图片中的人物与下面的口播任务。\n\n口播稿：${script.trim()}\n输出比例：${settings.ratio}\n分镜时长：${settings.storyboardDuration} 秒\n\n请输出以下 JSON：\n{\n  "personFeatures": "人物可见特征与气质，不猜测敏感属性",\n  "speakerRole": "只能从：${ROLE_OPTIONS.join("、")} 中选择",\n  "contentType": "例如知识介绍、企业介绍、产品带货、工厂讲解、生活分享",\n  "purpose": "这段口播要达成的表达目的",\n  "tone": "适合该身份与目的的语气",\n  "motionFrequency": "只能是低、中、高",\n  "performanceStyle": "只能从：${STYLE_OPTIONS.join("、")} 中选择",\n  "gazePolicy": "看镜头与停顿策略",\n  "actionNotes": ["3至6项自然动作建议；明确动作必须来自稿件或合理口播动作"],\n  "avoid": ["3至6项禁止动作"]\n}`;
 }
 
-function readStoredRecords() {
+function sampleRecord() {
   const sampleSettings = { ...DEFAULT_SETTINGS };
   const sampleRules = normalizeRules({ speakerRole: "企业负责人", motionFrequency: "低", performanceStyle: "专业克制", contentType: "企业服务介绍", purpose: "建立专业可信度并解释服务价值" });
-  const sample = normalizeRecord({ id: "digital-human-sample", sample: true, title: "固定镜头口播 · 自然表达", script: SAMPLE_SCRIPT, createdAt: "示例记录", status: "storyboard-review", avatarUrl: "./assets/digital-human-model-sample.png", avatarName: "固定镜头模特.png", storyboardUrl: "./assets/digital-human-storyboard-sample.png", storyboardPrompt: buildDigitalHumanStoryboardPrompt(SAMPLE_SCRIPT, sampleRules, sampleSettings), rules: sampleRules, settings: sampleSettings, scenes: defaultScenes(10, sampleRules) });
+  return normalizeRecord({ id: "digital-human-sample", sample: true, title: "固定镜头口播 · 自然表达", script: SAMPLE_SCRIPT, createdAt: "示例记录", status: "storyboard-review", avatarUrl: "./assets/digital-human-model-sample.png", avatarName: "固定镜头模特.png", storyboardUrl: "./assets/digital-human-storyboard-sample.png", storyboardPrompt: buildDigitalHumanStoryboardPrompt(SAMPLE_SCRIPT, sampleRules, sampleSettings), rules: sampleRules, settings: sampleSettings, scenes: defaultScenes(10, sampleRules) });
+}
+function readLegacyRecords() {
   try {
     const stored = JSON.parse(window.sessionStorage.getItem(WORKSPACE_STORAGE_KEY) || "[]");
-    if (Array.isArray(stored) && stored.length) return [...stored.map(normalizeRecord), sample];
+    if (Array.isArray(stored)) return stored.filter((record) => !record.sample).map(normalizeRecord);
   } catch {}
-  return [sample];
+  return [];
 }
 function storeRecords(records) {
   try { window.sessionStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(records.filter((record) => !record.sample))); } catch {}
+}
+function hydratePersistentRecord(record) {
+  const hydrated = { ...record };
+  for (const field of ["avatarUrl", "storyboardUrl", "videoUrl", "previousStoryboardUrl"]) {
+    if (String(hydrated[field] || "").startsWith("/api/")) hydrated[field] = apiUrl(hydrated[field]);
+  }
+  return normalizeRecord(hydrated);
+}
+function recordForPersistence(record) {
+  const { sample, ownerUserId, persistedCreatedAt, persistedUpdatedAt, ...persisted } = record;
+  return persisted;
+}
+async function dataUrlBlob(dataUrl) {
+  const response = await fetch(dataUrl);
+  return response.blob();
+}
+async function createPersistentRecord(record) {
+  const created = await apiRequest("/api/digital-human-records", {
+    method: "POST",
+    body: JSON.stringify({ id: record.id, record: recordForPersistence(record) }),
+  });
+  let persisted = created.record;
+  if (String(record.avatarUrl || "").startsWith("data:")) {
+    const avatarBlob = await dataUrlBlob(record.avatarUrl);
+    const uploaded = await apiRequest(`/api/digital-human-records/${encodeURIComponent(record.id)}/avatar`, {
+      method: "PUT",
+      headers: {
+        "x-upload-name": encodeURIComponent(record.avatarName || "人物图.png"),
+        "x-upload-size": String(avatarBlob.size),
+      },
+      body: avatarBlob,
+    });
+    persisted = uploaded.record;
+  }
+  return hydratePersistentRecord(persisted);
+}
+async function savePersistentRecord(record) {
+  if (!record || record.sample) return record;
+  const result = await apiRequest(`/api/digital-human-records/${encodeURIComponent(record.id)}`, {
+    method: "PUT",
+    body: JSON.stringify({ record: recordForPersistence(record) }),
+  });
+  return hydratePersistentRecord(result.record);
 }
 function fileSizeLabel(bytes) {
   if (!Number.isFinite(bytes)) return "";
@@ -308,12 +353,45 @@ export function DigitalHumanWorkspace({ notify, openSettings }) {
   const [avatar, setAvatar] = useState(null);
   const [script, setScript] = useState("");
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
-  const [records, setRecords] = useState(readStoredRecords);
+  const [records, setRecords] = useState(() => [...readLegacyRecords(), sampleRecord()]);
   const [activeRecordId, setActiveRecordId] = useState(null);
   const [busy, setBusy] = useState(false);
+  const persistenceQueue = useRef(new Map());
   const activeRecord = useMemo(() => records.find((record) => record.id === activeRecordId) || null, [records, activeRecordId]);
   useEffect(() => storeRecords(records), [records]);
-  const updateRecord = (id, patch) => setRecords((current) => current.map((record) => record.id === id ? normalizeRecord({ ...record, ...patch }) : record));
+  useEffect(() => {
+    let cancelled = false;
+    async function restoreRecords() {
+      const legacy = readLegacyRecords();
+      try {
+        const result = await apiRequest("/api/digital-human-records?ownerUserId=me");
+        const restored = (result.records || []).map(hydratePersistentRecord);
+        const restoredIds = new Set(restored.map((record) => record.id));
+        const migrated = [];
+        for (const record of legacy) {
+          if (restoredIds.has(record.id)) continue;
+          try { migrated.push(await createPersistentRecord(record)); } catch {}
+        }
+        if (!cancelled) setRecords([...migrated, ...restored, sampleRecord()]);
+      } catch {
+        if (!cancelled && !legacy.length) setRecords([sampleRecord()]);
+      }
+    }
+    restoreRecords();
+    return () => { cancelled = true; };
+  }, []);
+  const queuePersistence = (record) => {
+    if (!record || record.sample) return;
+    const previous = persistenceQueue.current.get(record.id) || Promise.resolve();
+    const next = previous.catch(() => {}).then(() => savePersistentRecord(record)).catch(() => null);
+    persistenceQueue.current.set(record.id, next);
+  };
+  const updateRecord = (id, patch) => setRecords((current) => current.map((record) => {
+    if (record.id !== id) return record;
+    const next = normalizeRecord({ ...record, ...patch });
+    queuePersistence(next);
+    return next;
+  }));
   async function requireProvider() {
     const provider = await getProvider().catch(() => null);
     if (!provider?.hasApiKey) { notify("请先在设置中配置模型服务"); openSettings(); return null; }
@@ -328,6 +406,8 @@ export function DigitalHumanWorkspace({ notify, openSettings }) {
     setActiveRecordId(id);
     setBusy(true);
     try {
+      const persistedRecord = await createPersistentRecord(pendingRecord);
+      setRecords((current) => current.map((record) => record.id === id ? persistedRecord : record));
       const result = await apiRequest("/api/chat", { method: "POST", body: JSON.stringify({ systemPrompt: ANALYSIS_SYSTEM_PROMPT, prompt: buildAnalysisPrompt(pendingRecord.script, nextSettings), attachments: [{ name: avatar.name, type: avatar.type || "image/png", size: avatar.size, kind: "image", dataUrl: avatar.dataUrl }], model: "qwen3.5-omni-flash", temperature: "0.15", topP: "0.8", maxTokens: "1800", thinking: "off", responseFormat: "json_object", history: [] }) });
       const answer = result.conversation?.messages?.at(-1)?.content || result.response?.choices?.[0]?.message?.content;
       const analyzedRules = normalizeRules(parseJsonAnswer(answer));

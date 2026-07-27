@@ -16,6 +16,7 @@ import { createWebDataCollector } from "./web-data-collector.mjs";
 import {
   createAuthSession,
   createCharacter,
+  createDigitalHumanRecord,
   createDeviceBoundUser,
   createMaterial,
   deleteConversation,
@@ -31,6 +32,7 @@ import {
   getConversation,
   getDatabaseStats,
   getDeviceBinding,
+  getDigitalHumanRecord,
   hasBoundAdminIdentity,
   getImageRun,
   getMaterial,
@@ -44,6 +46,7 @@ import {
   listAuditEvents,
   listCharacters,
   listCollectorRecords,
+  listDigitalHumanRecords,
   listImageRuns,
   listConversations,
   listMaterials,
@@ -54,12 +57,14 @@ import {
   saveProvider,
   saveVideoRun,
   setCharacterMedia,
+  setDigitalHumanAvatar,
   setMaterialMedia,
   storageInfo,
   markAssetLocal,
   recordAuditEvent,
   revokeAuthSession,
   updateCharacter,
+  updateDigitalHumanRecord,
   updateMaterial,
   updateVideoRun,
 } from "./store.mjs";
@@ -673,6 +678,45 @@ function requireOwnedRecord(context, record, label = "记录") {
   if (!record) throw apiError(`${label}不存在`, 404, "NOT_FOUND");
   if (context.session.user.role === "admin" || record.ownerUserId === context.session.user.id) return record;
   throw apiError(`无权修改其他用户的${label}`, 403, "OWNER_REQUIRED");
+}
+
+function sanitizeDigitalHumanRecord(input, id) {
+  const source = input?.record && typeof input.record === "object" && !Array.isArray(input.record)
+    ? input.record
+    : input;
+  if (!source || typeof source !== "object" || Array.isArray(source)) {
+    throw apiError("口播生产记录格式无效", 400, "INVALID_DIGITAL_HUMAN_RECORD");
+  }
+  const record = JSON.parse(JSON.stringify(source));
+  record.id = id;
+  delete record.ownerUserId;
+  delete record.sample;
+  for (const field of ["avatarUrl", "storyboardUrl", "videoUrl", "previousStoryboardUrl"]) {
+    if (/^data:/i.test(String(record[field] || ""))) record[field] = "";
+  }
+  return record;
+}
+
+function publicDigitalHumanRecord(record) {
+  if (!record) return null;
+  const {
+    avatarLocalFile,
+    avatarMimeType,
+    avatarByteSize,
+    persistedCreatedAt,
+    persistedUpdatedAt,
+    ...publicRecord
+  } = record;
+  return {
+    ...publicRecord,
+    avatarUrl: avatarLocalFile
+      ? `/api/digital-human-records/${encodeURIComponent(record.id)}/avatar`
+      : publicRecord.avatarUrl || "",
+    avatarType: publicRecord.avatarType || avatarMimeType || "image/png",
+    avatarSize: publicRecord.avatarSize || avatarByteSize || null,
+    persistedCreatedAt,
+    persistedUpdatedAt,
+  };
 }
 
 function publicMaterial(material) {
@@ -2380,6 +2424,11 @@ export async function handleApi(request, response) {
       const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
       return json(response, 200, { runs: listVideoRuns(ownerUserId || null).map(publicVideoRun) });
     }
+    if (request.method === "GET" && url.pathname === "/api/digital-human-records") {
+      return json(response, 200, {
+        records: listDigitalHumanRecords(context.session.user.id).map(publicDigitalHumanRecord),
+      });
+    }
     if (request.method === "GET" && url.pathname === "/api/assets") {
       const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
       const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
@@ -2709,6 +2758,55 @@ export async function handleApi(request, response) {
     if (request.method === "GET" && /^\/api\/characters\/[^/]+$/.test(url.pathname)) {
       const character = getCharacter(decodeURIComponent(url.pathname.split("/").pop()));
       return character ? json(response, 200, { character: publicCharacter(character) }) : json(response, 404, { error: "角色不存在" });
+    }
+    if (request.method === "POST" && url.pathname === "/api/digital-human-records") {
+      const body = await readBody(request);
+      const id = String(body.id || body.record?.id || "").trim();
+      if (!/^[A-Za-z0-9-]{8,80}$/.test(id)) throw apiError("口播生产记录 ID 无效", 400, "INVALID_RECORD_ID");
+      const existing = getDigitalHumanRecord(id);
+      if (existing) {
+        requireOwnedRecord(context, existing, "口播生产记录");
+        const updated = updateDigitalHumanRecord(id, sanitizeDigitalHumanRecord(body, id));
+        return json(response, 200, { record: publicDigitalHumanRecord(updated) });
+      }
+      const created = createDigitalHumanRecord({
+        id,
+        ownerUserId: context.session.user.id,
+        record: sanitizeDigitalHumanRecord(body, id),
+      });
+      return json(response, 201, { record: publicDigitalHumanRecord(created) });
+    }
+    if (request.method === "PUT" && /^\/api\/digital-human-records\/[^/]+\/avatar$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").at(-2));
+      const before = requireOwnedRecord(context, getDigitalHumanRecord(id), "口播生产记录");
+      const uploaded = await receiveLibraryMedia(request, {
+        recordId: id,
+        directory: storageInfo.digitalHumanDirectory,
+        allowedKinds: ["image"],
+        maxBytes: 10 * 1024 * 1024,
+      });
+      try {
+        const updated = setDigitalHumanAvatar(id, uploaded);
+        return json(response, 200, { record: publicDigitalHumanRecord(updated) });
+      } catch (error) {
+        try { fs.rmSync(path.join(storageInfo.digitalHumanDirectory, path.basename(uploaded.localFile)), { force: true }); } catch {}
+        throw error;
+      }
+    }
+    if (request.method === "GET" && /^\/api\/digital-human-records\/[^/]+\/avatar$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").at(-2));
+      const record = requireOwnedRecord(context, getDigitalHumanRecord(id), "口播生产记录");
+      return sendLibraryMedia(request, response, {
+        localFile: record.avatarLocalFile,
+        mimeType: record.avatarMimeType,
+      }, storageInfo.digitalHumanDirectory, "人物原图");
+    }
+    if (request.method === "PUT" && /^\/api\/digital-human-records\/[^/]+$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").pop());
+      requireOwnedRecord(context, getDigitalHumanRecord(id), "口播生产记录");
+      const body = await readBody(request);
+      const updated = updateDigitalHumanRecord(id, sanitizeDigitalHumanRecord(body, id));
+      return json(response, 200, { record: publicDigitalHumanRecord(updated) });
     }
     if (request.method === "POST" && url.pathname === "/api/videos/upload") {
       const uploaded = await audited(context, {
