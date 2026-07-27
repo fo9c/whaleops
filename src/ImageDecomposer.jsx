@@ -228,11 +228,18 @@ export function ImageDecomposer({ notify }) {
           <header><h2>分析图片</h2></header>
           {!source ? <button className={`decompose-dropzone ${dragging ? "is-dragging" : ""}`} type="button" onClick={() => inputRef.current?.click()} onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={event => { event.preventDefault(); setDragging(false); acceptFile(event.dataTransfer.files?.[0]); }}>
             <span><UploadCloud/></span><b>拖入或选择图片</b><small>支持普通图片与电商详情长图 · 最大 20MB</small>
-          </button> : <div className="decompose-source-card">
-            <div className={`decompose-source-thumb ${prepared?.isLong ? "is-long" : ""}`}><img src={source.dataUrl} alt="待拆解原图"/></div>
-            <div><b>{source.file.name}</b><span>{source.width} × {source.height} · {formatBytes(source.file.size)}</span><small>{prepared?.isLong ? <><Layers3/> 已识别为长图</> : <><FileImage/> 常规图片</>}</small></div>
-            <button type="button" aria-label="移除图片" onClick={() => { setSource(null); setResult(null); }}><X/></button>
-          </div>}
+          </button> : <>
+            <div className="decompose-upload-preview">
+              <div className="decompose-media-stage">
+                <img className="decompose-media-backdrop" src={source.dataUrl} alt="" aria-hidden="true"/>
+                <img className="decompose-media-foreground" src={source.dataUrl} alt="待拆解原图"/>
+              </div>
+            </div>
+            <div className="decompose-source-card">
+              <div className="decompose-source-meta"><b>{source.file.name}</b><span>{source.width} × {source.height} · {formatBytes(source.file.size)}</span><small>{prepared?.isLong ? <><Layers3/> 已识别为长图</> : <><FileImage/> 常规图片</>}</small></div>
+              <button type="button" aria-label="移除图片" onClick={() => { setSource(null); setResult(null); }}><X/></button>
+            </div>
+          </>}
           <input ref={inputRef} className="sr-only" type="file" accept="image/*" onChange={event => acceptFile(event.target.files?.[0])}/>
           {source && <button className="decompose-replace" type="button" onClick={() => inputRef.current?.click()}>更换图片</button>}
         </section>
@@ -250,14 +257,7 @@ export function ImageDecomposer({ notify }) {
     </aside>
     <section className="decompose-result-panel">
       <header><div><h2>拆解结果</h2><span>{result ? "已完成" : busy ? "分析中" : "等待图片"}</span></div>{source && <small>{source.width} × {source.height} · {prepared?.isLong ? "详情长图" : "常规图片"}</small>}</header>
-      <div className={`decompose-result-body ${source ? "has-source" : "is-empty"}`}>
-        {source && <aside className={`decompose-preview-pane ${prepared?.isLong ? "is-long" : ""}`}>
-          <div className="decompose-media-stage">
-            <img className="decompose-media-backdrop" src={source.dataUrl} alt="" aria-hidden="true"/>
-            <img className="decompose-media-foreground" src={source.dataUrl} alt="原图完整预览"/>
-          </div>
-          <span>{prepared?.isLong ? "完整长图预览" : "原图预览"}</span>
-        </aside>}
+      <div className="decompose-result-body">
         <main>{busy ? <LoadingResult stage={stage} progress={progress} isLong={prepared?.isLong} sliceCount={prepared?.slices.length || 0}/> : result ? <AnalysisResult result={result} notify={notify}/> : error ? <div className="decompose-error"><X/><h2>暂时无法完成拆解</h2><p>{error}</p><button type="button" onClick={analyze} disabled={!source}>重新尝试</button></div> : <EmptyResult/>}</main>
       </div>
     </section>
