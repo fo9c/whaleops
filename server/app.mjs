@@ -12,6 +12,7 @@ import {
   resolveDataCollectionUrl,
 } from "./data-collection.mjs";
 import { createWebDataCollector } from "./web-data-collector.mjs";
+import { createXiaohongshuWebCollector } from "./xiaohongshu-web-collector.mjs";
 
 import {
   createAuthSession,
@@ -71,6 +72,13 @@ import {
 import { assetDownloadName, attachmentDisposition } from "./download-name.mjs";
 
 const webDataCollector = createWebDataCollector({ dataDirectory: storageInfo.dataDirectory });
+const xiaohongshuWebCollector = createXiaohongshuWebCollector({ dataDirectory: storageInfo.dataDirectory });
+
+function webCollectorForPlatform(platform) {
+  if (platform === "douyin") return webDataCollector;
+  if (platform === "xiaohongshu") return xiaohongshuWebCollector;
+  return null;
+}
 
 const MAX_BODY_BYTES = 150 * 1024 * 1024;
 const SESSION_COOKIE = "yingyan_session";
@@ -2003,7 +2011,14 @@ function collectorRecordCover(value) {
       && !parsed.username
       && !parsed.password
       && !parsed.port
-      && (hostname === "douyinpic.com" || hostname.endsWith(".douyinpic.com"))
+      && (
+        hostname === "douyinpic.com"
+        || hostname.endsWith(".douyinpic.com")
+        || hostname === "xhscdn.com"
+        || hostname.endsWith(".xhscdn.com")
+        || hostname === "xhscdn.net"
+        || hostname.endsWith(".xhscdn.net")
+      )
       ? parsed.href
       : "";
   } catch {
@@ -2375,8 +2390,8 @@ export async function handleApi(request, response) {
         target = await resolveDataCollectionUrl(body.url);
         return {
           ...target,
-          access: target.platform === "douyin"
-            ? await webDataCollector.status(context.session.user.id, { includeQr: false })
+          access: webCollectorForPlatform(target.platform)
+            ? await webCollectorForPlatform(target.platform).status(context.session.user.id, { includeQr: false })
             : {
                 state: "unsupported",
                 requiresLogin: true,
@@ -2405,17 +2420,18 @@ export async function handleApi(request, response) {
         body = await readBody(request);
         assertNoRawPlatformSecrets(body);
         target = await resolveDataCollectionUrl(body.url);
-        return webDataCollector.startLogin(context.session.user.id, target);
+        const collector = webCollectorForPlatform(target.platform);
+        if (!collector) throw new DataCollectionError("platform_login_unsupported", "该平台网页登录尚未接入", 501, { platform: target.platform });
+        return collector.startLogin(context.session.user.id, target);
       });
       return json(response, 200, result);
     }
 
     if (request.method === "GET" && url.pathname === "/api/collector/login/status") {
       const platform = String(url.searchParams.get("platform") || "").trim().toLowerCase();
-      if (platform !== "douyin") {
-        throw new DataCollectionError("platform_login_unsupported", "该平台网页登录尚未接入", 501, { platform });
-      }
-      return json(response, 200, await webDataCollector.status(context.session.user.id));
+      const collector = webCollectorForPlatform(platform);
+      if (!collector) throw new DataCollectionError("platform_login_unsupported", "该平台网页登录尚未接入", 501, { platform });
+      return json(response, 200, await collector.status(context.session.user.id));
     }
 
     if (request.method === "GET" && url.pathname === "/api/collector/records") {
@@ -2446,7 +2462,7 @@ export async function handleApi(request, response) {
           ownerUserId: context.session.user.id,
           platform: target.platform,
           contentId: target.contentId,
-          sourceUrl: String(body.url || "").trim(),
+          sourceUrl: target.platform === "xiaohongshu" ? target.canonicalUrl : String(body.url || "").trim(),
           canonicalUrl: target.canonicalUrl,
           result: storedResult,
         });
@@ -2456,7 +2472,8 @@ export async function handleApi(request, response) {
 
     if (request.method === "GET" && /^\/api\/collector\/media\/[a-f0-9]{64}$/.test(url.pathname)) {
       const id = url.pathname.split("/").pop();
-      const media = webDataCollector.mediaForOwner(context.session.user.id, id);
+      const media = webDataCollector.mediaForOwner(context.session.user.id, id)
+        || xiaohongshuWebCollector.mediaForOwner(context.session.user.id, id);
       if (!media) return json(response, 404, { error: "提取视频不存在", code: "COLLECTOR_MEDIA_NOT_FOUND" });
       const requestedName = String(url.searchParams.get("filename") || "").trim().slice(0, 180);
       const extension = path.extname(media.fileName);
@@ -2498,13 +2515,15 @@ export async function handleApi(request, response) {
             { platform: target.platform, canonicalUrl: target.canonicalUrl },
           );
         }
-        const resolved = await webDataCollector.resolve(context.session.user.id, target);
+        const collector = webCollectorForPlatform(target.platform);
+        if (!collector) throw new DataCollectionError("platform_parser_unsupported", "该平台网页解析尚未接入", 501, { platform: target.platform });
+        const resolved = await collector.resolve(context.session.user.id, target, { sourceUrl: body.url });
         const storedResult = sanitizeCollectorResult(resolved, target);
         const record = saveCollectorRecord({
           ownerUserId: context.session.user.id,
           platform: target.platform,
           contentId: target.contentId,
-          sourceUrl: String(body.url || "").trim(),
+          sourceUrl: target.platform === "xiaohongshu" ? target.canonicalUrl : String(body.url || "").trim(),
           canonicalUrl: target.canonicalUrl,
           result: storedResult,
         });
@@ -3332,4 +3351,5 @@ export async function handleApi(request, response) {
 
 export async function closeApiResources() {
   await webDataCollector.close();
+  await xiaohongshuWebCollector.close();
 }
