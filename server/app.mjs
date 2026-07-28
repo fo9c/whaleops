@@ -13,6 +13,12 @@ import {
 } from "./data-collection.mjs";
 import { createWebDataCollector } from "./web-data-collector.mjs";
 import { createXiaohongshuWebCollector } from "./xiaohongshu-web-collector.mjs";
+import {
+  audioTranscriptionEndpoint,
+  normalizeAudioParameters,
+  publicAudioToolTemplate,
+  resolveProviderTemplate,
+} from "./provider-templates.mjs";
 
 import {
   createAuthSession,
@@ -21,6 +27,7 @@ import {
   createDeviceBoundUser,
   createMaterial,
   deleteConversation,
+  deleteAudioTranscriptionRun,
   deleteAsset,
   deleteCharacter,
   deleteDigitalHumanRecord,
@@ -28,6 +35,7 @@ import {
   deleteMaterial,
   deleteVideoRun,
   getAsset,
+  getAudioTranscriptionRun,
   getAppUser,
   getAuthSession,
   getCharacter,
@@ -43,6 +51,7 @@ import {
   getSuggestedUser,
   getVideoRun,
   listAssets,
+  listAudioTranscriptionRuns,
   listAssetsBySource,
   listAppUsers,
   listAuditEvents,
@@ -54,6 +63,7 @@ import {
   listMaterials,
   listVideoRuns,
   saveExchange,
+  saveAudioTranscriptionRun,
   saveCollectorRecord,
   saveImageRun,
   saveProvider,
@@ -87,7 +97,7 @@ const DEVICE_COOKIE = "yingyan_device";
 const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 const DEVICE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 const BASE_CORS_HEADERS = {
-  "access-control-allow-headers": "content-type,authorization,range,x-session-token,x-auth-transport,x-device-id,x-upload-model,x-upload-region,x-upload-media-type,x-upload-name,x-upload-size",
+  "access-control-allow-headers": "content-type,authorization,range,x-session-token,x-auth-transport,x-device-id,x-upload-model,x-upload-region,x-upload-media-type,x-upload-name,x-upload-size,x-audio-model,x-audio-mode,x-audio-name,x-audio-size,x-audio-duration-ms,x-audio-parameters",
   "access-control-allow-methods": "GET,PUT,POST,DELETE,OPTIONS",
   "access-control-expose-headers": "content-length,content-range,accept-ranges",
   "access-control-allow-credentials": "true",
@@ -1392,6 +1402,174 @@ async function writeUploadToTemporaryFile(request, maxBytes, { directory = os.tm
   }
 }
 
+function publicAudioTranscriptionRun(run) {
+  if (!run) return null;
+  const { sourceLocalFile, ...publicRun } = run;
+  return { ...publicRun, sourceArchived: Boolean(sourceLocalFile) };
+}
+
+function decodeAudioParameters(value) {
+  if (!value) return {};
+  try {
+    const parsed = JSON.parse(decodeUploadHeader(value, "{}"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+    return parsed;
+  } catch {
+    throw apiError("音频高级参数格式无效", 400, "INVALID_AUDIO_PARAMETERS");
+  }
+}
+
+function audioExtension(name, mimeType) {
+  const byName = path.extname(name || "").replace(/^\./, "").toLowerCase();
+  if (/^[a-z0-9]{2,5}$/.test(byName)) return byName;
+  const subtype = String(mimeType || "").split("/")[1]?.split(";")[0]?.replace(/[^a-z0-9]/gi, "").toLowerCase();
+  return subtype || "bin";
+}
+
+async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null } = {}) {
+  const provider = getProvider({ includeSecret: true });
+  if (!provider.apiKey) throw apiError("请先在设置中配置服务商 API Key", 400, "PROVIDER_KEY_REQUIRED");
+  const providerTemplate = resolveProviderTemplate(provider);
+  const toolTemplate = providerTemplate.tools.audioTranscription;
+  const model = decodeUploadHeader(request.headers["x-audio-model"]).trim();
+  const mode = decodeUploadHeader(request.headers["x-audio-mode"], "audio").trim();
+  const sourceName = decodeUploadHeader(request.headers["x-audio-name"], "audio.bin").slice(-240);
+  const sourceMimeType = String(request.headers["content-type"] || "application/octet-stream").split(";")[0].trim();
+  const sourceDurationMs = Number(request.headers["x-audio-duration-ms"]);
+  const declaredSize = Number(request.headers["x-audio-size"]) || Number(request.headers["content-length"]) || 0;
+  const inputParameters = decodeAudioParameters(request.headers["x-audio-parameters"]);
+  if (!model) throw apiError("请选择语音识别模型", 400, "AUDIO_MODEL_REQUIRED");
+  if (/realtime/i.test(model)) throw apiError("实时流式型号使用独立会话协议，不能提交普通文件；请选择文件识别型号", 400, "REALTIME_MODEL_REQUIRES_SESSION");
+  if (providerTemplate.id === "bailian" && !/^qwen3-asr-flash(?:-20\d{2}(?:-\d{2}){0,2})?$/i.test(model)) {
+    throw apiError("该千问型号使用独立的 DashScope 或异步任务协议；当前文件调用请选择 qwen3-asr-flash", 400, "AUDIO_MODEL_REQUIRES_DEDICATED_ADAPTER");
+  }
+  if (!toolTemplate.modes.some((item) => item.id === mode)) throw apiError("当前服务商模板不支持这个识别模式", 400, "AUDIO_MODE_UNSUPPORTED");
+  const extension = audioExtension(sourceName, sourceMimeType);
+  if (!toolTemplate.acceptedExtensions.includes(extension)) throw apiError(`当前模板不支持 .${extension} 文件`, 400, "AUDIO_FORMAT_UNSUPPORTED");
+  if (declaredSize > toolTemplate.maxBytes) throw apiError(`当前音频不能超过 ${Math.round(toolTemplate.maxBytes / 1024 / 1024)}MB`, 400, "AUDIO_TOO_LARGE");
+  const parameters = normalizeAudioParameters(inputParameters, providerTemplate);
+  const runId = crypto.randomUUID();
+  const { temporaryPath, receivedBytes } = await writeUploadToTemporaryFile(request, toolTemplate.maxBytes, {
+    directory: storageInfo.audioInputsDirectory,
+    prefix: `${runId}-audio`,
+  });
+  const localFile = `${runId}.${extension}`;
+  const finalPath = path.join(storageInfo.audioInputsDirectory, localFile);
+  fs.renameSync(temporaryPath, finalPath);
+  fs.chmodSync(finalPath, 0o600);
+  const endpoint = audioTranscriptionEndpoint(provider);
+  const requestSummary = {
+    endpoint,
+    provider: providerTemplate.id,
+    model,
+    mode,
+    file: { name: sourceName, type: sourceMimeType, size: receivedBytes, archived: true },
+    parameters,
+  };
+  const startedAt = Date.now();
+  try {
+    onCallStart?.({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters, providerKey: providerTemplate.id });
+    let upstream;
+    if (providerTemplate.id === "bailian") {
+      const audioData = fs.readFileSync(finalPath).toString("base64");
+      const asrOptions = {
+        enable_itn: parameters.enable_itn === true || parameters.enable_itn === "true",
+        ...(parameters.language ? { language: parameters.language } : {}),
+      };
+      const messages = [
+        ...(parameters.context_prompt ? [{ role: "system", content: parameters.context_prompt }] : []),
+        {
+          role: "user",
+          content: [{
+            type: "input_audio",
+            input_audio: { data: `data:${sourceMimeType};base64,${audioData}` },
+          }],
+        },
+      ];
+      upstream = await fetch(endpoint, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model, messages, stream: false, asr_options: asrOptions }),
+      });
+    } else {
+      const form = new FormData();
+      form.append("model", model);
+      form.append("file", await fs.openAsBlob(finalPath, { type: sourceMimeType }), sourceName);
+      for (const [key, value] of Object.entries(parameters)) form.append(key, String(value));
+      upstream = await fetch(endpoint, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${provider.apiKey}` },
+        body: form,
+      });
+    }
+    const rawText = await upstream.text();
+    let payload;
+    try { payload = JSON.parse(rawText); } catch { payload = { text: rawText }; }
+    if (!upstream.ok) {
+      const error = upstreamError(payload, upstream.status);
+      error.statusCode = 502;
+      error.code = payload?.error?.code || payload?.code || "AUDIO_TRANSCRIPTION_FAILED";
+      error.upstreamPayload = payload;
+      throw error;
+    }
+    const transcriptText = String(
+      payload?.text
+      ?? payload?.choices?.[0]?.message?.content
+      ?? payload?.output?.choices?.[0]?.message?.content?.[0]?.text
+      ?? payload?.output?.text
+      ?? payload?.output?.transcription
+      ?? "",
+    ).trim();
+    const latencyMs = Date.now() - startedAt;
+    const requestId = upstream.headers.get("x-request-id") || payload?.request_id || payload?.requestId || null;
+    const run = saveAudioTranscriptionRun({
+      id: runId,
+      ownerUserId,
+      providerKey: providerTemplate.id,
+      model,
+      mode,
+      taskStatus: "completed",
+      sourceName,
+      sourceMimeType,
+      sourceByteSize: receivedBytes,
+      sourceDurationMs: Number.isFinite(sourceDurationMs) && sourceDurationMs > 0 ? Math.round(sourceDurationMs) : null,
+      sourceLocalFile: localFile,
+      request: requestSummary,
+      parameters,
+      response: payload,
+      transcriptText,
+      segments: Array.isArray(payload?.segments) ? payload.segments : [],
+      usage: payload?.usage || null,
+      latencyMs,
+      requestId,
+    });
+    return publicAudioTranscriptionRun(run);
+  } catch (error) {
+    const latencyMs = Date.now() - startedAt;
+    const run = saveAudioTranscriptionRun({
+      id: runId,
+      ownerUserId,
+      providerKey: providerTemplate.id,
+      model,
+      mode,
+      taskStatus: "failed",
+      sourceName,
+      sourceMimeType,
+      sourceByteSize: receivedBytes,
+      sourceDurationMs: Number.isFinite(sourceDurationMs) && sourceDurationMs > 0 ? Math.round(sourceDurationMs) : null,
+      sourceLocalFile: localFile,
+      request: requestSummary,
+      parameters,
+      response: error.upstreamPayload || null,
+      latencyMs,
+      errorCode: error.code || "AUDIO_TRANSCRIPTION_FAILED",
+      errorMessage: error.message,
+    });
+    error.audioRun = publicAudioTranscriptionRun(run);
+    throw error;
+  }
+}
+
 async function uploadVideoAsset(request) {
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
@@ -2012,6 +2190,7 @@ function routeAction(request, url) {
   if (url.pathname === "/api/images/decompose") return "model.image.decompose";
   if (url.pathname === "/api/videos/tasks") return "model.video.generate";
   if (url.pathname === "/api/chat" || url.pathname === "/api/chat/stream") return "model.text.generate";
+  if (url.pathname === "/api/audio/transcriptions") return "model.audio.transcribe";
   if (request.method === "DELETE" && url.pathname.startsWith("/api/assets/")) return "asset.delete";
   if (url.pathname.startsWith("/api/materials")) {
     if (request.method === "DELETE") return "material.delete";
@@ -2029,6 +2208,7 @@ function routeAction(request, url) {
   if (request.method === "DELETE" && url.pathname.startsWith("/api/conversations/")) return "conversation.delete";
   if (request.method === "DELETE" && url.pathname.startsWith("/api/image-runs/")) return "image_run.delete";
   if (request.method === "DELETE" && url.pathname.startsWith("/api/video-runs/")) return "video_run.delete";
+  if (request.method === "DELETE" && url.pathname.startsWith("/api/audio-transcription-runs/")) return "audio_transcription_run.delete";
   return "api.write";
 }
 
@@ -2638,6 +2818,12 @@ export async function handleApi(request, response) {
     if (request.method === "GET" && url.pathname === "/api/models") {
       return json(response, 200, { models: await fetchModelCatalog() });
     }
+    if (request.method === "GET" && url.pathname === "/api/tool-templates/audio-transcription") {
+      const provider = getProvider();
+      let catalog = [];
+      try { catalog = await fetchModelCatalog(); } catch {}
+      return json(response, 200, publicAudioToolTemplate(provider, catalog));
+    }
     if (request.method === "GET" && url.pathname === "/api/conversations") {
       const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
       const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
@@ -2657,6 +2843,14 @@ export async function handleApi(request, response) {
       const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
       const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
       return json(response, 200, { runs: listVideoRuns(ownerUserId || null).map(publicVideoRun) });
+    }
+    if (request.method === "GET" && url.pathname === "/api/audio-transcription-runs") {
+      return json(response, 200, { runs: listAudioTranscriptionRuns(context.session.user.id).map(publicAudioTranscriptionRun) });
+    }
+    if (request.method === "GET" && /^\/api\/audio-transcription-runs\/[^/]+$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").pop());
+      const run = requireOwnedRecord(context, getAudioTranscriptionRun(id), "音频转写记录");
+      return json(response, 200, publicAudioTranscriptionRun(run));
     }
     if (request.method === "GET" && url.pathname === "/api/digital-human-records") {
       const records = reconcileDigitalHumanStoryboards(
@@ -3063,6 +3257,53 @@ export async function handleApi(request, response) {
       }, async () => deleteDigitalHumanRecord(id));
       return json(response, 200, { ok: true, id, avatarRemoved: deleted.avatarRemoved });
     }
+    if (request.method === "POST" && url.pathname === "/api/audio/transcriptions") {
+      let callMetadata = null;
+      let providerCallAttempted = false;
+      const run = await audited(context, {
+        action: "model.audio.transcribe",
+        targetType: "audio_transcription_run",
+        targetId: (created) => created?.id || null,
+        details: (created) => ({
+          billableCall: providerCallAttempted,
+          providerCallAttempted,
+          model: callMetadata?.model || created?.model || null,
+          mode: callMetadata?.mode || created?.mode || null,
+          source: callMetadata ? {
+            name: callMetadata.sourceName,
+            mimeType: callMetadata.sourceMimeType,
+            size: callMetadata.sourceByteSize,
+          } : null,
+          parameters: callMetadata?.parameters || created?.parameters || {},
+          runId: created?.id || null,
+          latencyMs: created?.latencyMs || null,
+          requestId: created?.requestId || null,
+        }),
+      }, () => transcribeAudioUpload(request, context.session.user.id, {
+        onCallStart: (metadata) => {
+          providerCallAttempted = true;
+          callMetadata = metadata;
+          recordModelCallStart(context, "model.audio.transcribe", crypto.randomUUID(), "audio_transcription_run", {
+            model: metadata.model,
+            mode: metadata.mode,
+            source: { name: metadata.sourceName, mimeType: metadata.sourceMimeType, size: metadata.sourceByteSize },
+            parameters: metadata.parameters,
+          });
+        },
+      }));
+      return json(response, 200, { run });
+    }
+    if (request.method === "DELETE" && /^\/api\/audio-transcription-runs\/[^/]+$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").pop());
+      const current = requireOwnedRecord(context, getAudioTranscriptionRun(id), "音频转写记录");
+      const deleted = await audited(context, {
+        action: "audio_transcription_run.delete",
+        targetType: "audio_transcription_run",
+        targetId: id,
+        details: () => ({ model: current.model, mode: current.mode, sourceName: current.sourceName, taskStatus: current.taskStatus }),
+      }, async () => deleteAudioTranscriptionRun(id));
+      return json(response, 200, { ok: true, id, sourceRemoved: deleted.sourceRemoved });
+    }
     if (request.method === "POST" && url.pathname === "/api/videos/upload") {
       const uploaded = await audited(context, {
         action: "video.material.upload",
@@ -3425,6 +3666,7 @@ export async function handleApi(request, response) {
       ...(collectionDetails?.platform ? { platform: collectionDetails.platform } : {}),
       ...(collectionDetails?.contentId ? { contentId: collectionDetails.contentId } : {}),
       ...(collectionDetails?.action ? { action: collectionDetails.action } : {}),
+      ...(error.audioRun ? { run: error.audioRun } : {}),
     });
   }
 }

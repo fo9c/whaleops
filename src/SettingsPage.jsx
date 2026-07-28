@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  BadgeCheck, Check, CircleHelp, Cloud, Database, ExternalLink, FileText,
+  AudioLines, BadgeCheck, Check, CircleHelp, Cloud, Database, ExternalLink, FileText,
   Image as ImageIcon, KeyRound, LoaderCircle, LockKeyhole, MessageSquareText,
   Plus, RefreshCw, Save, Server, ShieldCheck, Sparkles, Video,
 } from "lucide-react";
@@ -16,7 +16,7 @@ const EMPTY_PROVIDER = {
 };
 
 const SECTION_META = {
-  provider: { eyebrow: "PROVIDER CONNECTION", title: "模型服务商", description: "为文字、图像和视频工具统一配置服务地址、默认模型与访问密钥。" },
+  provider: { eyebrow: "PROVIDER CONNECTION", title: "模型服务商", description: "统一配置访问密钥；各工具按当前服务商加载专属接口、模型与参数模板。" },
   local: { eyebrow: "LOCAL STORAGE", title: "本地数据", description: "查看本机数据库位置，以及对话、消息和各类模型调用记录。" },
   security: { eyebrow: "SECURITY & PRIVACY", title: "安全与隐私", description: "了解密钥、本地记录和外部模型请求的存储边界。" },
 };
@@ -125,6 +125,7 @@ export function SettingsPage({ notify }) {
           <StatCard icon={<MessageSquareText/>} label="对话" value={stats.conversations} table="conversations"/>
           <StatCard icon={<FileText/>} label="消息" value={stats.messages} table="messages"/>
           <StatCard icon={<Sparkles/>} label="文字调用" value={stats.modelRuns} table="model_runs"/>
+          <StatCard icon={<AudioLines/>} label="音频转写" value={stats.audioTranscriptionRuns} table="audio_transcription_runs"/>
           <StatCard icon={<ImageIcon/>} label="图像调用" value={stats.imageRuns} table="image_runs"/>
           <StatCard icon={<Video/>} label="视频调用" value={stats.videoRuns} table="video_runs"/>
         </section>
@@ -157,7 +158,7 @@ function ProviderSettings({ provider, update, saving, testing, testResult, save,
     <article className="provider-card">
       <div className="provider-card-head">
         <span className="provider-logo"><Sparkles/></span>
-        <div><h3>{provider.name || "阿里云百炼"}</h3><p>OpenAI Compatible API · 华北 2（北京）</p></div>
+        <div><h3>{provider.name || "阿里云百炼"}</h3><p>服务商适配模板 · 华北 2（北京）</p></div>
         <span className={`provider-status ${provider.hasApiKey ? "ready" : ""}`}>{provider.hasApiKey ? <><BadgeCheck/>已配置</> : <><CircleHelp/>待配置</>}</span>
       </div>
       <div className="provider-form">
@@ -178,7 +179,7 @@ function ProviderSettings({ provider, update, saving, testing, testResult, save,
       </footer>
     </article>
     <section className="settings-summary-grid">
-      <article><span><Sparkles/></span><p><b>默认模型</b><strong>{provider.defaultModel || "qwen3.8-flash"}</strong><small>文字工具会默认选中，可在单次任务中切换。</small></p></article>
+      <article><span><Sparkles/></span><p><b>默认模型</b><strong>{provider.defaultModel || "qwen3.8-flash"}</strong><small>文字工具默认选中；音频等工具使用各自模板中的模型目录。</small></p></article>
       <article><span><Database/></span><p><b>数据位置</b><strong>本机 SQLite</strong><small>聊天记录与服务配置保存在应用数据目录。</small></p></article>
       <article><span><ShieldCheck/></span><p><b>安全状态</b><strong>{provider.hasApiKey ? "Key 已加密" : "等待配置 Key"}</strong><small>页面和日志均不会显示完整密钥。</small></p></article>
     </section>
