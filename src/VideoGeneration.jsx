@@ -3,7 +3,7 @@ import {
   ArrowUp, Archive, Check, ChevronDown, CircleCheck, CircleHelp, Clock3, Code2, Copy, Database, FileAudio, FileImage,
   FileText, Film, FolderArchive, HardDrive, LoaderCircle, Maximize2,
   Play, RefreshCw, Settings2, Sparkles, UploadCloud, Video,
-  TriangleAlert, WandSparkles, X, Zap,
+  Trash2, TriangleAlert, WandSparkles, X, Zap,
 } from "lucide-react";
 import { apiRequest, fetchAuthenticatedMedia, getProvider } from "./api.js";
 import { newestFirst, visibleVideoTasks } from "./video-gallery-order.js";
@@ -214,8 +214,10 @@ function VideoTaskPlaceholder({ run, refreshing, onRefresh, onEdit, onViewDetail
   </article>;
 }
 
-function VideoFailureDetail({ run, onClose, notify }) {
+function VideoFailureDetail({ run, onClose, onDelete, notify }) {
   const [copied, setCopied] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     function closeOnEscape(event) {
@@ -267,6 +269,9 @@ function VideoFailureDetail({ run, onClose, notify }) {
         </dl>
         <section className="video-failure-parameters"><header>本次参数</header><pre>{JSON.stringify(run.parameters || {}, null, 2)}</pre></section>
         {responseText && <section className="video-failure-parameters"><header>上游响应</header><pre>{responseText}</pre></section>}
+        <div className="video-failure-delete">
+          {!confirmingDelete ? <button type="button" onClick={() => setConfirmingDelete(true)}><Trash2/>删除本条记录</button> : <div className="video-failure-delete-confirm"><span><TriangleAlert/><span><b>确认删除这条未完成记录？</b><small>将移除本次视频调用记录及其已归档输入素材；后台审计事件仍会保留。</small></span></span><div><button type="button" disabled={deleting} onClick={() => setConfirmingDelete(false)}>取消</button><button type="button" className="danger" disabled={deleting} onClick={async () => { setDeleting(true); try { await onDelete(run); } finally { setDeleting(false); } }}>{deleting ? <LoaderCircle className="rotating"/> : <Trash2/>}{deleting ? "正在删除" : "确认删除"}</button></div></div>}
+        </div>
       </aside>
     </section>
   </div>;
@@ -719,6 +724,15 @@ export function VideoGeneration({ notify, openAssets }) {
     notify("视频作品已删除，模型调用审计记录已保留");
   }
 
+  async function deleteFailureRun(run) {
+    await apiRequest(`/api/video-runs/${encodeURIComponent(run.id)}`, { method: "DELETE" });
+    setRuns((items) => items.filter((item) => item.id !== run.id));
+    setLastRun((current) => current?.id === run.id ? null : current);
+    setSelectedRunId((current) => current === run.id ? null : current);
+    setFailureDetailRun(null);
+    notify("未完成的视频记录已删除，后台审计记录仍保留");
+  }
+
   const missingMedia = mode !== "text" && (!media.length || media.some((item) => typeof item?.url !== "string" || !item.url.trim() || item.validationError || (item.url.startsWith("oss://") && item.uploadedModel && item.uploadedModel !== model)));
   const canSubmit = model.trim() && durationIsValid && (prompt.trim() || validMedia.length) && !missingMedia && !uploadingIds.size && !submitting && !restoringMedia;
   const referenceMedia = mode === "reference" ? media.filter((item) => item.url || item.name) : [];
@@ -850,6 +864,6 @@ export function VideoGeneration({ notify, openAssets }) {
       <footer className="text-workspace-footer developer-footer video-workspace-footer"><span><Database/>SQLite 已持久化 · video_runs / assets</span><b>{assets.filter((asset) => asset.isLocal).length}/{assets.length} 已保存原始视频</b></footer>
     </section>
     <AssetDetail asset={detailAsset} run={detailRun} notify={notify} onDelete={deleteDetailAsset} onRecreate={(asset) => openRun(asset.sourceRunId, { closeDetail: true })} onClose={() => setDetailAsset(null)}/>
-    <VideoFailureDetail run={failureDetailRun} notify={notify} onClose={() => setFailureDetailRun(null)}/>
+    <VideoFailureDetail run={failureDetailRun} notify={notify} onDelete={deleteFailureRun} onClose={() => setFailureDetailRun(null)}/>
   </div>;
 }

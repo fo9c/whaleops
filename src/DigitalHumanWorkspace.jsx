@@ -3,7 +3,7 @@ import {
   ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight,
   CircleAlert, Clock3, FileText, Image as ImageIcon, LoaderCircle,
   Mic2, Play, RefreshCw, SlidersHorizontal, Sparkles, UploadCloud,
-  UserRound, Video, Volume2, WandSparkles, X,
+  Trash2, UserRound, Video, Volume2, WandSparkles, X,
 } from "lucide-react";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { apiRequest, apiUrl, fetchAuthenticatedMedia, getProvider } from "./api.js";
@@ -327,8 +327,9 @@ function RuleSelect({ label, value, options, onChange, disabled }) {
   return <label className="dh-rule-select"><span>{label}</span><select value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled}>{options.map((option) => <option value={option} key={option}>{option}</option>)}</select></label>;
 }
 
-function DetailPage({ record, back, editInputs, updateRules, confirmRules, confirmStoryboard, retry, returnToRules, refreshVideo, busy }) {
+function DetailPage({ record, back, editInputs, updateRules, confirmRules, confirmStoryboard, retry, returnToRules, refreshVideo, deleteRecord, busy }) {
   const [promptOpen, setPromptOpen] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const editableRules = record.status === "rules-review";
   const hasStoryboard = Boolean(record.storyboardUrl) || ["storyboarding", "storyboard-review", "video-generating", "completed"].includes(record.status) || (record.status === "failed" && record.errorStage === "storyboard");
   const hasVideoStage = ["video-generating", "completed"].includes(record.status) || (record.status === "failed" && record.errorStage === "video");
@@ -339,6 +340,8 @@ function DetailPage({ record, back, editInputs, updateRules, confirmRules, confi
     <section className={`dh-review-card dh-storyboard-review ${!hasStoryboard ? "is-locked" : ""}`}><header><div><ImageIcon/><span><b>动作分镜审核</b><small>系统图片 B · 四个动作节点保持与所选画面比例一致</small></span></div><em>02 · 动作分镜</em></header>{!hasStoryboard ? <div className="dh-locked-stage"><span>2</span><div><b>确认演绎规则后生成</b><small>系统会把确认后的身份、频率和风格套入对应比例的四格模板。</small></div></div> : record.status === "storyboarding" ? <div className="dh-storyboard-loading"><LoaderCircle className="rotating"/><b>正在生成动作分镜 B</b><small>已锁定演绎规则，正在保持人物身份并生成四个动作节点</small></div> : record.status === "failed" && record.errorStage === "storyboard" ? <div className="dh-storyboard-loading is-error"><CircleAlert/><b>分镜生成未完成</b><small>{record.error || "请重新创建分镜"}</small><button type="button" onClick={() => retry(record, "storyboard")}>重新生成</button></div> : <div className="dh-storyboard-layout"><div className="dh-storyboard-media" style={{ aspectRatio: ratioCss(settings.ratio) }}><img src={record.storyboardUrl} alt="四宫格动作分镜 B"/><span>系统图片 B · 2×2 · 每格 {settings.ratio}</span></div><ol>{record.scenes.map(([title, description, time], index) => <li key={`${title}-${index}`}><span>{index + 1}</span><div><b>{title}<em>{time}</em></b><small>{description}</small></div></li>)}</ol></div>}</section>
     <section className={`dh-review-card dh-video-stage ${!hasVideoStage ? "is-locked" : ""}`}><header><div><Video/><span><b>视频生成</b><small>确认分镜后创建真实异步视频任务并持续查询结果</small></span></div><em>03 · 视频生成</em></header>{!hasVideoStage ? <div className="dh-locked-stage"><span>3</span><div><b>确认动作分镜后开始</b><small>人物 A、分镜 B、口播稿和生成参数将组成不可变的视频生成清单。</small></div></div> : record.status === "video-generating" ? <div className="dh-video-generating"><span><LoaderCircle className="rotating"/></span><div><b>视频正在生成</b><small>{record.videoTaskId ? `任务 ${record.videoTaskId}` : "异步任务已经提交"} · 完成后会在当前记录中自动出现</small><button type="button" onClick={() => refreshVideo(record)}><RefreshCw/>查询最新状态</button></div></div> : record.status === "failed" && record.errorStage === "video" ? <div className="dh-storyboard-loading is-error"><CircleAlert/><b>视频生成未完成</b><small>{record.error || "请重新创建视频任务"}</small><button type="button" onClick={() => retry(record, "video")}>重新生成视频</button></div> : record.videoUrl ? <div className="dh-final-video"><video src={record.videoUrl} controls autoPlay muted playsInline/><div><CheckCircle2/><span><b>视频已完成</b><small>{settings.ratio} · {settings.resolution} · {settings.storyboardDuration}s · {settings.audio ? "同步音频" : "仅画面"}</small></span></div></div> : null}</section>
   </div></div><footer className="dh-detail-actions">
+    {!record.sample && <div className="dh-delete-record">{!confirmingDelete ? <button type="button" className="danger" onClick={() => setConfirmingDelete(true)}><Trash2/>删除本条记录</button> : <div className="dh-delete-confirm"><span><CircleAlert/><span><b>确认删除这条口播生产记录？</b><small>人物原图归档会一并移除；已产生的模型调用和审计记录仍会保留。</small></span></span><div><button type="button" disabled={busy} onClick={() => setConfirmingDelete(false)}>取消</button><button type="button" className="danger" disabled={busy} onClick={() => deleteRecord(record)}><Trash2/>确认删除</button></div></div>}</div>}
+    <div className="dh-detail-primary-actions">
     {record.status === "rules-review" && <><button type="button" className="secondary" onClick={() => editInputs(record)}>修改输入内容</button><button type="button" className="primary" disabled={busy} onClick={() => confirmRules(record)}><ImageIcon/>确认规则，生成分镜</button></>}
     {record.status === "storyboarding" && <button type="button" className="primary" disabled><LoaderCircle className="rotating"/>分镜生成中</button>}
     {record.status === "storyboard-review" && <><button type="button" className="secondary" onClick={() => returnToRules(record)}>修改演绎规则</button><button type="button" className="primary" disabled={busy} onClick={() => confirmStoryboard(record)}><Mic2/>确认分镜，生成视频</button></>}
@@ -346,6 +349,7 @@ function DetailPage({ record, back, editInputs, updateRules, confirmRules, confi
     {record.status === "completed" && <><button type="button" className="secondary" onClick={back}>返回记录列表</button><a className="primary" href={record.videoUrl} target="_blank" rel="noreferrer"><Play/>打开生成视频</a></>}
     {record.status === "failed" && <><button type="button" className="secondary" onClick={back}>返回记录列表</button><button type="button" className="primary" disabled={busy} onClick={() => retry(record, record.errorStage || "storyboard")}><RefreshCw/>重新尝试</button></>}
     {record.status === "analyzing" && <button type="button" className="primary" disabled><LoaderCircle className="rotating"/>内容整理中</button>}
+    </div>
   </footer></section>;
 }
 
@@ -476,5 +480,17 @@ export function DigitalHumanWorkspace({ notify, openSettings }) {
   }
   function returnToRules(record) { updateRecord(record.id, { status: "rules-review", previousStoryboardUrl: record.storyboardUrl, actionScript: null, storyboardPrompt: "", videoPrompt: "" }); notify("演绎规则已重新开放，确认后会重新设计动作脚本与分镜"); }
   async function retry(record, stage) { if (stage === "analysis") return editInputs(record); if (stage === "video") return startVideo(record); return generateStoryboard(record); }
-  return <div className="dh-workspace">{activeRecord ? <DetailPage record={activeRecord} back={() => setActiveRecordId(null)} editInputs={editInputs} updateRules={updateRules} confirmRules={generateStoryboard} confirmStoryboard={startVideo} retry={retry} returnToRules={returnToRules} refreshVideo={refreshVideo} busy={busy}/> : <><CreatePanel avatar={avatar} setAvatar={setAvatar} script={script} setScript={setScript} settings={settings} setSettings={setSettings} busy={busy} submit={analyzeAndCreateRecord} notify={notify}/><RecordsList records={records} openRecord={setActiveRecordId}/></>}</div>;
+  async function deleteRecord(record) {
+    if (!record || record.sample || busy) return;
+    setBusy(true);
+    try {
+      await (persistenceQueue.current.get(record.id) || Promise.resolve()).catch(() => {});
+      await apiRequest(`/api/digital-human-records/${encodeURIComponent(record.id)}`, { method: "DELETE" });
+      persistenceQueue.current.delete(record.id);
+      setRecords((current) => current.filter((item) => item.id !== record.id));
+      setActiveRecordId(null);
+      notify("口播生产记录已删除，模型调用与审计记录仍保留");
+    } catch (error) { notify(error.message); } finally { setBusy(false); }
+  }
+  return <div className="dh-workspace">{activeRecord ? <DetailPage record={activeRecord} back={() => setActiveRecordId(null)} editInputs={editInputs} updateRules={updateRules} confirmRules={generateStoryboard} confirmStoryboard={startVideo} retry={retry} returnToRules={returnToRules} refreshVideo={refreshVideo} deleteRecord={deleteRecord} busy={busy}/> : <><CreatePanel avatar={avatar} setAvatar={setAvatar} script={script} setScript={setScript} settings={settings} setSettings={setSettings} busy={busy} submit={analyzeAndCreateRecord} notify={notify}/><RecordsList records={records} openRecord={setActiveRecordId}/></>}</div>;
 }
