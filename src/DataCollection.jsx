@@ -60,7 +60,23 @@ function identifyUrl(value) {
   try {
     url = new URL(input);
   } catch {
-    return { state: "invalid", message: "链接格式不完整，请粘贴完整的 HTTPS 地址" };
+    const normalized = input.replace(/&amp;/gi, "&").replace(/\\([&?=#])/g, "$1");
+    const candidates = [...normalized.matchAll(/https:\/\/[^\s<>"'“”‘’]+/giu)]
+      .map((match) => match[0].replace(/[)\]}>，。！？；：、）】》]+$/gu, ""));
+    const unique = [...new Set(candidates)];
+    if (unique.length !== 1) {
+      return {
+        state: "invalid",
+        message: unique.length
+          ? "分享文案中包含多个不同链接，请只保留目标作品链接"
+          : "分享文案中没有找到完整的 HTTPS 作品链接",
+      };
+    }
+    try {
+      url = new URL(unique[0]);
+    } catch {
+      return { state: "invalid", message: "分享文案中的链接格式无效" };
+    }
   }
 
   if (url.protocol !== "https:") {
@@ -160,8 +176,14 @@ function identifyUrl(value) {
     contentId = url.pathname.match(/^\/short-video\/([A-Za-z0-9_-]{5,80})\/?$/)?.[1] || "";
     if (contentId) linkType = "作品视频";
   } else {
-    contentId = url.pathname.match(/^\/explore\/([A-Za-z0-9_-]{5,80})\/?$/)?.[1] || "";
-    if (contentId) linkType = "笔记视频";
+    const exploreId = url.pathname.match(/^\/explore\/([A-Za-z0-9_-]{5,80})\/?$/)?.[1] || "";
+    const sharedItemId = url.pathname.match(/^\/discovery\/item\/([A-Za-z0-9_-]{5,80})\/?$/)?.[1] || "";
+    contentId = exploreId || sharedItemId;
+    if (exploreId) linkType = "笔记视频";
+    if (sharedItemId) {
+      linkType = "分享作品链接";
+      source = "web_share_item";
+    }
   }
 
   if (!contentId) {
