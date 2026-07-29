@@ -104,6 +104,28 @@ function trustedProxyRequest(request) {
     || /^(?:fc|fd)[0-9a-f]{2}:/.test(address);
 }
 
+function lastForwardedValue(value) {
+  return String(value || "").split(",").at(-1)?.trim() || "";
+}
+
+function requestPublicOrigin(request) {
+  const trustedProxy = trustedProxyRequest(request);
+  const forwardedProtocol = trustedProxy ? lastForwardedValue(request.headers["x-forwarded-proto"]).toLowerCase() : "";
+  const protocol = forwardedProtocol === "https" || forwardedProtocol === "http"
+    ? `${forwardedProtocol}:`
+    : request.socket.encrypted ? "https:" : "http:";
+  const forwardedHost = trustedProxy ? lastForwardedValue(request.headers["x-forwarded-host"]) : "";
+  const authority = forwardedHost || String(request.headers.host || "").trim();
+  if (!authority || authority.length > 512 || /[\s/@?#]/.test(authority)) throw new Error("Invalid request authority");
+  const publicUrl = new URL(`${protocol}//${authority}`);
+  const forwardedPort = trustedProxy ? lastForwardedValue(request.headers["x-forwarded-port"]) : "";
+  if (!publicUrl.port && /^\d{1,5}$/.test(forwardedPort)) {
+    const numericPort = Number(forwardedPort);
+    if (numericPort >= 1 && numericPort <= 65535) publicUrl.port = forwardedPort;
+  }
+  return publicUrl.origin;
+}
+
 function originAllowed(request) {
   const origin = request.headers.origin;
   if (!origin) return null;
@@ -116,14 +138,7 @@ function originAllowed(request) {
   try {
     const parsed = new URL(origin);
     if (!["http:", "https:"].includes(parsed.protocol)) return false;
-    const forwardedProtocol = trustedProxyRequest(request)
-      ? String(request.headers["x-forwarded-proto"] || "").split(",").at(-1)?.trim().toLowerCase()
-      : "";
-    const protocol = forwardedProtocol === "https" || forwardedProtocol === "http"
-      ? `${forwardedProtocol}:`
-      : request.socket.encrypted ? "https:" : "http:";
-    const requestOrigin = new URL(`${protocol}//${request.headers.host || "invalid"}`).origin;
-    return parsed.origin === requestOrigin ? origin : false;
+    return parsed.origin === requestPublicOrigin(request) ? origin : false;
   } catch {
     return false;
   }
@@ -164,7 +179,7 @@ function parseCookies(request) {
 
 function secureCookieRequest(request) {
   return Boolean(request.socket.encrypted)
-    || (trustedProxyRequest(request) && request.headers["x-forwarded-proto"] === "https");
+    || (trustedProxyRequest(request) && lastForwardedValue(request.headers["x-forwarded-proto"]).toLowerCase() === "https");
 }
 
 function cookieValue(name, value, request, maxAgeSeconds) {

@@ -485,6 +485,28 @@ test("device-bound identity, explicit provisioning, ownership, and append-only r
   const previousTrustProxy = process.env.YINGYAN_TRUST_PROXY;
   try {
     process.env.YINGYAN_TRUST_PROXY = "1";
+    const lanOrigin = "http://192.168.1.108:5174";
+    const proxiedSameOrigin = await fetch(`${baseUrl}/api/auth/session`, {
+      headers: {
+        origin: lanOrigin,
+        host: "api:8787",
+        "x-forwarded-host": "192.168.1.108:5174",
+        "x-forwarded-proto": "http",
+      },
+    });
+    assert.equal(proxiedSameOrigin.status, 200);
+    assert.equal(proxiedSameOrigin.headers.get("access-control-allow-origin"), lanOrigin);
+
+    const proxiedWrongOrigin = await fetch(`${baseUrl}/api/auth/session`, {
+      headers: {
+        origin: "http://evil.example",
+        host: "api:8787",
+        "x-forwarded-host": "192.168.1.108:5174",
+        "x-forwarded-proto": "http",
+      },
+    });
+    assert.equal(proxiedWrongOrigin.status, 403);
+
     const proxied = await fetch(`${baseUrl}/api/auth/session`, {
       headers: { "x-forwarded-for": "203.0.113.9, 198.51.100.2" },
     }).then((response) => response.json());
