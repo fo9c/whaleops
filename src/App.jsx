@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  AudioLines, BadgeCheck, BarChart3, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
-  CircleHelp, ClipboardList, Download, FolderOpen,
+  AudioLines, BadgeCheck, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
+  CircleHelp, Download, FolderOpen,
   Database,
   GripVertical, House, Image, Layers3, List, Maximize2, MoreHorizontal, Pause,
-  LogOut, Mic2, Pencil, Play, Plus, RefreshCw, ScanSearch, Scissors, Settings, Settings2, Sparkles, Trash2,
+  LogOut, Mic2, Pencil, Play, Plus, RefreshCw, ScanSearch, Settings, Settings2, Sparkles, Trash2,
   Type, Upload, Users, Video, Volume2, WandSparkles, X,
 } from "lucide-react";
 import { VideoGeneration } from "./VideoGeneration.jsx";
@@ -165,27 +165,19 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, curr
         {expanded && textOpen && <div className="nav-children">
           <button className={activeTool === "text-chat" ? "active" : ""} aria-label="文本模型调用" title="文本模型调用" onClick={() => setActiveTool("text-chat")}><Code2/><span>文本模型调用</span></button>
           <button className={activeTool === "audio-transcription" ? "active" : ""} aria-label="音频转文字" title="音频转文字" onClick={() => setActiveTool("audio-transcription")}><AudioLines/><span>音频转文字</span></button>
-          <button aria-label="商品标题" title="商品标题" onClick={() => future("商品标题生成")}><Type/><span>商品标题</span></button>
-          <button aria-label="营销脚本" title="营销脚本" onClick={() => future("营销脚本")}><ClipboardList/><span>营销脚本</span></button>
         </div>}
         <button className={`nav-item nav-section ${activeTool === "image-call" || activeTool === "image-decompose" ? "section-active" : ""}`} aria-label="图像工具" title="图像工具" aria-expanded={expanded && imageOpen} onClick={() => toggleSection(setImageOpen)}><Image/><span>图像工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && imageOpen && <div className="nav-children">
           <button className={activeTool === "image-call" ? "active" : ""} aria-label="图像模型调用" title="图像模型调用" onClick={() => setActiveTool("image-call")}><Code2/><span>图像模型调用</span></button>
           <button className={activeTool === "image-decompose" ? "active" : ""} aria-label="图片拆解" title="图片拆解" onClick={() => setActiveTool("image-decompose")}><ScanSearch/><span>图片拆解</span></button>
-          <button aria-label="商品图生成" title="商品图生成" onClick={() => future("商品图生成")}><Sparkles/><span>商品图生成</span></button>
-          <button aria-label="背景替换" title="背景替换" onClick={() => future("背景替换")}><RefreshCw/><span>背景替换</span></button>
         </div>}
-        <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "digital-human" || activeTool === "replicate" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
+        <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "digital-human" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && videoOpen && <div className="nav-children">
           <button className={activeTool === "generate" ? "active" : ""} aria-label="视频模型调用" title="视频模型调用" onClick={() => setActiveTool("generate")}><Code2/><span>视频模型调用</span></button>
           <button className={activeTool === "digital-human" ? "active" : ""} aria-label="数字人口播" title="数字人口播" onClick={() => setActiveTool("digital-human")}><Mic2/><span>数字人口播</span></button>
-          <button className={activeTool === "replicate" ? "active" : ""} aria-label="爆款视频复刻" title="爆款视频复刻" onClick={() => setActiveTool("replicate")}><RefreshCw/><span>爆款视频复刻</span></button>
-          <button aria-label="AI 分镜" title="AI 分镜" onClick={() => future("AI 分镜")}><Layers3/><span>AI 分镜</span></button>
-          <button aria-label="智能剪辑" title="智能剪辑" onClick={() => future("智能剪辑")}><Scissors/><span>智能剪辑</span></button>
         </div>}
         <button className={`nav-item nav-section ${activeTool === "data-collect" ? "section-active" : ""}`} aria-label="数据工具" title="数据工具" aria-expanded={expanded && dataOpen} onClick={() => toggleSection(setDataOpen)}><Database/><span>数据工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && dataOpen && <div className="nav-children">
-          <button aria-label="数据分析" title="数据分析" onClick={() => future("数据分析")}><BarChart3/><span>数据分析</span></button>
           <button className={activeTool === "data-collect" ? "active" : ""} aria-label="数据采集" title="数据采集" onClick={() => setActiveTool("data-collect")}><Download/><span>数据采集</span></button>
         </div>}
         <div className="nav-bottom-actions">
