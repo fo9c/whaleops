@@ -65,7 +65,9 @@
 .decompose-media-foreground { width:88%; height:88%; max-width:none; max-height:none; position:absolute; inset:6%; z-index:3; display:block; object-fit:contain; border-radius:5px; filter:drop-shadow(0 10px 20px rgba(17,24,39,.2)); }
 .decompose-result-body>main { min-width:0; min-height:0; flex:1; padding:14px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:#dfe3e8 transparent; }
 .decompose-empty,.decompose-loading,.decompose-error { min-height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; }
-.decompose-empty>span,.decompose-loading>span { width:56px; height:56px; display:grid; place-items:center; color:var(--brand-600); background:var(--brand-50); border:1px solid var(--brand-200); border-radius:15px; }
+.decompose-empty>span,.decompose-loading>span { width:56px; height:56px; display:grid; place-items:center; color:var(--brand-600); border-radius:15px; }
+.decompose-empty>span { background:#fff; border:1px solid var(--border); box-shadow:0 8px 24px rgba(28,36,52,.07); }
+.decompose-loading>span { background:var(--brand-50); border:1px solid var(--brand-200); }
 .decompose-empty>span svg,.decompose-loading>span svg { width:25px; }
 .decompose-empty h2,.decompose-loading h2,.decompose-error h2 { margin:15px 0 7px; font-size:15px; }
 .decompose-empty>p,.decompose-loading>p,.decompose-error>p { max-width:430px; margin:0; color:var(--muted); font-size:11px; line-height:1.7; }
