@@ -4,6 +4,7 @@ import { App } from "./App.jsx";
 import "./styles.css";
 import "./video-generation.css";
 import "./text-tool.css";
+import "./audio-transcription.css";
 import "./image-tool.css";
 import "./image-decomposer.css";
 import "./asset-library.css";
