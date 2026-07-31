@@ -82,8 +82,15 @@ import {
   updateAudioTranscriptionRun,
   updateMaterial,
   updateVideoRun,
+  consumeCredits,
+  createCreditActivationCode,
+  getCreditAccount,
+  listCreditActivationCodes,
+  listCreditLedger,
+  redeemCreditActivationCode,
 } from "./store.mjs";
 import { assetDownloadName, attachmentDisposition } from "./download-name.mjs";
+import { calculateCreditCost, publicCreditPricing } from "./credit-pricing.mjs";
 
 const webDataCollector = createWebDataCollector({ dataDirectory: storageInfo.dataDirectory });
 const xiaohongshuWebCollector = createXiaohongshuWebCollector({ dataDirectory: storageInfo.dataDirectory });
@@ -1824,6 +1831,18 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
     limits: { maxBytes, maxDurationSeconds },
   };
   const startedAt = Date.now();
+  let localFileAvailable = true;
+  const chargeBeforeCall = (details) => {
+    try {
+      onCallStart?.(details);
+    } catch (error) {
+      // A rejected charge (for example, insufficient credits) must not leave
+      // an unreferenced archived upload behind.
+      try { fs.rmSync(finalPath, { force: true }); } catch {}
+      localFileAvailable = false;
+      throw error;
+    }
+  };
   try {
     if (profile.transport === "bailian-filetrans") {
       const uploaded = await uploadBailianTemporaryFile({ provider, model, region: workspace.region, filePath: finalPath, name: sourceName, mimeType: sourceMimeType, byteSize: receivedBytes });
@@ -1831,7 +1850,7 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
       const fileParameters = qwen3Filetrans
         ? { enable_itn: parameters.enable_itn === true || parameters.enable_itn === "true", enable_words: true, ...(parameters.language ? { language: parameters.language } : {}) }
         : { channel_id: [0], ...(parameters.language ? { language_hints: [parameters.language] } : {}) };
-      onCallStart?.({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters: fileParameters, providerKey: providerTemplate.id });
+      chargeBeforeCall({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters: fileParameters, providerKey: providerTemplate.id });
       const upstream = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json", "X-DashScope-Async": "enable", "X-DashScope-OssResourceResolve": "enable" },
@@ -1870,7 +1889,7 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
           }],
         },
       ];
-      onCallStart?.({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters, providerKey: providerTemplate.id });
+      chargeBeforeCall({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters, providerKey: providerTemplate.id });
       upstream = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json" },
@@ -1878,7 +1897,7 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
       });
     } else if (profile.transport === "bailian-multimodal-sync") {
       const audioData = fs.readFileSync(finalPath).toString("base64");
-      onCallStart?.({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters, providerKey: providerTemplate.id });
+      chargeBeforeCall({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters, providerKey: providerTemplate.id });
       upstream = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json", "X-DashScope-SSE": "disable" },
@@ -1896,7 +1915,7 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
       form.append("model", model);
       form.append("file", await fs.openAsBlob(finalPath, { type: sourceMimeType }), sourceName);
       for (const [key, value] of Object.entries(parameters)) form.append(key, String(value));
-      onCallStart?.({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters, providerKey: providerTemplate.id });
+      chargeBeforeCall({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters, providerKey: providerTemplate.id });
       upstream = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${provider.apiKey}` },
@@ -1959,7 +1978,7 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
       sourceMimeType,
       sourceByteSize: receivedBytes,
       sourceDurationMs: Number.isFinite(sourceDurationMs) && sourceDurationMs > 0 ? Math.round(sourceDurationMs) : null,
-      sourceLocalFile: localFile,
+      sourceLocalFile: localFileAvailable ? localFile : null,
       request: requestSummary,
       parameters,
       response: error.upstreamPayload || null,
@@ -2497,6 +2516,13 @@ function imageAuditDetails(input = {}) {
   };
 }
 
+function estimateImageDecomposeCalls(input = {}) {
+  const sliceCount = Math.max(0, Math.min(24, Number(input.sliceCount ?? input.slices?.length) || 0));
+  if (!sliceCount) return 1;
+  const batchSize = input.depth === "precise" ? 4 : 5;
+  return 1 + Math.ceil(sliceCount / batchSize);
+}
+
 function videoAuditDetails(input = {}) {
   return {
     model: input.model || null,
@@ -2588,6 +2614,8 @@ function routeAction(request, url) {
     : "data_collection.record.list";
   if (url.pathname === "/api/collector/resolve") return "data_collection.video.resolve";
   if (url.pathname.startsWith("/api/collector/media/")) return "data_collection.video.media";
+  if (url.pathname === "/api/credits/redeem") return "credits.redeem";
+  if (url.pathname === "/api/credits/activation-codes") return "credits.activation_code.create";
   if (url.pathname === "/api/images/generate") return "model.image.generate";
   if (url.pathname === "/api/images/decompose") return "model.image.decompose";
   if (url.pathname === "/api/videos/tasks") return "model.video.generate";
@@ -2784,6 +2812,24 @@ function assertCollectorRecordRequest(body) {
 }
 
 function recordModelCallStart(context, action, operationId, targetType, details) {
+  const pricingInput = {
+    ...(details && typeof details === "object" ? details : {}),
+    ...(details?.parameters && typeof details.parameters === "object" ? details.parameters : {}),
+    ...(details?.source && typeof details.source === "object" ? details.source : {}),
+  };
+  const credit = calculateCreditCost(action, pricingInput);
+  const charged = credit.amountMicros > 0
+    ? consumeCredits(context.session.user.id, credit.points, {
+        referenceId: operationId,
+        description: `${action} · ${credit.explanation}`,
+        metadata: {
+          action,
+          ruleKey: credit.ruleKey,
+          points: credit.points,
+          explanation: credit.explanation,
+        },
+      })
+    : null;
   audit(context, {
     action,
     outcome: "success",
@@ -2794,6 +2840,14 @@ function recordModelCallStart(context, action, operationId, targetType, details)
       operationId,
       providerCallAttempted: true,
       billableCall: true,
+      credit: {
+        charged: Boolean(charged),
+        points: credit.points,
+        currency: credit.currency,
+        ruleKey: credit.ruleKey,
+        explanation: credit.explanation,
+        balanceAfter: charged?.account?.balance ?? null,
+      },
       ...details,
     },
   });
@@ -2996,6 +3050,67 @@ export async function handleApi(request, response) {
         errorMessage: "未登录或会话已过期",
       });
       return json(response, 401, { error: "请先选择身份登录", code: "AUTH_REQUIRED" });
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/credits") {
+      const account = getCreditAccount(context.session.user.id);
+      return json(response, 200, {
+        account,
+        ledger: listCreditLedger(context.session.user.id, url.searchParams.get("limit") || 20),
+        pricing: publicCreditPricing(),
+      });
+    }
+    if (request.method === "GET" && url.pathname === "/api/credits/ledger") {
+      return json(response, 200, {
+        account: getCreditAccount(context.session.user.id),
+        ledger: listCreditLedger(context.session.user.id, url.searchParams.get("limit") || 100),
+      });
+    }
+    if (request.method === "GET" && url.pathname === "/api/credits/pricing") {
+      return json(response, 200, { currency: "CNY", pointsPerYuan: 1, pricing: publicCreditPricing() });
+    }
+    if (request.method === "POST" && url.pathname === "/api/credits/redeem") {
+      let body = {};
+      const result = await audited(context, {
+        action: "credits.redeem",
+        targetType: "credit_activation_code",
+        details: (redeemed) => ({
+          amount: redeemed?.amount || null,
+          balanceAfter: redeemed?.account?.balance || null,
+        }),
+      }, async () => {
+        body = await readBody(request);
+        return redeemCreditActivationCode(context.session.user.id, body.code);
+      });
+      return json(response, 200, result);
+    }
+    if (request.method === "GET" && url.pathname === "/api/credits/activation-codes") {
+      if (context.session.user.role !== "admin") return json(response, 403, { error: "仅管理员可查看激活码", code: "ADMIN_REQUIRED" });
+      return json(response, 200, { codes: listCreditActivationCodes(url.searchParams.get("limit") || 100) });
+    }
+    if (request.method === "POST" && url.pathname === "/api/credits/activation-codes") {
+      if (context.session.user.role !== "admin") return json(response, 403, { error: "仅管理员可创建激活码", code: "ADMIN_REQUIRED" });
+      let body = {};
+      const created = await audited(context, {
+        action: "credits.activation_code.create",
+        targetType: "credit_activation_code",
+        targetId: (code) => code?.id || null,
+        details: (code) => ({
+          amount: code?.amount || null,
+          maxRedemptions: code?.maxRedemptions || null,
+          expiresAt: code?.expiresAt || null,
+          codeReturned: Boolean(code?.code),
+        }),
+      }, async () => {
+        body = await readBody(request);
+        return createCreditActivationCode({
+          amount: body.amount,
+          maxRedemptions: body.maxRedemptions,
+          expiresAt: body.expiresAt,
+          createdByUserId: context.session.user.id,
+        });
+      });
+      return json(response, 201, created);
     }
 
     if (request.method === "POST" && url.pathname === "/api/collector/parse") {
@@ -3684,6 +3799,7 @@ export async function handleApi(request, response) {
             name: callMetadata.sourceName,
             mimeType: callMetadata.sourceMimeType,
             size: callMetadata.sourceByteSize,
+            durationMs: callMetadata.sourceDurationMs || null,
           } : null,
           parameters: callMetadata?.parameters || created?.parameters || {},
           runId: created?.id || null,
@@ -3697,7 +3813,7 @@ export async function handleApi(request, response) {
           recordModelCallStart(context, "model.audio.transcribe", crypto.randomUUID(), "audio_transcription_run", {
             model: metadata.model,
             mode: metadata.mode,
-            source: { name: metadata.sourceName, mimeType: metadata.sourceMimeType, size: metadata.sourceByteSize },
+            source: { name: metadata.sourceName, mimeType: metadata.sourceMimeType, size: metadata.sourceByteSize, durationMs: metadata.sourceDurationMs || null },
             parameters: metadata.parameters,
           });
         },
@@ -3899,6 +4015,7 @@ export async function handleApi(request, response) {
           },
           sliceCount: Array.isArray(body.slices) ? body.slices.length : 0,
           providerCallCount: created?.result?.meta?.providerCallCount || 0,
+          estimatedProviderCalls: estimateImageDecomposeCalls({ sliceCount: body.slices?.length, depth: body.depth }),
           usage: created?.result?.meta?.usage || null,
           latencyMs: created?.result?.meta?.latencyMs || null,
           requestIds: created?.result?.meta?.requestIds || [],
@@ -3920,6 +4037,7 @@ export async function handleApi(request, response) {
                 height: Number(body.image?.height) || null,
               },
               sliceCount: Array.isArray(body.slices) ? body.slices.length : 0,
+              estimatedProviderCalls: estimateImageDecomposeCalls({ sliceCount: body.slices?.length, depth: body.depth }),
             });
           },
         });
@@ -4115,6 +4233,8 @@ export async function handleApi(request, response) {
     return json(response, error.statusCode || 400, {
       error: error.message || "请求处理失败",
       ...(error.code ? { code: error.code } : {}),
+      ...(Number.isFinite(error.creditBalance) ? { creditBalance: error.creditBalance } : {}),
+      ...(Number.isFinite(error.creditRequired) ? { creditRequired: error.creditRequired } : {}),
       ...(collectionDetails?.platform ? { platform: collectionDetails.platform } : {}),
       ...(collectionDetails?.contentId ? { contentId: collectionDetails.contentId } : {}),
       ...(collectionDetails?.action ? { action: collectionDetails.action } : {}),
