@@ -1415,6 +1415,21 @@ export function setDigitalHumanAvatar(id, { localFile, mimeType, byteSize }) {
   return getDigitalHumanRecord(id);
 }
 
+export function deleteDigitalHumanRecord(id) {
+  const record = getDigitalHumanRecord(id);
+  const deleted = database.prepare("DELETE FROM digital_human_records WHERE id = ?").run(id).changes > 0;
+  let avatarRemoved = false;
+  if (deleted && record?.avatarLocalFile) {
+    try {
+      fs.rmSync(path.join(digitalHumanDirectory, path.basename(record.avatarLocalFile)), { force: true });
+      avatarRemoved = true;
+    } catch (error) {
+      console.warn(`[digital-human] avatar cleanup: ${error.message}`);
+    }
+  }
+  return { deleted, avatarRemoved, record };
+}
+
 function mapAsset(row) {
   if (!row) return null;
   const { metadataJson, ...asset } = row;
