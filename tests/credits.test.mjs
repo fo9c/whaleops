@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+function listen(server) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve(server.address().port));
+  });
+}
+
+function close(server) { return new Promise((resolve) => server.close(resolve)); }
+
+async function identity(baseUrl, name, deviceId) {
+  const baseHeaders = { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": deviceId };
+  const created = await fetch(`${baseUrl}/api/auth/users`, { method: "POST", headers: { ...baseHeaders, "content-type": "application/json" }, body: JSON.stringify({ name }) });
+  assert.equal(created.status, 201);
+  const user = (await created.json()).user;
+  const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { ...baseHeaders, "content-type": "application/json" }, body: JSON.stringify({ userId: user.id }) });
+  assert.equal(login.status, 200);
+  const token = (await login.json()).sessionToken;
+  return { user, headers: { ...baseHeaders, "x-session-token": token } };
+}
+
+async function request(baseUrl, route, headers, options = {}) {
+  const response = await fetch(`${baseUrl}${route}`, {
+    ...options,
+    headers: options.body === undefined ? headers : { ...headers, "content-type": "application/json" },
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+  });
+  return { response, payload: await response.json().catch(() => ({})) };
+}
+
+test("积分兑换支持小数、次数限制和过期校验", async (context) => {
+  const previous = process.env.YINGYAN_DATA_DIR;
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-credit-"));
+  process.env.YINGYAN_DATA_DIR = dataDirectory;
+  const { handleApi, closeApiResources } = await import(`../server/app.mjs?credit-test=${Date.now()}`);
+  const api = http.createServer(handleApi);
+  const port = await listen(api);
+  const baseUrl = `http://127.0.0.1:${port}`;
+  context.after(async () => {
+    await close(api);
+    await closeApiResources();
+    fs.rmSync(dataDirectory, { recursive: true, force: true });
+    if (previous === undefined) delete process.env.YINGYAN_DATA_DIR;
+    else process.env.YINGYAN_DATA_DIR = previous;
+  });
+
+  const admin = await identity(baseUrl, "积分管理员", "credit-admin-device");
+  const member = await identity(baseUrl, "积分成员", "credit-member-device");
+  assert.equal(admin.user.role, "admin");
+  assert.equal(member.user.role, "member");
+
+  const initial = await request(baseUrl, "/api/credits", member.headers);
+  assert.equal(initial.response.status, 200);
+  assert.equal(initial.payload.account.balance, 100);
+
+  const created = await request(baseUrl, "/api/credits/activation-codes", admin.headers, { method: "POST", body: { amount: "12.5", maxRedemptions: 1 } });
+  assert.equal(created.response.status, 201);
+  assert.equal(created.payload.amount, 12.5);
+  assert.match(created.payload.code, /^WHALE-/);
+
+  const redeemed = await request(baseUrl, "/api/credits/redeem", member.headers, { method: "POST", body: { code: created.payload.code } });
+  assert.equal(redeemed.response.status, 200);
+  assert.equal(redeemed.payload.account.balance, 112.5);
+
+  const repeated = await request(baseUrl, "/api/credits/redeem", member.headers, { method: "POST", body: { code: created.payload.code } });
+  assert.equal(repeated.response.status, 400);
+
+  const expired = await request(baseUrl, "/api/credits/activation-codes", admin.headers, { method: "POST", body: { amount: 1, expiresAt: "2000-01-01T00:00:00.000Z" } });
+  assert.equal(expired.response.status, 201);
+  const expiredRedeem = await request(baseUrl, "/api/credits/redeem", member.headers, { method: "POST", body: { code: expired.payload.code } });
+  assert.equal(expiredRedeem.response.status, 400);
+
+  const { consumeCredits } = await import("../server/store.mjs");
+  assert.throws(() => consumeCredits(member.user.id, 10_000), (error) => error.statusCode === 402 && error.creditBalance === 112.5 && error.creditRequired === 10_000);
+  const ledger = await request(baseUrl, "/api/credits/ledger?limit=20", member.headers);
+  assert.equal(ledger.response.status, 200);
+  assert.ok(ledger.payload.ledger.some((entry) => entry.description === "兑换激活码" && entry.delta === 12.5));
+});
+
