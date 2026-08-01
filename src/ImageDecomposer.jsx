@@ -251,7 +251,13 @@ export function ImageDecomposer({ notify }) {
     <section className="decompose-result-panel">
       <header><div><h2>拆解结果</h2><span>{result ? "已完成" : busy ? "分析中" : "等待图片"}</span></div>{source && <small>{source.width} × {source.height} · {prepared?.isLong ? "详情长图" : "常规图片"}</small>}</header>
       <div className={`decompose-result-body ${source ? "has-source" : "is-empty"}`}>
-        {source && <aside className={`decompose-preview-pane ${prepared?.isLong ? "is-long" : ""}`}><div><img src={source.dataUrl} alt="原图完整预览"/></div><span>{prepared?.isLong ? "原图纵向预览" : "原图预览"}</span></aside>}
+        {source && <aside className={`decompose-preview-pane ${prepared?.isLong ? "is-long" : ""}`}>
+          <div className="decompose-media-stage">
+            <img className="decompose-media-backdrop" src={source.dataUrl} alt="" aria-hidden="true"/>
+            <img className="decompose-media-foreground" src={source.dataUrl} alt="原图完整预览"/>
+          </div>
+          <span>{prepared?.isLong ? "完整长图预览" : "原图预览"}</span>
+        </aside>}
         <main>{busy ? <LoadingResult stage={stage} progress={progress} isLong={prepared?.isLong} sliceCount={prepared?.slices.length || 0}/> : result ? <AnalysisResult result={result} notify={notify}/> : error ? <div className="decompose-error"><X/><h2>暂时无法完成拆解</h2><p>{error}</p><button type="button" onClick={analyze} disabled={!source}>重新尝试</button></div> : <EmptyResult/>}</main>
       </div>
     </section>
