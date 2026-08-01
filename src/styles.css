@@ -57,7 +57,12 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .brand { width: 100%; height: 46px; display: flex; align-items: center; padding: 0 5px; margin-bottom: 18px; white-space: nowrap; }
 .brand-logo-frame { width: 155px; height: 42px; position: relative; display: block; overflow: hidden; flex: 0 0 auto; }
 .brand-logo { width: 150px; height: auto; position: absolute; left: 0; top: 50%; display: block; transform: translateY(-50%); }
-.sidebar nav { min-height: 0; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
+.sidebar nav {
+  width: 100%; min-height: 0; flex: 1 1 0; display: flex; flex-direction: column; gap: 4px;
+  overflow-x: hidden; overflow-y: scroll; overscroll-behavior: contain; overflow-anchor: none;
+  scrollbar-width: none;
+}
+.sidebar nav::-webkit-scrollbar { width: 0; height: 0; }
 .nav-item, .nav-children button {
   width: 100%; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center;
   color: #4e5662; border-radius: 9px; transition: color .14s ease, background .14s ease;
