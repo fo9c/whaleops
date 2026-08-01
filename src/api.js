@@ -186,6 +186,28 @@ export function getProvider() {
   return apiRequest("/api/settings/provider");
 }
 
+export function getCredits(limit = 20) {
+  return apiRequest(`/api/credits?limit=${encodeURIComponent(limit)}`);
+}
+
+export function redeemCreditCode(code) {
+  return apiRequest("/api/credits/redeem", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+}
+
+export function createCreditActivationCode(input) {
+  return apiRequest("/api/credits/activation-codes", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function getCreditActivationCodes(limit = 100) {
+  return apiRequest(`/api/credits/activation-codes?limit=${encodeURIComponent(limit)}`);
+}
+
 export function getAuthUsers() {
   return apiRequest("/api/auth/users");
 }
