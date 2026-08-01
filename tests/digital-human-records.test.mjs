@@ -126,4 +126,37 @@ test("digital-human production records and avatar survive backend reload queries
     body: { record: { ...record, title: "不能覆盖" } },
   });
   assert.equal(bobUpdate.response.status, 403);
+
+  const stuckId = "dh-record-00000002";
+  const storyboardPrompt = "digital human storyboard reconciliation fixture";
+  const stuck = await jsonRequest(baseUrl, "/api/digital-human-records", alice.headers, {
+    method: "POST",
+    body: {
+      id: stuckId,
+      record: {
+        ...record,
+        id: stuckId,
+        title: "切换栏目后的分镜",
+        status: "storyboarding",
+        storyboardPrompt,
+        storyboardUrl: "",
+      },
+    },
+  });
+  assert.equal(stuck.response.status, 201);
+  const { saveImageRun } = await import("../server/store.mjs");
+  const generated = saveImageRun({
+    prompt: storyboardPrompt,
+    model: "qwen-image-3.0",
+    mode: "edit",
+    protocol: "bailian-native",
+    parameters: { size: "1536*2688", n: 1 },
+    resultImages: ["https://example.invalid/generated-storyboard.png"],
+    ownerUserId: alice.user.id,
+  });
+  const reconciled = await jsonRequest(baseUrl, "/api/digital-human-records?ownerUserId=me", alice.headers);
+  const recovered = reconciled.payload.records.find((item) => item.id === stuckId);
+  assert.equal(recovered.status, "storyboard-review");
+  assert.equal(recovered.imageRunId, generated.id);
+  assert.equal(recovered.storyboardUrl, "https://example.invalid/generated-storyboard.png");
 });
