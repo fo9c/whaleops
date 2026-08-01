@@ -56,7 +56,10 @@ const PLATFORM_DEFINITIONS = Object.freeze({
     directHosts: new Set(["xiaohongshu.com", "www.xiaohongshu.com"]),
     shortHosts: new Set(["xhslink.com", "www.xhslink.com"]),
     match(url) {
-      return url.pathname.match(/^\/explore\/([A-Za-z0-9_-]{5,80})\/?$/)?.[1] || null;
+      const explore = url.pathname.match(/^\/explore\/([A-Za-z0-9_-]{5,80})\/?$/)?.[1];
+      if (explore) return explore;
+      const sharedItem = url.pathname.match(/^\/discovery\/item\/([A-Za-z0-9_-]{5,80})\/?$/)?.[1];
+      return sharedItem ? { contentId: sharedItem, source: "web_share_item" } : null;
     },
     canonicalUrl(contentId) {
       return `https://www.xiaohongshu.com/explore/${contentId}`;
@@ -84,11 +87,35 @@ function collectionError(code, message, statusCode, details = {}) {
   return new DataCollectionError(code, message, statusCode, details);
 }
 
-function parsePublicHttpsUrl(value) {
+export function extractDataCollectionUrl(value) {
   const input = typeof value === "string" ? value.trim() : "";
-  if (!input || input.length > 2048) {
-    throw collectionError("invalid_url", "请粘贴有效的视频链接", 400);
+  if (!input || input.length > 8192) {
+    throw collectionError("invalid_url", "请粘贴有效的视频链接或平台分享文案", 400);
   }
+
+  try {
+    const direct = new URL(input);
+    if (direct.protocol === "https:") return direct.href;
+  } catch {
+    // Common platform share copy contains a title, share code, emoji and one URL.
+  }
+
+  const normalized = input.replace(/&amp;/gi, "&").replace(/\\([&?=#])/g, "$1");
+  const candidates = [...normalized.matchAll(/https:\/\/[^\s<>"'“”‘’]+/giu)]
+    .map((match) => match[0].replace(/[)\]}>，。！？；：、）】》]+$/gu, ""));
+  const unique = [...new Set(candidates)];
+  if (unique.length !== 1) {
+    throw collectionError(
+      "invalid_url",
+      unique.length ? "分享文案中包含多个不同链接，请只保留目标作品链接" : "分享文案中没有找到 HTTPS 视频链接",
+      400,
+    );
+  }
+  return unique[0];
+}
+
+function parsePublicHttpsUrl(value) {
+  const input = extractDataCollectionUrl(value);
 
   let url;
   try {
