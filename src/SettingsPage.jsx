@@ -226,7 +226,7 @@ export function SettingsPage({ notify }) {
 
 function CreditsSettings({ credits, redeemCode, setRedeemCode, redeeming, redeem, isAdmin, activationCodes, activationForm, setActivationForm, creatingActivation, createActivation, newActivationCode }) {
   const account = credits?.account;
-  const pricing = credits?.pricing?.pricing || [];
+  const pricing = Array.isArray(credits?.pricing) ? credits.pricing : (credits?.pricing?.pricing || []);
   const ledger = credits?.ledger || [];
   return <div className="credits-settings-view">
     <section className="credit-balance-card">
