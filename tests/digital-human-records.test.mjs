@@ -126,6 +126,8 @@ test("digital-human production records and avatar survive backend reload queries
     body: { record: { ...record, title: "不能覆盖" } },
   });
   assert.equal(bobUpdate.response.status, 403);
+  const bobDelete = await jsonRequest(baseUrl, `/api/digital-human-records/${recordId}`, bob.headers, { method: "DELETE" });
+  assert.equal(bobDelete.response.status, 403);
 
   const stuckId = "dh-record-00000002";
   const storyboardPrompt = "digital human storyboard reconciliation fixture";
@@ -159,4 +161,14 @@ test("digital-human production records and avatar survive backend reload queries
   assert.equal(recovered.status, "storyboard-review");
   assert.equal(recovered.imageRunId, generated.id);
   assert.equal(recovered.storyboardUrl, "https://example.invalid/generated-storyboard.png");
+
+  const { storageInfo } = await import("../server/store.mjs");
+  assert.equal(fs.readdirSync(storageInfo.digitalHumanDirectory).length, 1);
+  const deleted = await jsonRequest(baseUrl, `/api/digital-human-records/${recordId}`, alice.headers, { method: "DELETE" });
+  assert.equal(deleted.response.status, 200);
+  assert.equal(deleted.payload.avatarRemoved, true);
+  assert.equal(fs.readdirSync(storageInfo.digitalHumanDirectory).length, 0);
+  const afterDelete = await jsonRequest(baseUrl, "/api/digital-human-records?ownerUserId=me", alice.headers);
+  assert.equal(afterDelete.payload.records.some((item) => item.id === recordId), false);
+  assert.ok(afterDelete.payload.records.some((item) => item.id === stuckId));
 });

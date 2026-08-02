@@ -297,6 +297,19 @@
 .video-failure-parameters { margin-top: 10px; padding: 11px; background: #f7f8fa; border: 1px solid #e1e5ea; border-radius: 8px; }
 .video-failure-parameters > header { color: #5a6573; font-size: 10.5px; font-weight: 700; }
 .video-failure-parameters pre { max-height: 220px; color: #56616f; }
+.video-failure-delete { margin-top: 12px; padding-top: 12px; border-top: 1px solid #e5e8ec; }
+.video-failure-delete > button { min-height: 34px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; color: #954848; background: #fffafa; border: 1px solid #ead1d1; border-radius: 7px; cursor: pointer; font-size: 10.5px; font-weight: 680; }
+.video-failure-delete > button:hover { color: #843737; background: #fff3f3; border-color: #dcb8b8; }
+.video-failure-delete svg { width: 14px; }
+.video-failure-delete-confirm { padding: 11px; display: grid; gap: 10px; background: #fff8f8; border: 1px solid #e8caca; border-radius: 9px; }
+.video-failure-delete-confirm > span { display: grid; grid-template-columns: 17px minmax(0,1fr); gap: 7px; color: #964848; }
+.video-failure-delete-confirm > span > span { display: flex; flex-direction: column; gap: 4px; }
+.video-failure-delete-confirm b { color: #753a3a; font-size: 11.5px; }
+.video-failure-delete-confirm small { color: #956767; font-size: 10.5px; line-height: 1.45; }
+.video-failure-delete-confirm > div { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.video-failure-delete-confirm button { min-height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: #636d79; background: #fff; border: 1px solid #d9dee4; border-radius: 7px; cursor: pointer; font-size: 10.5px; }
+.video-failure-delete-confirm button.danger { color: #fff; background: #a84b4b; border-color: #963f3f; }
+.video-failure-delete-confirm button:disabled { opacity: .6; cursor: default; }
 @keyframes video-pending-sheen { 0%,22% { transform: translateX(-120%); } 72%,100% { transform: translateX(120%); } }
 @keyframes video-pending-progress { 0% { transform: translateX(-110%); } 100% { transform: translateX(310%); } }
 .video-assets-empty { max-width: 560px; margin: 0 auto; padding: 48px 28px; display: flex; flex-direction: column; align-items: center; text-align: center; }
