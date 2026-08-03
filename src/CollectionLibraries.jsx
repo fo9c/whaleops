@@ -3,6 +3,7 @@ import {
   CalendarDays,
   Check,
   CircleCheck,
+  ChevronDown,
   Download,
   Film,
   FolderInput,
@@ -14,6 +15,7 @@ import {
   Plus,
   Save,
   Search,
+  Sparkles,
   Tag,
   Trash2,
   TriangleAlert,
@@ -22,13 +24,14 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { apiRequest, apiUrl } from "./api.js";
+import { apiRequest, apiUrl, fetchAuthenticatedMedia } from "./api.js";
 import { useMediaUrl } from "./AssetLibrary.jsx";
 
 const MATERIAL_ACCEPT = "image/*,video/*";
 const CHARACTER_ACCEPT = "image/*";
 const MATERIAL_MAX_BYTES = 250 * 1024 * 1024;
 const CHARACTER_MAX_BYTES = 20 * 1024 * 1024;
+const CHARACTER_TYPES = ["真人模特", "品牌数字人", "电商模特", "品牌代言", "其他"].map((label) => ({ value: label, label }));
 const DIALOG_FOCUSABLE = [
   "a[href]",
   "button:not(:disabled)",
@@ -62,6 +65,35 @@ function withoutExtension(value = "") {
 
 function parseTags(value) {
   return [...new Set(String(value || "").split(/[,，\n]/).map((item) => item.trim()).filter(Boolean))].slice(0, 12);
+}
+
+function TypeSelect({ value, onChange, options, placeholder = "请选择", disabled = false, ariaLabel = "选择类型" }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef(null);
+  const selected = options.find((item) => item.value === value) || (value ? { value, label: value } : null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const closeOnOutside = (event) => {
+      if (!rootRef.current?.contains(event.target)) setOpen(false);
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [open]);
+
+  return <div className={`type-select ${open ? "is-open" : ""}`} ref={rootRef}>
+    <button type="button" className="type-select-trigger" aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} disabled={disabled} onClick={() => setOpen((current) => !current)}>
+      <span className={selected ? "" : "placeholder"}>{selected?.label || placeholder}</span><ChevronDown/>
+    </button>
+    {open && <div className="type-select-menu" role="listbox" aria-label={ariaLabel}>{options.map((item) => <button type="button" role="option" aria-selected={item.value === value} key={item.value} className={item.value === value ? "selected" : ""} onClick={() => { onChange(item.value); setOpen(false); }}>{item.label}{item.value === value && <Check/>}</button>)}</div>}
+  </div>;
 }
 
 function normalizeEntity(payload, key) {
@@ -348,7 +380,7 @@ function CharacterDetail({ character, onClose, onSaved, onDeleted, notify }) {
   return <div className="collection-detail-backdrop" onMouseDown={requestClose}><section ref={dialogRef} className="collection-detail-dialog character-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="character-detail-title" tabIndex="-1" onMouseDown={(event) => event.stopPropagation()}>
     <div className="collection-detail-media character-detail-media"><div><CharacterMediaView character={character} detail source={source}/>{needsMediaRetry && <><button type="button" className="collection-media-retry" onClick={() => retryInput.current?.click()} disabled={busy}>{uploadingMedia ? <LoaderCircle className="rotating"/> : <Upload/>}{uploadingMedia ? "正在重传" : "重新选择参考图"}</button><input ref={retryInput} className="sr-only" type="file" accept={CHARACTER_ACCEPT} aria-label="选择需要重新上传的角色参考图" tabIndex="-1" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; retryMedia(file); }}/></>}</div></div>
     <aside className="collection-detail-info"><header><div><h2 id="character-detail-title">角色详情</h2><p>{character.isSystem ? "默认角色 · 可直接使用" : "我的角色 · 可编辑"}</p></div><button type="button" aria-label="关闭角色详情" onClick={requestClose} disabled={busy}><X/></button></header>
-      <div className={`collection-editor ${editable ? "" : "readonly"}`}><label><span>角色名称</span><input data-dialog-initial value={name} readOnly={!editable} disabled={busy} maxLength="80" onChange={(event) => setName(event.target.value)}/></label><label><span>角色类型</span><select value={category} disabled={!editable || busy} onChange={(event) => setCategory(event.target.value)}><option>真人模特</option><option>品牌数字人</option><option>电商模特</option><option>品牌代言</option><option>其他</option></select></label><label><span>角色设定</span><textarea value={description} readOnly={!editable} disabled={busy} maxLength="1200" placeholder="描述外观、气质、服装、镜头风格和适用场景" onChange={(event) => setDescription(event.target.value)}/></label><label><span>特征标签</span><input value={tags} readOnly={!editable} disabled={busy} placeholder="例如：运动，亲和，棚拍" onChange={(event) => setTags(event.target.value)}/></label></div>
+      <div className={`collection-editor ${editable ? "" : "readonly"}`}><label><span>角色名称</span><input data-dialog-initial value={name} readOnly={!editable} disabled={busy} maxLength="80" onChange={(event) => setName(event.target.value)}/></label><label><span>角色类型</span><TypeSelect value={category} onChange={setCategory} options={CHARACTER_TYPES} disabled={!editable || busy} ariaLabel="角色类型"/></label><label><span>角色设定</span><textarea value={description} readOnly={!editable} disabled={busy} maxLength="1200" placeholder="描述外观、气质、服装、镜头风格和适用场景" onChange={(event) => setDescription(event.target.value)}/></label><label><span>特征标签</span><input value={tags} readOnly={!editable} disabled={busy} placeholder="例如：运动，亲和，棚拍" onChange={(event) => setTags(event.target.value)}/></label></div>
       <dl className="collection-facts"><div><dt>角色范围</dt><dd>{character.isSystem ? "系统默认" : "我的角色"}</dd></div><div><dt>参考图</dt><dd>{builtInCharacterSource(character) || character.mediaPath ? "1 张" : "暂无"}</dd></div><div><dt>创建时间</dt><dd>{character.isSystem ? "系统预置" : formatTime(character.createdAt)}</dd></div><div><dt>编辑权限</dt><dd>{editable ? "可编辑" : "只读"}</dd></div></dl>
       {editable ? <div className="collection-detail-primary"><button type="button" className="save" onClick={save} disabled={busy || !name.trim()}>{saving ? <LoaderCircle className="rotating"/> : <Save/>}{saving ? "正在保存" : "保存角色设定"}</button>{confirmDelete ? <DeleteConfirm noun="角色" busy={busy} onCancel={() => setConfirmDelete(false)} onConfirm={remove}/> : <button type="button" className="delete" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash2/>删除角色</button>}</div> : <div className="system-character-note"><Check/>默认角色会保持统一设定，需要自定义时可上传新角色。</div>}
     </aside>
@@ -363,6 +395,7 @@ function CharacterCreateDialog({ onClose, onCreated, notify }) {
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState("");
   const [busy, setBusy] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const input = useRef(null);
   const { dialogRef, requestClose } = useDialogA11y(onClose, busy);
 
@@ -377,6 +410,44 @@ function CharacterCreateDialog({ onClose, onCreated, notify }) {
     if (!validateCharacterFile(nextFile, notify)) return;
     setFile(nextFile);
     if (!name.trim()) setName(withoutExtension(nextFile.name));
+  }
+
+  async function generateReference() {
+    if (busy) return;
+    if (!name.trim() || !description.trim()) {
+      notify("请先填写角色名称和角色设定，再生成参考图");
+      return;
+    }
+    setGenerating(true);
+    setBusy(true);
+    try {
+      const prompt = `生成一张用于角色资产库的主参考图：${name.trim()}。角色类型为${category}。${description.trim()}。${tags.trim() ? `特征标签：${tags.trim()}。` : ""}单人主体，完整呈现人物外观与服装，姿态自然，背景简洁干净，写实摄影质感，不要字幕、文字、Logo、水印或其他人物。`;
+      const result = await apiRequest("/api/images/generate", {
+        method: "POST",
+        body: JSON.stringify({
+          prompt,
+          model: "qwen-image-3.0",
+          size: "auto",
+          n: 1,
+          promptExtend: true,
+          watermark: false,
+          protocol: "auto",
+        }),
+      });
+      const asset = result.assets?.[0];
+      if (!asset?.id) throw new Error("图像生成完成，但没有找到可用的参考图");
+      const archived = asset.localFile ? asset : await apiRequest(`/api/assets/${encodeURIComponent(asset.id)}/archive`, { method: "POST" });
+      const blob = await fetchAuthenticatedMedia(`/api/assets/${encodeURIComponent(archived.id)}/media`);
+      const extension = (blob.type.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "").slice(0, 6) || "png";
+      const generatedFile = new File([blob], `${name.trim()}-角色参考.${extension}`, { type: blob.type || "image/png" });
+      setFile(generatedFile);
+      notify("角色参考图已生成，可直接创建或继续更换上传");
+    } catch (error) {
+      notify(`角色参考图生成失败：${error.message}`);
+    } finally {
+      setGenerating(false);
+      setBusy(false);
+    }
   }
 
   async function submit(event) {
@@ -400,9 +471,13 @@ function CharacterCreateDialog({ onClose, onCreated, notify }) {
     <form ref={dialogRef} className="character-create-dialog" role="dialog" aria-modal="true" aria-labelledby="character-create-title" tabIndex="-1" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
       <header><div><span><UserPlus/></span><div><h2 id="character-create-title">新建角色</h2><p>上传主参考图，并补充稳定的人物设定。</p></div></div><button type="button" aria-label="关闭新建角色" onClick={requestClose} disabled={busy}><X/></button></header>
       <div className="character-create-body">
-        <button type="button" data-dialog-initial className={`character-upload-preview ${preview ? "has-preview" : ""}`} onClick={() => input.current?.click()} disabled={busy}>{preview ? <img src={preview} alt="待上传角色参考"/> : <><Upload/><b>上传角色主参考图</b><small>JPG、PNG 或 WebP · 最大 20MB</small></>}<i><PencilLine/>{preview ? "更换图像" : "选择图像"}</i></button>
+        <div className="character-media-column">
+          <button type="button" data-dialog-initial className={`character-upload-preview ${preview ? "has-preview" : ""}`} onClick={() => input.current?.click()} disabled={busy}>{preview ? <img src={preview} alt="待上传角色参考"/> : <><Upload/><b>上传角色主参考图</b><small>JPG、PNG 或 WebP · 最大 20MB</small></>}<i><PencilLine/>{preview ? "更换图像" : "选择图像"}</i></button>
+          <button type="button" className="character-generate-button" onClick={generateReference} disabled={busy || !name.trim() || !description.trim()}>{generating ? <LoaderCircle className="rotating"/> : <Sparkles/>}{generating ? "正在生成参考图" : "调用图像生成"}</button>
+          <small className="character-source-hint">先填写名称和角色设定即可生成，也可以直接上传本地参考图。</small>
+        </div>
         <input ref={input} className="sr-only" type="file" accept={CHARACTER_ACCEPT} aria-label="选择角色主参考图" tabIndex="-1" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; chooseFile(file); }}/>
-        <div className="character-create-fields"><label><span>角色名称</span><input value={name} maxLength="80" placeholder="例如：健身场景女模特" disabled={busy} onChange={(event) => setName(event.target.value)}/></label><label><span>角色类型</span><select value={category} disabled={busy} onChange={(event) => setCategory(event.target.value)}><option>真人模特</option><option>品牌数字人</option><option>电商模特</option><option>品牌代言</option><option>其他</option></select></label><label className="wide"><span>角色设定</span><textarea value={description} maxLength="1200" placeholder="外观、气质、服装、镜头风格与适用场景" disabled={busy} onChange={(event) => setDescription(event.target.value)}/></label><label className="wide"><span>特征标签</span><input value={tags} placeholder="运动，亲和，棚拍" disabled={busy} onChange={(event) => setTags(event.target.value)}/></label></div>
+        <div className="character-create-fields"><label><span>角色名称</span><input value={name} maxLength="80" placeholder="例如：健身场景女模特" disabled={busy} onChange={(event) => setName(event.target.value)}/></label><label><span>角色类型</span><TypeSelect value={category} onChange={setCategory} options={CHARACTER_TYPES} disabled={busy} ariaLabel="角色类型"/></label><label className="wide"><span>角色设定</span><textarea value={description} maxLength="1200" placeholder="外观、气质、服装、镜头风格与适用场景" disabled={busy} onChange={(event) => setDescription(event.target.value)}/></label><label className="wide"><span>特征标签</span><input value={tags} placeholder="运动，亲和，棚拍" disabled={busy} onChange={(event) => setTags(event.target.value)}/></label></div>
       </div>
       <footer><button type="button" onClick={requestClose} disabled={busy}>取消</button><button type="submit" className="primary" disabled={busy || !name.trim() || !file}>{busy ? <LoaderCircle className="rotating"/> : <Plus/>}{busy ? "正在创建" : "创建角色"}</button></footer>
     </form>
@@ -567,7 +642,7 @@ export function CharacterLibrary({ notify }) {
 
   return <section className="collection-library-shell character-library-shell">
     <header className="collection-library-toolbar"><div><span><Users/></span><div><h2>角色资料</h2><p>管理默认角色和自建人物，留存参考图、设定和稳定特征。</p></div></div><div className="collection-toolbar-actions"><label><Search/><input data-dialog-fallback value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索角色、设定或标签" aria-label="搜索角色、设定或标签"/></label><button type="button" className="primary" onClick={() => setCreating(true)}><UserPlus/>新建角色</button></div></header>
-    <div className="collection-filterbar"><nav aria-label="角色范围筛选">{[["all", "全部角色"], ["system", "默认角色"], ["mine", "我的角色"]].map(([value, label]) => <button type="button" key={value} className={scope === value ? "active" : ""} onClick={() => setScope(value)}>{label}<span>{value === "all" ? characterFacets.length : characterFacets.filter((item) => value === "system" ? item.isSystem : !item.isSystem).length}</span></button>)}</nav><label><Tag/><span>类型</span><select value={category} onChange={(event) => setCategory(event.target.value)}><option value="all">全部类型</option>{categories.map((item) => <option value={item} key={item}>{item}</option>)}</select></label></div>
+    <div className="collection-filterbar"><nav aria-label="角色范围筛选">{[["all", "全部角色"], ["system", "默认角色"], ["mine", "我的角色"]].map(([value, label]) => <button type="button" key={value} className={scope === value ? "active" : ""} onClick={() => setScope(value)}>{label}<span>{value === "all" ? characterFacets.length : characterFacets.filter((item) => value === "system" ? item.isSystem : !item.isSystem).length}</span></button>)}</nav><div className="collection-type-filter"><Tag/><span>类型</span><TypeSelect value={category} onChange={setCategory} options={[{ value: "all", label: "全部类型" }, ...categories.map((item) => ({ value: item, label: item }))]} ariaLabel="筛选角色类型"/></div></div>
     <div className="collection-library-content">{loading ? <div className="collection-empty"><LoaderCircle className="rotating"/><h3>正在读取角色库</h3></div> : visible.length ? <div className="collection-grid character-grid">{visible.map((character) => <CharacterCard key={character.id} character={character} onOpen={setSelected}/>)}</div> : <div className="collection-empty"><Users/><h3>这里还没有匹配的角色</h3><p>上传一张主参考图，补充人物设定后即可用于后续生成。</p><button type="button" onClick={() => setCreating(true)}><UserPlus/>创建我的角色</button></div>}</div>
     <footer className="collection-library-footer"><span><CalendarDays/>默认角色只读，自建角色可编辑与删除</span><b>{characterFacets.filter((item) => !item.isSystem).length} 个自建角色</b></footer>
     {selected && <CharacterDetail key={selected.id} character={selected} notify={notify} onClose={() => setSelected(null)} onSaved={updateCharacter} onDeleted={(removed) => { requestSequence.current += 1; setCharacters((items) => items.filter((item) => item.id !== removed.id)); setCharacterFacets((items) => items.filter((item) => item.id !== removed.id)); setSelected(null); setLoading(false); }}/>} 
