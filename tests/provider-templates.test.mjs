@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   audioTranscriptionEndpoint,
+  audioModelProfile,
   buildAudioModelGroups,
   normalizeAudioParameters,
   PROVIDER_TEMPLATES,
@@ -24,7 +25,22 @@ test("groups stable file, realtime, and dated ASR models separately", () => {
     { id: "qwen-image-3.0" },
   ], PROVIDER_TEMPLATES.bailian);
   assert.deepEqual(groups.map((group) => group.id), ["recommended", "enhanced", "long", "realtime", "compatibility"]);
-  assert.equal(groups.find((group) => group.id === "realtime").models[0].fileCompatible, false);
+  assert.equal(groups.find((group) => group.id === "realtime").models[0].acceptsRealtime, true);
+  assert.equal(groups.find((group) => group.id === "long").models[0].maxBytes, 2 * 1024 * 1024 * 1024);
+});
+
+test("links Bailian model families to their real transports and limits", () => {
+  const short = audioModelProfile("qwen3-asr-flash", PROVIDER_TEMPLATES.bailian);
+  const long = audioModelProfile("qwen3-asr-flash-filetrans", PROVIDER_TEMPLATES.bailian);
+  const realtime = audioModelProfile("qwen3-asr-flash-realtime", PROVIDER_TEMPLATES.bailian);
+  assert.deepEqual({ transport: short.transport, maxBytes: short.maxBytes, maxDurationSeconds: short.maxDurationSeconds }, {
+    transport: "bailian-qwen3-sync", maxBytes: 10 * 1024 * 1024, maxDurationSeconds: 300,
+  });
+  assert.deepEqual({ transport: long.transport, maxBytes: long.maxBytes, maxDurationSeconds: long.maxDurationSeconds }, {
+    transport: "bailian-filetrans", maxBytes: 2 * 1024 * 1024 * 1024, maxDurationSeconds: 43200,
+  });
+  assert.equal(realtime.transport, "bailian-qwen3-realtime");
+  assert.equal(realtime.acceptsFile, false);
 });
 
 test("normalizes only fields declared by the active provider template", () => {
