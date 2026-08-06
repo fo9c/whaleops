@@ -8,7 +8,7 @@ import { pipeline } from "node:stream/promises";
 
 import puppeteer from "puppeteer-core";
 
-import { DataCollectionError } from "./data-collection.mjs";
+import { DataCollectionError, extractDataCollectionUrl } from "./data-collection.mjs";
 import { findBrowserExecutable } from "./web-data-collector.mjs";
 
 const PLATFORM = "xiaohongshu";
@@ -360,8 +360,8 @@ function waitForDetailResponse(page, expectedId, timeout = 12_000) {
 
 function transientAccessUrl(value, target) {
   try {
-    const url = new URL(String(value || target.canonicalUrl));
-    const match = /^\/explore\/([A-Za-z0-9_-]{5,80})\/?$/.exec(url.pathname);
+    const url = new URL(extractDataCollectionUrl(String(value || target.canonicalUrl)));
+    const match = /^\/(?:explore|discovery\/item)\/([A-Za-z0-9_-]{5,80})\/?$/.exec(url.pathname);
     if (!loginNavigationAllowed(url.href) || match?.[1] !== target.contentId) return target.canonicalUrl;
     url.hash = "";
     return url.href;
