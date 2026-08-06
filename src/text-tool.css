@@ -413,6 +413,57 @@
 .security-boundary-card h3 { margin: 0; color: #34453c; font-size: 14px; }
 .security-boundary-card p { max-width: 800px; margin: 7px 0 0; color: #718178; font-size: 11px; line-height: 1.65; }
 
+.credits-settings-view { margin-top: 15px; }
+.credit-balance-card { padding: 19px; display: grid; grid-template-columns: 52px minmax(160px, .8fr) minmax(280px, 1.2fr); gap: 14px; align-items: center; background: linear-gradient(135deg,#f5f8ff,#fff); border: 1px solid #dbe4fb; border-radius: 11px; }
+.credit-balance-icon { width: 52px; height: 52px; display: grid; place-items: center; color: #fff; background: var(--brand-500); border-radius: 14px; box-shadow: 0 8px 22px rgba(54,87,231,.2); }
+.credit-balance-icon svg { width: 25px; }
+.credit-balance-card > div:nth-child(2) { display: flex; flex-direction: column; gap: 3px; }
+.credit-balance-card > div:nth-child(2) > span { color: #68758b; font-size: 11px; }
+.credit-balance-card strong { color: #24355e; font-size: 29px; line-height: 1.1; }
+.credit-balance-card small { color: #8d99ac; font-size: 10px; }
+.credit-redeem-form { display: flex; gap: 8px; justify-content: flex-end; }
+.credit-redeem-form label { position: relative; flex: 1; display: flex; align-items: center; }
+.credit-redeem-form label svg { width: 15px; position: absolute; left: 10px; color: #8694ae; }
+.credit-redeem-form input { width: 100%; height: 38px; padding: 0 10px 0 31px; color: #303b54; background: #fff; border: 1px solid #dce3f1; border-radius: 7px; outline: 0; font: inherit; font-size: 11px; }
+.credit-redeem-form input:focus { border-color: #9db3f4; box-shadow: 0 0 0 3px rgba(79,117,244,.1); }
+.credit-redeem-form button, .activation-form button { min-height: 38px; padding: 0 14px; display: flex; align-items: center; justify-content: center; gap: 6px; color: #fff; background: var(--brand-500); border: 1px solid var(--brand-600); border-radius: 7px; cursor: pointer; font: inherit; font-size: 11px; }
+.credit-redeem-form button:disabled, .activation-form button:disabled { opacity: .55; cursor: wait; }
+.credit-columns { margin-top: 12px; display: grid; grid-template-columns: 1.1fr .9fr; gap: 12px; }
+.credit-panel { min-width: 0; background: #fff; border: 1px solid var(--border); border-radius: 11px; overflow: hidden; }
+.credit-panel > header { min-height: 68px; padding: 14px 16px; display: flex; align-items: center; border-bottom: 1px solid var(--border); }
+.credit-panel h3 { margin: 0; color: #303844; font-size: 14px; }
+.credit-panel header p { margin: 5px 0 0; color: #8b95a2; font-size: 10px; }
+.credit-ledger-list { max-height: 335px; overflow-y: auto; }
+.credit-ledger-row { min-height: 58px; padding: 10px 16px; display: grid; grid-template-columns: 76px minmax(0,1fr); gap: 10px; align-items: center; border-bottom: 1px solid #eef0f3; }
+.credit-ledger-row:last-child { border-bottom: 0; }
+.credit-ledger-sign { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.credit-ledger-sign.positive { color: #27845f; }
+.credit-ledger-sign.negative { color: #bb5963; }
+.credit-ledger-row div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.credit-ledger-row b { overflow: hidden; color: #46505e; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.credit-ledger-row small { color: #9aa2ae; font-size: 9px; }
+.credit-empty { padding: 28px 16px; color: #9aa2ae; font-size: 11px; text-align: center; }
+.credit-pricing-list { padding: 4px 16px 10px; }
+.credit-pricing-list > div { padding: 11px 0; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid #eef0f3; }
+.credit-pricing-list > div:last-child { border-bottom: 0; }
+.credit-pricing-list span { color: #485468; font-size: 10.5px; font-weight: 650; }
+.credit-pricing-list b { color: #8e97a4; font-size: 10px; font-weight: 400; line-height: 1.45; }
+.credit-admin-panel { margin-top: 12px; }
+.activation-form { padding: 14px 16px; display: grid; grid-template-columns: 1fr 1fr 1.3fr auto; gap: 10px; align-items: end; background: #fafbfc; border-bottom: 1px solid var(--border); }
+.activation-form label { display: flex; flex-direction: column; gap: 6px; color: #68727f; font-size: 10px; }
+.activation-form input { width: 100%; height: 36px; padding: 0 9px; color: #303b54; background: #fff; border: 1px solid #dfe4eb; border-radius: 7px; outline: 0; font: inherit; font-size: 11px; }
+.activation-once { margin: 12px 16px 0; padding: 11px 12px; display: flex; align-items: center; gap: 10px; color: #2d5c9b; background: #f2f7ff; border: 1px solid #d4e2fb; border-radius: 8px; }
+.activation-once b { font-size: 10px; }
+.activation-once code { padding: 5px 8px; color: #1f4f99; background: #fff; border-radius: 5px; font-family: ui-monospace,SFMono-Regular,Consolas,monospace; font-size: 11px; letter-spacing: .5px; }
+.activation-once span { color: #7b8daa; font-size: 9px; }
+.activation-list { padding: 8px 16px 13px; }
+.activation-list > div { min-height: 37px; display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; border-bottom: 1px solid #eef0f3; }
+.activation-list > div:last-child { border-bottom: 0; }
+.activation-list code { color: #73809a; font-size: 10px; }
+.activation-list span, .activation-list small { color: #929ba8; font-size: 9.5px; }
+.activation-list small { text-align: right; }
+.credit-redeem-form button svg, .activation-form button svg { width: 14px; }
+
 /* Settings keeps the same perceptual type scale as the global navigation. */
 .settings-nav-panel > div:first-child > span,
 .settings-content-panel > header > div > span { font-size: 10px; }
@@ -493,4 +544,8 @@
   .local-database-card > header > b { justify-self: start; }
   .local-stats-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .local-policy-grid { grid-template-columns: 1fr; }
+  .credit-balance-card, .credit-columns { grid-template-columns: 1fr; }
+  .credit-redeem-form { justify-content: stretch; }
+  .activation-form { grid-template-columns: 1fr 1fr; }
+  .activation-form button { grid-column: 1/-1; }
 }
