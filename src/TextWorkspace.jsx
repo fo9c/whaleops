@@ -29,6 +29,7 @@ import {
   Zap,
 } from "lucide-react";
 import { apiRequest, getProvider, streamApiRequest } from "./api.js";
+import { formatJsonResponse } from "./text-response-format.js";
 
 const FALLBACK_MODELS = [
   { id: "qwen3.8-flash", ownedBy: "system", capabilities: { chat: true, thinking: "optional", vision: false } },
@@ -91,6 +92,7 @@ function normalizeMarkdown(value = "") {
 
 function Message({ message }) {
   const assistant = message.role === "assistant";
+  const formattedJson = assistant ? formatJsonResponse(message.content) : null;
   return <article className={`text-message ${assistant ? "assistant" : "user"}`}>
     <span className="text-message-avatar">{assistant ? <Bot/> : <UserRound/>}</span>
     <div>
@@ -98,7 +100,10 @@ function Message({ message }) {
       {message.attachments?.length > 0 && <div className="text-message-files">
         {message.attachments.map((file) => <span key={file.name}><Paperclip/>{file.name}</span>)}
       </div>}
-      {assistant ? <div className="message-content markdown-content">
+      {assistant && formattedJson ? <div className="message-content structured-json-response">
+        <div className="structured-json-head"><span><Code2/>JSON</span></div>
+        <pre><code>{formattedJson}</code></pre>
+      </div> : assistant ? <div className="message-content markdown-content">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           skipHtml
@@ -515,7 +520,7 @@ export function TextWorkspace({ notify, openSettings }) {
       <>
         {conversations.length > 0 && <div className="text-history-strip">
           <span><Clock3/>对话记录</span>
-          <div>{conversations.slice(0, 6).map((item) => <button type="button" className={item.id === conversationId ? "active" : ""} key={item.id} onClick={() => openConversation(item.id)}><b>{item.title}</b><small>{item.model} · {item.messageCount} messages</small></button>)}</div>
+          <div>{conversations.slice(0, 6).map((item) => <button type="button" className={item.id === conversationId ? "active" : ""} key={item.id} onClick={() => openConversation(item.id)}><b>{item.title}</b><small>{item.model}</small></button>)}</div>
         </div>}
         <div className="text-messages" ref={messageViewport}>
           {messages.length === 0 ? <div className="text-empty-state developer-empty">
@@ -536,7 +541,7 @@ export function TextWorkspace({ notify, openSettings }) {
 
       <footer className="text-workspace-footer developer-footer">
         <span><Database/>SQLite 已持久化 · conversations / messages / model_runs</span>
-        <b>{sending ? `Streaming · ${streamInfo.chunks} chunks` : `${messages.length} messages`}</b>
+        <b>{sending ? `Streaming · ${streamInfo.chunks} chunks` : model}</b>
       </footer>
     </section>
   </div>;
