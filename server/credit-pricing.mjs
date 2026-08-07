@@ -57,7 +57,8 @@ function readPricingOverrides() {
 }
 
 const pricingOverrides = readPricingOverrides();
-export const CREDIT_PRICING_VERSION = String(process.env.YINGYAN_CREDIT_PRICING_VERSION || "initial-2026-09").trim().slice(0, 64);
+const requestedPricingVersion = String(process.env.YINGYAN_CREDIT_PRICING_VERSION || "").trim();
+export const CREDIT_PRICING_VERSION = (requestedPricingVersion || "initial-2026-09").slice(0, 64);
 export const CREDIT_PRICING_RULES = Object.freeze(Object.fromEntries(
   Object.entries(DEFAULT_CREDIT_PRICING_RULES).map(([action, rule]) => [action, sanitizeRule(rule, pricingOverrides[action])]),
 ));
@@ -77,6 +78,7 @@ function finite(value, fallback = 0) {
 function qualityKey(value) {
   const text = String(value || "").toUpperCase().replace(/\s+/g, "");
   if (text.includes("2K") || text.includes("2048")) return "2K";
+  if (text.includes("1K") || text.includes("1024")) return "1K";
   if (text.includes("1080")) return "1080P";
   if (text.includes("720")) return "720P";
   return "auto";
