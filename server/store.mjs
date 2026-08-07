@@ -205,6 +205,52 @@ database.exec(`
     created_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS credit_accounts (
+    user_id TEXT PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
+    balance_micros INTEGER NOT NULL DEFAULT 0 CHECK (balance_micros >= 0),
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS credit_ledger (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES app_users(id),
+    delta_micros INTEGER NOT NULL,
+    balance_after_micros INTEGER NOT NULL CHECK (balance_after_micros >= 0),
+    entry_type TEXT NOT NULL CHECK (entry_type IN ('grant', 'consume', 'refund', 'adjustment')),
+    reference_id TEXT,
+    description TEXT NOT NULL DEFAULT '',
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_credit_ledger_user_created
+  ON credit_ledger(user_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS credit_activation_codes (
+    id TEXT PRIMARY KEY,
+    code_hash TEXT NOT NULL UNIQUE,
+    code_hint TEXT NOT NULL DEFAULT '',
+    amount_micros INTEGER NOT NULL CHECK (amount_micros > 0),
+    max_redemptions INTEGER NOT NULL DEFAULT 1 CHECK (max_redemptions > 0),
+    redeemed_count INTEGER NOT NULL DEFAULT 0 CHECK (redeemed_count >= 0),
+    expires_at TEXT,
+    created_by_user_id TEXT REFERENCES app_users(id),
+    created_at TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+  );
+
+  CREATE TABLE IF NOT EXISTS credit_redemptions (
+    id TEXT PRIMARY KEY,
+    code_id TEXT NOT NULL REFERENCES credit_activation_codes(id),
+    user_id TEXT NOT NULL REFERENCES app_users(id),
+    amount_micros INTEGER NOT NULL CHECK (amount_micros > 0),
+    redeemed_at TEXT NOT NULL,
+    UNIQUE(code_id, user_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_credit_codes_hash
+  ON credit_activation_codes(code_hash);
+
   CREATE TABLE IF NOT EXISTS auth_sessions (
     id TEXT PRIMARY KEY,
     token_hash TEXT NOT NULL UNIQUE,
@@ -333,6 +379,16 @@ database.exec(`
   CREATE TRIGGER IF NOT EXISTS audit_events_reject_delete
   BEFORE DELETE ON audit_events BEGIN
     SELECT RAISE(ABORT, 'audit_events is append-only');
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS credit_ledger_reject_update
+  BEFORE UPDATE ON credit_ledger BEGIN
+    SELECT RAISE(ABORT, 'credit_ledger is append-only');
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS credit_ledger_reject_delete
+  BEFORE DELETE ON credit_ledger BEGIN
+    SELECT RAISE(ABORT, 'credit_ledger is append-only');
   END;
 
   PRAGMA optimize;
@@ -525,6 +581,220 @@ export function getAppUser(id) {
   `).get(id));
 }
 
+const CREDIT_SCALE = 1_000_000;
+const CREDIT_CURRENCY = "CNY";
+const INITIAL_CREDIT_MICROS = Math.max(0, Math.round(Number(process.env.YINGYAN_INITIAL_CREDITS || 100) * CREDIT_SCALE));
+
+function creditsToNumber(micros) {
+  return Number((Number(micros || 0) / CREDIT_SCALE).toFixed(6));
+}
+
+function parseCreditAmount(value) {
+  const raw = typeof value === "number" ? String(value) : String(value ?? "").trim();
+  if (!/^\d+(?:\.\d{1,6})?$/.test(raw)) throw creditError("积分数量必须是最多 6 位小数的正数", "CREDIT_AMOUNT_INVALID", 400);
+  const micros = Math.round(Number(raw) * CREDIT_SCALE);
+  if (!Number.isSafeInteger(micros) || micros <= 0) throw creditError("积分数量必须大于 0", "CREDIT_AMOUNT_INVALID", 400);
+  return micros;
+}
+
+function creditError(message, code = "CREDIT_ERROR", statusCode = 400, details = {}) {
+  const error = new Error(message);
+  error.code = code;
+  error.statusCode = statusCode;
+  Object.assign(error, details);
+  return error;
+}
+
+function ensureCreditAccount(userId) {
+  const id = String(userId || "").trim();
+  if (!id) throw creditError("积分账户缺少用户 ID", "CREDIT_USER_REQUIRED", 400);
+  const inserted = database.prepare(`
+    INSERT OR IGNORE INTO credit_accounts (user_id, balance_micros, updated_at)
+    VALUES (?, ?, ?)
+  `).run(id, INITIAL_CREDIT_MICROS, new Date().toISOString());
+  if (inserted.changes && INITIAL_CREDIT_MICROS > 0) {
+    insertCreditLedger({
+      userId: id,
+      deltaMicros: INITIAL_CREDIT_MICROS,
+      balanceAfterMicros: INITIAL_CREDIT_MICROS,
+      entryType: "grant",
+      referenceId: "initial-balance",
+      description: "初始积分",
+      metadata: { source: "initial_balance" },
+    });
+  }
+  return database.prepare("SELECT user_id AS userId, balance_micros AS balanceMicros, updated_at AS updatedAt FROM credit_accounts WHERE user_id = ?").get(id);
+}
+
+function mapCreditAccount(row) {
+  if (!row) return null;
+  return {
+    userId: row.userId,
+    balance: creditsToNumber(row.balanceMicros),
+    balanceMicros: Number(row.balanceMicros || 0),
+    currency: CREDIT_CURRENCY,
+    pointsPerYuan: 1,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export function getCreditAccount(userId) {
+  return mapCreditAccount(ensureCreditAccount(userId));
+}
+
+function insertCreditLedger({ userId, deltaMicros, balanceAfterMicros, entryType, referenceId = null, description = "", metadata = {} }) {
+  database.prepare(`
+    INSERT INTO credit_ledger (
+      id, user_id, delta_micros, balance_after_micros, entry_type,
+      reference_id, description, metadata_json, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    crypto.randomUUID(), userId, deltaMicros, balanceAfterMicros,
+    entryType, referenceId, String(description || "").slice(0, 240),
+    JSON.stringify(metadata && typeof metadata === "object" ? metadata : {}),
+    new Date().toISOString(),
+  );
+}
+
+for (const [id] of DEFAULT_USERS) ensureCreditAccount(id);
+
+export function listCreditLedger(userId, limit = 50) {
+  const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
+  return database.prepare(`
+    SELECT id, delta_micros AS deltaMicros, balance_after_micros AS balanceAfterMicros,
+           entry_type AS entryType, reference_id AS referenceId,
+           description, metadata_json AS metadataJson, created_at AS createdAt
+    FROM credit_ledger
+    WHERE user_id = ?
+    ORDER BY created_at DESC, rowid DESC
+    LIMIT ?
+  `).all(userId, safeLimit).map(({ metadataJson, deltaMicros, balanceAfterMicros, ...entry }) => ({
+    ...entry,
+    delta: creditsToNumber(deltaMicros),
+    balanceAfter: creditsToNumber(balanceAfterMicros),
+    metadata: parseJson(metadataJson, {}),
+  }));
+}
+
+export function grantCredits(userId, amount, { entryType = "grant", referenceId = null, description = "积分入账", metadata = {} } = {}) {
+  const amountMicros = parseCreditAmount(amount);
+  if (!["grant", "refund", "adjustment"].includes(entryType)) throw creditError("积分流水类型无效", "CREDIT_ENTRY_TYPE_INVALID", 400);
+  const user = getAppUser(userId);
+  if (!user) throw creditError("用户不存在或已停用", "USER_NOT_FOUND", 404);
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const current = ensureCreditAccount(user.id);
+    const nextBalance = Number(current.balanceMicros || 0) + amountMicros;
+    if (!Number.isSafeInteger(nextBalance)) throw creditError("积分余额超出安全范围", "CREDIT_BALANCE_OVERFLOW", 400);
+    database.prepare("UPDATE credit_accounts SET balance_micros = ?, updated_at = ? WHERE user_id = ?").run(nextBalance, new Date().toISOString(), user.id);
+    insertCreditLedger({ userId: user.id, deltaMicros: amountMicros, balanceAfterMicros: nextBalance, entryType, referenceId, description, metadata });
+    database.exec("COMMIT");
+    return getCreditAccount(user.id);
+  } catch (error) {
+    try { database.exec("ROLLBACK"); } catch {}
+    throw error;
+  }
+}
+
+export function consumeCredits(userId, amount, { referenceId = null, description = "模型调用", metadata = {} } = {}) {
+  const amountMicros = parseCreditAmount(amount);
+  const user = getAppUser(userId);
+  if (!user) throw creditError("用户不存在或已停用", "USER_NOT_FOUND", 404);
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const current = ensureCreditAccount(user.id);
+    const balance = Number(current.balanceMicros || 0);
+    if (balance < amountMicros) {
+      throw creditError("积分余额不足，请在设置中兑换激活码", "CREDIT_INSUFFICIENT_BALANCE", 402, {
+        creditBalance: creditsToNumber(balance),
+        creditRequired: creditsToNumber(amountMicros),
+      });
+    }
+    const nextBalance = balance - amountMicros;
+    database.prepare("UPDATE credit_accounts SET balance_micros = ?, updated_at = ? WHERE user_id = ?").run(nextBalance, new Date().toISOString(), user.id);
+    insertCreditLedger({ userId: user.id, deltaMicros: -amountMicros, balanceAfterMicros: nextBalance, entryType: "consume", referenceId, description, metadata });
+    database.exec("COMMIT");
+    return { account: getCreditAccount(user.id), amount: creditsToNumber(amountMicros), amountMicros };
+  } catch (error) {
+    try { database.exec("ROLLBACK"); } catch {}
+    throw error;
+  }
+}
+
+function normalizeActivationCode(value) {
+  return String(value || "").trim().toUpperCase().replace(/[\s-]+/g, "");
+}
+
+function hashActivationCode(value) {
+  return crypto.createHash("sha256").update(normalizeActivationCode(value), "utf8").digest("hex");
+}
+
+export function createCreditActivationCode({ amount, maxRedemptions = 1, expiresAt = null, createdByUserId = null } = {}) {
+  const amountMicros = parseCreditAmount(amount);
+  const max = Math.min(100000, Math.max(1, Math.floor(Number(maxRedemptions) || 1)));
+  const raw = `WHALE-${crypto.randomBytes(10).toString("hex").toUpperCase().match(/.{1,4}/g).join("-")}`;
+  let normalizedExpiry = null;
+  if (expiresAt) {
+    const expiryDate = new Date(expiresAt);
+    if (Number.isNaN(expiryDate.getTime())) throw creditError("激活码有效期无效", "CREDIT_EXPIRY_INVALID", 400);
+    normalizedExpiry = expiryDate.toISOString();
+  }
+  const id = crypto.randomUUID();
+  database.prepare(`
+    INSERT INTO credit_activation_codes (
+      id, code_hash, code_hint, amount_micros, max_redemptions,
+      redeemed_count, expires_at, created_by_user_id, created_at, active
+    ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1)
+  `).run(id, hashActivationCode(raw), raw.slice(-4), amountMicros, max, normalizedExpiry, createdByUserId || null, new Date().toISOString());
+  return { id, code: raw, amount: creditsToNumber(amountMicros), maxRedemptions: max, expiresAt: normalizedExpiry };
+}
+
+export function redeemCreditActivationCode(userId, code) {
+  const normalized = normalizeActivationCode(code);
+  if (normalized.length < 8 || normalized.length > 128) throw creditError("激活码格式无效", "CREDIT_CODE_INVALID", 400);
+  const user = getAppUser(userId);
+  if (!user) throw creditError("用户不存在或已停用", "USER_NOT_FOUND", 404);
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const now = new Date().toISOString();
+    const activation = database.prepare(`
+      SELECT id, code_hint AS codeHint, amount_micros AS amountMicros, max_redemptions AS maxRedemptions,
+             redeemed_count AS redeemedCount, expires_at AS expiresAt
+      FROM credit_activation_codes
+      WHERE code_hash = ? AND active = 1
+        AND (expires_at IS NULL OR expires_at > ?)
+        AND redeemed_count < max_redemptions
+    `).get(hashActivationCode(normalized), now);
+    if (!activation) throw creditError("激活码无效、已过期或已兑换完", "CREDIT_CODE_INVALID", 400);
+    const duplicate = database.prepare("SELECT 1 FROM credit_redemptions WHERE code_id = ? AND user_id = ?").get(activation.id, user.id);
+    if (duplicate) throw creditError("当前用户已经兑换过这个激活码", "CREDIT_CODE_ALREADY_REDEEMED", 409);
+    const current = ensureCreditAccount(user.id);
+    const nextBalance = Number(current.balanceMicros || 0) + Number(activation.amountMicros || 0);
+    database.prepare("UPDATE credit_accounts SET balance_micros = ?, updated_at = ? WHERE user_id = ?").run(nextBalance, now, user.id);
+    database.prepare("UPDATE credit_activation_codes SET redeemed_count = redeemed_count + 1 WHERE id = ?").run(activation.id);
+    database.prepare("INSERT INTO credit_redemptions (id, code_id, user_id, amount_micros, redeemed_at) VALUES (?, ?, ?, ?, ?)").run(crypto.randomUUID(), activation.id, user.id, activation.amountMicros, now);
+    insertCreditLedger({ userId: user.id, deltaMicros: activation.amountMicros, balanceAfterMicros: nextBalance, entryType: "grant", referenceId: activation.id, description: "兑换激活码", metadata: { codeHint: `••••${activation.codeHint || ""}` } });
+    database.exec("COMMIT");
+    return { amount: creditsToNumber(activation.amountMicros), account: getCreditAccount(user.id) };
+  } catch (error) {
+    try { database.exec("ROLLBACK"); } catch {}
+    throw error;
+  }
+}
+
+export function listCreditActivationCodes(limit = 100) {
+  const safeLimit = Math.min(500, Math.max(1, Number(limit) || 100));
+  return database.prepare(`
+    SELECT id, code_hint AS codeHint, amount_micros AS amountMicros,
+           max_redemptions AS maxRedemptions, redeemed_count AS redeemedCount,
+           expires_at AS expiresAt, created_by_user_id AS createdByUserId,
+           created_at AS createdAt, active
+    FROM credit_activation_codes
+    ORDER BY created_at DESC
+    LIMIT ?
+  `).all(safeLimit).map((row) => ({ ...row, amount: creditsToNumber(row.amountMicros), active: Boolean(row.active) }));
+}
+
 function avatarColorFor(value) {
   const colors = ["#4D6BFE", "#2F7DE1", "#159A8C", "#7A5AF8", "#D97706", "#DB3B67"];
   const hash = [...value].reduce((total, character) => ((total * 31) + character.codePointAt(0)) >>> 0, 7);
@@ -543,6 +813,7 @@ export function createAppUser({ name, role = "member", avatarColor = null, creat
       id, display_name, role, avatar_color, is_active, created_by_user_id, created_at
     ) VALUES (?, ?, ?, ?, 1, ?, ?)
   `).run(id, displayName, normalizedRole, normalizedColor, createdByUserId, new Date().toISOString());
+  ensureCreditAccount(id);
   return getAppUser(id);
 }
 
@@ -2243,6 +2514,8 @@ export function getDatabaseStats() {
     localAssets: database.prepare("SELECT COUNT(*) AS count FROM assets WHERE local_file IS NOT NULL").get().count,
     materials: database.prepare("SELECT COUNT(*) AS count FROM materials").get().count,
     characters: database.prepare("SELECT COUNT(*) AS count FROM characters").get().count,
+    creditAccounts: database.prepare("SELECT COUNT(*) AS count FROM credit_accounts").get().count,
+    creditLedgerEntries: database.prepare("SELECT COUNT(*) AS count FROM credit_ledger").get().count,
     databaseBytes: fs.statSync(databasePath).size,
   };
 }
