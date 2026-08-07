@@ -4,7 +4,7 @@ import {
   Database, FileAudio, FileVideo, Gauge, Languages, LoaderCircle, Mic2,
   Paperclip, Radio, Settings2, Trash2, UploadCloud, X, Zap,
 } from "lucide-react";
-import { apiRequest, getProvider, uploadBinary } from "./api.js";
+import { apiRequest, apiUrl, fetchAuthenticatedMedia, getProvider, uploadBinary } from "./api.js";
 
 const FALLBACK_TEMPLATE = {
   provider: { id: "bailian", label: "阿里云百炼", description: "百炼 OpenAI 兼容接口" },
@@ -20,7 +20,7 @@ const FALLBACK_TEMPLATE = {
       id: "recommended",
       label: "推荐",
       description: "优先用于文件转写",
-      models: [{ id: "qwen3-asr-flash", name: "多语种高性价比", badge: "推荐", description: "多语种识别质量、速度与成本均衡", fileCompatible: true }],
+      models: [{ id: "qwen3-asr-flash", name: "多语种高性价比", badge: "推荐", description: "多语种识别质量、速度与成本均衡", transport: "bailian-qwen3-sync", acceptsFile: true, supportsVideo: true, maxBytes: 10 * 1024 * 1024, maxDurationSeconds: 300 }],
     }],
   },
 };
@@ -42,6 +42,40 @@ function formatDuration(milliseconds) {
 function formatDate(value) {
   if (!value) return "刚刚";
   return new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+}
+
+function formatLimit(seconds) {
+  if (!seconds) return "以服务商限制为准";
+  if (seconds >= 3600) return `${seconds / 3600} 小时`;
+  return `${seconds / 60} 分钟`;
+}
+
+function statusLabel(status) {
+  return ({ queued: "等待处理", running: "正在转写", completed: "识别完成", failed: "识别失败" })[status] || "处理中";
+}
+
+function formatTimestamp(value) {
+  const milliseconds = Number(value);
+  if (!Number.isFinite(milliseconds)) return "—";
+  const totalSeconds = Math.floor(milliseconds / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = String(totalSeconds % 60).padStart(2, "0");
+  return `${minutes}:${seconds}`;
+}
+
+function downsamplePcm16(input, inputSampleRate, outputSampleRate = 16000) {
+  if (!input?.length) return new Int16Array();
+  const ratio = inputSampleRate / outputSampleRate;
+  const output = new Int16Array(Math.max(1, Math.floor(input.length / ratio)));
+  for (let index = 0; index < output.length; index += 1) {
+    const start = Math.floor(index * ratio);
+    const end = Math.min(input.length, Math.floor((index + 1) * ratio));
+    let sum = 0;
+    for (let cursor = start; cursor < end; cursor += 1) sum += input[cursor];
+    const sample = Math.max(-1, Math.min(1, sum / Math.max(1, end - start)));
+    output[index] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+  }
+  return output;
 }
 
 function readMediaDuration(file) {
@@ -80,9 +114,9 @@ function ModelMenu({ groups, groupId, setGroupId, model, setModel, open, setOpen
           <span><b>{item.name}<em>{item.badge}</em></b><small>{item.description}</small><code>{item.id}</code></span>{model === item.id && <Check/>}
         </button>)}
       </div>
-      {activeGroup?.id === "realtime" && <p className="audio-realtime-note"><Radio/>实时型号采用独立会话协议，已单独归类；普通文件不会错误发送到实时接口。</p>}
-      {activeGroup?.id === "long" && <p className="audio-realtime-note"><Clock3/>长音频型号采用提交与轮询协议，已保留为独立模板入口，不会误发到短音频接口。</p>}
-      {activeGroup?.id === "enhanced" && <p className="audio-realtime-note"><AudioLines/>复杂音频型号需要 DashScope 专用请求模板，不会套用当前 Qwen3-ASR 的兼容协议。</p>}
+      {activeGroup?.id === "realtime" && <p className="audio-realtime-note"><Radio/>选择后，基础参数会切换成麦克风实时听写，并使用独立 WebSocket 会话。</p>}
+      {activeGroup?.id === "long" && <p className="audio-realtime-note"><Clock3/>最高 2GB / 12 小时；文件上传后异步提交，任务状态会自动轮询。</p>}
+      {activeGroup?.id === "enhanced" && <p className="audio-realtime-note"><AudioLines/>适合音乐、环境声或复杂音轨，使用百炼多模态语音识别端点。</p>}
     </div>}
   </div>;
 }
@@ -108,12 +142,28 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
   const [runs, setRuns] = useState([]);
   const [selectedRun, setSelectedRun] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [mediaPreviewUrl, setMediaPreviewUrl] = useState("");
+  const [mediaPreviewError, setMediaPreviewError] = useState("");
+  const [realtimeSession, setRealtimeSession] = useState(null);
+  const [realtimeTranscript, setRealtimeTranscript] = useState("");
+  const [realtimeSeconds, setRealtimeSeconds] = useState(0);
   const inputRef = useRef(null);
   const modelRoot = useRef(null);
+  const realtimeRefs = useRef({ stream: null, context: null, source: null, processor: null, sendChain: Promise.resolve(), sequence: 0 });
 
   const allModels = useMemo(() => template.tool.modelGroups.flatMap((group) => group.models), [template]);
   const selectedModel = allModels.find((item) => item.id === model);
-  const fileCompatible = selectedModel?.fileCompatible !== false;
+  const isRealtime = selectedModel?.acceptsRealtime === true;
+  const acceptsFile = selectedModel?.acceptsFile !== false;
+  const selectedMaxBytes = selectedModel?.maxBytes || template.tool.maxBytes;
+  const selectedMaxDurationSeconds = selectedModel?.maxDurationSeconds || template.tool.maxDurationSeconds || null;
+  const fileIssue = useMemo(() => {
+    if (!file || isRealtime) return "";
+    if (file.size > selectedMaxBytes) return `文件超过当前模型的 ${Math.round(selectedMaxBytes / 1024 / 1024)}MB 上限`;
+    if (selectedMaxDurationSeconds && durationMs > selectedMaxDurationSeconds * 1000) return `音视频时长超过当前模型的 ${formatLimit(selectedMaxDurationSeconds)}上限`;
+    if (mode === "media" && selectedModel?.supportsVideo === false && file.type.startsWith("video/")) return "当前模型不支持视频容器，请更换模型或上传音频";
+    return "";
+  }, [file, durationMs, mode, selectedMaxBytes, selectedMaxDurationSeconds, selectedModel, isRealtime]);
 
   useEffect(() => {
     Promise.all([
@@ -125,7 +175,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
       setProvider(providerData);
       setTemplate(nextTemplate);
       setAdvancedValues(initialFieldValues(nextTemplate.tool.advancedFields));
-      const preferred = nextTemplate.tool.modelGroups.flatMap((group) => group.models).find((item) => item.fileCompatible !== false);
+      const preferred = nextTemplate.tool.modelGroups.flatMap((group) => group.models).find((item) => item.acceptsFile !== false);
       if (preferred) setModel(preferred.id);
       setRuns(history.runs || []);
       setSelectedRun(history.runs?.[0] || null);
@@ -145,25 +195,173 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
     };
   }, [modelMenuOpen]);
 
+  useEffect(() => {
+    let canceled = false;
+    let objectUrl = "";
+    setMediaPreviewUrl("");
+    setMediaPreviewError("");
+    if (!selectedRun?.sourceArchived) return undefined;
+    const mediaPath = `/api/audio-transcription-runs/${encodeURIComponent(selectedRun.id)}/media`;
+    if (selectedRun.sourceByteSize > 80 * 1024 * 1024) {
+      setMediaPreviewUrl(apiUrl(mediaPath));
+      return undefined;
+    }
+    fetchAuthenticatedMedia(mediaPath).then((blob) => {
+      if (canceled) return;
+      objectUrl = URL.createObjectURL(blob);
+      setMediaPreviewUrl(objectUrl);
+    }).catch((error) => { if (!canceled) setMediaPreviewError(error.message); });
+    return () => { canceled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [selectedRun?.id, selectedRun?.sourceArchived]);
+
+  useEffect(() => {
+    const pending = runs.filter((run) => ["queued", "running"].includes(run.taskStatus));
+    if (!pending.length) return undefined;
+    let active = true;
+    const refresh = async () => {
+      const updates = await Promise.all(pending.map((run) => apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(run.id)}/refresh`, { method: "POST" }).then((result) => result.run).catch(() => null)));
+      if (!active) return;
+      setRuns((items) => items.map((item) => updates.find((update) => update?.id === item.id) || item));
+      setSelectedRun((current) => updates.find((update) => update?.id === current?.id) || current);
+    };
+    const timer = window.setInterval(refresh, 3500);
+    refresh();
+    return () => { active = false; window.clearInterval(timer); };
+  }, [runs.map((run) => `${run.id}:${run.taskStatus}`).join("|")]);
+
+  useEffect(() => {
+    if (!realtimeSession?.id) return undefined;
+    const timer = window.setInterval(async () => {
+      try {
+        const result = await apiRequest(`/api/audio/realtime/sessions/${encodeURIComponent(realtimeSession.id)}/events?after=${realtimeRefs.current.sequence}`);
+        realtimeRefs.current.sequence = result.sequence || realtimeRefs.current.sequence;
+        setRealtimeTranscript(result.transcriptText || "");
+        if (result.error) notify(result.error);
+      } catch {}
+    }, 650);
+    const clock = window.setInterval(() => setRealtimeSeconds((value) => value + 1), 1000);
+    return () => { window.clearInterval(timer); window.clearInterval(clock); };
+  }, [realtimeSession?.id]);
+
+  useEffect(() => {
+    if (realtimeSession?.model && model !== realtimeSession.model) setModel(realtimeSession.model);
+  }, [model, realtimeSession?.model]);
+
+  useEffect(() => () => {
+    const refs = realtimeRefs.current;
+    refs.processor?.disconnect();
+    refs.source?.disconnect();
+    refs.stream?.getTracks().forEach((track) => track.stop());
+    refs.context?.close().catch(() => {});
+    if (refs.sessionId) {
+      flushRealtimeChunks(refs.sessionId);
+      refs.sendChain.finally(() => apiRequest(`/api/audio/realtime/sessions/${encodeURIComponent(refs.sessionId)}/finish`, { method: "POST" }).catch(() => {}));
+    }
+  }, []);
+
   async function chooseFile(nextFile) {
     if (!nextFile) return;
     const extension = nextFile.name.split(".").pop()?.toLowerCase() || "";
     if (!template.tool.acceptedExtensions.includes(extension)) return notify(`暂不支持 .${extension || "未知"} 文件`);
-    if (nextFile.size > template.tool.maxBytes) return notify(`文件不能超过 ${Math.round(template.tool.maxBytes / 1024 / 1024)}MB`);
+    if (nextFile.size > selectedMaxBytes) return notify(`当前模型的文件上限为 ${Math.round(selectedMaxBytes / 1024 / 1024)}MB`);
     if (mode === "audio" && nextFile.type.startsWith("video/")) return notify("音频转写模式只接收音频；请切换到音视频转写");
+    if (nextFile.type.startsWith("video/") && selectedModel?.supportsVideo === false) return notify("当前模型只接受音频文件，请选择支持视频音轨的模型");
     setFile(nextFile);
-    setDurationMs(await readMediaDuration(nextFile));
+    const nextDuration = await readMediaDuration(nextFile);
+    setDurationMs(nextDuration);
+    if (selectedMaxDurationSeconds && nextDuration > selectedMaxDurationSeconds * 1000) notify(`当前模型最长支持 ${formatLimit(selectedMaxDurationSeconds)}，请切换到长音频模型`);
   }
 
-  async function submit() {
-    if (!file || submitting) return;
+  function releaseMicrophone() {
+    const refs = realtimeRefs.current;
+    refs.processor?.disconnect();
+    refs.source?.disconnect();
+    refs.stream?.getTracks().forEach((track) => track.stop());
+    refs.context?.close().catch(() => {});
+    refs.processor = null;
+    refs.source = null;
+    refs.stream = null;
+    refs.context = null;
+  }
+
+  function flushRealtimeChunks(sessionId) {
+    const refs = realtimeRefs.current;
+    if (!sessionId || !refs.pendingPcm?.length) return;
+    const body = new Blob(refs.pendingPcm, { type: "application/octet-stream" });
+    refs.pendingPcm = [];
+    refs.pendingBytes = 0;
+    refs.sendChain = refs.sendChain.then(() => uploadBinary(`/api/audio/realtime/sessions/${encodeURIComponent(sessionId)}/chunks`, body, { "Content-Type": "application/octet-stream" })).catch((error) => notify(`实时音频发送失败：${error.message}`));
+  }
+
+  async function startRealtime() {
+    if (submitting || realtimeSession) return;
     if (!provider?.hasApiKey) {
       notify("请先在设置中配置服务商 API Key");
       openSettings();
       return;
     }
-    if (!fileCompatible) {
-      notify("该型号属于实时会话模型，请切回推荐或文件识别模型");
+    setSubmitting(true);
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }, video: false });
+      const result = await apiRequest("/api/audio/realtime/sessions", { method: "POST", body: JSON.stringify({ model, parameters: advancedValues }) });
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      const context = new AudioContextClass();
+      const source = context.createMediaStreamSource(stream);
+      const processor = context.createScriptProcessor(4096, 1, 1);
+      realtimeRefs.current = { stream, context, source, processor, sendChain: Promise.resolve(), sequence: 0, sessionId: result.session.id, pendingPcm: [], pendingBytes: 0 };
+      processor.onaudioprocess = (event) => {
+        const pcm = downsamplePcm16(event.inputBuffer.getChannelData(0), context.sampleRate);
+        if (!pcm.length) return;
+        realtimeRefs.current.pendingPcm.push(pcm);
+        realtimeRefs.current.pendingBytes += pcm.byteLength;
+        if (realtimeRefs.current.pendingBytes >= 12800) flushRealtimeChunks(result.session.id);
+      };
+      source.connect(processor);
+      processor.connect(context.destination);
+      setRealtimeTranscript("");
+      setRealtimeSeconds(0);
+      setRealtimeSession(result.session);
+      notify("实时听写已开始");
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      notify(`无法开始实时听写：${error.message}`);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function stopRealtime() {
+    if (!realtimeSession || submitting) return;
+    setSubmitting(true);
+    releaseMicrophone();
+    try {
+      flushRealtimeChunks(realtimeSession.id);
+      await realtimeRefs.current.sendChain;
+      const result = await apiRequest(`/api/audio/realtime/sessions/${encodeURIComponent(realtimeSession.id)}/finish`, { method: "POST" });
+      setRuns((items) => [result.run, ...items.filter((item) => item.id !== result.run.id)]);
+      setSelectedRun(result.run);
+      realtimeRefs.current.sessionId = null;
+      setRealtimeSession(null);
+      setRealtimeTranscript("");
+      notify(result.run.taskStatus === "completed" ? "实时听写已结束并保存" : "实时听写已结束，请查看失败详情");
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function submit() {
+    if (isRealtime) return realtimeSession ? stopRealtime() : startRealtime();
+    if (!file || submitting || fileIssue) return;
+    if (!provider?.hasApiKey) {
+      notify("请先在设置中配置服务商 API Key");
+      openSettings();
+      return;
+    }
+    if (!acceptsFile) {
+      notify("该型号需要使用实时会话");
       return;
     }
     setSubmitting(true);
@@ -179,7 +377,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
       });
       setRuns((items) => [result.run, ...items.filter((item) => item.id !== result.run.id)]);
       setSelectedRun(result.run);
-      notify("音频识别完成，结果与运行数据已保存");
+      notify(["queued", "running"].includes(result.run.taskStatus) ? "长音频任务已提交，将在后台持续更新" : "音频识别完成，结果与运行数据已保存");
     } catch (error) {
       if (error.payload?.run) {
         setRuns((items) => [error.payload.run, ...items.filter((item) => item.id !== error.payload.run.id)]);
@@ -213,28 +411,33 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
       </nav>
       <div className="audio-input-scroll">
         {inputStage === "basic" ? <div className="text-stage-content">
-          <section className="audio-input-card">
+          {!isRealtime && <section className="audio-input-card">
             <header><span><AudioLines/></span><b>识别模式</b></header>
             <div className="audio-mode-grid">
               {template.tool.modes.map((item) => <button type="button" className={mode === item.id ? "active" : ""} key={item.id} onClick={() => { setMode(item.id); if (item.id === "audio" && file?.type.startsWith("video/")) { setFile(null); setDurationMs(null); } }}>
                 {item.id === "audio" ? <FileAudio/> : <FileVideo/>}<span><b>{item.label}</b><small>{item.description}</small></span>{mode === item.id && <Check/>}
               </button>)}
             </div>
-          </section>
-          <section className="audio-input-card">
+          </section>}
+          {!isRealtime ? <section className="audio-input-card">
             <header><span><Paperclip/></span><b>识别素材</b></header>
             {!file ? <button type="button" className={`audio-dropzone ${dragging ? "dragging" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
-              <UploadCloud/><b>拖入文件或点击选择</b><small>{mode === "audio" ? "MP3 / WAV / M4A / FLAC / OGG" : "音频或 MP4 / WebM"} · 最大 {Math.round(template.tool.maxBytes / 1024 / 1024)}MB</small>
-            </button> : <article className="audio-source-file">
+              <UploadCloud/><b>拖入文件或点击选择</b><small>{mode === "audio" ? "MP3 / WAV / M4A / FLAC / OGG" : "音频或 MP4 / WebM"} · {Math.round(selectedMaxBytes / 1024 / 1024)}MB / {formatLimit(selectedMaxDurationSeconds)}</small>
+            </button> : <article className={`audio-source-file ${fileIssue ? "invalid" : ""}`}>
               <span>{file.type.startsWith("video/") ? <FileVideo/> : <FileAudio/>}</span><div><b>{file.name}</b><small>{formatDuration(durationMs)} · {formatBytes(file.size)} · {file.type || "未知格式"}</small></div><button type="button" aria-label="移除识别素材" onClick={() => { setFile(null); setDurationMs(null); }}><X/></button>
             </article>}
+            {fileIssue && <p className="audio-file-issue"><CircleHelp/>{fileIssue}</p>}
             <input ref={inputRef} className="sr-only" type="file" accept={mode === "audio" ? "audio/*,.mp3,.wav,.m4a,.flac,.ogg,.aac" : "audio/*,video/mp4,video/webm,.mp3,.wav,.m4a,.flac,.ogg,.aac,.mp4,.webm"} onChange={(event) => { chooseFile(event.target.files?.[0]); event.target.value = ""; }}/>
-          </section>
+          </section> : <section className="audio-input-card audio-realtime-card">
+            <header><span><Radio/></span><b>实时听写</b><i className={realtimeSession ? "recording" : ""}>{realtimeSession ? "录音中" : "等待开始"}</i></header>
+            <div className="audio-realtime-visual"><span><Mic2/></span><b>{realtimeSession ? `${String(Math.floor(realtimeSeconds / 60)).padStart(2, "0")}:${String(realtimeSeconds % 60).padStart(2, "0")}` : "麦克风实时输入"}</b><small>16 kHz · 单声道 · 服务端自动断句</small></div>
+            <div className="audio-realtime-live">{realtimeTranscript || (realtimeSession ? "正在聆听，识别文字会实时显示在这里…" : "开始后，临时结果与最终断句会同步显示。")}</div>
+          </section>}
         </div> : <div className="text-stage-content">
           <section className="audio-input-card audio-model-card">
             <header><span><Mic2/></span><b>识别模型</b></header>
             <ModelMenu groups={template.tool.modelGroups} groupId={modelGroup} setGroupId={setModelGroup} model={model} setModel={setModel} open={modelMenuOpen} setOpen={setModelMenuOpen} rootRef={modelRoot}/>
-            <div className="audio-model-meta"><span><Database/>{template.provider.label}</span><span className={fileCompatible ? "ready" : "realtime"}>{fileCompatible ? <CircleCheck/> : <Radio/>}{fileCompatible ? "当前文件接口可用" : "需要专用协议"}</span></div>
+            <div className="audio-model-meta"><span><Database/>{template.provider.label}</span><span className={isRealtime ? "realtime" : "ready"}>{isRealtime ? <Radio/> : <CircleCheck/>}{isRealtime ? "实时会话" : `${Math.round(selectedMaxBytes / 1024 / 1024)}MB · ${formatLimit(selectedMaxDurationSeconds)}`}</span></div>
           </section>
           <section className="audio-input-card">
             <header><span><Settings2/></span><b>{template.provider.label}参数</b></header>
@@ -249,7 +452,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
         </div>}
       </div>
       <footer className="audio-submit-footer">
-        <button type="button" disabled={!file || submitting || !fileCompatible} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : <Zap/>}<span>{submitting ? "正在上传并识别" : fileCompatible ? "开始音频识别" : "该型号需专用协议"}</span></button>
+        <button type="button" className={realtimeSession ? "stop-realtime" : ""} disabled={submitting || (!isRealtime && (!file || Boolean(fileIssue) || !acceptsFile))} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : isRealtime ? <Radio/> : <Zap/>}<span>{submitting ? (isRealtime ? "正在处理实时会话" : "正在上传并识别") : isRealtime ? (realtimeSession ? "结束并保存实时听写" : "开始实时听写") : selectedModel?.transport === "bailian-filetrans" ? "提交长音频任务" : "开始音频识别"}</span></button>
         <small><i className={provider?.hasApiKey ? "connected" : ""}/>{provider?.hasApiKey ? `${template.provider.label} · ${model}` : "服务商尚未配置"}</small>
       </footer>
     </aside>
@@ -258,14 +461,17 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
       <header className="audio-result-head"><div><h2>音频识别结果</h2><small>{runs.length} 条本地记录</small></div><button type="button" disabled={!selectedRun} onClick={removeRun}><Trash2/>删除记录</button></header>
       {runs.length > 0 && <div className="audio-history-strip"><span><Clock3/>识别记录</span><div>{runs.slice(0, 8).map((run) => <button type="button" className={selectedRun?.id === run.id ? "active" : ""} key={run.id} onClick={() => setSelectedRun(run)}><b>{run.sourceName}</b><small>{run.model} · {formatDate(run.createdAt)}</small></button>)}</div></div>}
       <div className="audio-result-scroll">
-        {submitting ? <div className="audio-processing"><span><LoaderCircle className="rotating"/></span><h3>正在识别音频</h3><p>本地文件正在流式上传到后端，后端会按当前服务商模板调用真实识别接口。</p></div> : selectedRun ? <article className={`audio-transcript-result ${selectedRun.taskStatus}`}>
-          <header><div><span>{selectedRun.taskStatus === "completed" ? <CircleCheck/> : <CircleHelp/>}</span><p><b>{selectedRun.taskStatus === "completed" ? "识别完成" : "识别失败"}</b><small>{selectedRun.sourceName} · {formatDuration(selectedRun.sourceDurationMs)}</small></p></div>{selectedRun.transcriptText && <button type="button" onClick={() => { navigator.clipboard.writeText(selectedRun.transcriptText); notify("识别文本已复制"); }}><Copy/>复制文本</button>}</header>
-          {selectedRun.taskStatus === "completed" ? <div className="audio-transcript-copy">{selectedRun.transcriptText || "模型返回成功，但没有可显示的转写正文。"}</div> : <div className="audio-error-copy"><CircleHelp/><div><b>{selectedRun.errorCode || "识别未完成"}</b><p>{selectedRun.errorMessage || "请检查服务商模型、文件格式和接口兼容性。"}</p></div></div>}
+        {realtimeSession ? <div className="audio-live-result"><span className="audio-live-pulse"><Radio/></span><p><b>实时听写中</b><small>{model} · {formatDuration(realtimeSeconds * 1000)}</small></p><div>{realtimeTranscript || "正在聆听…"}</div></div> : submitting ? <div className="audio-processing"><span><LoaderCircle className="rotating"/></span><h3>正在处理音频</h3><p>文件会先安全归档；长音频任务提交后将在后台持续查询真实进度。</p></div> : selectedRun ? <article className={`audio-transcript-result ${selectedRun.taskStatus}`}>
+          <header><div><span>{selectedRun.taskStatus === "completed" ? <CircleCheck/> : ["queued", "running"].includes(selectedRun.taskStatus) ? <LoaderCircle className="rotating"/> : <CircleHelp/>}</span><p><b>{statusLabel(selectedRun.taskStatus)}</b><small>{selectedRun.sourceName} · {formatDuration(selectedRun.sourceDurationMs)}</small></p></div>{selectedRun.transcriptText && <button type="button" onClick={() => { navigator.clipboard.writeText(selectedRun.transcriptText); notify("识别文本已复制"); }}><Copy/>复制文本</button>}</header>
+          {selectedRun.sourceArchived && <section className="audio-original-preview">
+            {mediaPreviewUrl ? (selectedRun.sourceMimeType?.startsWith("video/") ? <video controls preload="metadata" src={mediaPreviewUrl}/> : <audio controls preload="metadata" src={mediaPreviewUrl}/>) : <div><LoaderCircle className={mediaPreviewError ? "" : "rotating"}/><span>{mediaPreviewError || "正在载入本地原文件…"}</span></div>}
+          </section>}
+          {selectedRun.taskStatus === "completed" ? <div className="audio-transcript-copy">{selectedRun.transcriptText || "模型返回成功，但没有可显示的转写正文。"}</div> : ["queued", "running"].includes(selectedRun.taskStatus) ? <div className="audio-pending-copy"><LoaderCircle className="rotating"/><div><b>{selectedRun.taskStatus === "queued" ? "任务已进入百炼队列" : "模型正在处理长音频"}</b><p>可以离开本工具，记录会保存在本地并在返回后继续更新。</p></div></div> : <div className="audio-error-copy"><CircleHelp/><div><b>{selectedRun.errorCode || "识别未完成"}</b><p>{selectedRun.errorMessage || "请检查服务商模型、文件格式和接口兼容性。"}</p></div></div>}
           <div className="audio-run-metrics"><span><Mic2/><b>{selectedRun.model}</b><small>识别模型</small></span><span><Gauge/><b>{selectedRun.latencyMs ? `${selectedRun.latencyMs} ms` : "—"}</b><small>接口耗时</small></span><span><Database/><b>{selectedRun.sourceArchived ? "已归档" : "未归档"}</b><small>本地源文件</small></span></div>
-          {selectedRun.segments?.length > 0 && <section className="audio-segments"><h3>时间片段</h3>{selectedRun.segments.map((segment, index) => <p key={`${segment.start || 0}-${index}`}><time>{segment.start ?? "—"} – {segment.end ?? "—"}</time><span>{segment.text || ""}</span></p>)}</section>}
+          {selectedRun.segments?.length > 0 && <section className="audio-segments"><h3>时间片段</h3>{selectedRun.segments.map((segment, index) => <p key={`${segment.start || 0}-${index}`}><time>{formatTimestamp(segment.start)} – {formatTimestamp(segment.end)}</time><span>{segment.text || ""}</span></p>)}</section>}
         </article> : <div className="audio-empty-state"><span><AudioLines/></span><h3>上传音频开始识别</h3><p>左侧选择模式、提交音频，并在高级参数中选择当前服务商的 ASR 模型。识别文字和运行数据会保存在本机。</p><div><span><FileAudio/>音频文件</span><span><FileVideo/>视频音轨</span><span><Database/>SQLite 记录</span></div></div>}
       </div>
-      <footer className="audio-result-footer"><span><Database/>SQLite 已持久化 · audio_transcription_runs</span><b>{selectedRun ? `${selectedRun.taskStatus === "completed" ? "Completed" : "Failed"} · ${formatBytes(selectedRun.sourceByteSize)}` : "等待识别"}</b></footer>
+      <footer className="audio-result-footer"><span><Database/>SQLite 已持久化 · audio_transcription_runs</span><b>{realtimeSession ? "Live · 16 kHz" : selectedRun ? `${statusLabel(selectedRun.taskStatus)} · ${formatBytes(selectedRun.sourceByteSize)}` : "等待识别"}</b></footer>
     </section>
   </div>;
 }
