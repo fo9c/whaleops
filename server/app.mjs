@@ -1655,7 +1655,7 @@ function requireRealtimeSession(context, id) {
   return session;
 }
 
-async function startAudioRealtimeSession(ownerUserId, input = {}) {
+async function startAudioRealtimeSession(ownerUserId, input = {}, { onCallStart = null } = {}) {
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw apiError("请先在设置中配置服务商 API Key", 400, "PROVIDER_KEY_REQUIRED");
   const providerTemplate = resolveProviderTemplate(provider);
@@ -1680,7 +1680,11 @@ async function startAudioRealtimeSession(ownerUserId, input = {}) {
   };
   const headers = { Authorization: `Bearer ${provider.apiKey}` };
   if (profile.transport === "bailian-qwen3-realtime") headers["OpenAI-Beta"] = "realtime=v1";
-  const websocket = new WebSocket(endpoint, { headers });
+  let websocket = null;
+  // Charge immediately before opening the provider session so rejected
+  // requests cannot consume upstream resources.
+  onCallStart?.({ model, parameters, providerKey: providerTemplate.id });
+  websocket = new WebSocket(endpoint, { headers });
   session.websocket = websocket;
   websocket.on("message", (data) => realtimeMessage(session, data));
   websocket.on("error", (error) => {
@@ -1723,7 +1727,7 @@ async function startAudioRealtimeSession(ownerUserId, input = {}) {
     audioRealtimeSessions.set(id, session);
     return { id, model, status: "recording", createdAt: session.createdAt };
   } catch (error) {
-    try { websocket.close(); } catch {}
+    try { websocket?.close(); } catch {}
     try { fs.closeSync(fileDescriptor); } catch {}
     try { fs.rmSync(filePath, { force: true }); } catch {}
     throw error;
@@ -3830,12 +3834,22 @@ export async function handleApi(request, response) {
     }
     if (request.method === "POST" && url.pathname === "/api/audio/realtime/sessions") {
       const input = await readBody(request);
+      const operationId = crypto.randomUUID();
+      let providerCallAttempted = false;
       const session = await audited(context, {
         action: "model.audio.realtime.start",
         targetType: "audio_realtime_session",
         targetId: (created) => created?.id || null,
-        details: (created) => ({ model: created?.model || input.model || null, billableCall: true, providerCallAttempted: true }),
-      }, () => startAudioRealtimeSession(context.session.user.id, input));
+        details: (created) => ({ operationId, model: created?.model || input.model || null, billableCall: providerCallAttempted, providerCallAttempted }),
+      }, () => startAudioRealtimeSession(context.session.user.id, input, {
+        onCallStart: (metadata) => {
+          providerCallAttempted = true;
+          recordModelCallStart(context, "model.audio.realtime.start", operationId, "audio_realtime_session", {
+            model: metadata.model,
+            parameters: metadata.parameters,
+          });
+        },
+      }));
       return json(response, 200, { session });
     }
     if (request.method === "POST" && /^\/api\/audio\/realtime\/sessions\/[^/]+\/chunks$/.test(url.pathname)) {
