@@ -3814,7 +3814,6 @@ export async function handleApi(request, response) {
         }),
       }, () => transcribeAudioUpload(request, context.session.user.id, {
         onCallStart: (metadata) => {
-          providerCallAttempted = true;
           callMetadata = metadata;
           recordModelCallStart(context, "model.audio.transcribe", crypto.randomUUID(), "audio_transcription_run", {
             model: metadata.model,
@@ -3822,6 +3821,7 @@ export async function handleApi(request, response) {
             source: { name: metadata.sourceName, mimeType: metadata.sourceMimeType, size: metadata.sourceByteSize, durationMs: metadata.sourceDurationMs || null },
             parameters: metadata.parameters,
           });
+          providerCallAttempted = true;
         },
       }));
       return json(response, 200, { run });
@@ -3843,11 +3843,11 @@ export async function handleApi(request, response) {
         details: (created) => ({ operationId, model: created?.model || input.model || null, billableCall: providerCallAttempted, providerCallAttempted }),
       }, () => startAudioRealtimeSession(context.session.user.id, input, {
         onCallStart: (metadata) => {
-          providerCallAttempted = true;
           recordModelCallStart(context, "model.audio.realtime.start", operationId, "audio_realtime_session", {
             model: metadata.model,
             parameters: metadata.parameters,
           });
+          providerCallAttempted = true;
         },
       }));
       return json(response, 200, { session });
@@ -3926,8 +3926,8 @@ export async function handleApi(request, response) {
         body = await readBody(request);
         return createVideoTask(body, context.session.user.id, {
           onCallStart: () => {
-            providerCallAttempted = true;
             recordModelCallStart(context, "model.video.generate", operationId, "video_run", videoAuditDetails(body));
+            providerCallAttempted = true;
           },
         });
       });
@@ -4040,7 +4040,6 @@ export async function handleApi(request, response) {
         body = await readBody(request);
         return completeImageDecomposition(body, {
           onCallStart: () => {
-            providerCallAttempted = true;
             recordModelCallStart(context, "model.image.decompose", operationId, "image_analysis", {
               model: body.model || null,
               analysisType: body.analysisType || "auto",
@@ -4055,6 +4054,7 @@ export async function handleApi(request, response) {
               sliceCount: Array.isArray(body.slices) ? body.slices.length : 0,
               estimatedProviderCalls: estimateImageDecomposeCalls({ sliceCount: body.slices?.length, depth: body.depth }),
             });
+            providerCallAttempted = true;
           },
         });
       });
@@ -4085,8 +4085,8 @@ export async function handleApi(request, response) {
         body = await readBody(request);
         return completeImage(body, context.session.user.id, {
           onCallStart: () => {
-            providerCallAttempted = true;
             recordModelCallStart(context, "model.image.generate", operationId, "image_run", imageAuditDetails(body));
+            providerCallAttempted = true;
           },
         });
       });
@@ -4187,8 +4187,8 @@ export async function handleApi(request, response) {
         body = await readBody(request);
         return streamChat(body, response, context.session.user.id, {
           onCallStart: () => {
-            providerCallAttempted = true;
             recordModelCallStart(context, "model.text.generate", operationId, "conversation", textAuditDetails(body));
+            providerCallAttempted = true;
           },
         });
       });
@@ -4217,8 +4217,8 @@ export async function handleApi(request, response) {
         body = await readBody(request);
         return completeChat(body, context.session.user.id, {
           onCallStart: () => {
-            providerCallAttempted = true;
             recordModelCallStart(context, "model.text.generate", operationId, "conversation", textAuditDetails(body));
+            providerCallAttempted = true;
           },
         });
       });
