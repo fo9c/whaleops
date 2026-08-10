@@ -129,6 +129,13 @@ export function publicCreditPricing() {
     perSecondPoints: rule.perSecondPoints ?? null,
     qualityMultipliers: rule.qualityMultipliers || null,
     models: Object.keys(rule.models || {}),
+    modelOverrides: Object.fromEntries(Object.entries(rule.models || {}).map(([model, override]) => [model, {
+      basePoints: override.basePoints ?? null,
+      perMinutePoints: override.perMinutePoints ?? null,
+      perProviderCallPoints: override.perProviderCallPoints ?? null,
+      perSecondPoints: override.perSecondPoints ?? null,
+      qualityMultipliers: override.qualityMultipliers || null,
+    }])),
     pricingVersion: CREDIT_PRICING_VERSION,
   }));
 }
