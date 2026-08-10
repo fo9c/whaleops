@@ -58,6 +58,7 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
   const initial = await request(baseUrl, "/api/credits", member.headers);
   assert.equal(initial.response.status, 200);
   assert.equal(initial.payload.account.balance, 100);
+  assert.ok(initial.payload.pricingVersion);
 
   const created = await request(baseUrl, "/api/credits/activation-codes", admin.headers, { method: "POST", body: { amount: "12.5", maxRedemptions: 1 } });
   assert.equal(created.response.status, 201);
