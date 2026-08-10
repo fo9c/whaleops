@@ -2521,7 +2521,8 @@ function imageAuditDetails(input = {}) {
 }
 
 function estimateImageDecomposeCalls(input = {}) {
-  const sliceCount = Math.max(0, Math.min(24, Number(input.sliceCount ?? input.slices?.length) || 0));
+  const maxSlices = input.depth === "precise" ? 24 : 10;
+  const sliceCount = Math.max(0, Math.min(maxSlices, Number(input.sliceCount ?? input.slices?.length) || 0));
   if (!sliceCount) return 1;
   const batchSize = input.depth === "precise" ? 4 : 5;
   // Long-image decomposition performs an overview call, one call per slice
