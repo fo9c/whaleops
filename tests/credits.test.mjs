@@ -90,3 +90,22 @@ test("模型计价按数量、画质和时长换算为微积分", async () => {
   assert.equal(calculateCreditCost("model.video.generate", { duration: 10, resolution: "1080P" }).points, 4);
   assert.equal(calculateCreditCost("model.audio.transcribe", { durationMs: 90_000 }).points, 0.15);
 });
+
+test("服务端可通过环境配置覆盖模型计价并保留基础倍率", async () => {
+  const previous = process.env.YINGYAN_CREDIT_PRICING_JSON;
+  const previousVersion = process.env.YINGYAN_CREDIT_PRICING_VERSION;
+  process.env.YINGYAN_CREDIT_PRICING_JSON = JSON.stringify({
+    "model.video.generate": { perSecondPoints: 0.35, models: { "wan3.0-video-prime": { qualityMultipliers: { "720P": 1.5 } } } },
+  });
+  process.env.YINGYAN_CREDIT_PRICING_VERSION = "catalog-test-1";
+  try {
+    const pricing = await import(`../server/credit-pricing.mjs?override-test=${Date.now()}`);
+    assert.equal(pricing.calculateCreditCost("model.video.generate", { model: "wan3.0-video-prime", duration: 10, resolution: "720P" }).points, 5.25);
+    assert.equal(pricing.publicCreditPricing().find((item) => item.ruleKey === "model.video.generate").pricingVersion, "catalog-test-1");
+  } finally {
+    if (previous === undefined) delete process.env.YINGYAN_CREDIT_PRICING_JSON;
+    else process.env.YINGYAN_CREDIT_PRICING_JSON = previous;
+    if (previousVersion === undefined) delete process.env.YINGYAN_CREDIT_PRICING_VERSION;
+    else process.env.YINGYAN_CREDIT_PRICING_VERSION = previousVersion;
+  }
+});
