@@ -90,7 +90,7 @@ import {
   redeemCreditActivationCode,
 } from "./store.mjs";
 import { assetDownloadName, attachmentDisposition } from "./download-name.mjs";
-import { calculateCreditCost, publicCreditPricing, CREDIT_PRICING_VERSION } from "./credit-pricing.mjs";
+import { calculateCreditCost, publicCreditPricing, CREDIT_PRICING_VERSION, CREDIT_PRICING_SOURCE } from "./credit-pricing.mjs";
 
 const webDataCollector = createWebDataCollector({ dataDirectory: storageInfo.dataDirectory });
 const xiaohongshuWebCollector = createXiaohongshuWebCollector({ dataDirectory: storageInfo.dataDirectory });
@@ -2854,6 +2854,7 @@ function recordModelCallStart(context, action, operationId, targetType, details)
         ruleKey: credit.ruleKey,
         explanation: credit.explanation,
         pricingVersion: CREDIT_PRICING_VERSION,
+        pricingSource: CREDIT_PRICING_SOURCE,
         balanceAfter: charged?.account?.balance ?? null,
       },
       ...details,
@@ -3066,6 +3067,7 @@ export async function handleApi(request, response) {
         account,
         ledger: listCreditLedger(context.session.user.id, url.searchParams.get("limit") || 20),
         pricingVersion: CREDIT_PRICING_VERSION,
+        pricingSource: CREDIT_PRICING_SOURCE,
         pricing: publicCreditPricing(),
       });
     }
@@ -3076,7 +3078,7 @@ export async function handleApi(request, response) {
       });
     }
     if (request.method === "GET" && url.pathname === "/api/credits/pricing") {
-      return json(response, 200, { currency: "CNY", pointsPerYuan: 1, pricingVersion: CREDIT_PRICING_VERSION, pricing: publicCreditPricing() });
+      return json(response, 200, { currency: "CNY", pointsPerYuan: 1, pricingVersion: CREDIT_PRICING_VERSION, pricingSource: CREDIT_PRICING_SOURCE, pricing: publicCreditPricing() });
     }
     if (request.method === "POST" && url.pathname === "/api/credits/redeem") {
       let body = {};
