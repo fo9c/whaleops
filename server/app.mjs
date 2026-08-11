@@ -90,7 +90,7 @@ import {
   redeemCreditActivationCode,
 } from "./store.mjs";
 import { assetDownloadName, attachmentDisposition } from "./download-name.mjs";
-import { calculateCreditCost, publicCreditPricing } from "./credit-pricing.mjs";
+import { calculateCreditCost, publicCreditPricing, CREDIT_PRICING_VERSION } from "./credit-pricing.mjs";
 
 const webDataCollector = createWebDataCollector({ dataDirectory: storageInfo.dataDirectory });
 const xiaohongshuWebCollector = createXiaohongshuWebCollector({ dataDirectory: storageInfo.dataDirectory });
@@ -2853,6 +2853,7 @@ function recordModelCallStart(context, action, operationId, targetType, details)
         currency: credit.currency,
         ruleKey: credit.ruleKey,
         explanation: credit.explanation,
+        pricingVersion: CREDIT_PRICING_VERSION,
         balanceAfter: charged?.account?.balance ?? null,
       },
       ...details,
@@ -3074,7 +3075,7 @@ export async function handleApi(request, response) {
       });
     }
     if (request.method === "GET" && url.pathname === "/api/credits/pricing") {
-      return json(response, 200, { currency: "CNY", pointsPerYuan: 1, pricing: publicCreditPricing() });
+      return json(response, 200, { currency: "CNY", pointsPerYuan: 1, pricingVersion: CREDIT_PRICING_VERSION, pricing: publicCreditPricing() });
     }
     if (request.method === "POST" && url.pathname === "/api/credits/redeem") {
       let body = {};
