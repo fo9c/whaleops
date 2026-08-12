@@ -3065,6 +3065,7 @@ export async function handleApi(request, response) {
       return json(response, 200, {
         account,
         ledger: listCreditLedger(context.session.user.id, url.searchParams.get("limit") || 20),
+        pricingVersion: CREDIT_PRICING_VERSION,
         pricing: publicCreditPricing(),
       });
     }
