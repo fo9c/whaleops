@@ -5,7 +5,6 @@ import {
   Paperclip, Radio, Settings2, Trash2, UploadCloud, X, Zap,
 } from "lucide-react";
 import { apiRequest, apiUrl, fetchAuthenticatedMedia, getProvider, uploadBinary } from "./api.js";
-import { CreditCost } from "./credit-preview.jsx";
 
 const FALLBACK_TEMPLATE = {
   provider: { id: "bailian", label: "阿里云百炼", description: "百炼 OpenAI 兼容接口" },
@@ -453,7 +452,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
         </div>}
       </div>
       <footer className="audio-submit-footer">
-        <button type="button" className={`audio-submit-button ${realtimeSession ? "stop-realtime" : ""}`} disabled={submitting || (!isRealtime && (!file || Boolean(fileIssue) || !acceptsFile))} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : isRealtime ? <Radio/> : <Zap/>}<span className="submit-credit-label"><b>{submitting ? (isRealtime ? "正在处理实时会话" : "正在上传并识别") : isRealtime ? (realtimeSession ? "结束并保存实时听写" : "开始实时听写") : selectedModel?.transport === "bailian-filetrans" ? "提交长音频任务" : "开始音频识别"}</b><CreditCost action={isRealtime ? "model.audio.realtime.start" : "model.audio.transcribe"} details={{ model, durationMs: isRealtime ? realtimeSeconds * 1000 : durationMs }} minimum={isRealtime && !realtimeSession}/></span></button>
+        <button type="button" className={realtimeSession ? "stop-realtime" : ""} disabled={submitting || (!isRealtime && (!file || Boolean(fileIssue) || !acceptsFile))} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : isRealtime ? <Radio/> : <Zap/>}<span>{submitting ? (isRealtime ? "正在处理实时会话" : "正在上传并识别") : isRealtime ? (realtimeSession ? "结束并保存实时听写" : "开始实时听写") : selectedModel?.transport === "bailian-filetrans" ? "提交长音频任务" : "开始音频识别"}</span></button>
         <small><i className={provider?.hasApiKey ? "connected" : ""}/>{provider?.hasApiKey ? `${template.provider.label} · ${model}` : "服务商尚未配置"}</small>
       </footer>
     </aside>
