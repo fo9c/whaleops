@@ -103,7 +103,11 @@ export function calculateCreditCost(action, details = {}) {
     return pointsResult(action, rule.perProviderCallPoints * calls, `${calls} 次视觉模型调用`);
   }
   if (action === "model.video.generate") {
-    const seconds = Math.max(1, Math.min(3600, finite(details.duration, 5)));
+    // Smart-duration requests use the provider's inferred length. Until the
+    // task reports that length, reserve the same 5-second baseline as the UI
+    // default rather than accidentally charging for one second.
+    const requestedSeconds = finite(details.duration, 5);
+    const seconds = Math.max(1, Math.min(3600, requestedSeconds > 0 ? requestedSeconds : 5));
     const quality = qualityKey(details.resolution || details.quality);
     const multiplier = rule.qualityMultipliers?.[quality] || 1;
     return pointsResult(action, rule.perSecondPoints * seconds * multiplier, `${seconds} 秒 · ${quality === "auto" ? "标准画质" : quality}`);
