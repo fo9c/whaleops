@@ -90,6 +90,7 @@ test("模型计价按数量、画质和时长换算为微积分", async () => {
   assert.match(calculateCreditCost("model.image.generate", { n: 1, size: "1024x1024" }).explanation, /1K/);
   assert.equal(calculateCreditCost("model.image.decompose", { estimatedProviderCalls: 4 }).points, 2);
   assert.equal(calculateCreditCost("model.video.generate", { duration: 10, resolution: "1080P" }).points, 4);
+  assert.equal(calculateCreditCost("model.video.generate", { duration: -1, smartDuration: true, resolution: "720P" }).points, 1);
   assert.equal(calculateCreditCost("model.audio.transcribe", { durationMs: 90_000 }).points, 0.15);
 });
 
