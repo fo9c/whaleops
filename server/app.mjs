@@ -59,6 +59,13 @@ import {
   listAuditEvents,
   listCharacters,
   listCollectorRecords,
+  listVideoBreakdownRecords,
+  getVideoBreakdownRecord,
+  saveVideoBreakdownRecord,
+  listKnowledgeEntries,
+  getKnowledgeEntry,
+  saveKnowledgeEntry,
+  updateKnowledgeEntryStatus,
   listDigitalHumanRecords,
   listImageRuns,
   listConversations,
@@ -2621,6 +2628,14 @@ function routeAction(request, url) {
     : "data_collection.record.list";
   if (url.pathname === "/api/collector/resolve") return "data_collection.video.resolve";
   if (url.pathname.startsWith("/api/collector/media/")) return "data_collection.video.media";
+  if (url.pathname === "/api/video-breakdown/records") return request.method === "POST"
+    ? "data_collection.breakdown.record.save"
+    : "data_collection.breakdown.record.list";
+  if (url.pathname.startsWith("/api/video-breakdown/records/")) return "data_collection.breakdown.record.update";
+  if (url.pathname === "/api/video-breakdown/knowledge") return request.method === "POST"
+    ? "data_collection.knowledge.save"
+    : "data_collection.knowledge.list";
+  if (url.pathname.startsWith("/api/video-breakdown/knowledge/")) return "data_collection.knowledge.status";
   if (url.pathname === "/api/credits/redeem") return "credits.redeem";
   if (url.pathname === "/api/credits/activation-codes") return "credits.activation_code.create";
   if (url.pathname === "/api/images/generate") return "model.image.generate";
@@ -2816,6 +2831,27 @@ function assertCollectorRecordRequest(body) {
     }
   };
   inspect(body.result);
+}
+
+function assertBreakdownPayload(body, kind) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new Error("爆款拆解数据格式不正确");
+  }
+  const inspect = (value, depth = 0) => {
+    if (depth > 8 || value == null) return;
+    if (typeof value === "string") {
+      if (value.length > 120_000 || /^data:/i.test(value)) throw new Error("拆解记录不能包含内联文件数据");
+      return;
+    }
+    if (Array.isArray(value)) return value.slice(0, 200).forEach((item) => inspect(item, depth + 1));
+    if (typeof value === "object") return Object.entries(value).slice(0, 200).forEach(([key, item]) => {
+      if (/token|cookie|authorization|api.?key|secret/i.test(key)) throw new Error("拆解记录包含受限字段");
+      inspect(item, depth + 1);
+    });
+  };
+  inspect(body);
+  if (kind === "record" && !String(body.stableKey || body.sourceName || "").trim()) throw new Error("拆解记录缺少视频标识");
+  if (kind === "knowledge" && !String(body.title || body.summary || "").trim()) throw new Error("知识条目缺少内容");
 }
 
 function recordModelCallStart(context, action, operationId, targetType, details) {
@@ -3190,6 +3226,87 @@ export async function handleApi(request, response) {
       return json(response, 200, {
         records: listCollectorRecords(context.session.user.id, url.searchParams.get("limit") || 50),
       });
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/video-breakdown/records") {
+      return json(response, 200, { records: listVideoBreakdownRecords(context.session.user.id, url.searchParams.get("limit") || 50) });
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/video-breakdown/records") {
+      let body = {};
+      const record = await audited(context, {
+        action: "data_collection.breakdown.record.save",
+        targetType: "video_breakdown_record",
+        targetId: () => body.id || null,
+        details: () => ({ sourceName: String(body.sourceName || "").slice(0, 120), billableCall: false }),
+      }, async () => {
+        body = await readBody(request);
+        assertBreakdownPayload(body, "record");
+        return saveVideoBreakdownRecord({ ...body, ownerUserId: context.session.user.id });
+      });
+      return json(response, 201, { record });
+    }
+
+    const breakdownRecordMatch = url.pathname.match(/^\/api\/video-breakdown\/records\/([^/]+)$/);
+    if (request.method === "PUT" && breakdownRecordMatch) {
+      let body = {};
+      const record = await audited(context, {
+        action: "data_collection.breakdown.record.update",
+        targetType: "video_breakdown_record",
+        targetId: breakdownRecordMatch[1],
+        details: () => ({ sourceName: String(body.sourceName || "").slice(0, 120), billableCall: false }),
+      }, async () => {
+        body = await readBody(request);
+        assertBreakdownPayload(body, "record");
+        const current = getVideoBreakdownRecord(breakdownRecordMatch[1], context.session.user.id);
+        if (!current) { const error = new Error("拆解记录不存在"); error.statusCode = 404; throw error; }
+        return saveVideoBreakdownRecord({ ...current, ...body, id: current.id, ownerUserId: context.session.user.id, stableKey: body.stableKey || current.stableKey });
+      });
+      return json(response, 200, { record });
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/video-breakdown/knowledge") {
+      return json(response, 200, {
+        entries: listKnowledgeEntries(context.session.user.id, {
+          status: url.searchParams.get("status") || null,
+          limit: url.searchParams.get("limit") || 100,
+        }),
+      });
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/video-breakdown/knowledge") {
+      let body = {};
+      const entry = await audited(context, {
+        action: "data_collection.knowledge.save",
+        targetType: "knowledge_entry",
+        targetId: () => body.id || null,
+        details: () => ({ tag: String(body.tag || "").slice(0, 64), billableCall: false }),
+      }, async () => {
+        body = await readBody(request);
+        assertBreakdownPayload(body, "knowledge");
+        const sourceRecordId = body.sourceRecordId ? getVideoBreakdownRecord(String(body.sourceRecordId), context.session.user.id)?.id : null;
+        return saveKnowledgeEntry({ ...body, ownerUserId: context.session.user.id, sourceRecordId });
+      });
+      return json(response, 201, { entry });
+    }
+
+    const knowledgeStatusMatch = url.pathname.match(/^\/api\/video-breakdown\/knowledge\/([^/]+)\/status$/);
+    if (request.method === "PATCH" && knowledgeStatusMatch) {
+      let body = {};
+      const entry = await audited(context, {
+        action: "data_collection.knowledge.status",
+        targetType: "knowledge_entry",
+        targetId: knowledgeStatusMatch[1],
+        details: () => ({ status: body.status || null, billableCall: false }),
+      }, async () => {
+        body = await readBody(request);
+        const status = String(body.status || "").trim();
+        if (!["review", "approved", "reconsider", "rejected"].includes(status)) throw new Error("知识审核状态无效");
+        const updated = updateKnowledgeEntryStatus(knowledgeStatusMatch[1], context.session.user.id, status, context.session.user.id);
+        if (!updated) { const error = new Error("知识条目不存在"); error.statusCode = 404; throw error; }
+        return updated;
+      });
+      return json(response, 200, { entry });
     }
 
     if (request.method === "POST" && url.pathname === "/api/collector/records") {
