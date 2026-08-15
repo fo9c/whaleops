@@ -35,11 +35,13 @@ const CREDIT_LABELS = {
 };
 
 function creditRuleSummary(item) {
-  if (item.perSecondPoints != null) return `${item.perSecondPoints} 积分/秒，按分辨率倍率计算`;
-  if (item.perProviderCallPoints != null) return `${item.perProviderCallPoints} 积分/次视觉调用`;
-  if (item.perMinutePoints != null) return `最低 ${item.basePoints} 积分，${item.perMinutePoints} 积分/分钟`;
-  if (item.basePoints != null) return `${item.basePoints} 积分/次`;
-  return item.description || "按实际参数计费";
+  const modelOverrides = Object.keys(item.modelOverrides || {});
+  const overrideNote = modelOverrides.length ? ` · 已配置 ${modelOverrides.length} 个模型覆盖` : "";
+  if (item.perSecondPoints != null) return `${item.perSecondPoints} 积分/秒，按分辨率倍率计算${overrideNote}`;
+  if (item.perProviderCallPoints != null) return `${item.perProviderCallPoints} 积分/次视觉调用${overrideNote}`;
+  if (item.perMinutePoints != null) return `最低 ${item.basePoints} 积分，${item.perMinutePoints} 积分/分钟${overrideNote}`;
+  if (item.basePoints != null) return `${item.basePoints} 积分/次${overrideNote}`;
+  return `${item.description || "按实际参数计费"}${overrideNote}`;
 }
 
 function formatBytes(value) {
