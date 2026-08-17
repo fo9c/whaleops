@@ -58,7 +58,9 @@ function readPricingOverrides() {
 
 const pricingOverrides = readPricingOverrides();
 const requestedPricingVersion = String(process.env.YINGYAN_CREDIT_PRICING_VERSION || "").trim();
+const requestedPricingSource = String(process.env.YINGYAN_CREDIT_PRICING_SOURCE || "").trim();
 export const CREDIT_PRICING_VERSION = (requestedPricingVersion || "initial-2026-09").slice(0, 64);
+export const CREDIT_PRICING_SOURCE = (requestedPricingSource || (Object.keys(pricingOverrides).length ? "deployment-config" : "initial-default")).slice(0, 120);
 export const CREDIT_PRICING_RULES = Object.freeze(Object.fromEntries(
   Object.entries(DEFAULT_CREDIT_PRICING_RULES).map(([action, rule]) => [action, sanitizeRule(rule, pricingOverrides[action])]),
 ));
@@ -137,5 +139,6 @@ export function publicCreditPricing() {
       qualityMultipliers: override.qualityMultipliers || null,
     }])),
     pricingVersion: CREDIT_PRICING_VERSION,
+    pricingSource: CREDIT_PRICING_SOURCE,
   }));
 }
