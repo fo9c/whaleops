@@ -58,12 +58,13 @@
 .replacement-result-actions button:disabled { color: #a3aab4; background: #f7f8f9; border-color: #e7e9ed; cursor: not-allowed; }
 .replacement-result-actions svg { width: 14px; height: 14px; }
 .replacement-history { flex: 0 0 auto; padding: 10px 14px 11px; background: #fbfcfe; border-bottom: 1px solid #e6e9ed; }
-.replacement-history-head { min-height: 20px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.replacement-history-row { min-width: 0; display: flex; align-items: center; gap: 14px; }
+.replacement-history-head { flex: 0 0 auto; min-height: 20px; display: flex; align-items: center; gap: 10px; }
 .replacement-history-head > div { display: inline-flex; align-items: center; gap: 6px; color: #3d4b63; }
 .replacement-history-head b { font-size: 10.5px; }
 .replacement-history-head span { min-width: 18px; height: 17px; padding: 0 5px; display: inline-grid; place-items: center; color: #526da9; background: #edf2ff; border-radius: 99px; font-size: 9px; font-weight: 700; }
 .replacement-history-head small { color: #89929e; font-size: 9px; }
-.replacement-history-list { margin-top: 7px; display: flex; gap: 7px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.replacement-history-list { min-width: 0; flex: 1; margin-top: 0; display: flex; gap: 7px; overflow-x: auto; padding: 2px 0; scrollbar-width: thin; }
 .replacement-history-item { min-width: 235px; max-width: 310px; min-height: 54px; padding: 7px 9px; display: grid; grid-template-columns: 25px minmax(0,1fr) auto; align-items: center; gap: 7px; text-align: left; color: #546172; background: #fff; border: 1px solid #e0e5ec; border-radius: 8px; cursor: pointer; }
 .replacement-history-item:hover { border-color: #b7c5e9; background: #f8faff; }
 .replacement-history-item.active { border-color: #8ea6df; background: #f2f5ff; box-shadow: inset 0 0 0 1px rgba(76, 106, 187, .1); }
@@ -96,23 +97,19 @@
 .replacement-video-result > div small { color: #71877a; font-size: 9.5px; }
 .replacement-running > svg { animation: replacement-spin 1.1s linear infinite; }
 .replacement-inspiration { min-height: 0; flex: 1; overflow-y: auto; padding: 22px; background: #f6f7f9; }
-.replacement-inspiration-intro { max-width: 940px; margin: 0 auto 14px; padding: 14px 16px; display: flex; align-items: center; gap: 11px; background: #fff; border: 1px solid #e0e5ec; border-radius: 10px; }
-.replacement-inspiration-intro > span { width: 36px; height: 36px; flex: 0 0 36px; display: grid; place-items: center; color: #4b5fe4; background: #f0f1ff; border-radius: 9px; }
-.replacement-inspiration-intro svg { width: 18px; height: 18px; }
-.replacement-inspiration-intro h3 { margin: 0; color: #2f3743; font-size: 14px; }
-.replacement-inspiration-intro p { margin: 4px 0 0; color: #788391; font-size: 10.5px; line-height: 1.5; }
 .replacement-inspiration-list { max-width: 940px; margin: 0 auto; display: grid; gap: 14px; }
 .replacement-inspiration-card { padding: 16px; background: #fff; border: 1px solid #dfe4eb; border-radius: 12px; }
-.replacement-inspiration-card > header { min-height: 30px; margin-bottom: 12px; display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 9px; }
-.replacement-inspiration-card > header > span { color: #526cae; font-size: 9px; font-weight: 760; letter-spacing: .05em; }
-.replacement-inspiration-card > header > b { overflow: hidden; color: #343d49; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.replacement-inspiration-card > header > button { min-height: 28px; padding: 0 8px; display: inline-flex; align-items: center; gap: 3px; color: #4f65aa; background: #f5f7ff; border: 1px solid #d9e0f4; border-radius: 7px; font-size: 9.5px; cursor: pointer; }
-.replacement-inspiration-card > header > button:hover { background: #eef2ff; border-color: #b9c7ec; }
-.replacement-inspiration-card > header > button svg { width: 12px; height: 12px; }
+.replacement-inspiration-card-title { min-height: 38px; margin-bottom: 12px; display: flex; align-items: center; gap: 9px; }
+.replacement-inspiration-card-title > svg { width: 19px; height: 19px; color: #526fd0; }
+.replacement-inspiration-card-title h3 { margin: 0; color: #343d49; font-size: 13px; }
+.replacement-inspiration-card-title p { margin: 3px 0 0; color: #89929f; font-size: 9.5px; }
 .replacement-inspiration-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .replacement-inspiration-card figure { min-width: 0; margin: 0; }
 .replacement-inspiration-card video, .replacement-inspiration-card img, .replacement-inspiration-missing { width: 100%; height: 220px; display: block; object-fit: contain; background: #101522; border: 1px solid #e0e5ed; border-radius: 9px; }
 .replacement-inspiration-card img { background: #f7f8fa; }
+.replacement-inspiration-static-media { position: relative; }
+.replacement-inspiration-static-media > span { width: 38px; height: 38px; position: absolute; top: 50%; left: 50%; display: grid; place-items: center; color: #202a3b; background: rgba(255,255,255,.92); border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 6px 16px rgba(20,29,48,.18); }
+.replacement-inspiration-static-media > span svg { width: 16px; height: 16px; margin-left: 2px; }
 .replacement-inspiration-card figcaption { margin-top: 7px; color: #647083; font-size: 10px; font-weight: 680; text-align: center; }
 .replacement-inspiration-missing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; color: #8b95a2; background: #f5f7f9; }
 .replacement-inspiration-missing svg { width: 22px; height: 22px; }
