@@ -105,7 +105,9 @@ test("服务端可通过环境配置覆盖模型计价并保留基础倍率", as
     const pricing = await import(`../server/credit-pricing.mjs?override-test=${Date.now()}`);
     assert.equal(pricing.calculateCreditCost("model.video.generate", { model: "wan3.0-video-prime", duration: 10, resolution: "720P" }).points, 5.25);
     assert.equal(pricing.calculateCreditCost("model.video.generate", { model: "wan3.0-video-prime", duration: 10, resolution: "1080P" }).points, 7);
-    assert.equal(pricing.publicCreditPricing().find((item) => item.ruleKey === "model.video.generate").pricingVersion, "catalog-test-1");
+    const publicRule = pricing.publicCreditPricing().find((item) => item.ruleKey === "model.video.generate");
+    assert.equal(publicRule.pricingVersion, "catalog-test-1");
+    assert.deepEqual(publicRule.modelOverrides["wan3.0-video-prime"].qualityMultipliers, { "720P": 1.5 });
   } finally {
     if (previous === undefined) delete process.env.YINGYAN_CREDIT_PRICING_JSON;
     else process.env.YINGYAN_CREDIT_PRICING_JSON = previous;
