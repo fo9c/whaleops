@@ -252,10 +252,10 @@ export function getAuthSession() {
   return apiRequest("/api/auth/session");
 }
 
-export async function loginAsUser(userId) {
+export async function loginWithPassword(password) {
   const payload = await apiRequest("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ userId }),
+    body: JSON.stringify({ password }),
   });
   if (usesHeaderAuthTransport() && payload?.sessionToken) {
     setFallbackSessionToken(payload.sessionToken);
