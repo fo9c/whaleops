@@ -28,7 +28,6 @@ import {
 import { apiRequest, fetchAuthenticatedMedia, getProvider } from "./api.js";
 import { AssetDetail, assetDownloadProps, useAssetMediaUrl } from "./AssetLibrary.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
-import { CreditCost } from "./credit-preview.jsx";
 
 const GENERATED_IMAGE_DRAG_TYPE = "application/x-yingyan-generated-image";
 const IMAGE_PENDING_STORAGE_KEY = "yingyan.image.pending-generations";
@@ -871,7 +870,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
         </div>}
       </div>
       <footer className="text-submit-footer image-submit-footer">
-        <button type="button" disabled={!prompt.trim() || !model.trim() || submitting} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : <Zap/>}<span className="submit-credit-label"><b>{submitting ? "正在提交" : runningGenerations.length ? `继续调用 · ${runningGenerations.length} 项制作中` : references.length ? "调用图像编辑模型" : "调用图像生成模型"}</b><CreditCost action="model.image.generate" details={{ model, n, size: autoImageSize ? "" : normalizedSize || size }}/></span><ArrowUp/></button>
+        <button type="button" disabled={!prompt.trim() || !model.trim() || submitting} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : <Zap/>}<span>{submitting ? "正在提交" : runningGenerations.length ? `继续调用 · ${runningGenerations.length} 项制作中` : references.length ? "调用图像编辑模型" : "调用图像生成模型"}</span><ArrowUp/></button>
         <small><i className={provider?.hasApiKey ? "connected" : ""}/>{provider?.hasApiKey ? `${provider.name} · ${effectiveProtocol}` : "服务商尚未配置"}</small>
       </footer>
     </aside>
