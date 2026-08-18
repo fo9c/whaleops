@@ -583,10 +583,23 @@ export function getAppUser(id) {
 
 const CREDIT_SCALE = 1_000_000;
 const CREDIT_CURRENCY = "CNY";
-const INITIAL_CREDIT_MICROS = Math.max(0, Math.round(Number(process.env.YINGYAN_INITIAL_CREDITS || 100) * CREDIT_SCALE));
+const requestedInitialCredits = String(process.env.YINGYAN_INITIAL_CREDITS ?? "").trim();
+const parsedInitialCredits = requestedInitialCredits ? Number(requestedInitialCredits) : 100;
+const INITIAL_CREDIT_MICROS = Number.isFinite(parsedInitialCredits)
+  && parsedInitialCredits >= 0
+  && parsedInitialCredits <= Number.MAX_SAFE_INTEGER / CREDIT_SCALE
+  ? Math.round(parsedInitialCredits * CREDIT_SCALE)
+  : 100 * CREDIT_SCALE;
 
 function creditsToNumber(micros) {
   return Number((Number(micros || 0) / CREDIT_SCALE).toFixed(6));
+}
+
+function assertCreditBalance(value) {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw creditError("积分余额超出安全范围", "CREDIT_BALANCE_OVERFLOW", 400);
+  }
+  return value;
 }
 
 function parseCreditAmount(value) {
@@ -684,8 +697,7 @@ export function grantCredits(userId, amount, { entryType = "grant", referenceId 
   database.exec("BEGIN IMMEDIATE");
   try {
     const current = ensureCreditAccount(user.id);
-    const nextBalance = Number(current.balanceMicros || 0) + amountMicros;
-    if (!Number.isSafeInteger(nextBalance)) throw creditError("积分余额超出安全范围", "CREDIT_BALANCE_OVERFLOW", 400);
+    const nextBalance = assertCreditBalance(Number(current.balanceMicros || 0) + amountMicros);
     database.prepare("UPDATE credit_accounts SET balance_micros = ?, updated_at = ? WHERE user_id = ?").run(nextBalance, new Date().toISOString(), user.id);
     insertCreditLedger({ userId: user.id, deltaMicros: amountMicros, balanceAfterMicros: nextBalance, entryType, referenceId, description, metadata });
     database.exec("COMMIT");
@@ -769,7 +781,7 @@ export function redeemCreditActivationCode(userId, code) {
     const duplicate = database.prepare("SELECT 1 FROM credit_redemptions WHERE code_id = ? AND user_id = ?").get(activation.id, user.id);
     if (duplicate) throw creditError("当前用户已经兑换过这个激活码", "CREDIT_CODE_ALREADY_REDEEMED", 409);
     const current = ensureCreditAccount(user.id);
-    const nextBalance = Number(current.balanceMicros || 0) + Number(activation.amountMicros || 0);
+    const nextBalance = assertCreditBalance(Number(current.balanceMicros || 0) + Number(activation.amountMicros || 0));
     database.prepare("UPDATE credit_accounts SET balance_micros = ?, updated_at = ? WHERE user_id = ?").run(nextBalance, now, user.id);
     database.prepare("UPDATE credit_activation_codes SET redeemed_count = redeemed_count + 1 WHERE id = ?").run(activation.id);
     database.prepare("INSERT INTO credit_redemptions (id, code_id, user_id, amount_micros, redeemed_at) VALUES (?, ?, ?, ?, ?)").run(crypto.randomUUID(), activation.id, user.id, activation.amountMicros, now);
