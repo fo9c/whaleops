@@ -104,6 +104,34 @@ test("normalizes Douyin profile modal URLs while retaining their entry context",
   );
 });
 
+test("normalizes Douyin search-result modal URLs to the same video target", () => {
+  const contentId = "7615519456950029413";
+  const searchResult = parseDataCollectionUrl(
+    `https://www.douyin.com/search/%E5%A4%96%E8%B4%B8%E9%80%BB%E8%BE%91?aid=c144e937-ad86-4438-b892-a53d6f34a362&modal_id=${contentId}&type=general`,
+  );
+  const authorProfile = parseDataCollectionUrl(
+    `https://www.douyin.com/user/MS4wLjABAAAArhWYzmaTzgC0laJLR0glLrfO1O_Fz5FOQVEWpsIUuuvl12E37ne4SHbONpgSKrBz?from_tab_name=main&modal_id=${contentId}&vid=${contentId}`,
+  );
+
+  assert.equal(searchResult.contentId, contentId);
+  assert.equal(searchResult.canonicalUrl, authorProfile.canonicalUrl);
+  assert.equal(searchResult.source, "search_result_modal");
+  assert.equal(searchResult.contentType, "video");
+});
+
+test("Douyin modal_id wins over IDs retained in the background page pathname", () => {
+  const selectedContentId = "7432631389599632691";
+  const backgroundContentId = "7680952792487415080";
+  const modalEntry = parseDataCollectionUrl(
+    `https://www.douyin.com/video/${backgroundContentId}/search/%E9%92%9B%E6%9D%AF?aid=38567113-be91-437f-8d6c-cc55795bd1be&modal_id=${selectedContentId}&type=general`,
+  );
+  const direct = parseDataCollectionUrl(`https://www.douyin.com/video/${selectedContentId}`);
+
+  assert.equal(modalEntry.contentId, selectedContentId);
+  assert.equal(modalEntry.canonicalUrl, direct.canonicalUrl);
+  assert.equal(modalEntry.source, "search_result_modal");
+});
+
 test("normalizes a Douyin self likes index without inventing a video ID", () => {
   assert.deepEqual(
     parseDataCollectionUrl("https://www.douyin.com/user/self?from_tab_name=main&showTab=like"),
