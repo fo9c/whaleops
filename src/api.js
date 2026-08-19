@@ -88,17 +88,35 @@ function requestHeaders(options = {}) {
 }
 
 export async function apiRequest(path, options = {}) {
-  const response = await fetch(requestUrl(path), {
-    ...options,
-    credentials: options.credentials || "include",
-    headers: requestHeaders(options),
-  });
+  const { timeoutMs, signal: providedSignal, ...requestOptions } = options;
+  const controller = timeoutMs ? new AbortController() : null;
+  const timeoutId = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let response;
+  try {
+    response = await fetch(requestUrl(path), {
+      ...requestOptions,
+      credentials: options.credentials || "include",
+      headers: requestHeaders(options),
+      ...(providedSignal ? { signal: providedSignal } : controller ? { signal: controller.signal } : {}),
+    });
+  } catch (error) {
+    if (controller?.signal.aborted) {
+      const timeoutError = new Error("请求超时，请检查本地服务或网络后重试");
+      timeoutError.code = "REQUEST_TIMEOUT";
+      throw timeoutError;
+    }
+    throw error;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401) handleUnauthorized(path);
     const error = new Error(payload.error || `请求失败（${response.status}）`);
     error.status = response.status;
     error.payload = payload;
+    const retryAfter = Number(response.headers.get("retry-after"));
+    if (Number.isFinite(retryAfter) && retryAfter >= 0) error.retryAfterMs = Math.min(120_000, retryAfter * 1000);
     throw error;
   }
   return payload;
@@ -117,6 +135,8 @@ export async function uploadBinary(path, blob, headers = {}) {
     const error = new Error(payload.error || `上传请求失败（${response.status}）`);
     error.status = response.status;
     error.payload = payload;
+    const retryAfter = Number(response.headers.get("retry-after"));
+    if (Number.isFinite(retryAfter) && retryAfter >= 0) error.retryAfterMs = Math.min(120_000, retryAfter * 1000);
     throw error;
   }
   return payload;
@@ -152,7 +172,12 @@ export async function streamApiRequest(path, body, onEvent) {
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     if (response.status === 401) handleUnauthorized(path);
-    throw new Error(payload.error || `请求失败（${response.status}）`);
+    const error = new Error(payload.error || `请求失败（${response.status}）`);
+    error.status = response.status;
+    error.payload = payload;
+    const retryAfter = Number(response.headers.get("retry-after"));
+    if (Number.isFinite(retryAfter) && retryAfter >= 0) error.retryAfterMs = Math.min(120_000, retryAfter * 1000);
+    throw error;
   }
   if (!response.body) throw new Error("当前环境不支持读取流式响应");
 
@@ -275,9 +300,50 @@ export function startCollectorWebLogin(url) {
   return apiRequest("/api/collector/login/start", {
     method: "POST",
     body: JSON.stringify({ url }),
+    timeoutMs: 30_000,
   });
 }
 
 export function getCollectorWebLoginStatus(platform) {
   return apiRequest(`/api/collector/login/status?platform=${encodeURIComponent(platform)}`);
+}
+
+// 爆款视频拆解使用独立的持久化接口。拆解内容本身不包含视频二进制，
+// 关键帧缩略图仍由渲染器按会话保留，避免把 data URL 写入数据库。
+export function getVideoBreakdownRecords(limit = 50) {
+  return apiRequest(`/api/video-breakdown/records?limit=${encodeURIComponent(limit)}`);
+}
+
+export function saveVideoBreakdownRecord(record) {
+  return apiRequest("/api/video-breakdown/records", {
+    method: "POST",
+    body: JSON.stringify(record),
+  });
+}
+
+export function updateVideoBreakdownRecord(id, record) {
+  return apiRequest(`/api/video-breakdown/records/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(record),
+  });
+}
+
+export function getKnowledgeEntries({ limit = 100, status = "" } = {}) {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (status) query.set("status", status);
+  return apiRequest(`/api/video-breakdown/knowledge?${query.toString()}`);
+}
+
+export function saveKnowledgeEntry(entry) {
+  return apiRequest("/api/video-breakdown/knowledge", {
+    method: "POST",
+    body: JSON.stringify(entry),
+  });
+}
+
+export function updateKnowledgeEntryStatus(id, status) {
+  return apiRequest(`/api/video-breakdown/knowledge/${encodeURIComponent(id)}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
 }
