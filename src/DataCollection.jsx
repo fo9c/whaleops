@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import {
   apiRequest,
+  createClientId,
   getCollectorRecords,
   getCollectorWebLoginStatus,
   getKnowledgeEntries,
@@ -51,6 +52,7 @@ import {
   uploadBinary,
 } from "./api.js";
 import { CreditCostGroup } from "./credit-preview.jsx";
+import { buildBreakdownInsights } from "./video-breakdown-insights.js";
 
 const SAMPLE_URL = "https://www.douyin.com/jingxuan?modal_id=7679096768084069641";
 
@@ -1370,7 +1372,7 @@ function VideoBreakdown({ notify }) {
     const sourceRecord = historyRef.current.find((record) => record.id === selectedHistoryId)
       || historyRef.current.find((record) => record.stableKey === `${currentFile?.name}:${currentFile?.size}:${currentFile?.lastModified}`);
     const entry = normalizeKnowledgeEntry({
-      id: crypto.randomUUID(),
+      id: createClientId(),
       sourceRecordId: sourceRecord?.id || null,
       sourceName: currentFile?.name || sourceRecord?.sourceName || "本地视频",
       createdAt: new Date().toISOString(),
@@ -1459,15 +1461,28 @@ function VideoBreakdown({ notify }) {
     if (!currentFile || !recordFacts) return;
     const stableKey = `${currentFile.name}:${currentFile.size}:${currentFile.lastModified}`;
     const existing = historyRef.current.find((item) => item.stableKey === stableKey);
+    const enrichedFacts = {
+      ...recordFacts,
+      transcriptSource: nextTranscriptSource,
+      // Keep the local pass honest and reusable: this is an editable
+      // structure scaffold, not a claim that the browser performed ASR.
+      breakdownInsights: buildBreakdownInsights({
+        sourceName: currentFile.name,
+        facts: recordFacts,
+        segments: nextSegments,
+        transcript: nextTranscript,
+        transcriptSource: nextTranscriptSource,
+      }),
+    };
     const record = {
-      id: existing?.id || crypto.randomUUID(),
+      id: existing?.id || createClientId(),
       stableKey,
       sourceName: currentFile.name,
       sourceMimeType: currentFile.type || "video/*",
       sourceByteSize: currentFile.size,
       createdAt: existing?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      facts: { ...recordFacts, transcriptSource: nextTranscriptSource },
+      facts: enrichedFacts,
       transcript: nextTranscript,
       segments: nextSegments,
       analysisStatus: nextTranscriptSource === "none" && !String(nextTranscript || "").trim() ? "draft" : "ready",
@@ -1712,7 +1727,7 @@ function VideoBreakdown({ notify }) {
     <main className="video-breakdown-result">
       <header className="breakdown-result-head"><div><span><FileImage/></span><div><h2>镜头时间轴</h2><p>{segments.length ? `${segments.length} 个真实画面段 · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : "上传视频后扫描关键帧与镜头变化"}</p></div></div><div className="breakdown-result-head-meta">{segments.length > 0 && <b>{analysisStage === "ready" ? "拆解已完成" : analysisStage === "failed" ? "分析失败，可重试" : "已扫描，可继续"}</b>}<small className={`breakdown-sync-state ${persistenceState}`}>{persistenceState === "server" ? "已同步" : persistenceState === "local" || persistenceState === "degraded" ? "本机暂存" : "同步中"}</small></div></header>
       {history.length > 0 && <nav className="breakdown-history" aria-label="爆款视频拆解记录"><span><History/>拆解记录</span><div>{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={() => openHistory(record)}><b title={record.sourceName}>{record.sourceName}</b><small>{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</div></nav>}
-      {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>等待视频素材</h3><p>上传一个本地视频，系统会读取时长与画面尺寸，生成可编辑的镜头时间轴。</p><div><span><Clock3/>按时间切段</span><span><Bookmark/>保存知识</span><span><Copy/>复制到文本工具</span></div></div> : <div className="breakdown-result-scroll">
+      {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>等待视频素材</h3><p>上传一个本地视频，系统会读取时长与画面尺寸，生成可编辑的镜头时间轴。</p><div><span><Clock3/>按时间切段</span><span><Copy/>复制到文本工具</span></div></div> : <div className="breakdown-result-scroll">
         <section className="breakdown-overview" aria-label="视频内容分析摘要">
           <header><div><Sparkles/><b>内容结构分析</b></div><small>{transcriptSource === "asr" ? "已含真实口播文案" : transcriptSource === "local" ? "基于真实画面段落 · 未转写" : "基于真实画面段落"}</small></header>
           <div className="breakdown-overview-grid">
@@ -1725,7 +1740,6 @@ function VideoBreakdown({ notify }) {
         <div className="breakdown-segment-list">{segments.map((segment, index) => <article className="breakdown-segment-card" key={segment.id}><div className="breakdown-segment-visual">{segment.thumbnail ? <img src={segment.thumbnail} alt={`第 ${index + 1} 段关键帧`}/> : <span><Eye/></span>}<b>{String(index + 1).padStart(2, "0")}</b><small>{breakdownClock(segment.start)}–{breakdownClock(segment.end)}</small></div><div className="breakdown-segment-main"><header><input value={segment.title} aria-label={`第 ${index + 1} 段标题`} onChange={(event) => updateSegment(segment.id, "title", event.target.value)}/><span>{segment.tag}</span></header><label><span>画面 / 口播摘要</span><textarea value={segment.summary} onChange={(event) => updateSegment(segment.id, "summary", event.target.value)}/></label><label><span>讲解目的</span><input value={segment.purpose} onChange={(event) => updateSegment(segment.id, "purpose", event.target.value)}/></label></div><footer><button type="button" onClick={() => saveKnowledge(segment)}><BookmarkPlus/>保存知识</button><button type="button" onClick={() => copySegment(segment)}><Copy/>复制</button></footer></article>)}</div>
       </div>}
     </main>
-    <aside className="breakdown-knowledge-panel"><header><div><Bookmark/><div><h2>知识复用</h2><p>从拆解中沉淀可复制的方法</p></div></div><span>{knowledge.length}</span></header>{knowledge.length ? <div className="breakdown-knowledge-list">{knowledge.map((entry) => <article key={entry.id}><small>{entry.tag} · {entry.sourceName}</small>{(entry.metadata?.sourceStart != null || entry.metadata?.sourceEnd != null) && <small className="knowledge-source-range">来源 {breakdownClock(entry.metadata?.sourceStart)}–{breakdownClock(entry.metadata?.sourceEnd)}</small>}<b>{entry.title}</b><div className="knowledge-attributes"><span>领域：{entry.domain || "短视频运营"}</span><span>目标主体：{entry.targetSubject || "待补充"}</span></div><p>{entry.summary}</p><small className="knowledge-reuse-line">复用方式：{entry.reuseMethod || entry.purpose || "待补充"}</small><div className={`knowledge-status ${entry.status || "review"}`}><span>{entry.status === "approved" ? "通过" : entry.status === "reconsider" ? "复议" : entry.status === "rejected" ? "不符合" : "待审核"}</span><div><button type="button" aria-label="标记通过" onClick={() => updateKnowledgeStatus(entry.id, "approved")}><Check/></button><button type="button" aria-label="标记复议" onClick={() => updateKnowledgeStatus(entry.id, "reconsider")}>复议</button><button type="button" aria-label="标记不符合" onClick={() => updateKnowledgeStatus(entry.id, "rejected")}><X/></button></div></div><button type="button" onClick={() => copySegment(entry)}><Copy/>复制到文本工具</button></article>)}</div> : <div className="breakdown-knowledge-empty"><Bookmark/><p>保存一个段落后，钩子、卖点和 CTA 会出现在这里。</p></div>}</aside>
   </section>;
 }
 
@@ -2204,11 +2218,6 @@ export function DataCollection({ notify, mode = "resolver", setMode = () => {} }
 
   const processing = ["parsing", "checking", "resolving"].includes(status);
   return <section className="data-collection-shell">
-    <nav className="data-tool-switcher" aria-label="数据工具类型">
-      <button type="button" className={mode === "resolver" ? "active" : ""} onClick={() => setMode("resolver")}><Link2/>视频链接解析<span>固定链接 · 登录后读取真实页面</span></button>
-      <button type="button" className={mode === "breakdown" ? "active" : ""} onClick={() => setMode("breakdown")}><Scissors/>爆款视频拆解<span>镜头扫描免费 · AI 识别按需</span></button>
-      <button type="button" className={mode === "knowledge" ? "active" : ""} onClick={() => setMode("knowledge")}><Bookmark/>知识沉淀<span>审核标签 · 可复用方法库</span></button>
-    </nav>
     {mode === "breakdown" ? <VideoBreakdown notify={notify}/> : mode === "knowledge" ? <KnowledgeLibrary notify={notify}/> : <section className="data-collection-layout">
     <section className="data-input-panel">
       <header className="data-panel-head">
