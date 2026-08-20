@@ -18,6 +18,24 @@ const SESSION_IDLE_MS = 30 * 60 * 1000;
 const QR_MAX_LENGTH = 1024 * 1024;
 const PAGE_DOMAINS = Object.freeze(["xiaohongshu.com", "xhscdn.com", "xhscdn.net"]);
 const MEDIA_DOMAINS = Object.freeze(["xhscdn.com", "xhscdn.net"]);
+const LOGIN_QR_SELECTORS = Object.freeze([
+  '[role="dialog"] canvas',
+  '[role="dialog"] img[class*="qr"]',
+  '[role="dialog"] [data-testid*="qr"]',
+  '[class*="login"] canvas',
+  '[class*="login"] img[class*="qr"]',
+  '[class*="login"] [class*="qr"] img',
+  '[id*="login"] canvas',
+  '[id*="login"] img[class*="qr"]',
+  '[class*="auth"] canvas',
+  '[class*="auth"] img[class*="qr"]',
+  '[class*="signin"] canvas',
+  '[class*="signin"] img[class*="qr"]',
+  'img[alt*="登录二维码"]',
+  'canvas[aria-label*="登录二维码"]',
+]);
+const LOGIN_QR_NEGATIVE_TEXT = /(打开小红书App扫码查看|打开小红书\s*App\s*扫码查看|扫码查看(?:笔记|内容|详情)?|扫码打开(?:笔记|内容|详情)?)/i;
+const LOGIN_QR_POSITIVE_TEXT = /(扫码登录|账号登录|手机号登录|验证码登录|登录后|sign\s*in|log\s*in)/i;
 
 const NON_PUBLIC_NETWORKS = new BlockList();
 [
@@ -108,15 +126,27 @@ function activeCookie(cookie) {
   return Boolean(cookie?.value) && (expires < 0 || expires > Date.now() / 1000);
 }
 
-function authenticatedCookieEvidence(cookies) {
-  const names = new Set((Array.isArray(cookies) ? cookies : []).filter(activeCookie).map((cookie) => cookie.name));
+export function authenticatedCookieEvidence(cookies) {
+  const names = new Set((Array.isArray(cookies) ? cookies : [])
+    .filter(activeCookie)
+    .map((cookie) => String(cookie.name || "").toLowerCase()));
+  // `id_token` was used by older web builds. Current builds commonly pair
+  // `web_session` with `websectiga`; `unick`/`user_id` are account-bound
+  // companions seen in some regional/login flows. Device cookies such as
+  // `a1`, `webId`, and `gid` are intentionally not accepted as proof because
+  // they are also issued to anonymous visitors.
   const sessionCookie = names.has("web_session");
-  const identityToken = names.has("id_token");
-  const authenticated = sessionCookie && identityToken;
+  const identityCookieNames = ["id_token", "websectiga", "unick", "user_id", "userid", "uid"]
+    .filter((name) => names.has(name));
+  const identityCookie = identityCookieNames.length > 0;
+  const authenticated = sessionCookie && identityCookie;
   return {
     authenticated,
     requiredGroups: 2,
-    satisfiedGroups: Number(sessionCookie) + Number(identityToken),
+    satisfiedGroups: Number(sessionCookie) + Number(identityCookie),
+    sessionCookie,
+    identityCookie,
+    identityCookieNames,
   };
 }
 
@@ -278,11 +308,37 @@ function selectCandidates(values) {
 }
 
 async function inspectPage(page, expectedId) {
-  const raw = await page.evaluate((noteId) => {
+  const raw = await page.evaluate((noteId, loginPositiveSource, loginNegativeSource) => {
+    const loginPositiveText = new RegExp(loginPositiveSource, "i");
+    const loginNegativeText = new RegExp(loginNegativeSource, "i");
     const visible = (element) => {
       const bounds = element?.getBoundingClientRect?.();
       const style = element ? getComputedStyle(element) : null;
       return Boolean(bounds && bounds.width > 0 && bounds.height > 0 && style?.visibility !== "hidden" && style?.display !== "none");
+    };
+    const qrInfo = (element) => {
+      if (!element || !visible(element)) return null;
+      const dimensions = element.getBoundingClientRect();
+      const width = element.naturalWidth || element.width || dimensions.width;
+      const height = element.naturalHeight || element.height || dimensions.height;
+      if (width < 100 || height < 100 || Math.abs(width - height) > Math.max(width, height) * 0.15) return null;
+      const marker = [element.id, element.className, element.getAttribute("alt"), element.getAttribute("aria-label"), element.getAttribute("data-testid")]
+        .map((value) => String(value || "")).join(" ");
+      if (/(?:^|[\s_-])(logo|brand|avatar|icon)(?:$|[\s_-])/i.test(marker)) return null;
+      const container = element.closest('[role="dialog"], [class*="login"], [id*="login"], [class*="auth"], [id*="auth"], [class*="signin"], [id*="signin"], [class*="passport"], [id*="passport"]');
+      if (!container) return null;
+      const containerMarker = [container.id, container.className, container.getAttribute("role"), container.getAttribute("aria-label")]
+        .map((value) => String(value || "")).join(" ");
+      const contextText = String(container.innerText || container.textContent || "");
+      const hasLoginMarker = /(?:login|sign[ -]?in|auth|passport)/i.test(containerMarker) || loginPositiveText.test(contextText);
+      if (!hasLoginMarker || loginNegativeText.test(contextText)) return null;
+      let dataUrl = "";
+      if (element.tagName === "CANVAS") {
+        try { dataUrl = element.toDataURL("image/png"); } catch {}
+      } else if (String(element.currentSrc || element.src || "").startsWith("data:image/")) {
+        dataUrl = element.currentSrc || element.src;
+      }
+      return { dataUrl, tagName: element.tagName, containerVerified: true };
     };
     const text = document.body?.innerText || "";
     const ownProfile = [...document.querySelectorAll('a[href*="/user/profile/"]')].find((link) => (
@@ -290,25 +346,9 @@ async function inspectPage(page, expectedId) {
       && (link.textContent || "").trim() === "我"
       && /^\/user\/profile\/[A-Za-z0-9_-]{5,80}\/?$/.test(new URL(link.href, location.href).pathname)
     ));
-    const qrImage = [...document.querySelectorAll([
-      '[role="dialog"] img[class*="qr"]',
-      '[class*="login"] img[class*="qr"]',
-      '[class*="login"] [class*="qr"] img',
-      '[class*="modal"] img[class*="qr"]',
-      '[class*="modal"] [class*="qr"] img',
-      'img[alt*="登录二维码"]',
-    ].join(','))].find((image) => {
-      const width = image.naturalWidth || image.width;
-      const height = image.naturalHeight || image.height;
-      const context = image.closest('[role="dialog"], [class*="login"], [class*="modal"]') || image.parentElement?.parentElement;
-      const contextText = context?.textContent || "";
-      return visible(image)
-        && width >= 100
-        && height >= 100
-        && Math.abs(width - height) <= Math.max(width, height) * 0.12
-        && /(扫码登录|手机号登录|验证码登录|登录后)/.test(contextText)
-        && !/(打开小红书App扫码查看|扫码查看)/.test(contextText);
-    });
+    const qrCandidate = [...document.querySelectorAll(LOGIN_QR_SELECTORS.join(","))]
+      .map((element) => qrInfo(element))
+      .find(Boolean);
     const map = window.__INITIAL_STATE__?.note?.noteDetailMap || {};
     const userInfo = window.__INITIAL_STATE__?.user?.userInfo || {};
     const mapped = map[noteId]?.note || map[noteId]?.noteDetail?.note || map[noteId]?.noteDetail || null;
@@ -330,12 +370,14 @@ async function inspectPage(page, expectedId) {
         userInfo.userId || userInfo.user_id || userInfo.redId || userInfo.red_id || ownProfile
       ),
       challengeDetected: /(安全验证|安全限制|拖动滑块|访问过于频繁|操作过于频繁|完成验证|IP存在风险|可靠网络环境)/.test(text),
-      qrCode: qrImage?.src || "",
-      qrCodeVerified: Boolean(qrImage),
+      qrCode: qrCandidate?.dataUrl || "",
+      qrCodeVerified: Boolean(qrCandidate?.dataUrl),
+      qrContainerVerified: Boolean(qrCandidate?.containerVerified),
+      qrElementType: qrCandidate?.tagName?.toLowerCase() || "",
       scanned: /(扫码成功|请在手机上确认|已扫码)/.test(text),
       expired: /(二维码已失效|二维码过期|点击刷新)/.test(text),
     };
-  }, expectedId);
+  }, expectedId, LOGIN_QR_POSITIVE_TEXT.source, LOGIN_QR_NEGATIVE_TEXT.source);
   const normalized = normalizeXiaohongshuNote(raw.note, expectedId);
   if (raw.currentVideoUrl) {
     const parsed = parseXiaohongshuMediaUrl(raw.currentVideoUrl);
@@ -354,23 +396,49 @@ export async function qrCodeFromPage(page, inspected = {}) {
     return inspected.qrCode;
   }
   if (typeof page?.$ !== "function") return "";
-  const selectors = [
-    '[role="dialog"] img[class*="qr"]',
-    '[class*="login"] img[class*="qr"]',
-    '[class*="login"] [class*="qr"] img',
-    '[class*="modal"] img[class*="qr"]',
-    '[class*="modal"] [class*="qr"] img',
-    'img[alt*="登录二维码"]',
-  ];
-  for (const selector of selectors) {
-    const element = await page.$(selector).catch(() => null);
-    if (!element) continue;
-    try {
-      const encoded = await element.screenshot({ encoding: "base64" });
-      const data = typeof encoded === "string" ? encoded : Buffer.from(encoded).toString("base64");
-      const result = `data:image/png;base64,${data}`;
-      if (result.length <= QR_MAX_LENGTH) return result;
-    } catch {}
+  for (const selector of LOGIN_QR_SELECTORS) {
+    const elements = typeof page.$$ === "function"
+      ? await page.$$(selector).catch(() => [])
+      : [await page.$(selector).catch(() => null)].filter(Boolean);
+    for (const element of elements) {
+      if (!element) continue;
+      try {
+        // A selector alone is not sufficient: a note/share dialog can contain
+        // a square QR image too. If Puppeteer supports evaluation, require
+        // the same explicit login-container checks used by inspectPage.
+        const info = await element.evaluate?.((node, positiveSource, negativeSource) => {
+          const visible = (value) => {
+            const bounds = value?.getBoundingClientRect?.();
+            const style = value ? getComputedStyle(value) : null;
+            return Boolean(bounds && bounds.width > 0 && bounds.height > 0 && style?.visibility !== "hidden" && style?.display !== "none");
+          };
+          if (!visible(node)) return null;
+          const bounds = node.getBoundingClientRect();
+          const width = node.naturalWidth || node.width || bounds.width;
+          const height = node.naturalHeight || node.height || bounds.height;
+          if (width < 100 || height < 100 || Math.abs(width - height) > Math.max(width, height) * 0.15) return null;
+          const marker = [node.id, node.className, node.getAttribute("alt"), node.getAttribute("aria-label"), node.getAttribute("data-testid")]
+            .map((value) => String(value || "")).join(" ");
+          if (/(?:^|[\s_-])(logo|brand|avatar|icon)(?:$|[\s_-])/i.test(marker)) return null;
+          const container = node.closest('[role="dialog"], [class*="login"], [id*="login"], [class*="auth"], [id*="auth"], [class*="signin"], [id*="signin"], [class*="passport"], [id*="passport"]');
+          if (!container) return null;
+          const containerMarker = [container.id, container.className, container.getAttribute("role"), container.getAttribute("aria-label")]
+            .map((value) => String(value || "")).join(" ");
+          const contextText = String(container.innerText || container.textContent || "");
+          const hasLoginMarker = /(?:login|sign[ -]?in|auth|passport)/i.test(containerMarker) || new RegExp(positiveSource, "i").test(contextText);
+          return hasLoginMarker && !new RegExp(negativeSource, "i").test(contextText) ? { tagName: node.tagName } : null;
+        }, LOGIN_QR_POSITIVE_TEXT.source, LOGIN_QR_NEGATIVE_TEXT.source).catch?.(() => null);
+        // Lightweight test doubles do not implement evaluate; their selector
+        // is already restricted to an explicit login container.
+        if (typeof element.evaluate === "function" && !info) continue;
+        const box = await element.boundingBox?.();
+        if (box && (box.width < 100 || box.height < 100 || Math.abs(box.width - box.height) > Math.max(box.width, box.height) * 0.15)) continue;
+        const encoded = await element.screenshot({ encoding: "base64" });
+        const data = typeof encoded === "string" ? encoded : Buffer.from(encoded).toString("base64");
+        const result = `data:image/png;base64,${data}`;
+        if (result.length <= QR_MAX_LENGTH) return result;
+      } catch {}
+    }
   }
   return "";
 }

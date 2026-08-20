@@ -17,8 +17,10 @@ import { CharacterLibrary, MaterialLibrary } from "./CollectionLibraries.jsx";
 import { SettingsPage } from "./SettingsPage.jsx";
 import { DataCollection } from "./DataCollection.jsx";
 import { DigitalHumanWorkspace } from "./DigitalHumanWorkspace.jsx";
+import { LongVideoImitationWorkspace } from "./LongVideoImitationWorkspace.jsx";
+import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { AuthGate, authToneForUser, authUserInitials } from "./AuthGate.jsx";
-import { apiRequest } from "./api.js";
+import { apiRequest, apiUrl, fetchAuthenticatedMedia } from "./api.js";
 
 const steps = [
   ["准备素材", "素材已就绪"],
@@ -90,6 +92,14 @@ const TOOL_GUIDES = {
       ["01", "上传两项素材", "上传原视频作为动作、镜头和节奏参考，再上传一张替换素材图。"],
       ["02", "确认常用输出", "选择画面比例、画质、输出时长和是否保留原音频；原视频会先读取时长并校验限制。"],
       ["03", "生成并检查结果", "提交后创建真实 Wan 3.0 异步任务；生成完成后在右侧播放、检查并重试。"],
+    ],
+  },
+  "long-video": {
+    title: "长视频仿创使用指南",
+    steps: [
+      ["01", "上传参考与目标素材", "上传原视频、需要替换的人物或商品素材，并补充希望保留的剧情和节奏。"],
+      ["02", "审核剧情与仿创方案", "系统先判断一镜到底或多镜头结构，拆出节奏节点；确认前不会开始视频生成。"],
+      ["03", "分段生成并合成", "按审核后的方案生成连续片段或镜头片段，失败时可单独重试，最后合成成片。"],
     ],
   },
   "data-collect": {
@@ -172,11 +182,12 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
           <button className={activeTool === "image-call" ? "active" : ""} aria-label="图像模型调用" title="图像模型调用" onClick={() => setActiveTool("image-call")}><Code2/><span>图像模型调用</span></button>
           <button className={activeTool === "image-decompose" ? "active" : ""} aria-label="图片拆解" title="图片拆解" onClick={() => setActiveTool("image-decompose")}><ScanSearch/><span>图片拆解</span></button>
         </div>}
-        <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "digital-human" || activeTool === "replicate" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
+        <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "digital-human" || activeTool === "replicate" || activeTool === "long-video" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && videoOpen && <div className="nav-children">
           <button className={activeTool === "generate" ? "active" : ""} aria-label="视频模型调用" title="视频模型调用" onClick={() => setActiveTool("generate")}><Code2/><span>视频模型调用</span></button>
           <button className={activeTool === "digital-human" ? "active" : ""} aria-label="数字人口播" title="数字人口播" onClick={() => setActiveTool("digital-human")}><Mic2/><span>数字人口播</span></button>
           <button className={activeTool === "replicate" ? "active" : ""} aria-label="视频内容替换" title="视频内容替换" onClick={() => setActiveTool("replicate")}><RefreshCw/><span>视频内容替换</span></button>
+          <button className={activeTool === "long-video" ? "active" : ""} aria-label="长视频仿创" title="长视频仿创" onClick={() => setActiveTool("long-video")}><Scissors/><span>长视频仿创</span></button>
         </div>}
         <button className={`nav-item nav-section ${activeTool === "data-collect" ? "section-active" : ""}`} aria-label="数据工具" title="数据工具" aria-expanded={expanded && dataOpen} onClick={() => toggleSection(setDataOpen)}><Database/><span>数据工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && dataOpen && <div className="nav-children">
@@ -261,6 +272,53 @@ function replacementRunTitle(run) {
   return "视频内容替换";
 }
 
+function replacementMediaPreviewUrl(item, fallback = "") {
+  const upstreamUrl = String(item?.url || "").trim();
+  if (/^(?:https?:|data:|blob:)/i.test(upstreamUrl)) return upstreamUrl;
+  return fallback;
+}
+
+function useReplacementInputMediaUrl(item, fallback = "") {
+  const mediaPath = String(item?.mediaPath || "").trim();
+  const [resolvedUrl, setResolvedUrl] = useState(() => replacementMediaPreviewUrl(item, fallback));
+  useEffect(() => {
+    let disposed = false;
+    let objectUrl = "";
+    if (!mediaPath) {
+      setResolvedUrl(replacementMediaPreviewUrl(item, fallback));
+      return () => {};
+    }
+    setResolvedUrl("");
+    fetchAuthenticatedMedia(mediaPath).then((blob) => {
+      if (disposed) return;
+      objectUrl = URL.createObjectURL(blob);
+      setResolvedUrl(objectUrl);
+    }).catch(() => {
+      if (!disposed) setResolvedUrl(apiUrl(mediaPath));
+    });
+    return () => {
+      disposed = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [item, mediaPath, fallback]);
+  return resolvedUrl;
+}
+
+function replacementPromptFromPlan({ instruction = "", analysis = null, ratio = "9:16", audio = true } = {}) {
+  const list = (value, fallback) => Array.isArray(value) && value.length ? value.join("、") : fallback;
+  const target = analysis?.target || "视频中的目标主体";
+  const sceneSource = analysis?.sceneSource || "待确认";
+  const preserve = list(analysis?.preserve, "原视频的镜头运动、构图、光线和节奏");
+  const change = list(analysis?.change, "目标素材中的主体外观");
+  const forbid = list(analysis?.forbid, "字幕、Logo 变形、乱码、身份漂移、主体闪烁");
+  const outputRatio = ratio === "adaptive" ? "跟随原视频，自适应保持原始画面比例" : ratio;
+  return `【任务】\n生成一段自然连贯的视频，将视频1中的${target}替换为图1中的目标主体。\n\n【素材职责】\n图1是唯一的目标主体与外观参考，严格保持图1的形状、颜色、材质、纹理、Logo 和品牌特征。视频1仅用于参考动作、镜头、构图、光线和节奏，不得复制视频1中原主体的身份或外观。\n\n【场景策略】\n场景来源：${sceneSource}。${sceneSource.includes("目标") ? "不要直接复制视频1的背景。" : "除用户明确要求外，保持视频1场景连续。"}\n必须保持：${preserve}。\n本次修改：${change}。\n\n【连续性与跟踪】\n${analysis?.tracking || "保持主体在镜头中的位置、比例、透视、遮挡、反光和阴影连续稳定。"}\n主体在整个视频中保持一致，不闪烁、不变形、不突然改变大小。动作自然连贯，不逐帧机械复刻。\n\n【用户补充要求】\n${instruction.trim() || "未提供额外要求，按以上替换计划执行。"}\n\n【输出】\n画面比例：${outputRatio}，${audio ? "生成同步音频" : "不生成音频"}。\n禁止出现：${forbid}。`;
+}
+
+function replacementRatioLabel(value) {
+  return value === "adaptive" ? "跟随原视频" : value || "跟随原视频";
+}
+
 function isReplacementRun(run) {
   if (run?.mode === "replacement") return true;
   // Older replacement calls were stored as `reference`/`edit`. Recognize the distinctive
@@ -279,12 +337,78 @@ function ReplacementInspiration() {
     <div className="replacement-inspiration-list"><article className="replacement-inspiration-card">
         <div className="replacement-inspiration-card-title"><Sparkles/><div><h3>视频内容替换灵感</h3><p>默认案例 · 不关联任何历史记录</p></div></div>
         <div className="replacement-inspiration-inputs">
-          <figure><div className="replacement-inspiration-static-media"><img src="./assets/reference-tumbler.png" alt="默认原视频画面"/><span><Play fill="currentColor"/></span></div><figcaption>原视频</figcaption></figure>
-          <figure><img src="./assets/model-tumbler.png" alt="默认目标替换素材"/><figcaption>目标素材</figcaption></figure>
+          <figure><video src="./assets/inspiration/character-swap-dance-source.mp4" controls muted preload="metadata" playsInline/><figcaption>原视频 · 舞蹈动作与镜头参考</figcaption></figure>
+          <figure><img className="replacement-inspiration-person" src="./assets/characters/gu-heng-brand-business.png" alt="目标人物素材"/><figcaption>目标素材 · 人物身份与外观</figcaption></figure>
         </div>
         <div className="replacement-inspiration-arrow"><ChevronDown/></div>
-        <figure className="replacement-inspiration-output"><div className="replacement-inspiration-static-media"><img src="./assets/result-tumbler.png" alt="默认替换效果预览"/><span><Play fill="currentColor"/></span></div><figcaption>替换效果 · 9:16 · 标准画质</figcaption></figure>
+        <figure className="replacement-inspiration-output"><video src="./assets/inspiration/character-swap-dance-result.mp4" controls muted preload="metadata" playsInline/><figcaption>替换效果 · 舞蹈动作结果</figcaption></figure>
       </article></div>
+  </div>;
+}
+
+function ReplacementInputPreview({ run, sourceUrl, replacementUrl, sourceDuration, replacementFile }) {
+  const media = Array.isArray(run?.inputMedia) ? run.inputMedia : [];
+  const sourceItem = media.find((item) => item?.type === "reference_video");
+  const replacementItem = media.find((item) => item?.type === "reference_image");
+  const sourcePreview = useReplacementInputMediaUrl(sourceItem, sourceUrl);
+  const replacementPreview = useReplacementInputMediaUrl(replacementItem, replacementUrl);
+  const sourceName = sourceItem?.name || "原视频";
+  const replacementName = replacementItem?.name || replacementFile?.name || "替换素材";
+  const duration = Number(sourceItem?.durationSeconds || sourceDuration);
+  return <section className="replacement-input-preview" aria-label="本次替换输入素材">
+    <div className="replacement-media-section-head"><div><b>本次输入素材</b><small>生成结果之外，保留原视频和替换素材供核对</small></div><span>输入</span></div>
+    <div className="replacement-input-preview-grid">
+      <figure>
+        <div className="replacement-preview-stage">
+          {sourcePreview ? <video src={sourcePreview} controls muted preload="metadata" playsInline/> : <div className="replacement-preview-missing"><Video/><span>原视频未归档</span><small>历史记录需要重新上传</small></div>}
+        </div>
+        <figcaption><b>原视频</b><small title={sourceName}>{sourceName}{duration > 0 ? ` · ${duration.toFixed(1)}s` : ""}</small></figcaption>
+      </figure>
+      <div className="replacement-preview-arrow" aria-hidden="true"><ChevronRight/></div>
+      <figure>
+        <div className="replacement-preview-stage replacement-preview-image-stage">
+          {replacementPreview ? <img src={replacementPreview} alt="替换素材"/> : <div className="replacement-preview-missing"><Image/><span>替换素材未归档</span><small>历史记录需要重新上传</small></div>}
+        </div>
+        <figcaption><b>替换素材</b><small title={replacementName}>{replacementName}</small></figcaption>
+      </figure>
+    </div>
+  </section>;
+}
+
+const REPLACEMENT_RATIO_OPTIONS = [
+  { id: "adaptive", label: "跟随原视频", hint: "自适应画幅" },
+  { id: "9:16", label: "竖屏短视频", hint: "手机全屏" },
+  { id: "16:9", label: "横屏视频", hint: "电脑与大屏" },
+  { id: "1:1", label: "方形画面", hint: "商品与信息流" },
+  { id: "4:3", label: "经典横向", hint: "横向内容" },
+  { id: "3:4", label: "经典竖向", hint: "竖向内容" },
+];
+const REPLACEMENT_QUALITY_OPTIONS = [
+  { id: "标准 · 720P", label: "标准画质", hint: "720p · 日常生成推荐" },
+  { id: "高清 · 1080P", label: "高清输出", hint: "1080p · 优先保留细节" },
+];
+
+function ReplacementPresetPopover({ type, value, onChange, sourceDimensions }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  const options = type === "ratio" ? REPLACEMENT_RATIO_OPTIONS : REPLACEMENT_QUALITY_OPTIONS;
+  const selected = options.find((item) => item.id === value) || options[0];
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (event) => { if (!ref.current?.contains(event.target)) setOpen(false); };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [open]);
+  const isRatio = type === "ratio";
+  return <div className="image-popover-field replacement-preset-field" ref={ref}>
+    <button type="button" className={`image-popover-trigger ${isRatio ? "ratio-popover-trigger" : ""}`} aria-haspopup="menu" aria-expanded={open} aria-label={isRatio ? "画面比例" : "画质"} onClick={() => setOpen((current) => !current)}>
+      {isRatio && <AspectRatioGlyph ratio={selected.id}/>}<span><b>{isRatio ? (selected.id === "adaptive" ? selected.label : selected.id) : selected.label}</b><small>{isRatio ? `${selected.hint}${selected.id === "adaptive" && sourceDimensions ? ` · ${sourceDimensions.width}×${sourceDimensions.height}` : ""}` : selected.hint}</small></span><ChevronDown/>
+    </button>
+    {open && <div className={`image-preset-menu replacement-preset-menu ${isRatio ? "ratio-preset-menu" : "image-quality-menu"}`} role="menu" aria-label={isRatio ? "选择画面比例" : "选择画质"}>
+      {options.map((item) => <button type="button" role="menuitemradio" aria-checked={value === item.id} className={value === item.id ? "active" : ""} key={item.id} onClick={() => { onChange(item.id); setOpen(false); }}>
+        {isRatio && <AspectRatioGlyph ratio={item.id}/>}<span><b>{isRatio ? (item.id === "adaptive" ? item.label : item.id) : item.label}</b><small>{isRatio ? item.hint : item.hint}</small></span>{value === item.id && <Check/>}
+      </button>)}
+    </div>}
   </div>;
 }
 
@@ -292,11 +416,17 @@ function VideoReplacementWorkspace({ notify }) {
   const [sourceFile, setSourceFile] = useState(null);
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceDuration, setSourceDuration] = useState(0);
+  const [sourceDimensions, setSourceDimensions] = useState(null);
   const [sourceError, setSourceError] = useState("");
   const [replacementFile, setReplacementFile] = useState(null);
   const [replacementUrl, setReplacementUrl] = useState("");
   const [replacementError, setReplacementError] = useState("");
-  const [ratio, setRatio] = useState("9:16");
+  const [replacementInstruction, setReplacementInstruction] = useState("");
+  const [replacementAnalysis, setReplacementAnalysis] = useState(null);
+  const [replacementAnalysisBusy, setReplacementAnalysisBusy] = useState(false);
+  const [replacementAnalysisError, setReplacementAnalysisError] = useState("");
+  const [showReplacementPrompt, setShowReplacementPrompt] = useState(false);
+  const [ratio, setRatio] = useState("adaptive");
   const [quality, setQuality] = useState("标准 · 720P");
   const [duration, setDuration] = useState("跟随原片（≤15s）");
   const [audio, setAudio] = useState(true);
@@ -423,7 +553,7 @@ function VideoReplacementWorkspace({ notify }) {
     if (!isVideoFile(file)) { setSourceError("请上传视频文件"); notify("请上传视频文件"); return; }
     if (file.size > 100 * 1024 * 1024) { setSourceError("原视频不能超过 100MB"); notify("原视频不能超过 100MB"); return; }
     if (sourceUrl) URL.revokeObjectURL(sourceUrl);
-    setSourceFile(file); setSourceUrl(URL.createObjectURL(file)); setSourceDuration(0); setSourceError(""); setStatus("ready"); setResultView("result"); selectedRunIdRef.current = null; setRun(null);
+    setSourceFile(file); setSourceUrl(URL.createObjectURL(file)); setSourceDuration(0); setSourceDimensions(null); setSourceError(""); setStatus("ready"); setResultView("result"); selectedRunIdRef.current = null; setRun(null); setReplacementAnalysis(null); setReplacementAnalysisError("");
   }
   function updateSourceDuration(rawDuration) {
     const value = Number(rawDuration);
@@ -451,7 +581,32 @@ function VideoReplacementWorkspace({ notify }) {
     if (!isImageFile(file)) { setReplacementError("替换素材请上传人物、商品或场景图片"); notify("替换素材请上传图片"); return; }
     if (file.size > 20 * 1024 * 1024) { setReplacementError("替换图片不能超过 20MB"); notify("替换图片不能超过 20MB"); return; }
     if (replacementUrl) URL.revokeObjectURL(replacementUrl);
-    setReplacementFile(file); setReplacementUrl(URL.createObjectURL(file)); setReplacementError(""); setStatus("ready"); setResultView("result"); selectedRunIdRef.current = null; setRun(null);
+    setReplacementFile(file); setReplacementUrl(URL.createObjectURL(file)); setReplacementError(""); setStatus("ready"); setResultView("result"); selectedRunIdRef.current = null; setRun(null); setReplacementAnalysis(null); setReplacementAnalysisError("");
+  }
+  async function optimizeReplacementPrompt() {
+    if (replacementAnalysisBusy) return;
+    if (!replacementInstruction.trim()) { notify("请先填写本次替换要求"); return; }
+    setReplacementAnalysisBusy(true);
+    setReplacementAnalysisError("");
+    try {
+      const result = await apiRequest("/api/video-replacement/analyze", {
+        method: "POST",
+        body: JSON.stringify({
+          model: "qwen3.8-flash",
+          instruction: replacementInstruction,
+          source: { name: sourceFile?.name || "原视频", durationSeconds: sourceDuration || null, mimeType: sourceFile?.type || "video/mp4" },
+          target: { name: replacementFile?.name || "替换素材", mimeType: replacementFile?.type || "image/png" },
+        }),
+      });
+      setReplacementAnalysis(result.result || null);
+      setShowReplacementPrompt(false);
+      notify("提示词已优化，请核对素材职责和场景来源");
+    } catch (error) {
+      setReplacementAnalysisError(error.message || "AI 优化失败，将使用固定模板");
+      notify(error.message || "AI 优化失败，将使用固定模板");
+    } finally {
+      setReplacementAnalysisBusy(false);
+    }
   }
   function fileToDataUrl(file) {
     return new Promise((resolve, reject) => {
@@ -481,7 +636,7 @@ function VideoReplacementWorkspace({ notify }) {
     try {
       const replacementDataUrl = await fileToDataUrl(replacementFile);
       const source = await uploadSource();
-      const prompt = `请基于已上传的参考素材生成一段自然连贯、画面稳定的视频，避免闪烁、变形和多余字幕。输出画面比例为 ${ratio}，${audio ? "保留原视频音频" : "不生成音频"}。`;
+      const prompt = replacementPromptFromPlan({ instruction: replacementInstruction, analysis: replacementAnalysis, ratio, audio });
       const result = await apiRequest("/api/videos/tasks", {
         method: "POST",
         body: JSON.stringify({ mode: "replacement", model: "wan3.0-video", region: "cn-beijing", prompt, media: [{ type: "reference_video", url: source.url, name: source.name || sourceFile.name, size: source.size || sourceFile.size, mimeType: source.mimeType || sourceFile.type, uploadedModel: source.uploadedModel || "wan3.0-video", expiresAt: source.expiresAt, archiveKey: source.archiveKey, durationSeconds: sourceDuration }, { type: "reference_image", url: replacementDataUrl, name: replacementFile.name, size: replacementFile.size, mimeType: replacementFile.type }], resolution: quality.includes("1080") ? "1080P" : "720P", ratio, duration: String(outputDuration), smartDuration: false, audio, promptExtend: false, watermark: false, seed: "", extraParameters: "" }),
@@ -543,9 +698,10 @@ function VideoReplacementWorkspace({ notify }) {
     <aside className="video-replacement-input">
       <header className="replacement-panel-head"><div><span><RefreshCw/></span><div><h2>视频内容替换</h2><p>上传原视频和替换素材，保持原片节奏</p></div></div><small>原视频最多 15 秒</small></header>
       <div className="replacement-scroll">
-        <section className="replacement-card"><div className="replacement-card-title"><Video/><b>原视频</b><small>动作与镜头基准</small></div><button type="button" className={`replacement-dropzone ${sourceFile ? "has-file" : ""} ${sourceError ? "has-error" : ""}`} onClick={() => sourceInputRef.current?.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseSourceFile(event.dataTransfer.files?.[0]); }}>{sourceFile ? <><Play/><b title={sourceFile.name}>{sourceFile.name}</b><small>{sourceDuration ? `${sourceDuration.toFixed(1)}s` : "正在读取时长"} · 点击更换</small></> : <><Upload/><b>拖入原视频或点击上传</b><small>支持 MP4、MOV · 文件不超过 100MB</small></>}</button><input ref={sourceInputRef} className="sr-only" type="file" accept="video/mp4,video/quicktime,video/webm,.m4v" onChange={(event) => { chooseSourceFile(event.target.files?.[0]); event.target.value = ""; }}/>{sourceError && <p className="replacement-upload-error">{sourceError}</p>}{sourceUrl && <video className="replacement-source-preview" src={sourceUrl} controls muted preload="metadata" onLoadedMetadata={(event) => updateSourceDuration(event.currentTarget.duration)} onError={() => updateSourceDuration(0)}/>}</section>
+        <section className="replacement-card"><div className="replacement-card-title"><Video/><b>原视频</b><small>动作与镜头基准 · 仅支持 1 个</small></div><div className={`replacement-dropzone replacement-source-dropzone ${sourceFile ? "has-file" : ""} ${sourceError ? "has-error" : ""}`} role="button" tabIndex="0" aria-label={sourceFile ? `更换原视频 ${sourceFile.name}` : "拖入原视频或点击上传"} onClick={(event) => { if (!event.target.closest("video")) sourceInputRef.current?.click(); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); sourceInputRef.current?.click(); } }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseSourceFile(event.dataTransfer.files?.[0]); }}>{sourceFile && sourceUrl ? <><video src={sourceUrl} controls muted preload="metadata" playsInline onLoadedMetadata={(event) => { setSourceDimensions({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight }); updateSourceDuration(event.currentTarget.duration); }} onError={() => updateSourceDuration(0)}/><div className="replacement-source-overlay"><b title={sourceFile.name}>{sourceFile.name}</b><small>{sourceDuration ? `${sourceDuration.toFixed(1)}s` : "正在读取时长"}{sourceDimensions ? ` · ${sourceDimensions.width}×${sourceDimensions.height}` : ""}</small></div></> : <><Upload/><b>拖入原视频或点击上传</b><small>支持 MP4、MOV · 文件不超过 100MB</small></>}</div><input ref={sourceInputRef} className="sr-only" type="file" accept="video/mp4,video/quicktime,video/webm,.m4v" onChange={(event) => { chooseSourceFile(event.target.files?.[0]); event.target.value = ""; }}/>{sourceFile && <button type="button" className="replacement-upload-again" onClick={() => sourceInputRef.current?.click()}><Upload/>重新上传原视频</button>}{sourceError && <p className="replacement-upload-error">{sourceError}</p>}</section>
         <section className="replacement-card"><div className="replacement-card-title"><Image/><b>替换素材</b><small>视觉主体参考图</small></div><button type="button" className={`replacement-dropzone replacement-image-dropzone ${replacementFile ? "has-file" : ""} ${replacementError ? "has-error" : ""}`} onClick={() => replacementInputRef.current?.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseReplacementFile(event.dataTransfer.files?.[0]); }}>{replacementFile ? <><img src={replacementUrl} alt="替换素材预览"/><span><b title={replacementFile.name}>{replacementFile.name}</b><small>图片已就绪 · 点击更换</small></span></> : <><Upload/><b>拖入替换素材或点击上传</b><small>支持 JPG、PNG、WEBP · 不超过 20MB</small></>}</button><input ref={replacementInputRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.png,.webp,.bmp" onChange={(event) => { chooseReplacementFile(event.target.files?.[0]); event.target.value = ""; }}/>{replacementError && <p className="replacement-upload-error">{replacementError}</p>}</section>
-        <section className="replacement-card"><div className="replacement-card-title"><Settings2/><b>常用输出</b><small>{sourceDuration > 0 && !sourceError ? `最长 ${Math.max(2, Math.floor(30 - sourceDuration))} 秒` : "Wan 3.0 · 2–30 秒"}</small></div><div className="replacement-options"><label><span>画面比例</span><select value={ratio} onChange={(event) => setRatio(event.target.value)}><option>9:16</option><option>16:9</option><option>1:1</option></select></label><label><span>画质</span><select value={quality} onChange={(event) => setQuality(event.target.value)}><option>标准 · 720P</option><option>高清 · 1080P</option></select></label><label><span>输出时长</span><select value={duration} onChange={(event) => setDuration(event.target.value)}><option>跟随原片（≤15s）</option>{[5, 10, 15, 20, 25, 30].map((seconds) => <option key={seconds} disabled={sourceDuration > 0 && !sourceError && seconds > Math.floor(30 - sourceDuration)}>{seconds} 秒</option>)}</select></label><label className="replacement-audio"><span>保留原音频</span><button type="button" role="switch" aria-checked={audio} className={audio ? "active" : ""} onClick={() => setAudio((value) => !value)}><i/></button></label></div></section>
+        <section className="replacement-card replacement-instruction-card"><div className="replacement-card-title"><WandSparkles/><b>本次替换要求</b><small>说明要替换的主体和需要保留的内容</small></div><textarea value={replacementInstruction} onChange={(event) => { setReplacementInstruction(event.target.value); setReplacementAnalysis(null); setReplacementAnalysisError(""); }} placeholder="例如：只替换杯身为图1的银色保温杯和鲸鱼 AI Logo，保留原视频场景、桌面、光线和镜头运动，禁止出现 COSTA 或青绿色。" maxLength={4000}/><div className="replacement-instruction-actions"><span>{replacementInstruction.length}/4000</span><button type="button" onClick={optimizeReplacementPrompt} disabled={replacementAnalysisBusy}>{replacementAnalysisBusy ? <><i className="spinner"/>正在优化</> : <><Sparkles/>AI 优化提示词</>}</button></div>{replacementAnalysisError && <p className="replacement-analysis-error">{replacementAnalysisError}</p>}{replacementAnalysis && <div className="replacement-analysis"><div className="replacement-analysis-head"><b>AI 优化结果 · 请审核</b><em className={`confidence-${replacementAnalysis.confidence === "高" ? "high" : replacementAnalysis.confidence === "低" ? "low" : "medium"}`}>置信度 {replacementAnalysis.confidence || "中"}</em></div>{replacementAnalysis.summary && <p className="replacement-analysis-summary">{replacementAnalysis.summary}</p>}<dl><div><dt>替换对象</dt><dd>{replacementAnalysis.target || "—"}</dd></div><div><dt>场景来源</dt><dd>{replacementAnalysis.sceneSource || "待确认"}</dd></div><div><dt>必须保持</dt><dd>{Array.isArray(replacementAnalysis.preserve) && replacementAnalysis.preserve.length ? replacementAnalysis.preserve.join("、") : "—"}</dd></div><div><dt>本次修改</dt><dd>{Array.isArray(replacementAnalysis.change) && replacementAnalysis.change.length ? replacementAnalysis.change.join("、") : "—"}</dd></div><div><dt>禁止出现</dt><dd>{Array.isArray(replacementAnalysis.forbid) && replacementAnalysis.forbid.length ? replacementAnalysis.forbid.join("、") : "—"}</dd></div></dl><div className="replacement-analysis-footer"><span>优化后的规则会写入最终提示词</span><button type="button" onClick={() => setShowReplacementPrompt((value) => !value)}>{showReplacementPrompt ? "收起最终提示词" : "查看最终提示词"}<ChevronDown className={showReplacementPrompt ? "up" : ""}/></button></div>{showReplacementPrompt && <pre className="replacement-prompt-preview">{replacementPromptFromPlan({ instruction: replacementInstruction, analysis: replacementAnalysis, ratio, audio })}</pre>}</div>}</section>
+        <section className="replacement-card replacement-output-card"><div className="replacement-card-title"><Settings2/><b>常用输出</b><small>{sourceDuration > 0 && !sourceError ? `最长 ${Math.max(2, Math.floor(30 - sourceDuration))} 秒` : "Wan 3.0 · 2–30 秒"}</small></div><div className="replacement-options replacement-popover-options"><ReplacementPresetPopover type="ratio" value={ratio} onChange={setRatio} sourceDimensions={sourceDimensions}/><ReplacementPresetPopover type="quality" value={quality} onChange={setQuality}/><label className="replacement-duration-select"><span>输出时长</span><select value={duration} onChange={(event) => setDuration(event.target.value)}><option>跟随原片（≤15s）</option>{[5, 10, 15, 20, 25, 30].map((seconds) => <option key={seconds} disabled={sourceDuration > 0 && !sourceError && seconds > Math.floor(30 - sourceDuration)}>{seconds} 秒</option>)}</select></label><label className="replacement-audio"><span>保留原音频</span><button type="button" role="switch" aria-checked={audio} className={audio ? "active" : ""} onClick={() => setAudio((value) => !value)}><i/></button></label></div></section>
       </div>
       <footer className="replacement-submit"><button type="button" className="primary" disabled={!sourceFile || !replacementFile || !sourceDuration || Boolean(sourceError) || busy || status === "queued"} onClick={submit}>{busy ? <><i className="spinner"/>正在上传素材</> : status === "queued" ? <><i className="spinner"/>替换任务处理中</> : <><Sparkles/>开始替换</>}</button><small>{status === "completed" ? "真实视频已生成，可在右侧播放" : status === "failed" ? "任务未完成，请查看右侧错误并重试" : sourceError ? "请更换符合时长限制的原视频" : "提交后会创建真实异步视频任务"}</small></footer>
     </aside>
@@ -560,13 +716,16 @@ function VideoReplacementWorkspace({ notify }) {
             const historyResolution = historyParameters.resolution || "720P";
             return <button type="button" key={historyRun.id} className={`replacement-history-item ${run?.id === historyRun.id ? "active" : ""}`} onClick={() => selectHistoryRun(historyRun)}>
               <span className={`replacement-history-status ${historyStatus}`} aria-hidden="true">{historyStatus === "completed" ? <CheckCircle2/> : historyStatus === "failed" ? <TriangleAlert/> : <RefreshCw className="rotating"/>}</span>
-              <span className="replacement-history-copy"><b title={historyRun.prompt || "视频内容替换"}>{replacementRunTitle(historyRun)}</b><small>{replacementFormatTime(historyRun.createdAt)} · {historyParameters.ratio || "9:16"} · {historyResolution} · {historyDuration}</small></span>
+              <span className="replacement-history-copy"><b title={historyRun.prompt || "视频内容替换"}>{replacementRunTitle(historyRun)}</b><small>{replacementFormatTime(historyRun.createdAt)} · {replacementRatioLabel(historyParameters.ratio)} · {historyResolution} · {historyDuration}</small></span>
               <em className={historyStatus}>{replacementStatusLabel(historyRun)}</em>
             </button>;
           })}
         </div></div>
       </section>}
-      {resultView === "inspiration" ? <ReplacementInspiration/> : status === "completed" && run?.videoUrl ? <div className="replacement-video-result"><video src={run.videoUrl} controls autoPlay muted playsInline/><div><CheckCircle2/><span><b>视频替换已完成</b><small>{runRatio} · {runQuality} · {runDuration || "—"}s</small></span></div></div> : status === "failed" ? <div className="replacement-success replacement-failed"><TriangleAlert/><h3>视频替换未完成</h3><p>{run?.errorMessage || "上传或模型调用失败，请检查素材和参数后重试。"}</p><div><span>原视频 {displaySourceDuration ? `${displaySourceDuration.toFixed(1)}s` : "未读取"}</span><span>替换素材 {replacementFile ? "已上传" : "历史记录"}</span></div></div> : run ? <div className="replacement-empty replacement-running"><RefreshCw className="rotating"/><h3>视频替换生成中</h3><p>{run.taskStatus === "PENDING" ? "任务已进入队列，系统会自动查询结果。" : "模型正在处理替换画面，请稍候。"}</p><div><span>任务 {run.taskId || "创建中"}</span><span>{runRatio} · {runQuality}</span></div></div> : <div className="replacement-empty"><Video/><h3>等待替换结果</h3><p>上传原视频和替换素材后开始生成；每次提交都会自动建立一条独立记录。</p><div><span><CheckCircle2/>原视频动作作为参考</span><span><CheckCircle2/>替换素材保持视觉主体</span><span><CheckCircle2/>真实异步任务</span></div></div>}
+      {resultView === "inspiration" ? <ReplacementInspiration/> : run ? <div className="replacement-run-detail">
+        <ReplacementInputPreview run={run} sourceUrl={sourceUrl} replacementUrl={replacementUrl} sourceDuration={displaySourceDuration} replacementFile={replacementFile}/>
+        {status === "completed" && run.videoUrl ? <div className="replacement-video-result"><div className="replacement-media-section-head"><div><b>生成结果</b><small>视频替换完成后自动播放，可对照上方输入素材检查</small></div><span>输出</span></div><video src={run.videoUrl} controls autoPlay muted playsInline/><div><CheckCircle2/><span><b>视频替换已完成</b><small>{replacementRatioLabel(runRatio)} · {runQuality} · {runDuration || "—"}s</small></span></div></div> : status === "failed" ? <div className="replacement-success replacement-failed"><TriangleAlert/><h3>视频替换未完成</h3><p>{run?.errorMessage || "上传或模型调用失败，请检查素材和参数后重试。"}</p><div><span>原视频 {displaySourceDuration ? `${displaySourceDuration.toFixed(1)}s` : "未读取"}</span><span>替换素材 {replacementFile ? "已上传" : "历史记录"}</span></div></div> : <div className="replacement-empty replacement-running"><RefreshCw className="rotating"/><h3>视频替换生成中</h3><p>{run.taskStatus === "PENDING" ? "任务已进入队列，系统会自动查询结果。" : "模型正在处理替换画面，请稍候。"}</p><div><span>任务 {run.taskId || "创建中"}</span><span>{replacementRatioLabel(runRatio)} · {runQuality}</span></div></div>}
+      </div> : <div className="replacement-empty"><Video/><h3>等待替换结果</h3><p>上传原视频和替换素材后开始生成；每次提交都会自动建立一条独立记录。</p><div><span><CheckCircle2/>原视频动作作为参考</span><span><CheckCircle2/>替换素材保持视觉主体</span><span><CheckCircle2/>真实异步任务</span></div></div>}
     </main>
   </section>;
 }
@@ -736,13 +895,15 @@ function WorkspaceApp({ currentUser, onLogout }) {
         ? ["数据工具 · 爆款拆解", "爆款视频拆解", "扫描本地视频的真实镜头、口播文案与可复用结构。"]
         : dataMode === "knowledge"
           ? ["数据工具 · 知识沉淀", "知识沉淀", "审核并沉淀爆款视频拆解中的可复用内容方法。"]
-          : ["数据工具 · 数据采集", "数据采集", "解析平台真实视频链接，或拆解本地爆款视频的镜头、口播文案与可复用知识。"]
+          : ["数据工具 · 数据采集", "数据采集", "解析抖音等平台的真实视频链接，提取可播放视频与页面详情。"]
     : isSettings
       ? ["应用设置 · 本地模式", "设置", "统一管理模型服务商、API Key、默认模型和本地数据。"]
       : isGenerate
         ? ["视频工具 · Developer Playground", "视频模型调用", "直接调用 Wan 3.0 原生异步 API，支持全模态输入、常用生产参数、任务轮询与本地资产归档。"]
         : isReplicate
           ? ["视频工具 · 内容替换", "视频内容替换", "上传原视频与替换素材，按原片动作和节奏生成真实替换视频；参考视频限制 1–15 秒。"]
+        : activeTool === "long-video"
+          ? ["视频工具 · 业务流程", "长视频仿创", "分析原视频的剧情结构和表达节奏，替换主体与素材，审核方案后分段生成并合成成片。"]
         : isDigitalHuman
           ? ["视频工具 · 业务流程", "数字人口播", "上传人物图与口播稿，系统自动整理演绎规则并生成分镜；审核确认后进入视频生产。"]
         : ["视频工具 · 复刻工作台", "爆款视频复刻", "上传参考视频，智能拆解镜头并替换素材，一键生成同款视频。"];
@@ -751,7 +912,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={setActiveTool} dataMode={dataMode} setDataMode={setDataMode} currentUser={currentUser} onLogout={onLogout}/>
     <main className="main-shell">
       <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1><p>{pageMeta[2]}</p></div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>
-      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isAudioTranscription ? <AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isImageDecompose ? <ImageDecomposer notify={notify}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials ? <MaterialLibrary notify={notify}/> : isCharacters ? <CharacterLibrary notify={notify}/> : isData ? <DataCollection notify={notify} mode={dataMode} setMode={setDataMode}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : isDigitalHuman ? <DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isReplicate ? <VideoReplacementWorkspace notify={notify}/> : <>
+      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isAudioTranscription ? <AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isImageDecompose ? <ImageDecomposer notify={notify}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials ? <MaterialLibrary notify={notify}/> : isCharacters ? <CharacterLibrary notify={notify}/> : isData ? <DataCollection notify={notify} mode={dataMode} setMode={setDataMode} currentUser={currentUser}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : isDigitalHuman ? <DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isReplicate ? <VideoReplacementWorkspace notify={notify}/> : activeTool === "long-video" ? <LongVideoImitationWorkspace notify={notify}/> : <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">
           <SettingsPanel ratio={ratio} setRatio={setRatio} advanced={advanced} setAdvanced={setAdvanced} status={status} generate={generate} toast={notify}/>

@@ -23,9 +23,12 @@ test("persists and updates asynchronous audio transcription states", () => {
     sourceName: "meeting.mp3",
     sourceMimeType: "audio/mpeg",
     sourceByteSize: 1024,
+    response: { transcription_url: "https://signed.example/result.json?token=secret", nested: { downloadUrl: "https://signed.example/file" } },
   });
   assert.equal(queued.taskStatus, "queued");
   assert.equal(queued.taskId, "task-123");
+  assert.equal(queued.response.transcription_url, "<temporary URL omitted>");
+  assert.equal(queued.response.nested.downloadUrl, "<temporary URL omitted>");
 
   const completed = store.updateAudioTranscriptionRun(queued.id, {
     taskStatus: "completed",
@@ -35,4 +38,5 @@ test("persists and updates asynchronous audio transcription states", () => {
   assert.equal(completed.taskStatus, "completed");
   assert.equal(completed.transcriptText, "会议记录");
   assert.equal(completed.segments.length, 1);
+  assert.equal(completed.response.transcription_url, "<temporary URL omitted>");
 });

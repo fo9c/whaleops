@@ -21,6 +21,7 @@ import {
   TriangleAlert,
   Upload,
   UserPlus,
+  UserRound,
   Users,
   X,
 } from "lucide-react";
@@ -33,6 +34,20 @@ const CHARACTER_ACCEPT = "image/*";
 const MATERIAL_MAX_BYTES = 250 * 1024 * 1024;
 const CHARACTER_MAX_BYTES = 20 * 1024 * 1024;
 const CHARACTER_TYPES = ["真人模特", "品牌数字人", "电商模特", "品牌代言", "其他"].map((label) => ({ value: label, label }));
+export const STANDARD_CHARACTER_CATALOG = [
+  ["catalog-character-presenter-f", "林澜", "电商专业女讲解", "清晰利落的电商讲解者，适合商品卖点、参数和使用方式演示。", ["女讲解", "电商", "专业"], "catalog-presenter-f", "专业女讲解"],
+  ["catalog-character-geo-m", "周屿", "GEO / AI 严肃男讲解", "理性克制的 AI 与 GEO 讲解者，适合技术方案、数据与案例拆解。", ["GEO", "AI", "严肃"], "catalog-geo-m", "AI 严肃男讲解"],
+  ["catalog-character-warm-f", "许晴禾", "和蔼口播女性", "语气温和、亲切可信，适合母婴、家居、服务和日常好物。", ["和蔼", "口播", "亲切"], "catalog-warm-f", "和蔼口播女性"],
+  ["catalog-character-casual-f", "苏晚", "轻松随意口播女性", "自然松弛的生活方式表达，适合种草、开箱和短视频口播。", ["轻松", "随意", "生活方式"], "catalog-casual-f", "轻松随意口播女性"],
+  ["catalog-character-brand-m", "顾衡", "正式品牌商务角色", "稳重正式的品牌商务人物，适合金融、科技、汽车和高客单产品。", ["品牌", "商务", "正式"], "catalog-brand-m", "正式品牌商务"],
+  ["catalog-character-lifestyle-f", "乔知夏", "生活方式 / 产品展示", "镜头表现自然，适合产品展示、场景体验和生活方式内容。", ["产品展示", "体验", "生活方式"], "catalog-lifestyle-f", "生活方式产品展示"],
+].map(([id, name, category, description, tags, builtinKey, direction], index) => ({
+  id, name, category, description, tags, builtinKey, isSystem: true, status: "ready",
+  ownerUserId: null, originalName: "", localFile: null, mediaPath: null, mimeType: null, byteSize: null,
+  direction,
+  metadata: { catalog: "studio-directions", fullBody: true, visualIndex: index + 1 },
+  createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+}));
 const DIALOG_FOCUSABLE = [
   "a[href]",
   "button:not(:disabled)",
@@ -196,10 +211,44 @@ function useDialogA11y(onClose, busy) {
   };
 }
 
+const BUILT_IN_CHARACTER_SOURCES = Object.freeze({
+  "catalog-presenter-f": "/assets/characters/lin-lan-ecommerce-presenter.png",
+  "catalog-geo-m": "/assets/characters/zhou-yu-geo-ai-presenter.png",
+  "catalog-warm-f": "/assets/characters/xu-qinghe-warm-narrator.png",
+  "catalog-casual-f": "/assets/characters/su-wan-casual-presenter.png",
+  "catalog-brand-m": "/assets/characters/gu-heng-brand-business.png",
+  "catalog-lifestyle-f": "/assets/characters/qiao-zhixia-lifestyle-demo.png",
+});
+
+export function getStandardCharacterSource(character) {
+  const relativePath = BUILT_IN_CHARACTER_SOURCES[character?.builtinKey];
+  return relativePath ? `${import.meta.env.BASE_URL}${relativePath.replace(/^\//, "")}` : "";
+}
+
 function builtInCharacterSource(character) {
-  if (!character?.isSystem) return "";
-  if (/fitness|sport|model|creator/i.test(character.builtinKey || "")) return "./assets/model-tumbler.png";
-  return "";
+  return getStandardCharacterSource(character);
+}
+
+function mergeStandardCharacters(items = [], includeSystem = true) {
+  if (!includeSystem) return items;
+  // The API keeps its three legacy seed rows for backwards compatibility with
+  // existing records. They are deliberately hidden from this redesigned
+  // catalogue and replaced by the six focused studio directions below.
+  const legacyIds = new Set(["system-character-urban", "system-character-sport", "system-character-digital"]);
+  const userItems = items.filter((item) => !legacyIds.has(item.id));
+  const byId = new Map(userItems.map((item) => [item.id, item]));
+  return STANDARD_CHARACTER_CATALOG.map((standard) => {
+    const existing = byId.get(standard.id);
+    return {
+      ...standard,
+      ...existing,
+      metadata: { ...standard.metadata, ...(existing?.metadata || {}) },
+      isSystem: true,
+      status: "ready",
+      builtinKey: standard.builtinKey,
+    };
+  })
+    .concat(userItems.filter((item) => !STANDARD_CHARACTER_CATALOG.some((standard) => standard.id === item.id)));
 }
 
 function isGeneratedMaterial(material) {
@@ -225,6 +274,9 @@ function MaterialMedia({ material, detail = false }) {
 
 function CharacterMediaView({ character, detail = false, source }) {
   if (source) return <img className={detail ? "detail" : ""} src={source} alt={character.name || "角色预览"}/>;
+  if (character?.isSystem) return <div className={`character-studio-placeholder ${detail ? "detail" : ""}`} aria-label={`${character.direction || character.name || "标准人物"}全身浅灰棚拍参考图`}><span><UserRound/></span><b>{character.direction || character.name || "标准人物"}</b><small>全身 · 浅灰棚拍参考图</small></div>;
+  if (character?.metadata?.generationType === "ai-reference" && character.status === "pending") return <div className="character-generation-placeholder"><LoaderCircle className="rotating"/><b>正在生成参考图</b><small>完成后会自动更新此角色</small></div>;
+  if (character?.metadata?.generationType === "ai-reference" && character.status === "failed") return <div className="character-generation-placeholder failed"><TriangleAlert/><b>参考图生成失败</b><small>可进入详情重新上传</small></div>;
   const initials = (character?.name || "角色").slice(0, 2);
   return <div className="character-fallback" aria-label={`${character?.name || "角色"}暂无参考图`}><Users/><b>{initials}</b><small>暂无参考图</small></div>;
 }
@@ -377,12 +429,15 @@ function CharacterDetail({ character, onClose, onSaved, onDeleted, notify }) {
     }
   }
 
-  const needsMediaRetry = editable && (character.status !== "ready" || !character.mediaPath);
+  const isGeneratingReference = character.metadata?.generationType === "ai-reference";
+  const needsMediaRetry = editable
+    && (!isGeneratingReference || character.status === "failed")
+    && (character.status !== "ready" || !character.mediaPath);
   return <div className="collection-detail-backdrop" onMouseDown={requestClose}><section ref={dialogRef} className="collection-detail-dialog character-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="character-detail-title" tabIndex="-1" onMouseDown={(event) => event.stopPropagation()}>
     <div className="collection-detail-media character-detail-media"><div><CharacterMediaView character={character} detail source={source}/>{needsMediaRetry && <><button type="button" className="collection-media-retry" onClick={() => retryInput.current?.click()} disabled={busy}>{uploadingMedia ? <LoaderCircle className="rotating"/> : <Upload/>}{uploadingMedia ? "正在重传" : "重新选择参考图"}</button><input ref={retryInput} className="sr-only" type="file" accept={CHARACTER_ACCEPT} aria-label="选择需要重新上传的角色参考图" tabIndex="-1" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; retryMedia(file); }}/></>}</div></div>
     <aside className="collection-detail-info"><header><div><h2 id="character-detail-title">角色详情</h2><p>{character.isSystem ? "默认角色 · 可直接使用" : "我的角色 · 可编辑"}</p></div><button type="button" aria-label="关闭角色详情" onClick={requestClose} disabled={busy}><X/></button></header>
       <div className={`collection-editor ${editable ? "" : "readonly"}`}><label><span>角色名称</span><input data-dialog-initial value={name} readOnly={!editable} disabled={busy} maxLength="80" onChange={(event) => setName(event.target.value)}/></label><label><span>角色类型</span><TypeSelect value={category} onChange={setCategory} options={CHARACTER_TYPES} disabled={!editable || busy} ariaLabel="角色类型"/></label><label><span>角色设定</span><textarea value={description} readOnly={!editable} disabled={busy} maxLength="1200" placeholder="描述外观、气质、服装、镜头风格和适用场景" onChange={(event) => setDescription(event.target.value)}/></label><label><span>特征标签</span><input value={tags} readOnly={!editable} disabled={busy} placeholder="例如：运动，亲和，棚拍" onChange={(event) => setTags(event.target.value)}/></label></div>
-      <dl className="collection-facts"><div><dt>角色范围</dt><dd>{character.isSystem ? "系统默认" : "我的角色"}</dd></div><div><dt>参考图</dt><dd>{builtInCharacterSource(character) || character.mediaPath ? "1 张" : "暂无"}</dd></div><div><dt>创建时间</dt><dd>{character.isSystem ? "系统预置" : formatTime(character.createdAt)}</dd></div><div><dt>编辑权限</dt><dd>{editable ? "可编辑" : "只读"}</dd></div></dl>
+      <dl className="collection-facts"><div><dt>角色范围</dt><dd>{character.isSystem ? "系统默认" : "我的角色"}</dd></div><div><dt>参考图</dt><dd>{character.isSystem || builtInCharacterSource(character) || character.mediaPath ? "1 张" : "暂无"}</dd></div><div><dt>创建时间</dt><dd>{character.isSystem ? "系统预置" : formatTime(character.createdAt)}</dd></div><div><dt>编辑权限</dt><dd>{editable ? "可编辑" : "只读"}</dd></div></dl>
       {editable ? <div className="collection-detail-primary"><button type="button" className="save" onClick={save} disabled={busy || !name.trim()}>{saving ? <LoaderCircle className="rotating"/> : <Save/>}{saving ? "正在保存" : "保存角色设定"}</button>{confirmDelete ? <DeleteConfirm noun="角色" busy={busy} onCancel={() => setConfirmDelete(false)} onConfirm={remove}/> : <button type="button" className="delete" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash2/>删除角色</button>}</div> : <div className="system-character-note"><Check/>默认角色会保持统一设定，需要自定义时可上传新角色。</div>}
     </aside>
   </section></div>;
@@ -421,8 +476,21 @@ function CharacterCreateDialog({ onClose, onCreated, notify }) {
     }
     setGenerating(true);
     setBusy(true);
+    let created = null;
     try {
-      const prompt = `生成一张用于角色资产库的主参考图：${name.trim()}。角色类型为${category}。${description.trim()}。${tags.trim() ? `特征标签：${tags.trim()}。` : ""}单人主体，完整呈现人物外观与服装，姿态自然，背景简洁干净，写实摄影质感，不要字幕、文字、Logo、水印或其他人物。`;
+      const payload = await apiRequest("/api/characters", {
+        method: "POST",
+        body: JSON.stringify({
+          name: name.trim(), category, description: description.trim(), tags: parseTags(tags),
+          originalName: `${name.trim()}-角色参考.png`,
+          metadata: { generationType: "ai-reference" },
+        }),
+      });
+      created = normalizeEntity(payload, "character");
+      onCreated({ ...created, metadata: { ...(created.metadata || {}), generationType: "ai-reference" }, status: "pending" });
+      onClose();
+
+      const prompt = `生成一张用于角色资产库的灰底主参考图：${name.trim()}。角色类型为${category}。${description.trim()}。${tags.trim() ? `特征标签：${tags.trim()}。` : ""}单人半身或三分之二身，人物完整清晰，姿态自然，面向镜头，均匀柔和棚拍光。背景为纯浅灰色无缝摄影棚底，不要环境、道具、场景、字幕、文字、Logo、水印或其他人物，便于作为角色选择头像。`;
       const result = await apiRequest("/api/images/generate", {
         method: "POST",
         body: JSON.stringify({
@@ -441,10 +509,21 @@ function CharacterCreateDialog({ onClose, onCreated, notify }) {
       const blob = await fetchAuthenticatedMedia(`/api/assets/${encodeURIComponent(archived.id)}/media`);
       const extension = (blob.type.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "").slice(0, 6) || "png";
       const generatedFile = new File([blob], `${name.trim()}-角色参考.${extension}`, { type: blob.type || "image/png" });
-      setFile(generatedFile);
-      notify("角色参考图已生成，可直接创建或继续更换上传");
+      const uploadedPayload = await apiRequest(`/api/characters/${encodeURIComponent(created.id)}/media`, {
+        method: "PUT",
+        headers: { "Content-Type": generatedFile.type || "image/png", "X-Upload-Name": encodeURIComponent(generatedFile.name), "X-Upload-Size": String(generatedFile.size) },
+        body: generatedFile,
+      });
+      onCreated(normalizeEntity(uploadedPayload, "character"));
+      notify("标准角色已创建，参考图已自动补齐");
     } catch (error) {
-      notify(`角色参考图生成失败：${error.message}`);
+      if (created?.id) {
+        try {
+          const failedPayload = await apiRequest(`/api/characters/${encodeURIComponent(created.id)}`, { method: "PUT", body: JSON.stringify({ status: "failed" }) });
+          onCreated(normalizeEntity(failedPayload, "character"));
+        } catch {}
+        notify(`角色条目已创建，但参考图生成失败：${error.message}`);
+      } else notify(`角色创建失败：${error.message}`);
     } finally {
       setGenerating(false);
       setBusy(false);
@@ -470,7 +549,7 @@ function CharacterCreateDialog({ onClose, onCreated, notify }) {
 
   return <div className="collection-detail-backdrop" onMouseDown={requestClose}>
     <form ref={dialogRef} className="character-create-dialog" role="dialog" aria-modal="true" aria-labelledby="character-create-title" tabIndex="-1" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
-      <header><div><span><UserPlus/></span><div><h2 id="character-create-title">新建角色</h2><p>上传主参考图，并补充稳定的人物设定。</p></div></div><button type="button" aria-label="关闭新建角色" onClick={requestClose} disabled={busy}><X/></button></header>
+      <header><div><span><UserPlus/></span><div><h2 id="character-create-title">新建角色</h2><p>填写人物信息后可自动生成灰底参考图，也可直接上传。</p></div></div><button type="button" aria-label="关闭新建角色" onClick={requestClose} disabled={busy}><X/></button></header>
       <div className="character-create-body">
         <div className="character-media-column">
           <button type="button" data-dialog-initial className={`character-upload-preview ${preview ? "has-preview" : ""}`} onClick={() => input.current?.click()} disabled={busy}>{preview ? <img src={preview} alt="待上传角色参考"/> : <><Upload/><b>上传角色主参考图</b><small>JPG、PNG 或 WebP · 最大 20MB</small></>}<i><PencilLine/>{preview ? "更换图像" : "选择图像"}</i></button>
@@ -598,15 +677,15 @@ export function CharacterLibrary({ notify }) {
 
   async function refresh(sequence = requestSequence.current + 1) {
     requestSequence.current = sequence;
-    const filteredPath = listPath("/api/characters", { ownerUserId: "me", scope, category, q: query, limit: 500 });
-    const facetPath = listPath("/api/characters", { ownerUserId: "me", scope: "all", limit: 500 });
+    // Fetch the complete owner-visible catalog once, then apply scope/category/search
+    // locally so the built-in standard catalog can participate in the same filters.
+    const catalogPath = listPath("/api/characters", { ownerUserId: "me", scope: "all", limit: 500 });
     try {
-      const filteredRequest = apiRequest(filteredPath);
-      const facetRequest = filteredPath === facetPath ? filteredRequest : apiRequest(facetPath);
-      const [payload, facets] = await Promise.all([filteredRequest, facetRequest]);
+      const payload = await apiRequest(catalogPath);
       if (requestSequence.current !== sequence) return;
-      setCharacters(payload.characters || []);
-      setCharacterFacets(facets.characters || []);
+      const merged = mergeStandardCharacters(payload.characters || [], true);
+      setCharacters(merged);
+      setCharacterFacets(merged);
     } catch (error) {
       if (requestSequence.current === sequence) notify(error.message);
     } finally {
