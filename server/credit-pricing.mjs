@@ -97,7 +97,7 @@ export function calculateCreditCost(action, details = {}) {
   if (action === "model.image.generate") {
     const count = Math.max(1, Math.min(10, Math.round(finite(details.n, 1))));
     const quality = qualityKey(details.size || details.quality);
-    const multiplier = rule.qualityMultipliers?.[quality] || rule.qualityMultipliers?.auto || 1;
+    const multiplier = rule.qualityMultipliers?.[quality] ?? rule.qualityMultipliers?.auto ?? 1;
     return pointsResult(action, rule.basePoints * multiplier * count, `${count} 张 · ${quality === "auto" ? "自动画质" : quality}`);
   }
   if (action === "model.image.decompose") {
@@ -111,7 +111,7 @@ export function calculateCreditCost(action, details = {}) {
     const requestedSeconds = finite(details.duration, 5);
     const seconds = Math.max(1, Math.min(3600, requestedSeconds > 0 ? requestedSeconds : 5));
     const quality = qualityKey(details.resolution || details.quality);
-    const multiplier = rule.qualityMultipliers?.[quality] || 1;
+    const multiplier = rule.qualityMultipliers?.[quality] ?? 1;
     return pointsResult(action, rule.perSecondPoints * seconds * multiplier, `${seconds} 秒 · ${quality === "auto" ? "标准画质" : quality}`);
   }
   if (action === "model.audio.transcribe" || action === "model.audio.realtime.start") {
