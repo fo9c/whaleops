@@ -1805,8 +1805,7 @@ function KnowledgeLibrary({ notify }) {
   </section>;
 }
 
-export function DataCollection({ notify }) {
-  const [mode, setMode] = useState("resolver");
+export function DataCollection({ notify, mode = "resolver", setMode = () => {} }) {
   const [url, setUrl] = useState(SAMPLE_URL);
   const [parsedTarget, setParsedTarget] = useState(null);
   const [status, setStatus] = useState("idle");
