@@ -68,10 +68,23 @@ function getCuratedModels(models) {
   });
 }
 
-const DEFAULT_SYSTEM_MESSAGE = "你是一个电商 AI 视频平台的开发测试助手。请准确、清晰地回答用户问题；当信息不足时，明确说明你的假设。";
+const DEFAULT_SYSTEM_MESSAGE = "你是金鱼 AI 的专业 GEO 企业助手。金鱼 AI 专注于生成式引擎优化（GEO），帮助品牌提升在 AI 搜索与智能问答中的可见度、理解度与引用机会。请准确、清晰、可执行地回答问题；信息不足时明确说明假设，不要编造事实。";
 const QUICK_PROMPTS = [
-  "用一句话解释什么是生成式 AI。",
+  "请用一句话介绍金鱼 AI 这个专业的 GEO 品牌。",
 ];
+
+// Conversation summaries come from the local API and may include legacy
+// message-count suffixes (for example, "· 4 messages").  Keep the history
+// rail focused on the user's original prompt and make sure malformed/long
+// titles cannot change the card anatomy.
+function conversationPreviewTitle(item) {
+  const raw = String(item?.title || "");
+  const cleaned = raw
+    .replace(/\s*[·•|\-–—]\s*\d+\s*(?:messages?|条消息)\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return (cleaned || "未命名对话").slice(0, 42);
+}
 
 function readFile(file) {
   return new Promise((resolve, reject) => {
@@ -521,7 +534,13 @@ export function TextWorkspace({ notify, openSettings }) {
       <>
         {conversations.length > 0 && <div className="text-history-strip">
           <span><Clock3/>对话记录</span>
-          <div>{conversations.slice(0, 6).map((item) => <button type="button" className={item.id === conversationId ? "active" : ""} key={item.id} onClick={() => openConversation(item.id)}><b>{item.title}</b><small>{item.model}</small></button>)}</div>
+          <div>{conversations.slice(0, 6).map((item) => {
+            const previewTitle = conversationPreviewTitle(item);
+            return <button type="button" className={item.id === conversationId ? "active" : ""} key={item.id} onClick={() => openConversation(item.id)}>
+              <b title={previewTitle}>{previewTitle}</b>
+              <small title={item.model || ""}>{item.model || "未知模型"}</small>
+            </button>;
+          })}</div>
         </div>}
         <div className="text-messages" ref={messageViewport}>
           {messages.length === 0 ? <div className="text-empty-state developer-empty">
