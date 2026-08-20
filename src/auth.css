@@ -7,7 +7,7 @@
 .auth-ambient-one { width: 620px; height: 620px; right: -230px; top: -300px; background: radial-gradient(circle, rgba(77,107,254,.13), rgba(77,107,254,0) 68%); }
 .auth-ambient-two { width: 520px; height: 520px; left: -270px; bottom: -280px; background: radial-gradient(circle, rgba(107,138,245,.1), rgba(107,138,245,0) 70%); }
 .auth-panel {
-  width: min(720px,100%); max-height: calc(100dvh - 56px); position: relative; z-index: 1; overflow-y: auto;
+  width: min(460px,100%); max-height: calc(100dvh - 56px); position: relative; z-index: 1; overflow-y: auto;
   padding: 30px 34px 24px; background: rgba(255,255,255,.96); border: 1px solid rgba(213,220,232,.94);
   border-radius: 18px; box-shadow: 0 26px 90px rgba(27,39,65,.13), 0 2px 5px rgba(27,39,65,.04);
   scrollbar-width: thin; scrollbar-color: #d8deea transparent;
@@ -17,6 +17,11 @@
 .auth-heading { margin-top: 24px; }
 .auth-heading h1 { margin: 0 0 7px; font-size: 26px; line-height: 1.2; font-weight: 760; letter-spacing: -.035em; }
 .auth-heading p { margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.6; }
+.password-field { margin-top: 24px; display: grid; gap: 8px; }
+.password-field span { color: var(--text-2); font-size: 11px; font-weight: 650; }
+.password-field input { width: 100%; height: 44px; padding: 0 13px; color: var(--text); background: #fff; border: 1px solid var(--border-2); border-radius: 9px; outline: 0; font-size: 13px; box-sizing: border-box; }
+.password-field input:focus { border-color: var(--brand-500); box-shadow: 0 0 0 3px rgba(77,107,254,.1); }
+.password-field input:disabled { background: #f6f8fb; cursor: wait; }
 .identity-section { margin-top: 20px; }
 .identity-list {
   max-height: 292px; padding: 2px 5px 4px 2px; overflow-y: auto; overscroll-behavior: contain;
