@@ -190,10 +190,6 @@ export function getCredits(limit = 20) {
   return apiRequest(`/api/credits?limit=${encodeURIComponent(limit)}`);
 }
 
-export function getCreditPricing() {
-  return apiRequest("/api/credits/pricing");
-}
-
 export function redeemCreditCode(code) {
   return apiRequest("/api/credits/redeem", {
     method: "POST",
