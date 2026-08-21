@@ -11,6 +11,7 @@ import "./asset-library.css";
 import "./collection-libraries.css";
 import "./auth.css";
 import "./data-collection.css";
+import "./credit-preview.css";
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>

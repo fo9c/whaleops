@@ -9,6 +9,7 @@ import { apiRequest, fetchAuthenticatedMedia, getProvider } from "./api.js";
 import { newestFirst, visibleVideoTasks } from "./video-gallery-order.js";
 import { AssetDetail, useAssetMediaUrl } from "./AssetLibrary.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
+import { CreditCost } from "./credit-preview.jsx";
 
 function VideoAssetPreview({ asset, onOpen }) {
   const source = useAssetMediaUrl(asset);
@@ -838,7 +839,7 @@ export function VideoGeneration({ notify, openAssets }) {
         </div>}
       </div>
       <footer className="text-submit-footer video-submit-footer">
-        <button type="button" disabled={!canSubmit} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : <Zap/>}<span>{submitting ? "正在创建异步任务" : "调用视频生成模型"}</span><ArrowUp/></button>
+        <button type="button" disabled={!canSubmit} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : <Zap/>}<span className="submit-credit-label"><b>{submitting ? "正在创建异步任务" : "调用视频生成模型"}</b><CreditCost action="model.video.generate" details={{ model, duration: smartDuration ? -1 : Number(duration), smartDuration, resolution }}/></span><ArrowUp/></button>
         <small><i className={provider?.hasApiKey ? "connected" : ""}/>{provider?.hasApiKey ? `${provider.name} · 同一 API Key · ${modeLabel(mode)}` : "服务商尚未配置"}</small>
       </footer>
     </aside>

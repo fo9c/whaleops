@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { apiRequest } from "./api.js";
+import { CreditCost } from "./credit-preview.jsx";
 
 const ANALYSIS_TYPES = [
   ["auto", "智能识别", "自动判断商品图、详情长图或常规画面"],
@@ -185,6 +186,9 @@ export function ImageDecomposer({ notify }) {
   const [stage, setStage] = useState("读取图片结构");
   const [progress, setProgress] = useState(10);
   const prepared = useMemo(() => source ? prepareVisualInputs(source, depth === "precise") : null, [source, depth]);
+  const providerCallCount = prepared?.isLong
+    ? 2 + Math.ceil(prepared.slices.length / (depth === "precise" ? 4 : 5))
+    : 1;
 
   const acceptFile = async file => {
     if (!file?.type?.startsWith("image/")) return setError("请选择 JPG、PNG、WebP 等图片文件");
@@ -253,7 +257,7 @@ export function ImageDecomposer({ notify }) {
           <dl><div><dt>原始尺寸</dt><dd>{source.width} × {source.height}</dd></div><div><dt>宽高关系</dt><dd>{ratioLabel}</dd></div><div><dt>文件格式</dt><dd>{source.file.type.replace("image/", "").toUpperCase()}</dd></div><div><dt>分析片段</dt><dd>{prepared?.isLong ? `${prepared.slices.length} 段 + 整图` : "整图"}</dd></div></dl>
         </section>}
       </div>
-      <footer><button type="button" className={busy ? "is-busy" : ""} disabled={!source || busy} onClick={analyze}>{busy ? <><LoaderCircle/>正在拆解</> : <><ScanSearch/>开始图片拆解</>}</button><small>{prepared?.isLong ? "将按长图阅读顺序进行分段分析" : "分析不会修改或覆盖原图片"}</small></footer>
+      <footer><button type="button" className={busy ? "is-busy" : ""} disabled={!source || busy} onClick={analyze}>{busy ? <LoaderCircle/> : <ScanSearch/>}<span className="submit-credit-label"><b>{busy ? "正在拆解" : "开始图片拆解"}</b><CreditCost action="model.image.decompose" details={{ model: depth === "precise" ? "qwen3-vl-plus" : "qwen3.5-omni-flash", providerCallCount }}/></span></button><small>{prepared?.isLong ? "将按长图阅读顺序进行分段分析" : "分析不会修改或覆盖原图片"}</small></footer>
     </aside>
     <section className="decompose-result-panel">
       <header><div><h2>拆解结果</h2><span>{result ? "已完成" : busy ? "分析中" : "等待图片"}</span></div>{source && <small>{source.width} × {source.height} · {prepared?.isLong ? "详情长图" : "常规图片"}</small>}</header>
