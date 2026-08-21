@@ -1,0 +1,6 @@
+.submit-credit-label { min-width: 0; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; line-height: 1.15; }
+.submit-credit-label > b { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
+.submit-credit-cost { color: rgba(255,255,255,.8); font-size: 10px; font-weight: 500; line-height: 1.1; white-space: nowrap; }
+.text-submit-footer > button .submit-credit-cost { color: rgba(255,255,255,.82); }
+.audio-submit-button .submit-credit-cost { color: rgba(255,255,255,.82); }
+.dh-detail-primary-actions .submit-credit-cost { color: currentColor; opacity: .68; }
