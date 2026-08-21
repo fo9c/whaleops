@@ -21,8 +21,24 @@ const MAX_MEDIA_REDIRECTS = 4;
 const SESSION_IDLE_MS = 30 * 60 * 1000;
 const QR_MAX_LENGTH = 1024 * 1024;
 const CHALLENGE_TEXT_PATTERN = /(完成验证|拖动(?:下方)?滑块|安全验证|请(?:先)?进行验证|访问过于频繁|操作过于频繁|账号存在风险)/;
+const DATA_BEARING_RESOURCE_TYPES = new Set(["xhr", "fetch", "eventsource", "websocket", "ping", "preflight"]);
+const REQUIRED_LOGIN_RUNTIME_RESOURCES = Object.freeze([
+  Object.freeze({
+    hostname: "lf-static.applogcdn.com",
+    pathname: "/obj/applog-sdk-static/log-sdk/collect/5/collect.dy.js",
+  }),
+  Object.freeze({
+    hostname: "lf3-short.ibytedapm.com",
+    pathname: "/slardar/fe/sdk-web/browser.cn.js",
+  }),
+]);
 const ALLOWED_PAGE_DOMAINS = Object.freeze([
   "douyin.com",
+  // Web playback responses are served from rotating v*-web.douyinvod.com
+  // hosts. Keep the suffix boundary in pageResourceAllowed instead of
+  // accepting arbitrary media domains.
+  "douyinvod.com",
+  "douyinpic.com",
   "douyinstatic.com",
   "byteimg.com",
   "bytedance.com",
@@ -97,6 +113,42 @@ function pageResourceAllowed(value) {
   }
 }
 
+function requiredLoginRuntimeResource(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
+    return REQUIRED_LOGIN_RUNTIME_RESOURCES.some((resource) => (
+      url.hostname.toLowerCase() === resource.hostname && url.pathname === resource.pathname
+    ));
+  } catch {
+    return false;
+  }
+}
+
+function pageRequestAllowed(value, resourceType = "") {
+  if (requiredLoginRuntimeResource(value)) return true;
+  if (!pageResourceAllowed(value)) return false;
+  if (!DATA_BEARING_RESOURCE_TYPES.has(String(resourceType || "").toLowerCase())) return true;
+  try {
+    const parsed = new URL(value);
+    // API data stays on Douyin; playback requests may be issued as fetch/XHR
+    // by newer players and are accepted only when the strict media parser
+    // recognizes their first-party host and path.
+    return hostnameMatches(parsed.hostname, "douyin.com") || Boolean(parseDouyinMediaUrl(value));
+  } catch {
+    return false;
+  }
+}
+
+function normalizeLoginLabel(value) {
+  return String(value || "").replace(/[\s\u200b]+/g, "").trim();
+}
+
+function loginLabelMatches(value) {
+  const label = normalizeLoginLabel(value);
+  return /^(?:登录|登录\/注册|立即登录|扫码登录|登录账号|点击登录|登录后继续)$/.test(label);
+}
+
 function loginNavigationAllowed(value) {
   try {
     const url = new URL(value);
@@ -144,8 +196,13 @@ export function parseDouyinMediaUrl(value) {
     const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
     if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
     const directPlayPath = /^\/aweme\/v1\/play(?:\/dash)?\/?$/.test(url.pathname);
-    if (hostname === "www.douyin.com" && directPlayPath) return url;
-    if (hostnameMatches(hostname, "douyinvod.com")) return url;
+    // Some current Douyin builds return the first-party playback endpoint on
+    // aweme.snssdk.com instead of www.douyin.com. Keep the host exact and the
+    // path restricted to the known play endpoints.
+    if ((hostname === "www.douyin.com" || hostname === "aweme.snssdk.com") && directPlayPath) return url;
+    const vodMediaPath = /^\/(?:video|obj|tos|play|aweme\/v1\/play)(?:\/|$)/i.test(url.pathname)
+      || /\.(?:mp4|webm|mov|m3u8|m4s)$/i.test(url.pathname);
+    if (hostnameMatches(hostname, "douyinvod.com") && vodMediaPath) return url;
     return null;
   } catch {
     return null;
@@ -195,6 +252,36 @@ function collectHttpUrls(value, output, depth = 0) {
   }
   if (typeof value === "object") {
     Object.values(value).slice(0, 100).forEach((item) => collectHttpUrls(item, output, depth + 1));
+  }
+}
+
+function mediaResponseCandidate(response) {
+  try {
+    const url = parseDouyinMediaUrl(typeof response?.url === "function" ? response.url() : response?.url);
+    if (!url) return null;
+    const status = Number(typeof response?.status === "function" ? response.status() : response?.status);
+    if (Number.isFinite(status) && (status < 200 || status >= 300)) return null;
+    const headers = typeof response?.headers === "function" ? response.headers() || {} : response?.headers || {};
+    const contentType = String(headers["content-type"] || headers["Content-Type"] || "").split(";", 1)[0].trim().toLowerCase();
+    const resourceType = String(
+      typeof response?.request === "function" ? response.request()?.resourceType?.() : response?.resourceType || "",
+    ).toLowerCase();
+    if (contentType && !contentType.startsWith("video/") && contentType !== "application/octet-stream") return null;
+    if (!contentType && resourceType && !["media", "xhr", "fetch"].includes(resourceType)) return null;
+    const descriptor = `${url.pathname} ${contentType}`.toLowerCase();
+    return {
+      url: url.href,
+      width: null,
+      height: null,
+      bitrate: null,
+      fps: null,
+      codec: codecFromValues(contentType, url.pathname),
+      container: contentType || "mp4",
+      source: "network_response",
+      isDash: /dash|m4s|audio\//.test(descriptor),
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -440,23 +527,61 @@ export function normalizeDouyinApiDetail(payload) {
   };
 }
 
-function waitForDouyinDetailResponse(page, expectedContentId, timeout = 12_000) {
-  if (typeof page?.waitForResponse !== "function") return Promise.resolve(null);
-  return page.waitForResponse((response) => {
-    try {
-      const url = new URL(response.url());
-      return response.status() === 200
-        && url.protocol === "https:"
-        && hostnameMatches(url.hostname, "douyin.com")
-        && url.pathname === "/aweme/v1/web/aweme/detail/"
-        && url.searchParams.get("aweme_id") === expectedContentId;
-    } catch {
-      return false;
-    }
-  }, { timeout }).then(async (response) => {
-    const payload = await response.json().catch(() => null);
-    return normalizeDouyinApiDetail(payload);
-  }).catch(() => null);
+function isExpectedDouyinDetailResponse(response, expectedContentId) {
+  try {
+    const url = new URL(response.url());
+    if (response.status() < 200 || response.status() >= 300
+      || url.protocol !== "https:"
+      || !hostnameMatches(url.hostname, "douyin.com")) return false;
+    // Douyin has shipped both /aweme/v1/web/aweme/detail/ and the older
+    // /aweme/v1/aweme/detail/ variants. Some builds also omit the trailing
+    // slash or use item_id instead of aweme_id.
+    if (!/^\/aweme\/v1\/(?:web\/)?aweme\/detail\/?$/i.test(url.pathname)) return false;
+    const expected = String(expectedContentId || "");
+    const ids = [
+      url.searchParams.get("aweme_id"),
+      url.searchParams.get("item_id"),
+      url.searchParams.get("group_id"),
+    ].filter(Boolean).map(String);
+    return Boolean(expected && ids.includes(expected));
+  } catch {
+    return false;
+  }
+}
+
+function waitForDouyinDetailResponse(page, expectedContentId, timeout = 20_000) {
+  if (typeof page?.on !== "function") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer = null;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      if (typeof page.off === "function") page.off("response", handleResponse);
+    };
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value || null);
+    };
+    const handleResponse = async (response) => {
+      if (!isExpectedDouyinDetailResponse(response, expectedContentId)) return;
+      let payload = null;
+      try {
+        payload = typeof response.json === "function" ? await response.json() : null;
+      } catch {
+        payload = null;
+      }
+      const normalized = normalizeDouyinApiDetail(payload);
+      // The page can issue an empty 200 response before the usable response
+      // arrives (especially on author/profile modal entry URLs). Keep
+      // listening until the body contains the exact requested aweme ID.
+      if (!normalized?.detailFound || normalized.metadata?.id !== String(expectedContentId || "")) return;
+      finish(normalized);
+    };
+    page.on("response", handleResponse);
+    timer = setTimeout(() => finish(null), timeout);
+  });
 }
 
 export function findBrowserExecutable(environment = process.env, platform = process.platform) {
@@ -496,8 +621,8 @@ async function pageCookies(page) {
   return [];
 }
 
-async function inspectDouyinPage(page) {
-  return page.evaluate(async (challengeTextPatternSource) => {
+async function inspectDouyinPage(page, expectedContentId = "") {
+  return page.evaluate(async ({ expectedContentId: expectedId, challengeTextPatternSource }) => {
     const challengeTextPattern = new RegExp(challengeTextPatternSource);
     const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
     const isVisible = (element) => {
@@ -548,6 +673,54 @@ async function inspectDouyinPage(page) {
       }
       return null;
     };
+    let scriptPayloadCache = [];
+    let scriptPayloadCacheAt = 0;
+    const parseJsonScripts = () => {
+      if (Date.now() - scriptPayloadCacheAt < 800) return scriptPayloadCache;
+      scriptPayloadCacheAt = Date.now();
+      scriptPayloadCache = [...document.querySelectorAll('script[type="application/json"], script#__NEXT_DATA__, script#__INITIAL_STATE__, script#SIGI_STATE')]
+        .slice(0, 80)
+        .map((node) => String(node.textContent || "").trim())
+        .filter((source) => source && source.length <= 4 * 1024 * 1024)
+        .flatMap((source) => {
+          const values = [source];
+          try { values.push(decodeURIComponent(source)); } catch {}
+          return values.flatMap((candidate) => {
+            try { return [JSON.parse(candidate)]; } catch { return []; }
+          });
+        });
+      return scriptPayloadCache;
+    };
+    const findVideoDetail = (primary) => {
+      const roots = [
+        primary,
+        ...parseJsonScripts(),
+        window._ROUTER_DATA,
+        window.__ROUTER_DATA__,
+        window.__INITIAL_STATE__,
+        window.SIGI_STATE,
+        window.__NEXT_DATA__,
+      ].filter(Boolean);
+      const expected = String(expectedId || "");
+      const seen = new Set();
+      let visited = 0;
+      const walk = (value, depth = 0) => {
+        if (!value || typeof value !== "object" || depth > 9 || seen.has(value) || visited > 60_000) return null;
+        seen.add(value);
+        visited += 1;
+        if (!Array.isArray(value)) {
+          const id = String(value.awemeId || value.aweme_id || value.itemId || value.item_id || value.groupId || value.group_id || value.id || "");
+          const hasVideoShape = value.video || value.videoInfo || value.video_info || value.statistics || value.stats;
+          if (id && (!expected || id === expected) && hasVideoShape) return value;
+        }
+        for (const child of Array.isArray(value) ? value : Object.values(value)) {
+          const found = walk(child, depth + 1);
+          if (found) return found;
+        }
+        return null;
+      };
+      return roots.map((root) => walk(root)).find(Boolean) || null;
+    };
     const detectGates = () => {
       const overlays = [...document.querySelectorAll('[role="dialog"], article, [class*="modal"], [class*="mask"], [class*="popup"]')]
         .filter(isVisible);
@@ -563,20 +736,29 @@ async function inspectDouyinPage(page) {
 
     const deadline = Date.now() + 9000;
     let renderData;
+    let detail;
     let gates;
     let qrCode = "";
+    let hasBlobSource = false;
     let detailSeenAt = 0;
     do {
       renderData = parseRenderData();
+      if (!detail) detail = findVideoDetail(renderData);
       gates = detectGates();
       qrCode = findQrImage()?.src || "";
       if (gates.challengeDetected || qrCode) break;
-      if (renderData?.app?.videoDetail && !detailSeenAt) detailSeenAt = Date.now();
+      if (detail && !detailSeenAt) detailSeenAt = Date.now();
       if (detailSeenAt && Date.now() - detailSeenAt >= 1200) break;
       await delay(250);
     } while (Date.now() < deadline);
 
-    const detail = renderData?.app?.videoDetail || null;
+    document.querySelectorAll("video").forEach((element) => {
+      [element.currentSrc, element.src, ...[...element.querySelectorAll("source")].map((source) => source.src)]
+        .forEach((value) => {
+          if (typeof value === "string" && value.startsWith("blob:")) hasBlobSource = true;
+        });
+    });
+
     const video = detail?.video || detail?.videoInfo || {};
     const download = detail?.download || {};
     const authorInfo = detail?.authorInfo || detail?.author || {};
@@ -667,6 +849,7 @@ async function inspectDouyinPage(page) {
       challengeDetected: Boolean(gates?.challengeDetected),
       loginText: loginText.slice(0, 1200),
       qrCode,
+      hasBlobSource,
       detailFound: Boolean(detail),
       metadata: detail ? {
         id: String(detail.awemeId || detail.aweme_id || detail.id || ""),
@@ -702,7 +885,103 @@ async function inspectDouyinPage(page) {
       mediaCandidates: mediaCandidates.slice(0, 64),
       mediaUrls: [...mediaUrls].slice(0, 24),
     };
+  }, { expectedContentId, challengeTextPatternSource: CHALLENGE_TEXT_PATTERN.source });
+}
+
+// Login pages do not need the expensive render-data wait used by a video page.
+// Keeping this probe separate prevents QR creation from spending up to nine
+// seconds waiting for a video payload that can never exist on the login wall.
+async function inspectDouyinLoginPage(page) {
+  return page.evaluate((challengeTextPatternSource) => {
+    // __DOUYIN_LOGIN_QR_PROBE__ keeps this lightweight probe distinguishable
+    // from the full video-page inspector in deterministic test doubles.
+    const challengeTextPattern = new RegExp(challengeTextPatternSource);
+    const visible = (element) => {
+      if (!element) return false;
+      const style = getComputedStyle(element);
+      const bounds = element.getBoundingClientRect();
+      return style.display !== "none" && style.visibility !== "hidden"
+        && Number(style.opacity) !== 0 && bounds.width > 0 && bounds.height > 0;
+    };
+    const text = document.body?.innerText || "";
+    const overlays = [...document.querySelectorAll('[role="dialog"], article, [class*="modal"], [class*="mask"], [class*="popup"]')]
+      .filter(visible);
+    const loginText = overlays.map((element) => element.innerText || "").join("\n");
+    const qrCode = [...document.querySelectorAll('article img[src^="data:image"], [role="dialog"] img[src^="data:image"]')]
+      .find((image) => {
+        const width = image.naturalWidth || image.width;
+        const height = image.naturalHeight || image.height;
+        return visible(image) && width >= 120 && height >= 120
+          && Math.abs(width - height) <= Math.max(width, height) * 0.2;
+      })?.src || "";
+    return {
+      loginPromptDetected: /(登录|扫码登录|手机号登录)/.test(loginText)
+        || [...document.querySelectorAll('input[type="password"]')].some(visible),
+      challengeDetected: overlays.some((element) => challengeTextPattern.test((element.innerText || "").replace(/\s+/g, " ")))
+        || [...document.querySelectorAll('iframe[src*="verify"], iframe[src*="captcha"], [id*="captcha"], [class*="captcha"], [class*="verify-dialog"], [class*="verifyDialog"], [class*="verify-mask"]')].some(visible),
+      loginText: loginText.slice(0, 1200),
+      qrCode,
+      scanned: /(扫码成功|请在手机上确认|已扫码)/.test(`${text}\n${loginText}`),
+      expired: /(二维码已失效|二维码过期|点击刷新)/.test(`${text}\n${loginText}`),
+    };
   }, CHALLENGE_TEXT_PATTERN.source);
+}
+
+async function qrCodeFromDouyinPage(page, inspected = {}) {
+  if (typeof inspected.qrCode === "string" && inspected.qrCode.startsWith("data:image/")
+    && inspected.qrCode.length <= QR_MAX_LENGTH) return inspected.qrCode;
+  if (typeof page?.$ !== "function") return "";
+  const selectors = [
+    '[role="dialog"] canvas',
+    '[class*="login"] canvas',
+    '[class*="modal"] canvas',
+    'article canvas',
+    '[role="dialog"] img',
+    '[class*="login"] img',
+    '[class*="modal"] img',
+    'article img',
+  ];
+  const visited = new Set();
+  for (const selector of selectors) {
+    const elements = typeof page.$$ === "function"
+      ? await page.$$(selector).catch(() => [])
+      : [await page.$(selector).catch(() => null)].filter(Boolean);
+    for (const element of elements) {
+      if (!element || visited.has(element)) continue;
+      visited.add(element);
+      try {
+        const box = await element.boundingBox?.();
+        if (!box || box.width < 120 || box.height < 120
+          || Math.abs(box.width - box.height) > Math.max(box.width, box.height) * 0.2) continue;
+        const encoded = await element.screenshot({ encoding: "base64" });
+        const data = typeof encoded === "string" ? encoded : Buffer.from(encoded).toString("base64");
+        const result = `data:image/png;base64,${data}`;
+        if (result.length <= QR_MAX_LENGTH) return result;
+      } catch {}
+    }
+  }
+  return "";
+}
+
+async function resetDouyinLoginRuntime(page) {
+  if (typeof page?.target !== "function") return;
+  let client;
+  try {
+    client = await page.target().createCDPSession();
+    await client.send("Network.enable");
+    await client.send("Network.clearBrowserCache");
+    await client.send("ServiceWorker.stopAllWorkers").catch(() => {});
+    for (const origin of ["https://www.douyin.com", "https://login.douyin.com"]) {
+      await client.send("Storage.clearDataForOrigin", {
+        origin,
+        storageTypes: "appcache,cache_storage,service_workers",
+      }).catch(() => {});
+    }
+  } catch {
+    // A clean temporary profile has no cache/session-worker state to clear.
+  } finally {
+    await client?.detach?.().catch(() => {});
+  }
 }
 
 function expectedVideoId(target) {
@@ -770,7 +1049,12 @@ export class WebDataCollector {
     connect = puppeteer.connect,
     lookup = dns.lookup,
     fetchImpl = fetch,
-    allowSyntheticDns = process.env.YINGYAN_ALLOW_SYNTHETIC_DNS === "1",
+    // Clash and similar local TUN proxies resolve public allowlisted hosts to
+    // RFC 2544 198.18/15 Fake-IP addresses. URL/host allowlists are enforced
+    // before this DNS exception, so it cannot broaden the collector to an
+    // arbitrary private destination. Hardened direct-DNS deployments can opt
+    // out explicitly with YINGYAN_ALLOW_SYNTHETIC_DNS=0.
+    allowSyntheticDns = process.env.YINGYAN_ALLOW_SYNTHETIC_DNS !== "0",
   } = {}) {
     this.dataDirectory = dataDirectory || path.join(process.cwd(), ".data");
     this.sessionsDirectory = path.join(this.dataDirectory, "collector-browser-sessions");
@@ -840,29 +1124,45 @@ export class WebDataCollector {
     const userDataDir = path.join(this.sessionsDirectory, ownerKey, PLATFORM);
     fs.mkdirSync(userDataDir, { recursive: true, mode: 0o700 });
     let browser;
+    const sandboxArgs = process.env.YINGYAN_BROWSER_NO_SANDBOX === "1"
+      ? ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]
+      : [];
+    const launchOptions = {
+      executablePath: this.executablePath,
+      headless: true,
+      userDataDir,
+      defaultViewport: { width: 1280, height: 900, deviceScaleFactor: 1 },
+      protocolTimeout: 30_000,
+      args: [
+        ...sandboxArgs,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-features=Translate,MediaRouter,OptimizationHints",
+        "--disable-sync",
+        "--mute-audio",
+      ],
+    };
     try {
-      const sandboxArgs = process.env.YINGYAN_BROWSER_NO_SANDBOX === "1"
-        ? ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]
-        : [];
-      browser = await this.launch({
-        executablePath: this.executablePath,
-        headless: true,
-        userDataDir,
-        defaultViewport: { width: 1280, height: 900, deviceScaleFactor: 1 },
-        protocolTimeout: 30_000,
-        args: [
-          ...sandboxArgs,
-          "--no-first-run",
-          "--no-default-browser-check",
-          "--disable-background-networking",
-          "--disable-component-update",
-          "--disable-features=Translate,MediaRouter,OptimizationHints",
-          "--disable-sync",
-          "--mute-audio",
-        ],
-      });
+      browser = await this.launch(launchOptions);
     } catch {
-      browser = await this.connectExistingProfile(userDataDir).catch(() => null);
+      // A previous API process can exit while its isolated Chrome stays alive.
+      // Reusing that renderer also reuses its old DevTools Fetch interception,
+      // so new navigations can remain blocked forever. Reconnect only to verify
+      // ownership, close it cleanly, then relaunch the same on-disk profile.
+      // Cookies survive; stale renderer/interception state does not.
+      const existingBrowser = await this.connectExistingProfile(userDataDir).catch(() => null);
+      if (existingBrowser) {
+        try {
+          await existingBrowser.close();
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          browser = await this.launch(launchOptions);
+        } catch {
+          existingBrowser.disconnect?.();
+          browser = null;
+        }
+      }
       if (!browser) {
         throw collectorError(
           "browser_session_unavailable",
@@ -881,7 +1181,7 @@ export class WebDataCollector {
     page.on("request", async (request) => {
       const requestUrl = request.url();
       try {
-        if (!pageResourceAllowed(requestUrl)) return request.abort("blockedbyclient");
+        if (!pageRequestAllowed(requestUrl, request.resourceType?.())) return request.abort("blockedbyclient");
         const parsed = new URL(requestUrl);
         if (parsed.protocol === "https:") await this.assertResourceHostname(parsed.hostname);
         if (request.isNavigationRequest() && request.frame() === page.mainFrame() && !loginNavigationAllowed(requestUrl)) {
@@ -903,7 +1203,22 @@ export class WebDataCollector {
       qrExpiresAt: null,
       lastActiveAt: Date.now(),
       operation: Promise.resolve(),
+      networkMediaCandidates: [],
     };
+    // Some Douyin builds expose only a blob/MSE element in the DOM. Capture
+    // the underlying first-party response URL while the exact page is being
+    // inspected; the URL still has to pass parseDouyinMediaUrl before it is
+    // ever archived. We intentionally do not read response bodies here.
+    const captureMediaResponse = (response) => {
+      const candidate = mediaResponseCandidate(response);
+      if (!candidate) return;
+      if (!session.networkMediaCandidates.some((entry) => entry.url === candidate.url)) {
+        session.networkMediaCandidates.push(candidate);
+        if (session.networkMediaCandidates.length > 64) session.networkMediaCandidates.shift();
+      }
+    };
+    page.on("response", captureMediaResponse);
+    session.captureMediaResponse = captureMediaResponse;
     browser.on("disconnected", () => {
       const current = this.sessions.get(this.sessionKey(ownerUserId));
       if (current === session) this.sessions.delete(this.sessionKey(ownerUserId));
@@ -994,6 +1309,7 @@ export class WebDataCollector {
           expired: /(二维码已失效|点击刷新|二维码过期)/.test(text),
         };
       }).catch(() => ({ qr: "", scanned: false, expired: false }));
+      if (!state.qr) state.qr = await qrCodeFromDouyinPage(session.page, { qrCode: state.qr });
       if (state.scanned) session.state = "waiting_confirmation";
       else if (state.expired) session.state = "qr_expired";
       else if (state.qr && state.qr.length <= QR_MAX_LENGTH) {
@@ -1021,21 +1337,63 @@ export class WebDataCollector {
       session.state = "opening_login";
       session.qrCode = null;
       session.qrExpiresAt = null;
-      await session.page.goto(target.canonicalUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
-      await session.page.evaluate(() => {
-        const visible = (element) => {
-          const bounds = element?.getBoundingClientRect?.();
-          return Boolean(bounds && bounds.width > 0 && bounds.height > 0);
-        };
-        const loginButton = [...document.querySelectorAll("button")]
-          .find((button) => visible(button) && button.textContent?.trim() === "登录");
-        loginButton?.click();
-      }).catch(() => {});
+      // A server restart can reconnect to the isolated persistent profile
+      // while an older service worker/cache still reflects the previous
+      // request policy. Clear executable web caches only; platform cookies and
+      // the user's login state remain untouched.
+      await resetDouyinLoginRuntime(session.page);
+      // The historical passport/web/login URL now returns Douyin's
+      // `error_code: 22 (非法应用)` response. Start from the normal web
+      // surface instead, then open its first-party login overlay so the QR is
+      // issued in the same context as a regular browser visit.
+      await session.page.goto("https://www.douyin.com/", { waitUntil: "domcontentloaded", timeout: 15_000 });
+      const clickLoginDeadline = Date.now() + 4_000;
+      do {
+        const clicked = await session.page.evaluate(() => {
+          const visible = (element) => {
+            if (!element) return false;
+            const bounds = element.getBoundingClientRect?.();
+            const style = getComputedStyle(element);
+            return Boolean(bounds && bounds.width > 0 && bounds.height > 0
+              && style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) !== 0);
+          };
+          const normalize = (value) => String(value || "").replace(/[\s\u200b]+/g, "").trim();
+          const matches = (value) => /^(?:登录|登录\/注册|立即登录|扫码登录|登录账号|点击登录|登录后继续)$/.test(normalize(value));
+          const candidates = [...document.querySelectorAll('button, [role="button"], a, [role="link"]')]
+            .filter(visible)
+            .map((element, index) => {
+              const text = normalize(element.textContent);
+              const aria = normalize(element.getAttribute("aria-label"));
+              const title = normalize(element.getAttribute("title"));
+              const labels = [text, aria, title];
+              if (!labels.some(matches)) return null;
+              const exactText = matches(text);
+              const role = element.getAttribute("role");
+              const score = (exactText ? 0 : 1) + (role === "button" || element.tagName === "BUTTON" ? 0 : 2);
+              return { element, index, score };
+            })
+            .filter(Boolean)
+            .sort((left, right) => left.score - right.score || left.index - right.index);
+          const loginTrigger = candidates[0]?.element;
+          if (!loginTrigger) return false;
+          loginTrigger.click();
+          return true;
+        }).catch(() => false);
+        if (clicked) break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      } while (Date.now() < clickLoginDeadline);
       const deadline = Date.now() + 12_000;
       let pageState = null;
       do {
-        pageState = await inspectDouyinPage(session.page);
-        if (pageState.qrCode || pageState.challengeDetected) break;
+        // A dedicated login route can perform one extra client-side redirect;
+        // a probe during that redirect throws a detached-frame error. Treat it
+        // as a transient page state and keep polling instead of failing the
+        // whole request with an opaque Puppeteer error.
+        pageState = await inspectDouyinLoginPage(session.page).catch(() => null);
+        if (pageState && !pageState.qrCode) {
+          pageState.qrCode = await qrCodeFromDouyinPage(session.page, pageState);
+        }
+        if (pageState?.qrCode || pageState?.challengeDetected) break;
         await new Promise((resolve) => setTimeout(resolve, 300));
       } while (Date.now() < deadline);
       if (pageState?.challengeDetected) {
@@ -1083,10 +1441,11 @@ export class WebDataCollector {
         });
       }
       session.state = "resolving";
+      session.networkMediaCandidates = [];
       const apiDetailPromise = waitForDouyinDetailResponse(session.page, expectedVideoId(target));
       await session.page.goto(target.canonicalUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
       const [renderedPage, apiDetail] = await Promise.all([
-        inspectDouyinPage(session.page),
+        inspectDouyinPage(session.page, expectedVideoId(target)),
         apiDetailPromise,
       ]);
       const page = apiDetail?.detailFound
@@ -1136,7 +1495,10 @@ export class WebDataCollector {
           contentId: target.contentId,
         });
       }
-      const structuredCandidates = Array.isArray(page.mediaCandidates) ? page.mediaCandidates : [];
+      const structuredCandidates = [
+        ...(Array.isArray(page.mediaCandidates) ? page.mediaCandidates : []),
+        ...session.networkMediaCandidates,
+      ];
       const genericCandidates = (page.mediaUrls || []).map((url) => ({
         url,
         width: null,
@@ -1213,7 +1575,12 @@ export class WebDataCollector {
         rankedDownloadCandidates.length ? "video_archive_failed" : "video_media_not_found",
         rankedDownloadCandidates.length ? "已解析视频信息，但无法安全归档媒体文件" : "已解析视频信息，但未找到可归档的播放视频流",
         502,
-        { platform: PLATFORM, contentId: target.contentId, attempts: errors.length },
+        {
+          platform: PLATFORM,
+          contentId: target.contentId,
+          attempts: errors.length,
+          mediaBoundary: page.hasBlobSource ? "blob_or_mse_without_trusted_response" : "no_trusted_playback_url",
+        },
       );
     });
   }
@@ -1316,8 +1683,16 @@ export function createWebDataCollector(options) {
 
 export const webCollectorInternals = Object.freeze({
   authenticatedCookieEvidence,
+  isExpectedDouyinDetailResponse,
+  waitForDouyinDetailResponse,
   isSyntheticProxyAddress,
   loginNavigationAllowed,
+  pageRequestAllowed,
   pageResourceAllowed,
+  requiredLoginRuntimeResource,
+  loginLabelMatches,
+  mediaResponseCandidate,
+  resetDouyinLoginRuntime,
+  qrCodeFromDouyinPage,
   safeOwnerKey,
 });

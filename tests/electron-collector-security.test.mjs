@@ -57,6 +57,7 @@ function loadMainPolicy({ lookup, fetchImpl } = {}) {
     + "  COLLECTOR_PLATFORMS, douyinVideoIdFromUrl, fetchAuthenticatedMedia, getCollectorSession, isExternalUrl,\n"
     + "  isPublicNetworkAddress, parseCollectorResolverUrl, parseDouyinMediaUrl,\n"
     + "  parsePlatformLoginNavigationUrl, sanitizeDouyinCoverUrl, selectCollectorMediaCandidates,\n"
+    + "  collectorMediaResponseCandidate, douyinLoginLabelMatches,\n"
     + "};\n";
   const wrapper = vm.runInThisContext(
     `(function (exports, require, module, __filename, __dirname) { ${appendedSource}\n})`,
@@ -80,8 +81,11 @@ test("collector resolver URLs use the same fixed-link boundary as the backend", 
     );
     const alternateId = "7664686382040069859";
     const authorProfileUrl = `https://www.douyin.com/user/MS4wLjABAAAAld8ZBkxRCl1efsKNhGjTs65vAUDUnde6uJnPCLS2VJMXdvu7tyCIOGYt2OugGtKk?from_tab_name=main&modal_id=${alternateId}&relation=0&vid=${alternateId}`;
+    const searchResultUrl = `https://www.douyin.com/search/%E5%A4%96%E8%B4%B8%E9%80%BB%E8%BE%91?aid=c144e937-ad86-4438-b892-a53d6f34a362&modal_id=${alternateId}&type=general`;
     const selfLikesUrl = `https://www.douyin.com/user/self?from_tab_name=main&modal_id=${alternateId}&showTab=like`;
     assert.ok(policy.parseCollectorResolverUrl(authorProfileUrl, douyin));
+    assert.ok(policy.parseCollectorResolverUrl(searchResultUrl, douyin));
+    assert.equal(policy.douyinVideoIdFromUrl(new URL(searchResultUrl)), alternateId);
     assert.ok(policy.parseCollectorResolverUrl(selfLikesUrl, douyin));
     assert.equal(policy.douyinVideoIdFromUrl(new URL(authorProfileUrl)), alternateId);
     assert.equal(policy.douyinVideoIdFromUrl(new URL(selfLikesUrl)), alternateId);
@@ -114,6 +118,14 @@ test("collector resolver URLs use the same fixed-link boundary as the backend", 
     if (previousDevUrl === undefined) delete process.env.ELECTRON_RENDERER_URL;
     else process.env.ELECTRON_RENDERER_URL = previousDevUrl;
   }
+});
+
+test("desktop login trigger accepts role button/link labels and rejects logout", () => {
+  const policy = loadMainPolicy();
+  for (const label of ["登录", "登录 / 注册", "立即登录", "扫码登录", "登录账号", "点击登录", "登录后继续"]) {
+    assert.equal(policy.douyinLoginLabelMatches(label), true, label);
+  }
+  assert.equal(policy.douyinLoginLabelMatches("退出登录"), false);
 });
 
 test("Douyin media, cover, and public-network policies fail closed", () => {
@@ -158,6 +170,41 @@ test("Douyin media, cover, and public-network policies fail closed", () => {
   ]) assert.equal(policy.isPublicNetworkAddress(address), false, address);
   assert.equal(policy.isPublicNetworkAddress("1.1.1.1"), true);
   assert.equal(policy.isPublicNetworkAddress("2606:4700:4700::1111"), true);
+});
+
+test("desktop network media capture stays on approved video responses", () => {
+  const policy = loadMainPolicy();
+  assert.deepEqual(
+    policy.collectorMediaResponseCandidate({
+      url: "https://v26-web.douyinvod.com/video/clip.mp4",
+      statusCode: 206,
+      resourceType: "media",
+      responseHeaders: { "content-type": ["video/mp4; codecs=avc1"] },
+    }),
+    {
+      url: "https://v26-web.douyinvod.com/video/clip.mp4",
+      width: null,
+      height: null,
+      bitrate: null,
+      fps: null,
+      codec: "unknown",
+      container: "video/mp4",
+      source: "network_response",
+      isDash: false,
+    },
+  );
+  assert.equal(policy.collectorMediaResponseCandidate({
+    url: "https://cdn.evil.example/video.mp4",
+    statusCode: 200,
+    resourceType: "media",
+    responseHeaders: { "content-type": ["video/mp4"] },
+  }), null);
+  assert.equal(policy.collectorMediaResponseCandidate({
+    url: "https://v26-web.douyinvod.com/page",
+    statusCode: 200,
+    resourceType: "document",
+    responseHeaders: { "content-type": ["text/html"] },
+  }), null);
 });
 
 test("desktop media selection separates highest download quality from compatible preview quality", () => {

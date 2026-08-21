@@ -173,6 +173,16 @@ function parsePlatformLoginNavigationUrl(value, platform) {
   return parseHttpsPlatformUrl(value, platform);
 }
 
+function normalizeDouyinLoginLabel(value) {
+  return String(value || "").replace(/[\s\u200b]+/g, "").trim();
+}
+
+function douyinLoginLabelMatches(value) {
+  return /^(?:登录|登录\/注册|立即登录|扫码登录|登录账号|点击登录|登录后继续)$/.test(
+    normalizeDouyinLoginLabel(value),
+  );
+}
+
 function parseCollectorResolverUrl(value, platform) {
   const parsed = parseHttpsPlatformUrl(value, platform, { exactHosts: true });
   if (!parsed) return null;
@@ -197,7 +207,11 @@ function douyinVideoIdFromUrl(url) {
   const modalId = url.searchParams.get("modal_id");
   const videoId = url.searchParams.get("vid") || "";
   if (!/^\d{5,32}$/.test(modalId || "") || (videoId && videoId !== modalId)) return "";
-  if (/^\/jingxuan\/?$/.test(url.pathname) || /^\/user\/[^/]{1,240}\/?$/.test(url.pathname)) return modalId;
+  if (
+    /^\/jingxuan\/?$/.test(url.pathname)
+    || /^\/search\/[^/]+\/?$/.test(url.pathname)
+    || /^\/user\/[^/]{1,240}\/?$/.test(url.pathname)
+  ) return modalId;
   return "";
 }
 
@@ -319,6 +333,39 @@ function createPlatformLoginWindow(platform, parentWindow, manualVerification) {
   return loginWindow;
 }
 
+async function clickDouyinLoginTrigger(webContents) {
+  if (!webContents?.executeJavaScript) return false;
+  return webContents.executeJavaScript(`(() => {
+    const visible = (element) => {
+      if (!element) return false;
+      const bounds = element.getBoundingClientRect?.();
+      const style = getComputedStyle(element);
+      return Boolean(bounds && bounds.width > 0 && bounds.height > 0
+        && style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) !== 0);
+    };
+    const normalize = (value) => String(value || "").replace(/[\\s\\u200b]+/g, "").trim();
+    const matches = (value) => /^(?:登录|登录\\/注册|立即登录|扫码登录|登录账号|点击登录|登录后继续)$/.test(normalize(value));
+    const candidates = [...document.querySelectorAll('button, [role="button"], a, [role="link"]')]
+      .filter(visible)
+      .map((element, index) => {
+        const text = normalize(element.textContent);
+        const aria = normalize(element.getAttribute("aria-label"));
+        const title = normalize(element.getAttribute("title"));
+        if (![text, aria, title].some(matches)) return null;
+        const exactText = matches(text);
+        const role = element.getAttribute("role");
+        const score = (exactText ? 0 : 1) + (role === "button" || element.tagName === "BUTTON" ? 0 : 2);
+        return { element, index, score };
+      })
+      .filter(Boolean)
+      .sort((left, right) => left.score - right.score || left.index - right.index);
+    const trigger = candidates[0]?.element;
+    if (!trigger) return false;
+    trigger.click();
+    return true;
+  })()`, true).catch(() => false);
+}
+
 async function openPlatformLogin(input, parentWindow) {
   const loginRequest = typeof input === "string" ? { platform: input } : input || {};
   const platformId = loginRequest.platform;
@@ -366,6 +413,15 @@ async function openPlatformLogin(input, parentWindow) {
   }
 
   const loginWindow = createPlatformLoginWindow(platform, parentWindow, manualVerification);
+  if (platform.id === "douyin" && !manualVerification) {
+    // Douyin currently renders the login affordance as a link with nested
+    // spans in some desktop builds and as a role=button in others. Clicking
+    // it after each document load keeps the visible login window useful while
+    // leaving navigation and domain restrictions unchanged.
+    loginWindow.webContents.on("did-finish-load", () => {
+      clickDouyinLoginTrigger(loginWindow.webContents).catch(() => {});
+    });
+  }
   let checking = false;
   let terminalError = "";
   let interval;
@@ -546,20 +602,52 @@ function parseDouyinMediaUrl(value) {
     const parsed = new URL(value.trim());
     if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return null;
     const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
-    const isDouyinPlayback = hostname === "www.douyin.com"
+    const isDouyinPlayback = (hostname === "www.douyin.com" || hostname === "aweme.snssdk.com")
       && [
         "/aweme/v1/play",
         "/aweme/v1/play/",
         "/aweme/v1/play/dash",
         "/aweme/v1/play/dash/",
       ].includes(parsed.pathname);
-    const isDouyinVod = hostnameAtBoundary(hostname, "douyinvod.com");
+    const isDouyinVod = hostnameAtBoundary(hostname, "douyinvod.com")
+      && (/^\/(?:video|obj|tos|play|aweme\/v1\/play)(?:\/|$)/i.test(parsed.pathname)
+        || /\.(?:mp4|webm|mov|m3u8|m4s)$/i.test(parsed.pathname));
     if (!isDouyinPlayback && !isDouyinVod) return null;
     parsed.hash = "";
     return parsed;
   } catch {
     return null;
   }
+}
+
+function responseHeaderValue(headers, name) {
+  const expected = String(name || "").toLowerCase();
+  const key = Object.keys(headers || {}).find((candidate) => candidate.toLowerCase() === expected);
+  const value = key ? headers[key] : "";
+  return Array.isArray(value) ? String(value[0] || "") : String(value || "");
+}
+
+function collectorMediaResponseCandidate(details) {
+  const parsed = parseDouyinMediaUrl(details?.url);
+  if (!parsed) return null;
+  const statusCode = Number(details?.statusCode);
+  if (Number.isFinite(statusCode) && (statusCode < 200 || statusCode >= 300)) return null;
+  const contentType = responseHeaderValue(details?.responseHeaders, "content-type")
+    .split(";", 1)[0].trim().toLowerCase();
+  const resourceType = String(details?.resourceType || "").toLowerCase();
+  if (contentType && !contentType.startsWith("video/") && contentType !== "application/octet-stream") return null;
+  if (!contentType && resourceType && !["media", "xhr", "fetch"].includes(resourceType)) return null;
+  return {
+    url: parsed.href,
+    width: null,
+    height: null,
+    bitrate: null,
+    fps: null,
+    codec: collectorCandidateCodec(contentType),
+    container: contentType || "mp4",
+    source: "network_response",
+    isDash: /dash|m4s|audio\//.test(`${parsed.pathname} ${contentType}`.toLowerCase()),
+  };
 }
 
 function collectorCandidateCodec(value) {
@@ -818,8 +906,9 @@ function withTimeout(promise, milliseconds, message) {
   ]);
 }
 
-async function inspectDouyinPage(resolverWindow) {
+async function inspectDouyinPage(resolverWindow, expectedContentId = "") {
   return resolverWindow.webContents.executeJavaScript(`(async () => {
+    const expectedId = ${JSON.stringify(String(expectedContentId || ""))};
     const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
     const isVisible = (element) => {
       if (!element) return false;
@@ -867,6 +956,35 @@ async function inspectDouyinPage(resolverWindow) {
       }
       return null;
     };
+    const parseJsonScripts = () => [...document.querySelectorAll('script[type="application/json"], script#__NEXT_DATA__, script#__INITIAL_STATE__, script#SIGI_STATE')]
+      .slice(0, 80)
+      .map((node) => String(node.textContent || "").trim())
+      .filter((value) => value && value.length <= 4 * 1024 * 1024)
+      .flatMap((value) => {
+        const candidates = [value];
+        try { candidates.push(decodeURIComponent(value)); } catch {}
+        return candidates.flatMap((candidate) => { try { return [JSON.parse(candidate)]; } catch { return []; } });
+      });
+    const findVideoDetail = (primary) => {
+      const roots = [primary, ...parseJsonScripts(), window._ROUTER_DATA, window.__ROUTER_DATA__, window.__INITIAL_STATE__, window.SIGI_STATE, window.__NEXT_DATA__].filter(Boolean);
+      const seen = new Set();
+      let visited = 0;
+      const walk = (value, depth = 0) => {
+        if (!value || typeof value !== "object" || depth > 9 || seen.has(value) || visited > 60000) return null;
+        seen.add(value); visited += 1;
+        if (!Array.isArray(value)) {
+          const id = String(value.awemeId || value.aweme_id || value.itemId || value.item_id || value.groupId || value.group_id || value.id || "");
+          const hasVideoShape = value.video || value.videoInfo || value.video_info || value.statistics || value.stats;
+          if (id && (!expectedId || id === expectedId) && hasVideoShape) return value;
+        }
+        for (const child of Array.isArray(value) ? value : Object.values(value)) {
+          const found = walk(child, depth + 1);
+          if (found) return found;
+        }
+        return null;
+      };
+      return roots.map((root) => walk(root)).find(Boolean) || null;
+    };
     const detectGates = () => {
       const overlays = [...document.querySelectorAll('[role="dialog"], [class*="modal"], [class*="mask"], [class*="popup"]')]
         .filter(isVisible);
@@ -880,18 +998,19 @@ async function inspectDouyinPage(resolverWindow) {
 
     const deadline = Date.now() + 9000;
     let renderData;
+    let detail;
     let gates;
     let detailSeenAt = 0;
     do {
       renderData = parseRenderData();
+      if (!detail) detail = findVideoDetail(renderData);
       gates = detectGates();
       if (gates.loginPromptDetected || gates.challengeDetected) break;
-      if (renderData?.app?.videoDetail && !detailSeenAt) detailSeenAt = Date.now();
+      if (detail && !detailSeenAt) detailSeenAt = Date.now();
       if (detailSeenAt && Date.now() - detailSeenAt >= 1200) break;
       await delay(250);
     } while (Date.now() < deadline);
 
-    const detail = renderData?.app?.videoDetail || null;
     const video = detail?.video || detail?.videoInfo || {};
     const download = detail?.download || {};
     const authorInfo = detail?.authorInfo || detail?.author || {};
@@ -1101,18 +1220,36 @@ async function resolveAuthenticatedPage(request) {
   resolverWindow.webContents.on("will-navigate", keepNavigationOnPlatform);
   resolverWindow.webContents.on("will-redirect", keepNavigationOnPlatform);
 
+  const capturedMediaCandidates = [];
+  const mediaResponseFilter = {
+    urls: [
+      "https://www.douyin.com/aweme/v1/play*",
+      "https://aweme.snssdk.com/aweme/v1/play*",
+      "https://*.douyinvod.com/*",
+    ],
+  };
+  const captureMediaResponse = (details) => {
+    const candidate = collectorMediaResponseCandidate(details);
+    if (candidate && !capturedMediaCandidates.some((entry) => entry.url === candidate.url)) {
+      capturedMediaCandidates.push(candidate);
+      if (capturedMediaCandidates.length > 64) capturedMediaCandidates.shift();
+    }
+  };
+  const webRequest = platformSession.webRequest;
+  if (webRequest?.onCompleted) webRequest.onCompleted(mediaResponseFilter, captureMediaResponse);
+
   try {
+    const expectedVideoId = douyinVideoIdFromUrl(requestedUrl);
     await withTimeout(
       resolverWindow.loadURL(requestedUrl.href),
       20000,
       "Timed out while loading the platform page",
     );
     const page = await withTimeout(
-      inspectDouyinPage(resolverWindow),
+      inspectDouyinPage(resolverWindow, expectedVideoId),
       15000,
       "Timed out while reading the platform page",
     );
-    const expectedVideoId = douyinVideoIdFromUrl(requestedUrl);
     const canonicalUrl = `https://www.douyin.com/video/${expectedVideoId}`;
     const publicMetadata = {
       ...(page.metadata || {}),
@@ -1166,7 +1303,10 @@ async function resolveAuthenticatedPage(request) {
         resolvedAt,
       };
     }
-    const structuredCandidates = Array.isArray(page.mediaCandidates) ? page.mediaCandidates : [];
+    const structuredCandidates = [
+      ...(Array.isArray(page.mediaCandidates) ? page.mediaCandidates : []),
+      ...capturedMediaCandidates,
+    ];
     const fallbackCandidates = (Array.isArray(page.detailMediaUrls) ? page.detailMediaUrls : [])
       .map((url) => ({ url, codec: "unknown", container: "mp4", source: "fallback" }));
     const { downloadCandidates, previewCandidates } = selectCollectorMediaCandidates([
@@ -1219,7 +1359,9 @@ async function resolveAuthenticatedPage(request) {
       metadata: publicMetadata,
       message: rankedDownloadCandidates.length
         ? "已解析视频信息，但无法安全归档媒体文件"
-        : "已解析视频信息，但未找到可归档的播放视频流",
+        : page.metadata?.play?.hasBlobSource
+          ? "页面仅提供受保护的 blob/MSE 播放源，未暴露可验证的第一方播放地址；为安全起见未读取 blob 数据"
+          : "已解析视频信息，但未找到可归档的播放视频流",
       attempts: archiveErrors.length,
       resolvedAt,
     };
@@ -1233,16 +1375,20 @@ async function resolveAuthenticatedPage(request) {
       resolvedAt,
     };
   } finally {
+    if (webRequest?.onCompleted) webRequest.onCompleted(mediaResponseFilter, null);
     if (!resolverWindow.isDestroyed()) resolverWindow.destroy();
   }
 }
 
 function startLocalApi() {
   if (process.env.ELECTRON_API_EXTERNAL === "1") return;
-  const apiPort = process.env.YINGYAN_API_PORT || "8787";
+  const apiPort = process.env.YINGYAN_API_PORT || "8234";
   const serverPath = app.isPackaged
     ? path.join(process.resourcesPath, "app.asar.unpacked", "server", "index.mjs")
     : path.join(__dirname, "..", "server", "index.mjs");
+  const providerSeedPath = app.isPackaged
+    ? path.join(process.resourcesPath, "app.asar.unpacked", "provider-seed.json")
+    : process.env.YINGYAN_PROVIDER_SEED || "";
   apiProcess = spawn(process.execPath, [serverPath], {
     env: {
       ...process.env,
@@ -1250,6 +1396,7 @@ function startLocalApi() {
       YINGYAN_API_HOST: "127.0.0.1",
       YINGYAN_API_PORT: apiPort,
       YINGYAN_DATA_DIR: app.getPath("userData"),
+      ...(providerSeedPath ? { YINGYAN_PROVIDER_SEED: providerSeedPath } : {}),
     },
     stdio: SMOKE_MODE ? "inherit" : "ignore",
   });

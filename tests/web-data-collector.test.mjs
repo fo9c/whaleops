@@ -27,6 +27,7 @@ class FakePage {
     this.cookieRows = [];
     this.mode = "login";
     this.closed = false;
+    this.lastGotoUrl = "";
   }
 
   browserContext() {
@@ -38,10 +39,20 @@ class FakePage {
   on() {}
   isClosed() { return this.closed; }
   mainFrame() { return this; }
-  async goto() {}
+  async goto(url) { this.lastGotoUrl = String(url || ""); }
 
   async evaluate(operation) {
     const source = String(operation);
+    if (source.includes("__DOUYIN_LOGIN_QR_PROBE__")) {
+      return {
+        loginPromptDetected: true,
+        challengeDetected: false,
+        loginText: "扫码登录",
+        qrCode: `data:image/png;base64,${Buffer.from("fake-qr").toString("base64")}`,
+        scanned: false,
+        expired: false,
+      };
+    }
     if (source.includes("parseRenderData")) {
       if (this.mode === "resolved") {
         return {
@@ -143,6 +154,96 @@ test("web collector URL and network policies fail closed", () => {
   assert.equal(webCollectorInternals.isSyntheticProxyAddress("198.18.0.214"), true);
   assert.equal(webCollectorInternals.loginNavigationAllowed("https://passport.douyin.com/login"), true);
   assert.equal(webCollectorInternals.loginNavigationAllowed("https://douyin.com.evil.example/login"), false);
+  assert.equal(webCollectorInternals.pageResourceAllowed("https://p3-pc-sign.douyinpic.com/login-qr.png"), true);
+  assert.equal(webCollectorInternals.pageResourceAllowed("https://douyinpic.com.evil.example/login-qr.png"), false);
+  assert.equal(webCollectorInternals.pageResourceAllowed("https://v26-web.douyinvod.com/video/tos/cn/clip.mp4"), true);
+  assert.equal(webCollectorInternals.pageResourceAllowed("https://douyinvod.com.evil.example/video.mp4"), false);
+  assert.equal(webCollectorInternals.requiredLoginRuntimeResource("https://lf-static.applogcdn.com/obj/applog-sdk-static/log-sdk/collect/5/collect.dy.js"), true);
+  assert.equal(webCollectorInternals.requiredLoginRuntimeResource("https://lf-static.applogcdn.com/obj/applog-sdk-static/log-sdk/collect/6/collect.dy.js"), false);
+  assert.equal(webCollectorInternals.requiredLoginRuntimeResource("https://lf3-short.ibytedapm.com/slardar/fe/sdk-web/browser.cn.js"), true);
+  assert.equal(webCollectorInternals.requiredLoginRuntimeResource("https://lf3-short.ibytedapm.com/slardar/fe/sdk-web/plugins/action.js"), false);
+  assert.equal(webCollectorInternals.pageRequestAllowed("https://login.douyin.com/passport/web/get_qrcode/", "xhr"), true);
+  assert.equal(webCollectorInternals.pageRequestAllowed("https://v26-web.douyinvod.com/aweme/v1/play/?video_id=test", "fetch"), true);
+  assert.equal(webCollectorInternals.pageRequestAllowed("https://v26-web.douyinvod.com/account/profile", "fetch"), false);
+  assert.equal(webCollectorInternals.pageRequestAllowed("https://mon.zijieapi.com/monitor_browser/collect/batch/", "xhr"), false);
+  assert.equal(webCollectorInternals.pageRequestAllowed("https://security.zijieapi.com/api/metrics/emit", "fetch"), false);
+});
+
+test("login trigger matching accepts nested button/link labels without matching logout", () => {
+  for (const label of ["登录", " 登录 / 注册 ", "立即登录", "扫码登录", "登录账号", "点击登录", "登录后继续"]) {
+    assert.equal(webCollectorInternals.loginLabelMatches(label), true, label);
+  }
+  for (const label of ["退出登录", "注册", "下载", "登录帮助"]) {
+    assert.equal(webCollectorInternals.loginLabelMatches(label), false, label);
+  }
+});
+
+test("network media capture accepts only trusted video responses", () => {
+  const response = (url, headers = { "content-type": "video/mp4" }, status = 200, resourceType = "media") => ({
+    url: () => url,
+    headers: () => headers,
+    status: () => status,
+    request: () => ({ resourceType: () => resourceType }),
+  });
+  assert.deepEqual(
+    webCollectorInternals.mediaResponseCandidate(response("https://v26-web.douyinvod.com/video/clip.mp4")),
+    {
+      url: "https://v26-web.douyinvod.com/video/clip.mp4",
+      width: null,
+      height: null,
+      bitrate: null,
+      fps: null,
+      codec: "unknown",
+      container: "video/mp4",
+      source: "network_response",
+      isDash: false,
+    },
+  );
+  assert.equal(webCollectorInternals.mediaResponseCandidate(response("https://cdn.evil.example/video.mp4")), null);
+  assert.equal(webCollectorInternals.mediaResponseCandidate(response("https://v26-web.douyinvod.com/account/profile")), null);
+  assert.equal(webCollectorInternals.mediaResponseCandidate(response("https://v26-web.douyinvod.com/page", { "content-type": "text/html" })), null);
+  assert.equal(webCollectorInternals.mediaResponseCandidate(response("https://v26-web.douyinvod.com/video.mp4", {}, 206, "document")), null);
+});
+
+test("Douyin detail response matching accepts current and legacy endpoint variants", () => {
+  const expected = TARGET.contentId;
+  const response = (url, status = 200) => ({ url: () => url, status: () => status });
+  for (const url of [
+    `https://www.douyin.com/aweme/v1/web/aweme/detail/?aweme_id=${expected}`,
+    `https://www.douyin.com/aweme/v1/web/aweme/detail?item_id=${expected}`,
+    `https://www.douyin.com/aweme/v1/aweme/detail/?group_id=${expected}`,
+  ]) assert.equal(webCollectorInternals.isExpectedDouyinDetailResponse(response(url), expected), true, url);
+  assert.equal(webCollectorInternals.isExpectedDouyinDetailResponse(response(`https://www.douyin.com/aweme/v1/web/aweme/detail/?aweme_id=${expected}`, 403), expected), false);
+  assert.equal(webCollectorInternals.isExpectedDouyinDetailResponse(response("https://www.douyin.com/aweme/v1/web/aweme/detail/?aweme_id=other"), expected), false);
+});
+
+test("Douyin detail response waiter skips empty 200 bodies until the exact detail arrives", async () => {
+  const listeners = new Map();
+  const page = {
+    on: (event, handler) => listeners.set(event, handler),
+    off: (event, handler) => { if (listeners.get(event) === handler) listeners.delete(event); },
+  };
+  const emit = async (response) => listeners.get("response")?.(response);
+  const response = (id, payload) => ({
+    url: () => `https://www.douyin.com/aweme/v1/web/aweme/detail/?aweme_id=${id}`,
+    status: () => 200,
+    json: async () => payload,
+  });
+  const expected = TARGET.contentId;
+  const pending = webCollectorInternals.waitForDouyinDetailResponse(page, expected, 1000);
+  await emit(response(expected, {}));
+  await emit(response("other", { aweme_detail: { aweme_id: "other" } }));
+  await emit(response(expected, {
+    aweme_detail: {
+      aweme_id: expected,
+      desc: "verified detail",
+      video: { duration: 1000, width: 1920, height: 1080 },
+    },
+  }));
+  const result = await pending;
+  assert.equal(result.detailFound, true);
+  assert.equal(result.metadata.id, expected);
+  assert.equal(listeners.has("response"), false);
 });
 
 test("browser executable resolution honors an explicit existing path", () => {
@@ -154,6 +255,24 @@ test("ordinary SMS login copy is not mistaken for a security challenge", () => {
   assert.equal(textIndicatesChallenge("手机号登录 获取验证码 验证码登录"), false);
   assert.equal(textIndicatesChallenge("请拖动下方滑块完成验证"), true);
   assert.equal(textIndicatesChallenge("访问过于频繁，请稍后再试"), true);
+});
+
+test("QR fallback checks every login image and accepts the current 178px code", async () => {
+  const banner = {
+    boundingBox: async () => ({ width: 726, height: 86 }),
+    screenshot: async () => Buffer.from("banner"),
+  };
+  const qr = {
+    boundingBox: async () => ({ width: 178, height: 178 }),
+    screenshot: async () => Buffer.from("current-douyin-qr"),
+  };
+  const page = {
+    $: async () => null,
+    $$: async (selector) => selector === "article img" ? [banner, qr] : [],
+  };
+
+  const result = await webCollectorInternals.qrCodeFromDouyinPage(page);
+  assert.equal(result, `data:image/png;base64,${Buffer.from("current-douyin-qr").toString("base64")}`);
 });
 
 test("current Douyin detail responses normalize verified metadata and download permission", () => {
@@ -246,7 +365,7 @@ test("media selection keeps the highest MP4 for download and the highest H.264 a
   assert.ok(selected.downloadCandidates.every((candidate) => !candidate.isDash));
 });
 
-test("web login safely adopts an existing isolated browser profile after a server restart", async (context) => {
+test("web login restarts an existing isolated browser profile after a server restart", async (context) => {
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-web-collector-adopt-"));
   const ownerUserId = "user-restart";
   const userDataDir = path.join(
@@ -257,15 +376,21 @@ test("web login safely adopts an existing isolated browser profile after a serve
   );
   fs.mkdirSync(userDataDir, { recursive: true });
   fs.writeFileSync(path.join(userDataDir, "DevToolsActivePort"), "45678\n/devtools/browser/fake\n");
+  const stalePage = new FakePage();
   const page = new FakePage();
   let connectedUrl = "";
+  let launchCount = 0;
   const collector = new WebDataCollector({
     dataDirectory,
     executablePath: process.execPath,
-    launch: async () => { throw new Error(`The browser is already running for ${userDataDir}`); },
+    launch: async () => {
+      launchCount += 1;
+      if (launchCount === 1) throw new Error(`The browser is already running for ${userDataDir}`);
+      return fakeBrowserLaunch(page)();
+    },
     connect: async ({ browserURL }) => {
       connectedUrl = browserURL;
-      return fakeConnectedBrowser(page, userDataDir);
+      return fakeConnectedBrowser(stalePage, userDataDir);
     },
   });
   context.after(async () => {
@@ -275,8 +400,11 @@ test("web login safely adopts an existing isolated browser profile after a serve
 
   const login = await collector.startLogin(ownerUserId, TARGET);
   assert.equal(connectedUrl, "http://127.0.0.1:45678");
+  assert.equal(launchCount, 2);
+  assert.equal(stalePage.closed, true);
   assert.equal(login.state, "qr_ready");
   assert.match(login.qrCode, /^data:image\/png;base64,/);
+  assert.equal(page.lastGotoUrl, "https://www.douyin.com/");
 });
 
 test("browser launch failures never expose the local profile path", async (context) => {

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App.jsx";
 import "./styles.css";
 import "./video-generation.css";
+import "./video-replacement.css";
 import "./text-tool.css";
 import "./audio-transcription.css";
 import "./image-tool.css";

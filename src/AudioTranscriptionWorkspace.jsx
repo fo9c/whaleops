@@ -141,6 +141,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [advancedValues, setAdvancedValues] = useState({});
   const [runs, setRuns] = useState([]);
+  const [refreshErrors, setRefreshErrors] = useState({});
   const [selectedRun, setSelectedRun] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [mediaPreviewUrl, setMediaPreviewUrl] = useState("");
@@ -220,10 +221,23 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
     if (!pending.length) return undefined;
     let active = true;
     const refresh = async () => {
-      const updates = await Promise.all(pending.map((run) => apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(run.id)}/refresh`, { method: "POST" }).then((result) => result.run).catch(() => null)));
+      const results = await Promise.all(pending.map(async (run) => {
+        try {
+          const result = await apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(run.id)}/refresh`, { method: "POST" });
+          return { runId: run.id, run: result.run, error: null };
+        } catch (error) {
+          return { runId: run.id, run: null, error: error.message };
+        }
+      }));
+      const updates = results.map((result) => result.run).filter(Boolean);
       if (!active) return;
       setRuns((items) => items.map((item) => updates.find((update) => update?.id === item.id) || item));
       setSelectedRun((current) => updates.find((update) => update?.id === current?.id) || current);
+      setRefreshErrors((current) => {
+        const next = { ...current };
+        results.forEach(({ runId, error }) => { if (error) next[runId] = error; else delete next[runId]; });
+        return next;
+      });
     };
     const timer = window.setInterval(refresh, 3500);
     refresh();
@@ -467,7 +481,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
           {selectedRun.sourceArchived && <section className="audio-original-preview">
             {mediaPreviewUrl ? (selectedRun.sourceMimeType?.startsWith("video/") ? <video controls preload="metadata" src={mediaPreviewUrl}/> : <audio controls preload="metadata" src={mediaPreviewUrl}/>) : <div><LoaderCircle className={mediaPreviewError ? "" : "rotating"}/><span>{mediaPreviewError || "正在载入本地原文件…"}</span></div>}
           </section>}
-          {selectedRun.taskStatus === "completed" ? <div className="audio-transcript-copy">{selectedRun.transcriptText || "模型返回成功，但没有可显示的转写正文。"}</div> : ["queued", "running"].includes(selectedRun.taskStatus) ? <div className="audio-pending-copy"><LoaderCircle className="rotating"/><div><b>{selectedRun.taskStatus === "queued" ? "任务已进入百炼队列" : "模型正在处理长音频"}</b><p>可以离开本工具，记录会保存在本地并在返回后继续更新。</p></div></div> : <div className="audio-error-copy"><CircleHelp/><div><b>{selectedRun.errorCode || "识别未完成"}</b><p>{selectedRun.errorMessage || "请检查服务商模型、文件格式和接口兼容性。"}</p></div></div>}
+          {selectedRun.taskStatus === "completed" ? <div className="audio-transcript-copy">{selectedRun.transcriptText || "模型返回成功，但没有可显示的转写正文。"}</div> : ["queued", "running"].includes(selectedRun.taskStatus) ? <div className="audio-pending-copy"><LoaderCircle className="rotating"/><div><b>{refreshErrors[selectedRun.id] ? "暂时无法查询百炼状态" : selectedRun.taskStatus === "queued" ? "任务已进入百炼队列" : "模型正在处理长音频"}</b><p>{refreshErrors[selectedRun.id] || "可以离开本工具，记录会保存在本地并在返回后继续更新。"}</p></div></div> : <div className="audio-error-copy"><CircleHelp/><div><b>{selectedRun.errorCode || "识别未完成"}</b><p>{selectedRun.errorMessage || "请检查服务商模型、文件格式和接口兼容性。"}</p></div></div>}
           <div className="audio-run-metrics"><span><Mic2/><b>{selectedRun.model}</b><small>识别模型</small></span><span><Gauge/><b>{selectedRun.latencyMs ? `${selectedRun.latencyMs} ms` : "—"}</b><small>接口耗时</small></span><span><Database/><b>{selectedRun.sourceArchived ? "已归档" : "未归档"}</b><small>本地源文件</small></span></div>
           {selectedRun.segments?.length > 0 && <section className="audio-segments"><h3>时间片段</h3>{selectedRun.segments.map((segment, index) => <p key={`${segment.start || 0}-${index}`}><time>{formatTimestamp(segment.start)} – {formatTimestamp(segment.end)}</time><span>{segment.text || ""}</span></p>)}</section>}
         </article> : <div className="audio-empty-state"><span><AudioLines/></span><h3>上传音频开始识别</h3><p>左侧选择模式、提交音频，并在高级参数中选择当前服务商的 ASR 模型。识别文字和运行数据会保存在本机。</p><div><span><FileAudio/>音频文件</span><span><FileVideo/>视频音轨</span><span><Database/>SQLite 记录</span></div></div>}

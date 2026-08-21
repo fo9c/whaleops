@@ -7,7 +7,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const nodeExecutable = process.execPath;
 const viteExecutable = path.join(root, "node_modules", "vite", "bin", "vite.js");
 const rendererUrl = "http://127.0.0.1:5175";
-const apiUrl = "http://127.0.0.1:8787";
+const apiUrl = "http://127.0.0.1:8234";
 
 const api = spawn(nodeExecutable, [path.join(root, "server", "index.mjs")], {
   cwd: root,
