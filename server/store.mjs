@@ -297,6 +297,48 @@ database.exec(`
   CREATE INDEX IF NOT EXISTS idx_collector_records_owner_updated
   ON collector_records(owner_user_id, updated_at DESC);
 
+  CREATE TABLE IF NOT EXISTS video_breakdown_records (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL REFERENCES app_users(id),
+    stable_key TEXT NOT NULL,
+    source_name TEXT NOT NULL DEFAULT '',
+    source_mime_type TEXT NOT NULL DEFAULT '',
+    source_byte_size INTEGER NOT NULL DEFAULT 0,
+    facts_json TEXT NOT NULL DEFAULT '{}',
+    transcript_text TEXT NOT NULL DEFAULT '',
+    segments_json TEXT NOT NULL DEFAULT '[]',
+    analysis_status TEXT NOT NULL DEFAULT 'draft' CHECK (analysis_status IN ('draft', 'ready', 'failed')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(owner_user_id, stable_key)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_video_breakdown_owner_updated
+  ON video_breakdown_records(owner_user_id, updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS knowledge_entries (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL REFERENCES app_users(id),
+    source_record_id TEXT REFERENCES video_breakdown_records(id) ON DELETE SET NULL,
+    source_name TEXT NOT NULL DEFAULT '',
+    domain TEXT NOT NULL DEFAULT '短视频运营',
+    title TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    purpose TEXT NOT NULL DEFAULT '',
+    tag TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'review' CHECK (status IN ('review', 'approved', 'reconsider', 'rejected')),
+    reviewed_by_user_id TEXT REFERENCES app_users(id),
+    reviewed_at TEXT,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_knowledge_entries_owner_updated
+  ON knowledge_entries(owner_user_id, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_knowledge_entries_status
+  ON knowledge_entries(owner_user_id, status, updated_at DESC);
+
   CREATE TABLE IF NOT EXISTS audit_events (
     id TEXT PRIMARY KEY,
     action TEXT NOT NULL,
@@ -1416,6 +1458,227 @@ export function saveCollectorRecord({
   return getCollectorRecord(id, ownerUserId);
 }
 
+// Video breakdown history and reusable knowledge are intentionally kept in
+// owner-scoped tables.  Thumbnails are renderer-local data URLs and are not
+// persisted here; this keeps the database small and avoids storing raw media
+// bytes in records or audit events.
+const BREAKDOWN_COLUMNS = `
+  id,
+  owner_user_id AS ownerUserId,
+  stable_key AS stableKey,
+  source_name AS sourceName,
+  source_mime_type AS sourceMimeType,
+  source_byte_size AS sourceByteSize,
+  facts_json AS factsJson,
+  transcript_text AS transcript,
+  segments_json AS segmentsJson,
+  analysis_status AS analysisStatus,
+  created_at AS createdAt,
+  updated_at AS updatedAt
+`;
+
+function sanitizeBreakdownSegments(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 200).map((item) => ({
+    id: String(item?.id || crypto.randomUUID()).slice(0, 120),
+    start: Number.isFinite(Number(item?.start)) ? Number(item.start) : 0,
+    end: Number.isFinite(Number(item?.end)) ? Number(item.end) : 0,
+    title: String(item?.title || "").slice(0, 160),
+    tag: String(item?.tag || "").slice(0, 64),
+    summary: String(item?.summary || "").slice(0, 3000),
+    purpose: String(item?.purpose || "").slice(0, 600),
+  }));
+}
+
+function mapBreakdownRecord(row) {
+  if (!row) return null;
+  const { factsJson, segmentsJson, ...record } = row;
+  return {
+    ...record,
+    facts: parseJson(factsJson, {}),
+    segments: parseJson(segmentsJson, []),
+  };
+}
+
+export function listVideoBreakdownRecords(ownerUserId, limit = 50) {
+  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
+  return database.prepare(`
+    SELECT ${BREAKDOWN_COLUMNS}
+    FROM video_breakdown_records
+    WHERE owner_user_id = ?
+    ORDER BY updated_at DESC
+    LIMIT ?
+  `).all(ownerUserId, safeLimit).map(mapBreakdownRecord);
+}
+
+export function getVideoBreakdownRecord(id, ownerUserId) {
+  return mapBreakdownRecord(database.prepare(`
+    SELECT ${BREAKDOWN_COLUMNS}
+    FROM video_breakdown_records
+    WHERE id = ? AND owner_user_id = ?
+  `).get(id, ownerUserId));
+}
+
+export function saveVideoBreakdownRecord({
+  id = crypto.randomUUID(),
+  ownerUserId,
+  stableKey,
+  sourceName = "",
+  sourceMimeType = "",
+  sourceByteSize = 0,
+  facts = {},
+  transcript = "",
+  segments = [],
+  analysisStatus = "ready",
+}) {
+  const normalizedKey = String(stableKey || `${sourceName}:${sourceByteSize}`).slice(0, 512);
+  const safeStatus = ["draft", "ready", "failed"].includes(analysisStatus) ? analysisStatus : "draft";
+  const now = new Date().toISOString();
+  const existing = database.prepare(`
+    SELECT id, created_at AS createdAt
+    FROM video_breakdown_records
+    WHERE owner_user_id = ? AND stable_key = ?
+  `).get(ownerUserId, normalizedKey);
+  // IDs are globally unique while records are owner-scoped. If a client
+  // retries a legacy local ID that belongs to another owner, allocate a new
+  // ID instead of allowing a primary-key collision to leak ownership details.
+  const idOwner = existing?.id
+    ? existing
+    : database.prepare("SELECT owner_user_id AS ownerUserId FROM video_breakdown_records WHERE id = ?").get(id);
+  const recordId = existing?.id || (idOwner && idOwner.ownerUserId !== ownerUserId ? crypto.randomUUID() : id);
+  database.prepare(`
+    INSERT INTO video_breakdown_records (
+      id, owner_user_id, stable_key, source_name, source_mime_type,
+      source_byte_size, facts_json, transcript_text, segments_json,
+      analysis_status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(owner_user_id, stable_key) DO UPDATE SET
+      source_name = excluded.source_name,
+      source_mime_type = excluded.source_mime_type,
+      source_byte_size = excluded.source_byte_size,
+      facts_json = excluded.facts_json,
+      transcript_text = excluded.transcript_text,
+      segments_json = excluded.segments_json,
+      analysis_status = excluded.analysis_status,
+      updated_at = excluded.updated_at
+  `).run(
+    recordId,
+    ownerUserId,
+    normalizedKey,
+    String(sourceName || "").slice(0, 240),
+    String(sourceMimeType || "").slice(0, 120),
+    Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Number(sourceByteSize) || 0)),
+    JSON.stringify(facts && typeof facts === "object" && !Array.isArray(facts) ? facts : {}),
+    String(transcript || "").slice(0, 100_000),
+    JSON.stringify(sanitizeBreakdownSegments(segments)),
+    safeStatus,
+    existing?.createdAt || now,
+    now,
+  );
+  return getVideoBreakdownRecord(recordId, ownerUserId);
+}
+
+const KNOWLEDGE_COLUMNS = `
+  id,
+  owner_user_id AS ownerUserId,
+  source_record_id AS sourceRecordId,
+  source_name AS sourceName,
+  domain,
+  title,
+  summary,
+  purpose,
+  tag,
+  status,
+  reviewed_by_user_id AS reviewedByUserId,
+  reviewed_at AS reviewedAt,
+  metadata_json AS metadataJson,
+  created_at AS createdAt,
+  updated_at AS updatedAt
+`;
+
+function mapKnowledgeEntry(row) {
+  if (!row) return null;
+  const { metadataJson, ...entry } = row;
+  return { ...entry, metadata: parseJson(metadataJson, {}) };
+}
+
+export function listKnowledgeEntries(ownerUserId, { status = null, limit = 100 } = {}) {
+  const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
+  const normalizedStatus = ["review", "approved", "reconsider", "rejected"].includes(status) ? status : null;
+  const rows = normalizedStatus
+    ? database.prepare(`SELECT ${KNOWLEDGE_COLUMNS} FROM knowledge_entries WHERE owner_user_id = ? AND status = ? ORDER BY updated_at DESC LIMIT ?`).all(ownerUserId, normalizedStatus, safeLimit)
+    : database.prepare(`SELECT ${KNOWLEDGE_COLUMNS} FROM knowledge_entries WHERE owner_user_id = ? ORDER BY updated_at DESC LIMIT ?`).all(ownerUserId, safeLimit);
+  return rows.map(mapKnowledgeEntry);
+}
+
+export function getKnowledgeEntry(id, ownerUserId) {
+  return mapKnowledgeEntry(database.prepare(`SELECT ${KNOWLEDGE_COLUMNS} FROM knowledge_entries WHERE id = ? AND owner_user_id = ?`).get(id, ownerUserId));
+}
+
+export function saveKnowledgeEntry({
+  id = crypto.randomUUID(),
+  ownerUserId,
+  sourceRecordId = null,
+  sourceName = "",
+  domain = "短视频运营",
+  title = "",
+  summary = "",
+  purpose = "",
+  tag = "",
+  status = "review",
+  metadata = {},
+}) {
+  const safeStatus = ["review", "approved", "reconsider", "rejected"].includes(status) ? status : "review";
+  const now = new Date().toISOString();
+  const existing = database.prepare("SELECT owner_user_id AS ownerUserId FROM knowledge_entries WHERE id = ?").get(id);
+  const entryId = existing && existing.ownerUserId !== ownerUserId ? crypto.randomUUID() : id;
+  const ownedSource = sourceRecordId
+    ? database.prepare("SELECT id FROM video_breakdown_records WHERE id = ? AND owner_user_id = ?").get(sourceRecordId, ownerUserId)
+    : null;
+  database.prepare(`
+    INSERT INTO knowledge_entries (
+      id, owner_user_id, source_record_id, source_name, domain,
+      title, summary, purpose, tag, status, metadata_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      source_record_id = excluded.source_record_id,
+      source_name = excluded.source_name,
+      domain = excluded.domain,
+      title = excluded.title,
+      summary = excluded.summary,
+      purpose = excluded.purpose,
+      tag = excluded.tag,
+      metadata_json = excluded.metadata_json,
+      updated_at = excluded.updated_at
+      WHERE knowledge_entries.owner_user_id = excluded.owner_user_id
+  `).run(
+    entryId,
+    ownerUserId,
+    ownedSource?.id || null,
+    String(sourceName || "").slice(0, 240),
+    String(domain || "短视频运营").slice(0, 120),
+    String(title || "").slice(0, 240),
+    String(summary || "").slice(0, 5000),
+    String(purpose || "").slice(0, 1000),
+    String(tag || "").slice(0, 80),
+    safeStatus,
+    JSON.stringify(metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {}),
+    now,
+    now,
+  );
+  return getKnowledgeEntry(entryId, ownerUserId);
+}
+
+export function updateKnowledgeEntryStatus(id, ownerUserId, status, reviewedByUserId = ownerUserId) {
+  if (!["review", "approved", "reconsider", "rejected"].includes(status)) return null;
+  const changed = database.prepare(`
+    UPDATE knowledge_entries
+    SET status = ?, reviewed_by_user_id = ?, reviewed_at = ?, updated_at = ?
+    WHERE id = ? AND owner_user_id = ?
+  `).run(status, reviewedByUserId || null, new Date().toISOString(), new Date().toISOString(), id, ownerUserId);
+  return changed.changes ? getKnowledgeEntry(id, ownerUserId) : null;
+}
+
 function mapImageRun(row) {
   if (!row) return null;
   const {
@@ -2522,6 +2785,8 @@ export function getDatabaseStats() {
     audioTranscriptionRuns: database.prepare("SELECT COUNT(*) AS count FROM audio_transcription_runs").get().count,
     digitalHumanRecords: database.prepare("SELECT COUNT(*) AS count FROM digital_human_records").get().count,
     collectorRecords: database.prepare("SELECT COUNT(*) AS count FROM collector_records").get().count,
+    videoBreakdownRecords: database.prepare("SELECT COUNT(*) AS count FROM video_breakdown_records").get().count,
+    knowledgeEntries: database.prepare("SELECT COUNT(*) AS count FROM knowledge_entries").get().count,
     assets: database.prepare("SELECT COUNT(*) AS count FROM assets").get().count,
     localAssets: database.prepare("SELECT COUNT(*) AS count FROM assets WHERE local_file IS NOT NULL").get().count,
     materials: database.prepare("SELECT COUNT(*) AS count FROM materials").get().count,

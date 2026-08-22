@@ -8,7 +8,15 @@ const viteExecutable = path.join(root, "node_modules", "vite", "bin", "vite.js")
 const lanMode = process.argv.includes("--lan");
 const uiHost = lanMode ? "0.0.0.0" : "127.0.0.1";
 
-const api = spawn(nodeExecutable, ["--watch", path.join(root, "server", "index.mjs")], {
+// Keep the API process un-watched by default. Node's native recursive watcher can
+// exhaust the macOS per-process file-descriptor limit in this media-heavy
+// workspace before Vite has a chance to start. Renderer hot reload remains
+// available through Vite; opt back into API watching explicitly when needed.
+const apiArgs = process.env.YINGYAN_API_WATCH === "1"
+  ? ["--watch", path.join(root, "server", "index.mjs")]
+  : [path.join(root, "server", "index.mjs")];
+
+const api = spawn(nodeExecutable, apiArgs, {
   cwd: root,
   env: {
     ...process.env,
