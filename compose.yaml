@@ -1,16 +1,13 @@
 name: yingyan-ai
 
 services:
-  api:
+  app:
     build:
       context: .
-      target: api
-    image: yingyan-ai-api:local
+    image: whale-ai:latest
     init: true
     restart: unless-stopped
     environment:
-      YINGYAN_API_HOST: 0.0.0.0
-      YINGYAN_API_PORT: 8787
       YINGYAN_DATA_DIR: /data
       YINGYAN_TRUST_PROXY: "1"
       YINGYAN_TRUST_PRIVATE_PROXY: "1"
@@ -21,26 +18,8 @@ services:
       - type: bind
         source: ${YINGYAN_DATA_PATH:-./.data}
         target: /data
-    expose:
-      - "8787"
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-      interval: 10s
-      timeout: 5s
-      start_period: 20s
-      retries: 12
-
-  web:
-    build:
-      context: .
-      target: web
-    image: yingyan-ai-web:local
-    restart: unless-stopped
-    depends_on:
-      api:
-        condition: service_healthy
     ports:
-      - "${YINGYAN_PORT:-5174}:80"
+      - "${YINGYAN_PORT:-8234}:8234"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
       interval: 10s
