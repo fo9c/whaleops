@@ -26,6 +26,13 @@ const FALLBACK_TEMPLATE = {
   },
 };
 
+const RECOGNITION_MODES = [
+  { id: "classic", label: "经典模式", description: "短音频 / 视频音轨，默认 qwen3-asr-flash", model: "qwen3-asr-flash" },
+  { id: "long", label: "长音频识别", description: "长录音异步转写，支持更大文件", model: "qwen-audio-3.0-asr-flash-filetrans" },
+  { id: "complex", label: "复杂环境音频", description: "音乐、环境声和复杂音轨", model: "qwen-audio-3.0-asr-flash" },
+  { id: "realtime", label: "实时流式", description: "麦克风实时听写与流式结果", model: "qwen3-asr-flash-realtime" },
+];
+
 function formatBytes(value) {
   if (!value) return "0 KB";
   if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`;
@@ -429,7 +436,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
           {!isRealtime && <section className="audio-input-card">
             <header><span><AudioLines/></span><b>识别模式</b></header>
             <div className="audio-mode-grid">
-              {template.tool.modes.map((item) => <button type="button" className={mode === item.id ? "active" : ""} key={item.id} onClick={() => { setMode(item.id); if (item.id === "audio" && file?.type.startsWith("video/")) { setFile(null); setDurationMs(null); } }}>
+              {RECOGNITION_MODES.map((item) => <button type="button" className={(selectedModel?.id === item.model || (item.id === "classic" && model === "qwen3-asr-flash")) ? "active" : ""} key={item.id} onClick={() => { setModel(item.model); setMode("audio"); setModelGroup(item.id === "long" ? "long" : item.id === "complex" ? "enhanced" : item.id === "realtime" ? "realtime" : "recommended"); if (item.id === "classic" && file?.type.startsWith("video/")) { setFile(null); setDurationMs(null); } }}>
                 {item.id === "audio" ? <FileAudio/> : <FileVideo/>}<span><b>{item.label}</b><small>{item.description}</small></span>{mode === item.id && <Check/>}
               </button>)}
             </div>
