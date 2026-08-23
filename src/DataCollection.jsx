@@ -1423,7 +1423,7 @@ function breakdownRecordStage(record) {
 
 function transcriptSourceLabel(source) {
   if (source === "asr") return "真实语音识别结果";
-  if (source === "local") return "本地结构骨架（未转写）";
+  if (source === "local") return "本地预览（未转写）";
   if (source === "unknown") return "历史记录 · 来源未标记";
   return "等待口播识别";
 }
@@ -1432,7 +1432,7 @@ function breakdownErrorMessage(error, fallback = "拆解失败，请稍后重试
   const status = Number(error?.status || error?.payload?.status || 0);
   const message = String(error?.message || "");
   if (status === 429 || /429|too many requests|请求过于频繁|rate.?limit/i.test(message)) {
-    return "服务暂时繁忙（429），本次没有自动重复提交；可以稍后手动重试，或继续使用本地结构（免费）。";
+    return "服务暂时繁忙（429），本次没有自动重复提交；请稍后手动重试 AI 深度解析。";
   }
   return message || fallback;
 }
@@ -1456,9 +1456,6 @@ function VideoBreakdown({ notify, currentUser }) {
   const [provider, setProvider] = useState(null);
   const [asrModels, setAsrModels] = useState([]);
   const [asrRun, setAsrRun] = useState(null);
-  // Keep the free, local pass as the default so an employee never spends
-  // credits accidentally. Real ASR remains an explicit second choice.
-  const [analysisMode, setAnalysisMode] = useState("local");
   const [history, setHistory] = useState(() => readBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY));
   const [selectedHistoryId, setSelectedHistoryId] = useState(null);
   const [knowledge, setKnowledge] = useState(() => normalizeKnowledgeEntries(
@@ -1868,7 +1865,7 @@ function VideoBreakdown({ notify, currentUser }) {
         if (Date.now() - startedAt > maxPollMs) {
           if (!active || analysisToken !== analysisTokenRef.current || sourceKey !== fileKeyRef.current) return;
           setAnalysisStage("failed");
-          const message = "语音识别任务等待超过 20 分钟，已停止自动检查；可手动重新提交或使用本地结构。";
+          const message = "语音识别任务等待超过 20 分钟，已停止自动检查；请手动重试 AI 深度解析。";
           setAnalysisError(message);
           void persistAnalysisRecord(
             segmentsRef.current,
@@ -1941,7 +1938,7 @@ function VideoBreakdown({ notify, currentUser }) {
         }
         if (analysisToken !== analysisTokenRef.current || sourceKey !== fileKeyRef.current) return;
         setAnalysisStage("failed");
-        const message = isRateLimited ? "登录或识别服务持续繁忙（429），已停止自动重试；可稍后手动重试，或使用本地结构（免费）。" : error.message;
+        const message = isRateLimited ? "登录或识别服务持续繁忙（429），已停止自动重试；请稍后手动重试 AI 深度解析。" : error.message;
         setAnalysisError(message);
         void persistAnalysisRecord(
           segmentsRef.current,
@@ -2463,12 +2460,26 @@ function VideoBreakdown({ notify, currentUser }) {
       start: item.start,
       end: item.end,
       transcript: String(item.summary || "").slice(0, 900),
+      keyframe: item.thumbnail ? `附件 ${index + 1}` : "无关键帧",
     }));
+    // Send one representative frame per measured segment to the multimodal
+    // model. The frame remains a transient request attachment; persistence
+    // stores only its safe metadata, never the image bytes.
+    const keyframeAttachments = mappedSegments
+      .map((item, index) => item?.thumbnail ? ({
+        kind: "image",
+        name: `镜头-${String(index + 1).padStart(2, "0")}.jpg`,
+        type: "image/jpeg",
+        size: item.thumbnail.length,
+        dataUrl: item.thumbnail,
+      }) : null)
+      .filter(Boolean)
+      .slice(0, 12);
     await streamApiRequest("/api/chat/stream", {
       conversationId: null,
-      systemPrompt: "你是短视频内容结构分析器。只根据输入的真实时间段、画面段落摘要与口播转写分析；不要编造平台数据、界面模块、产品效果、案例数字或视频中没有的事实。输出必须是合法 JSON。",
-      prompt: `请将下列视频转写整理为可复用的爆款视频拆解。\n注意：knowledgeDraft 必须描述整条视频的方法论，不能把某一个开头、钩子或单个镜头当成一条知识；片段只用于证据和复制。\n输出严格 JSON（不要 Markdown）：{"overview":{"coreKernel":"一句话概括最小内核","contentMechanism":["内核成立原因1","原因2"],"hook":"脚本钩子","emotionalDriver":"情绪驱动","conversionMechanism":"转化机制"},"narrative":[{"segmentIndex":1,"label":"剧情阶段","purpose":"阶段作用"}],"segments":[{"index":1,"title":"","tag":"钩子|场景|证据|卖点|对比|案例|信任|CTA","summary":"保留对应时间段的具体文案与画面关系","purpose":"镜头目的"}],"replication":{"mustKeep":["必须保留"],"replaceable":["可替换"],"bonus":["加分项"],"avoid":["不适合"],"selectionReference":{"mustHave":"","strengthen":"","optional":"","unsuitable":""},"replicationAdvice":["复刻建议"],"materialChecklist":[{"name":"素材名称","purpose":"用途","required":true}]},"knowledgeDraft":{"domain":"内容领域","audience":"整条视频的目标受众","need":"受众需求","overallLogic":"整条视频从开场到收口的整体逻辑","hookPattern":"钩子如何使用及其与后文的关系","sellingPointPattern":"整片卖点与证据安排","stylePattern":"整条视频的语言、视觉与节奏风格","contentRoute":"整片内容走向/转化路线","structurePattern":"整片结构模式","reuseRule":"整片复用规则","reuseConditions":"适用条件、前置要求与不可直接复用的边界","applicability":"适用场景"},"knowledge":{"title":"","summary":"整片方法总结","purpose":"整片复用目的","tag":"整片方法"}}。\n所有时间段只引用给定分段，不要假设未提供的事实；若无法判断就写“待人工校准”。\n视频信息：${factsSnapshot?.width || 0}×${factsSnapshot?.height || 0}，${Math.round(factsSnapshot?.duration || 0)}秒。\n分段：${JSON.stringify(compactSegments)}\n完整转写：${String(transcriptText || "").slice(0, 12000)}`,
-      attachments: [],
+      systemPrompt: "你是短视频内容结构分析器。你会同时看到按镜头绑定的代表性关键帧、时间段摘要和口播转写。只根据这些真实证据分析；不要编造平台数据、界面模块、产品效果、案例数字或视频中没有的事实。输出必须是合法 JSON。",
+      prompt: `请将下列视频整理为可复用的爆款视频拆解。关键帧附件按顺序对应分段中的“附件 1、附件 2……”。请结合画面与文稿识别真实的大板块，例如开场结果/观点、案例或样片证据、产品/能力演示、技术或流程拆解、数据效果验证、方法论总结与行动收口；实际不存在的板块写“待人工校准”。\n注意：knowledgeDraft 必须描述整条视频的方法论，不能把某一个开头、钩子或单个镜头当成一条知识；片段只用于证据和复制。\n输出严格 JSON（不要 Markdown）：{"overview":{"coreKernel":"一句话概括最小内核","contentMechanism":["内核成立原因1","原因2"],"hook":"脚本钩子","emotionalDriver":"情绪驱动","conversionMechanism":"转化机制"},"narrative":[{"segmentIndex":1,"label":"剧情阶段","purpose":"阶段作用"}],"segments":[{"index":1,"title":"","tag":"钩子|场景|证据|卖点|对比|案例|信任|CTA","summary":"结合对应关键帧与口播描述画面和文稿关系","purpose":"镜头目的"}],"replication":{"mustKeep":["必须保留"],"replaceable":["可替换"],"bonus":["加分项"],"avoid":["不适合"],"selectionReference":{"mustHave":"","strengthen":"","optional":"","unsuitable":""},"replicationAdvice":["复刻建议"],"materialChecklist":[{"name":"素材名称","purpose":"用途","required":true}]},"knowledgeDraft":{"domain":"内容领域","audience":"整条视频的目标受众","need":"受众需求","overallLogic":"整条视频从开场到收口的整体逻辑","hookPattern":"钩子如何使用及其与后文的关系","sellingPointPattern":"整片卖点与证据安排","stylePattern":"整条视频的语言、视觉与节奏风格","contentRoute":"整片内容走向/转化路线","structurePattern":"整片结构模式","reuseRule":"整片复用规则","reuseConditions":"适用条件、前置要求与不可直接复用的边界","applicability":"适用场景"},"knowledge":{"title":"","summary":"整片方法总结","purpose":"整片复用目的","tag":"整片方法"}}。\n所有时间段只引用给定分段，不要假设未提供的事实；若无法判断就写“待人工校准”。\n视频信息：${factsSnapshot?.width || 0}×${factsSnapshot?.height || 0}，${Math.round(factsSnapshot?.duration || 0)}秒。\n分段：${JSON.stringify(compactSegments)}\n完整转写：${String(transcriptText || "").slice(0, 12000)}`,
+      attachments: keyframeAttachments,
       model: provider.defaultModel,
       temperature: "0.2",
       topP: "",
@@ -2526,36 +2537,10 @@ function VideoBreakdown({ notify, currentUser }) {
     if (!currentFile || !facts || !segments.length || scanning || ["uploading", "transcribing", "summarizing", "analyzing"].includes(analysisStage)) return;
     const analysisToken = analysisTokenRef.current;
     const sourceKey = breakdownStableKey(currentFile);
-    // Keep the primary workflow useful in a fresh local prototype. The local
-    // pass is explicitly selectable and never spends credits; a provider key
-    // alone must not turn a free click into a billable call.
-    if (analysisMode === "local" || !provider?.hasApiKey) {
-      const transcriptText = segments.map((item) => `${item.title}：${item.summary}`).join("\n");
-      transcriptRef.current = transcriptText;
-      transcriptSegmentsRef.current = [];
-      transcriptSourceRef.current = "local";
-      setTranscript(transcriptText);
-      setTranscriptSegments([]);
-      setTranscriptSource("local");
-      void persistAnalysisRecord(
-        segments,
-        transcriptText,
-        null,
-        "local",
-        null,
-        analysisToken,
-        [],
-        {
-          analysisStage: "ready",
-          analysisStatus: "ready",
-          analysisErrorCode: null,
-          analysisErrorMessage: null,
-          asrRunId: null,
-        },
-        null,
-      );
-      setAnalysisStage("ready");
-      notify?.("已完成本地结构拆解（未调用模型、不消耗额度）");
+    if (!provider?.hasApiKey || !provider?.defaultModel) {
+      const message = "请先在设置中配置可用模型，才能开始 AI 深度解析。";
+      setAnalysisError(message);
+      notify?.(message);
       return;
     }
     const model = asrModels.find((item) => (!item.maxBytes || item.maxBytes >= currentFile.size) && (!item.maxDurationSeconds || item.maxDurationSeconds * 1000 >= facts.duration * 1000));
@@ -2749,9 +2734,7 @@ function VideoBreakdown({ notify, currentUser }) {
   const analysisButtonLabel = analysisStage === "uploading" ? "正在上传音轨"
     : analysisStage === "transcribing" ? "正在识别口播"
       : ["summarizing", "analyzing"].includes(analysisStage) ? "正在拆解内容"
-        : analysisMode === "local"
-          ? analysisStage === "ready" ? "重新生成结构骨架" : "生成结构骨架（免费）"
-          : analysisStage === "ready" ? "重新识别与深度拆解" : "识别口播并生成拆解";
+        : analysisStage === "ready" ? "重新进行 AI 深度解析" : "开始 AI 深度解析";
   const estimatedAsrPoints = facts ? Math.round((.1 + Math.max(1, facts.duration / 60) * .1) * 10) / 10 : null;
   const estimatedAsrModel = asrModels.find((item) => item.id) || { id: "qwen3-asr-flash" };
   const selectedHistoryRecord = history.find((record) => record.id === selectedHistoryId) || null;
@@ -2843,7 +2826,7 @@ function VideoBreakdown({ notify, currentUser }) {
   return <section className="video-breakdown-workspace">
     <aside className="video-breakdown-input">
       <section className="breakdown-card">
-        <header><div><span><Scissors/></span><div><h2>爆款视频拆解</h2><p>先扫描真实镜头，再按需识别口播与内容结构</p></div></div><em>两阶段</em></header>
+        <header><div><span><Scissors/></span><div><h2>爆款视频拆解</h2><p>提取镜头关键帧与完整口播，交给 AI 进行深度分析</p></div></div><em>AI 深度解析</em></header>
         <button type="button" disabled={analysisBusy} className={`breakdown-dropzone ${dragging ? "dragging" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
           {file ? <><FileVideo2/><b title={file.name}>{file.name}</b><small>点击更换视频 · {Math.round(file.size / 1024 / 1024 * 10) / 10} MB</small></> : selectedHistoryId && segments.length ? <><History/><b>已恢复历史拆解记录</b><small>重新上传原视频可再次识别口播 · 支持 MP4、MOV</small></> : <><FileVideo2/><b>拖入视频或点击上传</b><small>支持 MP4、MOV · 最大 500MB</small></>}
         </button>
@@ -2852,17 +2835,12 @@ function VideoBreakdown({ notify, currentUser }) {
           <video ref={videoRef} className="breakdown-source-video" src={source} controls preload="metadata" onLoadedMetadata={() => { void readMetadata(); }}/>
         )}
         {facts && <dl className="breakdown-facts"><div><dt>时长</dt><dd>{breakdownClock(facts.duration)}</dd></div><div><dt>原始尺寸</dt><dd>{facts.width} × {facts.height}</dd></div><div><dt>关键帧</dt><dd>{scanning ? `${scanProgress}%` : `${segments.filter((item) => item.thumbnail).length} 张`}</dd></div></dl>}
-        <div className="breakdown-local-note"><span><ShieldCheck/></span><p><b>第 1 阶段 · 本地镜头扫描免费</b><small>在当前设备上读取真实画面变化、关键帧和时长，不上传文件，不消耗模型额度。</small></p></div>
         <div className={`breakdown-ai-action ${analysisStage}`}>
-          <div className="breakdown-analysis-mode-switch" role="group" aria-label="拆解方式">
-            <button type="button" className={analysisMode === "local" ? "active" : ""} aria-pressed={analysisMode === "local"} onClick={() => setAnalysisMode("local")} disabled={analysisBusy}>本地结构（免费）</button>
-            <button type="button" className={analysisMode === "ai" ? "active" : ""} aria-pressed={analysisMode === "ai"} onClick={() => setAnalysisMode("ai")} disabled={analysisBusy || !provider?.hasApiKey} title={!provider?.hasApiKey ? "请先在设置中配置模型" : "会调用语音识别与文本模型并消耗积分"}>口播 + AI 深度</button>
-          </div>
-          <div><span><AudioLines/></span><p><b>第 2 阶段 · 真实口播与内容拆解</b><small>{analysisMode === "local" ? "只读取本地画面并生成结构骨架，不上传视频、不消耗额度" : estimatedAsrPoints == null ? "上传后显示估算" : provider?.hasApiKey ? `语音识别约 ${estimatedAsrPoints} 积分 + 1 次轻量文本分析；只有点击后才调用` : "当前未配置模型，将使用本地结构分析（免费）"}</small></p></div>
-          <button type="button" className="data-ai-breakdown-button" disabled={!file || !facts || !segments.length || analysisBusy} onClick={startAiBreakdown}>{analysisBusy && !scanning ? <LoaderCircle className="data-spinner"/> : <Sparkles/>}<span className="submit-credit-label"><b>{scanning ? `正在扫描 ${scanProgress}%` : analysisButtonLabel}</b>{analysisMode === "ai" && provider?.hasApiKey && <CreditCostGroup items={[{ action: "model.audio.transcribe", details: { model: estimatedAsrModel.id, durationMs: facts ? facts.duration * 1000 : 0 } }, { action: "model.text.generate", details: { model: provider?.defaultModel || "qwen3.8-flash" } }]}/>}</span></button>
+          <div><span><AudioLines/></span><p><b>AI 深度解析</b><small>{scanning ? `正在提取镜头关键帧（${scanProgress}%）` : estimatedAsrPoints == null ? "上传视频后会先提取关键帧，再识别口播并分析" : provider?.hasApiKey ? `包含语音识别、关键帧理解与文本结构分析；预计语音识别约 ${estimatedAsrPoints} 积分，点击后才调用` : "请先在设置中配置模型和 API Key"}</small></p></div>
+          <button type="button" className="data-ai-breakdown-button" disabled={!file || !facts || !segments.length || analysisBusy} onClick={startAiBreakdown}>{analysisBusy && !scanning ? <LoaderCircle className="data-spinner"/> : <Sparkles/>}<span className="submit-credit-label"><b>{scanning ? `正在提取关键帧 ${scanProgress}%` : analysisButtonLabel}</b>{provider?.hasApiKey && <CreditCostGroup items={[{ action: "model.audio.transcribe", details: { model: estimatedAsrModel.id, durationMs: facts ? facts.duration * 1000 : 0 } }, { action: "model.text.generate", details: { model: provider?.defaultModel || "qwen3.8-flash" } }]}/>}</span></button>
           {analysisError && <p className="breakdown-analysis-error"><AlertCircle/>{analysisError}</p>}
         </div>
-        {transcript && <section className={`breakdown-transcript ${transcriptSource}`}><header><b>{transcriptSource === "asr" ? "完整口播文案" : "脚本结构骨架"}</b><span>{transcriptSourceLabel(transcriptSource)} · {transcript.length} 字</span></header><p>{transcript}</p>{transcriptSource !== "asr" && <small>这是根据真实画面段落生成的结构占位，不代表视频原声；选择“口播 + AI 深度”后才会进行语音转写。</small>}</section>}
+        {transcript && <section className={`breakdown-transcript ${transcriptSource}`}><header><b>完整口播文案</b><span>{transcriptSourceLabel(transcriptSource)} · {transcript.length} 字</span></header><p>{transcript}</p>{transcriptSource !== "asr" && <small>历史记录尚未保存真实口播；重新执行 AI 深度解析后会补齐转写。</small>}</section>}
       </section>
     </aside>
     <main className="video-breakdown-result">
@@ -3136,7 +3114,7 @@ function KnowledgeLibrary({ notify, currentUser }) {
 
 const DATA_MODE_OPTIONS = [
   { id: "resolver", label: "数据采集", hint: "固定链接解析", icon: Download },
-  { id: "breakdown", label: "爆款视频拆解", hint: "本地视频结构", icon: Scissors },
+  { id: "breakdown", label: "爆款视频拆解", hint: "AI 深度解析", icon: Scissors },
   { id: "knowledge", label: "知识沉淀", hint: "审核与复用", icon: Bookmark },
 ];
 
