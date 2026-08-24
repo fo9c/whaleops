@@ -73,7 +73,7 @@
 .text-history-strip button { min-width: 138px; max-width: 180px; height: 39px; padding: 6px 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; color: #4d5561; background: #fff; border: 1px solid #e2e6ea; border-radius: 7px; cursor: pointer; }
 .text-history-strip button.active { color: var(--blue-dark); border-color: #aebef5; background: #f4f6ff; }
 .text-history-strip button b { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-size: 8.5px; }
-.text-history-strip button small { color: #999fa8; font-size: 6.8px; }
+.text-history-strip button small { width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #999fa8; font-size: 6.8px; text-align: left; }
 .text-messages { min-height: 0; flex: 1; overflow-y: auto; background: radial-gradient(circle at 50% 15%,rgba(79,117,244,.035),transparent 30%),#fff; scrollbar-width: thin; scrollbar-color: #dfe3e8 transparent; }
 .text-empty-state { min-height: 100%; max-width: 580px; margin: auto; padding: 50px 30px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 .text-empty-icon { width: 54px; height: 54px; display: grid; place-items: center; color: #8fa4ef; background: #f2f5ff; border: 1px solid #dce4ff; border-radius: 15px; box-shadow: 0 12px 30px rgba(65,89,170,.08); }
@@ -283,7 +283,7 @@
 .developer-playground .text-history-strip > div { width: 100%; min-width: 0; max-width: 100%; overflow-x: auto; overflow-y: hidden; contain: inline-size; }
 .developer-playground .text-history-strip button { min-width: 156px; max-width: 205px; height: 44px; padding: 6px 9px; }
 .developer-playground .text-history-strip button b { font-size: 11px; }
-.developer-playground .text-history-strip button small { font-size: 9px; }
+.developer-playground .text-history-strip button small { width: 100%; min-width: 0; font-size: 9px; }
 .developer-playground .text-conversation-panel { height: 100%; min-height: 0; }
 .developer-playground .text-conversation-head,
 .developer-playground .text-history-strip,
