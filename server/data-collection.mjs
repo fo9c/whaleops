@@ -4,20 +4,37 @@ const PLATFORM_DEFINITIONS = Object.freeze({
     directHosts: new Set(["douyin.com", "www.douyin.com"]),
     shortHosts: new Set(["v.douyin.com"]),
     match(url) {
-      const videoMatch = url.pathname.match(/^\/video\/(\d{5,32})\/?$/);
-      if (videoMatch) return { contentId: videoMatch[1], source: "direct_video" };
-      if (/^\/jingxuan\/?$/.test(url.pathname)) {
-        const modalId = url.searchParams.get("modal_id") || "";
-        const videoId = url.searchParams.get("vid") || "";
-        if (/^\d{5,32}$/.test(modalId) && (!videoId || videoId === modalId)) {
+      const modalId = url.searchParams.get("modal_id") || "";
+      const videoId = url.searchParams.get("vid") || "";
+      const tab = String(url.searchParams.get("showTab") || "").toLowerCase();
+      const userMatch = url.pathname.match(/^\/user\/([^/]{1,240})\/?$/);
+
+      // Douyin keeps the page underneath a video modal in the pathname. That
+      // background page can itself be another video, a search page, a user
+      // profile, or a feed. The numeric modal_id is the selected work; resolve
+      // it before interpreting any IDs embedded in the background pathname.
+      if (/^\d{5,32}$/.test(modalId)) {
+        if (videoId && videoId !== modalId) return null;
+        if (/^\/jingxuan\/?$/.test(url.pathname)) {
           return { contentId: modalId, source: "selected_feed_modal" };
         }
+        if (/(?:^|\/)search(?:\/|$)/.test(url.pathname)) {
+          return { contentId: modalId, source: "search_result_modal" };
+        }
+        if (userMatch) {
+          if (userMatch[1] !== "self") return { contentId: modalId, source: "author_profile_modal" };
+          if (tab === "like") return { contentId: modalId, source: "self_profile_likes_modal" };
+          if (["collection", "collect", "favorite", "favourite"].includes(tab)) {
+            return { contentId: modalId, source: "self_profile_collection_modal" };
+          }
+          return { contentId: modalId, source: "self_profile_modal" };
+        }
+        return { contentId: modalId, source: "page_modal" };
       }
-      const userMatch = url.pathname.match(/^\/user\/([^/]{1,240})\/?$/);
+
+      const videoMatch = url.pathname.match(/^\/video\/(\d{5,32})\/?$/);
+      if (videoMatch) return { contentId: videoMatch[1], source: "direct_video" };
       if (userMatch) {
-        const modalId = url.searchParams.get("modal_id") || "";
-        const videoId = url.searchParams.get("vid") || "";
-        const tab = String(url.searchParams.get("showTab") || "").toLowerCase();
         if (userMatch[1] === "self" && tab === "like" && !modalId && !videoId) {
           return {
             contentId: null,
@@ -26,13 +43,6 @@ const PLATFORM_DEFINITIONS = Object.freeze({
             requiresSelection: true,
           };
         }
-        if (!/^\d{5,32}$/.test(modalId) || (videoId && videoId !== modalId)) return null;
-        if (userMatch[1] !== "self") return { contentId: modalId, source: "author_profile_modal" };
-        if (tab === "like") return { contentId: modalId, source: "self_profile_likes_modal" };
-        if (["collection", "collect", "favorite", "favourite"].includes(tab)) {
-          return { contentId: modalId, source: "self_profile_collection_modal" };
-        }
-        return { contentId: modalId, source: "self_profile_modal" };
       }
       return null;
     },

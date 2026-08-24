@@ -136,25 +136,43 @@ function identifyUrl(value) {
   let linkType = "";
   let source = "direct";
   if (rule.platform === "douyin") {
-    const videoMatch = url.pathname.match(/^\/video\/(\d{5,32})\/?$/);
-    if (videoMatch) {
-      contentId = videoMatch[1];
-      linkType = "作品直接链接";
-      source = "direct_video";
-    } else if (
-      /^\/jingxuan\/?$/.test(url.pathname)
-      && /^\d{5,32}$/.test(url.searchParams.get("modal_id") || "")
-      && (!url.searchParams.get("vid") || url.searchParams.get("vid") === url.searchParams.get("modal_id"))
-    ) {
-      contentId = url.searchParams.get("modal_id");
-      linkType = "精选页作品";
-      source = "selected_feed_modal";
+    const modalId = url.searchParams.get("modal_id") || "";
+    const videoId = url.searchParams.get("vid") || "";
+    const userMatch = url.pathname.match(/^\/user\/([^/]{1,240})\/?$/);
+    const tab = String(url.searchParams.get("showTab") || "").toLowerCase();
+    if (/^\d{5,32}$/.test(modalId) && (!videoId || videoId === modalId)) {
+      contentId = modalId;
+      if (/^\/jingxuan\/?$/.test(url.pathname)) {
+        linkType = "精选页作品";
+        source = "selected_feed_modal";
+      } else if (/(?:^|\/)search(?:\/|$)/.test(url.pathname)) {
+        linkType = "搜索结果作品";
+        source = "search_result_modal";
+      } else if (userMatch?.[1] !== undefined) {
+        if (userMatch[1] !== "self") {
+          linkType = "作者主页作品";
+          source = "author_profile_modal";
+        } else if (tab === "like") {
+          linkType = "本人主页 · 喜欢列表";
+          source = "self_profile_likes_modal";
+        } else if (["collection", "collect", "favorite", "favourite"].includes(tab)) {
+          linkType = "本人主页 · 收藏列表";
+          source = "self_profile_collection_modal";
+        } else {
+          linkType = "本人主页作品";
+          source = "self_profile_modal";
+        }
+      } else {
+        linkType = "页面弹窗作品";
+        source = "page_modal";
+      }
     } else {
-      const userMatch = url.pathname.match(/^\/user\/([^/]{1,240})\/?$/);
-      const modalId = url.searchParams.get("modal_id") || "";
-      const videoId = url.searchParams.get("vid") || "";
-      const tab = String(url.searchParams.get("showTab") || "").toLowerCase();
-      if (userMatch?.[1] === "self" && tab === "like" && !modalId && !videoId) {
+      const videoMatch = url.pathname.match(/^\/video\/(\d{5,32})\/?$/);
+      if (videoMatch) {
+        contentId = videoMatch[1];
+        linkType = "作品直接链接";
+        source = "direct_video";
+      } else if (userMatch?.[1] === "self" && tab === "like" && !modalId && !videoId) {
         return {
           state: "selection_required",
           platform: rule.platform,
@@ -167,24 +185,6 @@ function identifyUrl(value) {
           message: "这是喜欢列表入口，请先打开目标作品，再复制带 modal_id 的链接",
           needsResolution: false,
         };
-      }
-      if (userMatch && /^\d{5,32}$/.test(modalId) && (!videoId || videoId === modalId)) {
-        contentId = modalId;
-        if (userMatch[1] !== "self") {
-          linkType = "作者主页作品";
-          source = "author_profile_modal";
-        } else {
-          if (tab === "like") {
-            linkType = "本人主页 · 喜欢列表";
-            source = "self_profile_likes_modal";
-          } else if (["collection", "collect", "favorite", "favourite"].includes(tab)) {
-            linkType = "本人主页 · 收藏列表";
-            source = "self_profile_collection_modal";
-          } else {
-            linkType = "本人主页作品";
-            source = "self_profile_modal";
-          }
-        }
       }
     }
   } else if (rule.platform === "kuaishou") {
