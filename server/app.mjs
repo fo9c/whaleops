@@ -27,6 +27,7 @@ import {
   createCharacter,
   createDigitalHumanRecord,
   createDeviceBoundUser,
+  bindDeviceIdentity,
   createMaterial,
   deleteConversation,
   deleteAudioTranscriptionRun,
@@ -113,6 +114,7 @@ const SESSION_COOKIE = "yingyan_session";
 const DEVICE_COOKIE = "yingyan_device";
 const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 const DEVICE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
+const AUTH_PASSWORD = process.env.YINGYAN_AUTH_PASSWORD || "jingyu@ai";
 const BASE_CORS_HEADERS = {
   "access-control-allow-headers": "content-type,authorization,range,x-session-token,x-auth-transport,x-device-id,x-upload-model,x-upload-region,x-upload-media-type,x-upload-name,x-upload-size,x-audio-model,x-audio-mode,x-audio-name,x-audio-size,x-audio-duration-ms,x-audio-parameters",
   "access-control-allow-methods": "GET,PUT,POST,DELETE,OPTIONS",
@@ -218,6 +220,12 @@ function cookieValue(name, value, request, maxAgeSeconds) {
 function appendSetCookie(response, value) {
   const existing = response.getHeader("set-cookie");
   response.setHeader("set-cookie", existing ? [...(Array.isArray(existing) ? existing : [existing]), value] : value);
+}
+
+function matchesAuthPassword(value) {
+  const provided = Buffer.from(String(value ?? ""), "utf8");
+  const expected = Buffer.from(AUTH_PASSWORD, "utf8");
+  return provided.length === expected.length && crypto.timingSafeEqual(provided, expected);
 }
 
 function clientInstanceId(request) {
@@ -2998,20 +3006,35 @@ export async function handleApi(request, response) {
       let body = {};
       try {
         body = await readBody(request);
-        if (!context.deviceBinding) {
-          const error = new Error("这是一台新设备，请先创建本机身份");
-          error.statusCode = 403;
-          error.code = "DEVICE_IDENTITY_REQUIRED";
-          throw error;
+        if (!String(body.password ?? "").trim()) {
+          throw apiError("请输入登录密码", 401, "AUTH_PASSWORD_REQUIRED");
         }
-        if (body.userId !== context.deviceBinding.userId) {
-          const error = new Error("当前设备不能登录该身份");
-          error.statusCode = 403;
-          error.code = "DEVICE_IDENTITY_MISMATCH";
-          throw error;
+        if (!matchesAuthPassword(body.password)) {
+          throw apiError("登录密码不正确", 401, "AUTH_INVALID_PASSWORD");
         }
-        const user = getAppUser(body.userId);
-        if (!user) throw new Error("请选择有效的用户身份");
+
+        // Existing device bindings keep their historical owner for audit and
+        // asset attribution. A new device is bound automatically to the
+        // single built-in admin account after the shared password succeeds.
+        let binding = context.deviceBinding;
+        let user = binding?.user || (binding?.userId ? getAppUser(binding.userId) : null);
+        if (binding && !user) throw apiError("当前设备绑定身份不可用", 403, "DEVICE_IDENTITY_UNAVAILABLE");
+        if (!user) {
+          user = getAppUser("admin") || listAppUsers()[0];
+          if (!user) throw apiError("系统尚未配置可用用户", 503, "AUTH_USER_UNAVAILABLE");
+          try {
+            binding = bindDeviceIdentity({
+              deviceId: context.deviceId,
+              userId: user.id,
+              source: "password_login",
+            });
+          } catch (error) {
+            if (error.code !== "DEVICE_ALREADY_BOUND") throw error;
+            binding = getDeviceBinding(context.deviceId);
+            user = binding?.user || getAppUser(binding?.userId);
+            if (!user) throw apiError("当前设备绑定身份不可用", 403, "DEVICE_IDENTITY_UNAVAILABLE");
+          }
+        }
         const created = createAuthSession({
           userId: user.id,
           deviceId: context.deviceId,
@@ -3039,7 +3062,7 @@ export async function handleApi(request, response) {
           },
         });
         return json(response, 200, sessionResponse(created.session, "cookie", {
-          ...identityBindingState(context.deviceBinding),
+          ...identityBindingState(binding),
           ip: context.ipAddress,
           ipSource: context.ipSource,
           device: { id: context.deviceId, source: context.deviceSource, clientInstanceId: context.clientInstanceId },
@@ -3047,12 +3070,12 @@ export async function handleApi(request, response) {
         }));
       } catch (error) {
         audit(context, {
-          action: error.statusCode === 403 ? "auth.login.denied" : "auth.login",
+          action: "auth.login.denied",
           outcome: "failure",
           targetType: "user",
-          targetId: body.userId || null,
+          targetId: null,
           details: {
-            requestedUserId: body.userId || null,
+            passwordProvided: Boolean(String(body.password ?? "").length),
             boundUserId: context.deviceBinding?.userId || null,
             denialCode: error.code || null,
           },
@@ -3094,7 +3117,7 @@ export async function handleApi(request, response) {
         },
         errorMessage: "未登录或会话已过期",
       });
-      return json(response, 401, { error: "请先选择身份登录", code: "AUTH_REQUIRED" });
+      return json(response, 401, { error: "请先登录", code: "AUTH_REQUIRED" });
     }
 
     if (request.method === "GET" && url.pathname === "/api/credits") {
