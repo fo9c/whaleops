@@ -2,6 +2,7 @@
 
 - Account access now requires a username and password with administrator approval. New registrations remain pending and cannot call application APIs. Settings and the login page expose a separate administrator login. Keep account deletion logical so assets, credit balances and audit lineage survive. Registration records device ID and IP; passwords are hashed and never audited. These requirements supersede the older passwordless identity-selection decisions below.
 - Keep the account gate and administrator console in the same cold-white, silver, and cobalt internal-platform design language as the product shell. The administrator console uses a persistent left navigation with overview, account management, and audit sections beside a responsive data workspace; mobile layouts collapse the navigation into a drawer and keep wide tables horizontally scrollable. Avoid sub-11px administrative text.
+- Local browser development may expose a five-click shortcut on the administrator-login lock icon, but the backend must require a non-production process, a loopback request IP, and a `localhost` or loopback browser Origin before issuing an administrator session. Never enable this shortcut for LAN clients, Docker production, packaged desktop builds, or public deployment.
 
 Run the local server yourself and open the preview in the browser available to this environment. Do not give the user server-start instructions when you can run it.
 

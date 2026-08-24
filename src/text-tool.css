@@ -473,6 +473,9 @@
 .settings-nav-panel nav button > svg { width: 18px; }
 .settings-nav-panel nav button b { font-size: 13px; }
 .settings-nav-panel nav button small { font-size: 10.5px; }
+.settings-nav-panel nav button.settings-admin-entry { margin-bottom: 4px; color: #3158d9; background: #f7f9ff; border: 1px solid #dce4fb; }
+.settings-nav-panel nav button.settings-admin-entry:hover { background: #eef3ff; border-color: #cbd8fb; }
+.settings-nav-panel nav button.settings-admin-entry > svg { color: #3158d9; }
 .settings-local-note { grid-template-columns: 28px 1fr; gap: 9px; }
 .settings-local-note > svg { width: 17px; }
 .settings-local-note b { font-size: 12px; }
