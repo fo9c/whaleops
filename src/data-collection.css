@@ -1,27 +1,3 @@
-.data-mode-switcher {
-  min-width: 0; min-height: 48px; padding: 6px 8px; display: flex; align-items: center; gap: 14px;
-  flex: 0 0 auto; background: rgba(255,255,255,.94); border: 1px solid var(--border); border-radius: 10px;
-  box-shadow: var(--shadow);
-}
-.data-mode-switcher-label {
-  padding: 0 5px; color: #35404f; font-size: 11px; font-weight: 760; white-space: nowrap;
-}
-.data-mode-switcher > div {
-  min-width: 0; display: flex; align-items: stretch; gap: 5px; overflow-x: auto; scrollbar-width: thin;
-}
-.data-mode-switcher button {
-  min-width: 142px; min-height: 34px; padding: 0 10px; display: inline-flex; align-items: center; gap: 8px;
-  color: #6e7886; background: transparent; border: 1px solid transparent; border-radius: 7px; cursor: pointer;
-  text-align: left; transition: color .15s ease, background .15s ease, border-color .15s ease;
-}
-.data-mode-switcher button:hover { color: #3f5fa9; background: #f5f7fc; border-color: #e0e6f2; }
-.data-mode-switcher button.active { color: #3153a3; background: #eef3ff; border-color: #cbd8f4; }
-.data-mode-switcher button > svg { width: 15px; height: 15px; flex: 0 0 15px; }
-.data-mode-switcher button > span { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.data-mode-switcher button b { overflow: hidden; color: inherit; font-size: 10.5px; font-weight: 710; text-overflow: ellipsis; white-space: nowrap; }
-.data-mode-switcher button small { overflow: hidden; color: #8b95a2; font-size: 8.5px; text-overflow: ellipsis; white-space: nowrap; }
-.data-mode-switcher button.active small { color: #6680ba; }
-
 .data-collection-layout {
   width: 100%; max-width: 1480px; height: calc(100dvh - 118px); min-height: 0; margin: 0 auto;
   display: grid; grid-template-columns: 420px minmax(0,1fr); gap: 14px; align-items: stretch;
@@ -306,10 +282,6 @@
   .data-result-panel { min-height: 650px; }
 }
 @media (max-width: 680px) {
-  .data-mode-switcher { align-items: stretch; flex-direction: column; gap: 4px; padding: 6px; }
-  .data-mode-switcher-label { padding: 0 3px; }
-  .data-mode-switcher > div { width: 100%; }
-  .data-mode-switcher button { min-width: 126px; flex: 1 0 126px; }
   .data-collection-layout { gap: 10px; }
   .data-input-body { padding: 14px; }
   .data-flow { grid-template-columns: 1fr; }
