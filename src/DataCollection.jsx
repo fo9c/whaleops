@@ -23,6 +23,7 @@ import {
   LoaderCircle,
   LockKeyhole,
   MessageCircle,
+  MonitorUp,
   PlayCircle,
   RefreshCw,
   ScanSearch,
@@ -830,6 +831,22 @@ function breakdownClock(seconds) {
   return `${minutes}:${rest}`;
 }
 
+function breakdownInsightLines(value, fallback = "待人工补充") {
+  const values = Array.isArray(value) ? value : String(value || "").split(/\n+/u);
+  const lines = values.map((item) => String(item || "").trim()).filter(Boolean).slice(0, 12);
+  return lines.length ? lines : [fallback];
+}
+
+function breakdownInsightPercent(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? `${Math.max(0, Math.min(100, parsed)).toFixed(1)}%` : "待校准";
+}
+
+function breakdownInsightDuration(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? `${parsed.toFixed(1)} 秒` : "待校准";
+}
+
 const BREAKDOWN_RECORDS_STORAGE_KEY = "yingyan.video-breakdown.records";
 const BREAKDOWN_KNOWLEDGE_STORAGE_KEY = "yingyan.video-breakdown.knowledge";
 const BREAKDOWN_MEDIA_DB_NAME = "yingyan-video-breakdown-media";
@@ -1353,11 +1370,25 @@ function VideoBreakdown({ notify }) {
   function updateSegment(id, key, value) {
     const nextSegments = segments.map((item) => item.id === id ? { ...item, [key]: value } : item);
     setSegments(nextSegments);
+    const currentFile = fileRef.current;
+    const nextFacts = facts
+      ? {
+          ...facts,
+          breakdownInsights: buildBreakdownInsights({
+            sourceName: currentFile?.name || selectedHistoryRecord?.sourceName || "",
+            facts,
+            segments: nextSegments,
+            transcript,
+            transcriptSource,
+          }),
+        }
+      : facts;
+    if (nextFacts) setFacts(nextFacts);
     // Keep the local snapshot immediate, but debounce the server write so a
     // curator typing a sentence does not produce one request per character.
     if (selectedHistoryId) {
       const nextRecords = historyRef.current.map((record) => record.id === selectedHistoryId
-        ? { ...record, segments: nextSegments, updatedAt: new Date().toISOString() }
+        ? { ...record, facts: nextFacts || record.facts, segments: nextSegments, updatedAt: new Date().toISOString() }
         : record);
       historyRef.current = nextRecords;
       setHistory(nextRecords);
@@ -1698,6 +1729,45 @@ function VideoBreakdown({ notify }) {
           : analysisStage === "ready" ? "重新识别与深度拆解" : "识别口播并生成拆解";
   const estimatedAsrPoints = facts ? Math.round((.1 + Math.max(1, facts.duration / 60) * .1) * 10) / 10 : null;
   const estimatedAsrModel = asrModels.find((item) => item.id) || { id: "qwen3-asr-flash" };
+  const selectedHistoryRecord = history.find((record) => record.id === selectedHistoryId) || null;
+  const breakdownSourceName = file?.name || selectedHistoryRecord?.sourceName || "";
+  const breakdownInsights = useMemo(() => {
+    const inferred = buildBreakdownInsights({
+      sourceName: breakdownSourceName,
+      facts: facts || {},
+      segments,
+      transcript,
+      transcriptSource,
+    });
+    const persisted = facts?.breakdownInsights;
+    if (!persisted || persisted.schemaVersion !== 1) return inferred;
+    return {
+      ...inferred,
+      ...persisted,
+      overview: { ...inferred.overview, ...(persisted.overview || {}) },
+      ratioTables: { ...inferred.ratioTables, ...(persisted.ratioTables || {}) },
+      // Rebuild segment signals after an employee edits a segment in place.
+      segmentSignals: inferred.segmentSignals,
+    };
+  }, [breakdownSourceName, facts, segments, transcript, transcriptSource]);
+  const insightDuration = Math.max(
+    0.1,
+    Number(facts?.duration) || segments.reduce((max, item) => Math.max(max, Number(item?.end) || 0), 0),
+  );
+  const narrativeRows = (Array.isArray(breakdownInsights?.narrative) ? breakdownInsights.narrative : [])
+    .map((item, index) => {
+      const start = Math.max(0, Math.min(insightDuration, Number(item?.start) || 0));
+      const end = Math.max(start, Math.min(insightDuration, Number(item?.end) || start));
+      return { ...item, index, start, end };
+    })
+    .filter((item) => item.end > item.start || item.label);
+  const sellingRows = Array.isArray(breakdownInsights?.ratioTables?.sellingPoints)
+    ? breakdownInsights.ratioTables.sellingPoints : [];
+  const shotRows = Array.isArray(breakdownInsights?.ratioTables?.shotTypes)
+    ? breakdownInsights.ratioTables.shotTypes : [];
+  const insightOverview = breakdownInsights?.overview || {};
+  const insightReplication = breakdownInsights?.replication || {};
+  const insightGrounding = breakdownInsights?.estimated ? "本地推断 · 待人工校准" : "已核对";
 
   return <section className="video-breakdown-workspace">
     <aside className="video-breakdown-input">
@@ -1728,14 +1798,63 @@ function VideoBreakdown({ notify }) {
       <header className="breakdown-result-head"><div><span><FileImage/></span><div><h2>镜头时间轴</h2><p>{segments.length ? `${segments.length} 个真实画面段 · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : "上传视频后扫描关键帧与镜头变化"}</p></div></div><div className="breakdown-result-head-meta">{segments.length > 0 && <b>{analysisStage === "ready" ? "拆解已完成" : analysisStage === "failed" ? "分析失败，可重试" : "已扫描，可继续"}</b>}<small className={`breakdown-sync-state ${persistenceState}`}>{persistenceState === "server" ? "已同步" : persistenceState === "local" || persistenceState === "degraded" ? "本机暂存" : "同步中"}</small></div></header>
       {history.length > 0 && <nav className="breakdown-history" aria-label="爆款视频拆解记录"><span><History/>拆解记录</span><div>{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={() => openHistory(record)}><b title={record.sourceName}>{record.sourceName}</b><small>{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</div></nav>}
       {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>等待视频素材</h3><p>上传一个本地视频，系统会读取时长与画面尺寸，生成可编辑的镜头时间轴。</p><div><span><Clock3/>按时间切段</span><span><Copy/>复制到文本工具</span></div></div> : <div className="breakdown-result-scroll">
-        <section className="breakdown-overview" aria-label="视频内容分析摘要">
-          <header><div><Sparkles/><b>内容结构分析</b></div><small>{transcriptSource === "asr" ? "已含真实口播文案" : transcriptSource === "local" ? "基于真实画面段落 · 未转写" : "基于真实画面段落"}</small></header>
-          <div className="breakdown-overview-grid">
-            <article><span>脚本钩子</span><b>{segments[0]?.summary || "等待识别口播"}</b><small>{segments[0] ? `${breakdownClock(segments[0].start)}–${breakdownClock(segments[0].end)} · ${segments[0].tag}` : "—"}</small></article>
-            <article><span>剧情走向</span><b>{segments.map((item) => item.title).join(" → ")}</b><small>按镜头顺序还原信息推进与说服节奏</small></article>
-            <article className="wide"><span>{transcriptSource === "asr" ? "完整脚本 / 文案" : "脚本结构骨架（未转写）"}</span><p>{transcript || segments.map((item) => `${breakdownClock(item.start)}–${breakdownClock(item.end)} ${item.summary}`).join("\n")}</p>{transcriptSource !== "asr" && <small className="breakdown-grounding-note">当前内容来自真实画面分段与规则推断，未读取原声；不会冒充视频口播。</small>}</article>
+        <section className="breakdown-insight-report" aria-label="视频拆解报告">
+          <header className="breakdown-insight-report-head">
+            <div><Sparkles/><div><b>拆解结果总览</b><small>{transcriptSource === "asr" ? "已含真实口播文案" : "基于真实画面与时间码的结构推断"}</small></div></div>
+            <span>{insightGrounding}</span>
+          </header>
+          <article className="breakdown-kernel-card">
+            <span>最小内核</span>
+            <p>{insightOverview.coreKernel || "待人工补充视频的核心承诺与复用逻辑"}</p>
+          </article>
+          <div className="breakdown-report-grid">
+            <article className="breakdown-mechanism-card">
+              <header><b>内核成立方式</b><small>为什么这条内容能成立</small></header>
+              <ol>{breakdownInsightLines(insightOverview.contentMechanism).map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}</ol>
+            </article>
+            <article className="breakdown-narrative-card">
+              <header><b>剧情结构（多镜头剪辑）</b><small>{narrativeRows.length} 个阶段 · 精确到时间码</small></header>
+              <div className="breakdown-narrative-list">
+                {narrativeRows.length ? narrativeRows.map((item) => <div className="breakdown-narrative-row" key={`${item.key || item.label}-${item.index}`}>
+                  <div className="breakdown-narrative-time"><b>{breakdownClock(item.start)}–{breakdownClock(item.end)}</b><span>{breakdownInsightDuration(item.end - item.start)}</span></div>
+                  <div className="breakdown-narrative-copy"><strong>{item.label || `阶段 ${item.index + 1}`}</strong><p>{item.purpose || "待人工补充阶段目的"}</p><i><span style={{ width: `${Math.max(3, Math.min(100, (item.end - item.start) / insightDuration * 100))}%` }}/></i></div>
+                </div>) : <p className="breakdown-insight-empty">扫描后生成剧情阶段</p>}
+              </div>
+            </article>
           </div>
+          <section className="breakdown-strength-card">
+            <header><b>强成立爆款要点总览</b><small>{insightGrounding}</small></header>
+            <div className="breakdown-strength-grid">
+              <article><span>脚本钩子</span><p>{insightOverview.hook || "待识别开场承诺"}</p></article>
+              <article><span>情绪驱动</span><p>{insightOverview.emotionalDriver || "待人工校准"}</p></article>
+              <article><span>转化机制</span><p>{insightOverview.conversionMechanism || "待人工校准"}</p></article>
+            </div>
+            <div className="breakdown-keep-lines">
+              <div><b>必须保留</b>{breakdownInsightLines(insightReplication.mustKeep, "待人工标记").map((line, index) => <span key={`keep-${index}`}>{line}</span>)}</div>
+              <div><b>可替换 / 加分</b>{breakdownInsightLines([...(insightReplication.replaceable || []), ...(insightReplication.bonus || [])], "待人工标记").map((line, index) => <span key={`replace-${index}`}>{line}</span>)}</div>
+            </div>
+          </section>
+          <section className="breakdown-ratio-section">
+            <header><div><b>卖点与镜头占比</b><small>用于判断内容重心与复刻投入，不代表平台真实业务数据</small></div><span>{insightGrounding}</span></header>
+            <div className="breakdown-ratio-grid">
+              <article className="breakdown-ratio-card">
+                <header><b>卖点 / 剧情推进</b><small>时长 · 占比 · 复刻判断</small></header>
+                <div className="breakdown-ratio-table-head"><span>内容</span><span>时长</span><span>占比</span><span>判断</span></div>
+                {sellingRows.length ? sellingRows.map((row, index) => <div className="breakdown-ratio-row" key={`${row.label}-${index}`}><span><b>{row.label}</b><i><span style={{ width: `${Math.max(2, Math.min(100, Number(row.ratio) || 0))}%` }}/></i></span><small>{breakdownInsightDuration(row.duration)}</small><small>{breakdownInsightPercent(row.ratio)}</small><em className={row.keepLevel === "必须保留" ? "keep" : "bonus"}>{row.keepLevel || "待校准"}</em></div>) : <p className="breakdown-insight-empty">完成扫描后生成占比</p>}
+              </article>
+              <article className="breakdown-ratio-card">
+                <header><b>镜头类型占比</b><small>镜头集合 · 累计时长 · 复用用途</small></header>
+                <div className="breakdown-ratio-table-head"><span>镜头类型</span><span>时长</span><span>占比</span><span>复用用途</span></div>
+                {shotRows.length ? shotRows.map((row, index) => <div className="breakdown-ratio-row" key={`${row.label}-${index}`}><span><b>{row.label}</b><i><span style={{ width: `${Math.max(2, Math.min(100, Number(row.ratio) || 0))}%` }}/></i></span><small>{breakdownInsightDuration(row.duration)}</small><small>{breakdownInsightPercent(row.ratio)}</small><em title={row.reuse || "待人工补充"}>{row.reuse || "待人工补充"}</em></div>) : <p className="breakdown-insight-empty">完成扫描后生成镜头类型</p>}
+              </article>
+            </div>
+          </section>
         </section>
+        {transcript && <section className="breakdown-overview breakdown-script-result" aria-label="完整脚本与文案">
+          <header><div><AudioLines/><b>{transcriptSource === "asr" ? "完整脚本 / 文案" : "脚本结构骨架"}</b></div><small>{transcriptSourceLabel(transcriptSource)} · {transcript.length} 字</small></header>
+          <p>{transcript}</p>
+          {transcriptSource !== "asr" && <small className="breakdown-grounding-note">当前内容来自真实画面分段与规则推断，未读取原声；不会冒充视频口播。</small>}
+        </section>}
         <div className="breakdown-timeline-bar">{segments.map((segment) => <span key={segment.id} style={{ flex: Math.max(.5, segment.end - segment.start) }} title={`${breakdownClock(segment.start)} – ${breakdownClock(segment.end)}`}><i>{segment.title}</i></span>)}</div>
         <div className="breakdown-segment-list">{segments.map((segment, index) => <article className="breakdown-segment-card" key={segment.id}><div className="breakdown-segment-visual">{segment.thumbnail ? <img src={segment.thumbnail} alt={`第 ${index + 1} 段关键帧`}/> : <span><Eye/></span>}<b>{String(index + 1).padStart(2, "0")}</b><small>{breakdownClock(segment.start)}–{breakdownClock(segment.end)}</small></div><div className="breakdown-segment-main"><header><input value={segment.title} aria-label={`第 ${index + 1} 段标题`} onChange={(event) => updateSegment(segment.id, "title", event.target.value)}/><span>{segment.tag}</span></header><label><span>画面 / 口播摘要</span><textarea value={segment.summary} onChange={(event) => updateSegment(segment.id, "summary", event.target.value)}/></label><label><span>讲解目的</span><input value={segment.purpose} onChange={(event) => updateSegment(segment.id, "purpose", event.target.value)}/></label></div><footer><button type="button" onClick={() => saveKnowledge(segment)}><BookmarkPlus/>保存知识</button><button type="button" onClick={() => copySegment(segment)}><Copy/>复制</button></footer></article>)}</div>
       </div>}
