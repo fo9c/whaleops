@@ -903,6 +903,54 @@ export function createAppUser({ name, role = "member", avatarColor = null, creat
   return getAppUser(id);
 }
 
+database.exec(`CREATE TABLE IF NOT EXISTS account_credentials (
+ user_id TEXT PRIMARY KEY REFERENCES app_users(id), username TEXT NOT NULL UNIQUE,
+ password_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', device_id TEXT, ip TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);`);
+database.exec('CREATE TABLE IF NOT EXISTS account_migrations (version TEXT PRIMARY KEY)');
+database.exec('BEGIN IMMEDIATE');
+try {
+  if (!database.prepare('SELECT 1 FROM account_migrations WHERE version=?').get('password-approval-v1')) {
+    database.prepare('UPDATE auth_sessions SET revoked_at=? WHERE revoked_at IS NULL').run(new Date().toISOString());
+    database.prepare('INSERT INTO account_migrations VALUES (?)').run('password-approval-v1');
+  }
+  database.exec('COMMIT');
+} catch(error) { database.exec('ROLLBACK'); throw error; }
+export function accountStatus(id) {
+  return database.prepare('SELECT status FROM account_credentials WHERE user_id = ?').get(id)?.status;
+}
+export function accountList() {
+  return database.prepare(`SELECT u.id, u.display_name AS name, c.username, COALESCE(c.status,'legacy') AS status,
+    c.device_id AS deviceId,c.ip,c.created_at AS createdAt FROM app_users u LEFT JOIN account_credentials c ON u.id=c.user_id`).all();
+}
+export function registerAccount({ username, password, name }, context, approved = false) {
+  username = String(username || '').trim().toLowerCase();
+  if (!/^[a-z0-9_.-]{3,48}$/.test(username) || typeof password !== 'string' || password.length < 8 || password.length > 128)
+    throw Object.assign(new Error('账号需为 3–48 位字母、数字或 _.-，密码需为 8–128 位'), {statusCode:400});
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = salt + ':' + crypto.scryptSync(password, salt, 64).toString('hex');
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const user = createAppUser({name:name || username});
+    database.prepare('INSERT INTO account_credentials (user_id,username,password_hash,status,device_id,ip) VALUES (?,?,?,?,?,?)')
+      .run(user.id,username,hash,approved?'approved':'pending',context.deviceId,context.ipAddress);
+    database.exec('COMMIT'); return user;
+  } catch(e) { database.exec('ROLLBACK'); if (String(e.message).includes('UNIQUE')) throw Object.assign(new Error('账号已存在'),{statusCode:409}); throw e; }
+}
+export function authenticateAccount(username, password) {
+  const row = database.prepare('SELECT * FROM account_credentials WHERE username=?').get(String(username || '').trim().toLowerCase());
+  const [salt,hash] = (row?.password_hash || 'invalid:' + '00'.repeat(64)).split(':');
+  const valid = crypto.timingSafeEqual(crypto.scryptSync(String(password || '').slice(0,128),salt,64),Buffer.from(hash,'hex'));
+  if (!row || !valid) throw Object.assign(new Error('账号或密码错误'),{statusCode:401});
+  if (row.status !== 'approved') throw Object.assign(new Error('账号尚未开通或已停用，请联系管理员'),{statusCode:403});
+  return getAppUser(row.user_id);
+}
+export function changeAccountStatus(id,status) {
+  if (!['approved','disabled','deleted'].includes(status)) throw Object.assign(new Error('状态无效'),{statusCode:400});
+  database.prepare('UPDATE account_credentials SET status=? WHERE user_id=?').run(status,id);
+}
+
 function mapDeviceBinding(row) {
   if (!row) return null;
   return {
