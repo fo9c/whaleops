@@ -14,15 +14,32 @@ function listen(server) {
 
 function close(server) { return new Promise((resolve) => server.close(resolve)); }
 
-async function identity(baseUrl, name, deviceId) {
-  const baseHeaders = { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": deviceId };
-  const created = await fetch(`${baseUrl}/api/auth/users`, { method: "POST", headers: { ...baseHeaders, "content-type": "application/json" }, body: JSON.stringify({ name }) });
-  assert.equal(created.status, 201);
-  const user = (await created.json()).user;
-  const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { ...baseHeaders, "content-type": "application/json" }, body: JSON.stringify({ userId: user.id }) });
+function deviceHeaders(deviceId) {
+  return { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": deviceId };
+}
+
+async function adminIdentity(baseUrl, deviceId) {
+  const baseHeaders = deviceHeaders(deviceId);
+  const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { ...baseHeaders, "content-type": "application/json" }, body: JSON.stringify({ admin: true, password: "credit-admin-password" }) });
   assert.equal(login.status, 200);
-  const token = (await login.json()).sessionToken;
-  return { user, headers: { ...baseHeaders, "x-session-token": token } };
+  const payload = await login.json();
+  return { user: payload.user, headers: { ...baseHeaders, "x-session-token": payload.sessionToken } };
+}
+
+async function memberIdentity(baseUrl, admin, username, deviceId) {
+  const baseHeaders = deviceHeaders(deviceId);
+  const password = "credit-test-password";
+  const created = await fetch(`${baseUrl}/api/auth/register`, { method: "POST", headers: { ...baseHeaders, "content-type": "application/json" }, body: JSON.stringify({ username, password }) });
+  assert.equal(created.status, 201);
+  const users = await request(baseUrl, "/api/admin/users", admin.headers);
+  const user = users.payload.users.find((item) => item.username === username);
+  assert.ok(user);
+  const approved = await request(baseUrl, "/api/admin/status", admin.headers, { method: "POST", body: { id: user.id, status: "approved" } });
+  assert.equal(approved.response.status, 200);
+  const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { ...baseHeaders, "content-type": "application/json" }, body: JSON.stringify({ username, password }) });
+  assert.equal(login.status, 200);
+  const payload = await login.json();
+  return { user: payload.user, headers: { ...baseHeaders, "x-session-token": payload.sessionToken } };
 }
 
 async function request(baseUrl, route, headers, options = {}) {
@@ -36,8 +53,10 @@ async function request(baseUrl, route, headers, options = {}) {
 
 test("积分兑换支持小数、次数限制和过期校验", async (context) => {
   const previous = process.env.YINGYAN_DATA_DIR;
+  const previousAdminPassword = process.env.YINGYAN_ADMIN_PASSWORD;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-credit-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  process.env.YINGYAN_ADMIN_PASSWORD = "credit-admin-password";
   const { handleApi, closeApiResources } = await import(`../server/app.mjs?credit-test=${Date.now()}`);
   const api = http.createServer(handleApi);
   const port = await listen(api);
@@ -48,10 +67,12 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
     fs.rmSync(dataDirectory, { recursive: true, force: true });
     if (previous === undefined) delete process.env.YINGYAN_DATA_DIR;
     else process.env.YINGYAN_DATA_DIR = previous;
+    if (previousAdminPassword === undefined) delete process.env.YINGYAN_ADMIN_PASSWORD;
+    else process.env.YINGYAN_ADMIN_PASSWORD = previousAdminPassword;
   });
 
-  const admin = await identity(baseUrl, "积分管理员", "credit-admin-device");
-  const member = await identity(baseUrl, "积分成员", "credit-member-device");
+  const admin = await adminIdentity(baseUrl, "credit-admin-device");
+  const member = await memberIdentity(baseUrl, admin, "credit_member", "credit-member-device");
   assert.equal(admin.user.role, "admin");
   assert.equal(member.user.role, "member");
 
@@ -60,7 +81,12 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
   assert.equal(initial.payload.account.balance, 100);
   assert.ok(initial.payload.pricingVersion);
 
-  const created = await request(baseUrl, "/api/credits/activation-codes", admin.headers, { method: "POST", body: { amount: "12.5", maxRedemptions: 1 } });
+  const memberAdminCredits = await request(baseUrl, "/api/admin/credits", member.headers);
+  assert.equal(memberAdminCredits.response.status, 403);
+  const memberAdminCode = await request(baseUrl, "/api/admin/activation-codes", member.headers, { method: "POST", body: { amount: 1 } });
+  assert.equal(memberAdminCode.response.status, 403);
+
+  const created = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: "12.5", maxRedemptions: 1 } });
   assert.equal(created.response.status, 201);
   assert.equal(created.payload.amount, 12.5);
   assert.match(created.payload.code, /^WHALE-/);
@@ -72,7 +98,17 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
   const repeated = await request(baseUrl, "/api/credits/redeem", member.headers, { method: "POST", body: { code: created.payload.code } });
   assert.equal(repeated.response.status, 400);
 
-  const expired = await request(baseUrl, "/api/credits/activation-codes", admin.headers, { method: "POST", body: { amount: 1, expiresAt: "2000-01-01T00:00:00.000Z" } });
+  const codes = await request(baseUrl, "/api/admin/activation-codes", admin.headers);
+  assert.equal(codes.response.status, 200);
+  assert.equal(codes.payload.codes[0].code, undefined);
+  assert.equal(codes.payload.codes[0].codeHint, created.payload.code.slice(-4));
+
+  const adminCredits = await request(baseUrl, "/api/admin/credits", admin.headers);
+  assert.equal(adminCredits.response.status, 200);
+  assert.ok(adminCredits.payload.accounts.some((account) => account.userId === member.user.id && account.balance === 112.5));
+  assert.ok(adminCredits.payload.ledger.some((entry) => entry.userId === member.user.id && entry.description === "兑换激活码"));
+
+  const expired = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: 1, expiresAt: "2000-01-01T00:00:00.000Z" } });
   assert.equal(expired.response.status, 201);
   const expiredRedeem = await request(baseUrl, "/api/credits/redeem", member.headers, { method: "POST", body: { code: expired.payload.code } });
   assert.equal(expiredRedeem.response.status, 400);
