@@ -298,9 +298,10 @@ function MaterialCard({ material, onOpen }) {
   </button>;
 }
 
-function CharacterCard({ character, onOpen }) {
+function CharacterCard({ character, onOpen, currentUser }) {
+  const isMine = !character.isSystem && character.ownerUserId === currentUser?.id;
   return <button type="button" className="collection-card character-card" onClick={() => onOpen(character)}>
-    <div className="collection-card-preview"><CharacterMedia character={character}/><span className={`character-scope ${character.isSystem ? "system" : "mine"}`}>{character.isSystem ? "默认角色" : "我的角色"}</span></div>
+    <div className="collection-card-preview"><CharacterMedia character={character}/><span className={`character-scope ${character.isSystem ? "system" : "mine"}`}>{character.isSystem ? "默认角色" : isMine ? "我的角色" : "团队角色"}</span></div>
     <div className="collection-card-copy"><b>{character.name || "未命名角色"}</b><span>{character.description || "尚未填写角色设定"}</span><footer><small><Tag/>{character.category || "未分类"}</small><time>{character.isSystem ? "系统预设" : formatTime(character.createdAt)}</time></footer></div>
   </button>;
 }
@@ -309,7 +310,7 @@ function DeleteConfirm({ noun, busy, onCancel, onConfirm }) {
   return <div className="collection-delete-confirm" role="alert"><span><TriangleAlert/><span><b>确认删除这个{noun}？</b><small>本地文件会一并删除，不会影响原始生成作品或审计记录。</small></span></span><div><button type="button" autoFocus onClick={onCancel} disabled={busy}>取消</button><button type="button" className="danger" onClick={onConfirm} disabled={busy}>{busy ? <LoaderCircle className="rotating"/> : <Trash2/>}{busy ? "正在删除" : "确认删除"}</button></div></div>;
 }
 
-function MaterialDetail({ material, onClose, onSaved, onDeleted, notify }) {
+function MaterialDetail({ material, editable, onClose, onSaved, onDeleted, notify }) {
   const [title, setTitle] = useState(material.title || "");
   const [description, setDescription] = useState(material.description || "");
   const [tags, setTags] = useState((material.tags || []).join("，"));
@@ -323,6 +324,7 @@ function MaterialDetail({ material, onClose, onSaved, onDeleted, notify }) {
   const { dialogRef, requestClose } = useDialogA11y(onClose, busy);
 
   async function save() {
+    if (!editable) return;
     setSaving(true);
     try {
       const payload = await apiRequest(`/api/materials/${encodeURIComponent(material.id)}`, {
@@ -344,7 +346,7 @@ function MaterialDetail({ material, onClose, onSaved, onDeleted, notify }) {
   }
 
   async function retryMedia(file) {
-    if (!validateMaterialFile(file, notify) || uploadingMedia) return;
+    if (!editable || !validateMaterialFile(file, notify) || uploadingMedia) return;
     setUploadingMedia(true);
     try {
       const payload = await apiRequest(`/api/materials/${encodeURIComponent(material.id)}/media`, {
@@ -362,19 +364,19 @@ function MaterialDetail({ material, onClose, onSaved, onDeleted, notify }) {
     }
   }
 
-  const needsMediaRetry = material.status !== "ready" || !material.mediaPath;
+  const needsMediaRetry = editable && (material.status !== "ready" || !material.mediaPath);
   return <div className="collection-detail-backdrop" onMouseDown={requestClose}><section ref={dialogRef} className="collection-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="material-detail-title" tabIndex="-1" onMouseDown={(event) => event.stopPropagation()}>
     <div className="collection-detail-media material-detail-media"><div><MaterialMediaView material={material} detail source={source}/>{source && !needsMediaRetry && <a href={source} download={material.originalName || `${material.title || "material"}.${material.kind === "video" ? "mp4" : "png"}`} aria-label="下载素材" title="下载原始文件"><Download/></a>}{needsMediaRetry && <><button type="button" className="collection-media-retry" onClick={() => retryInput.current?.click()} disabled={busy}>{uploadingMedia ? <LoaderCircle className="rotating"/> : <Upload/>}{uploadingMedia ? "正在重传" : "重新选择文件"}</button><input ref={retryInput} className="sr-only" type="file" accept={MATERIAL_ACCEPT} aria-label="选择需要重新上传的素材文件" tabIndex="-1" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; retryMedia(file); }}/></>}</div></div>
     <aside className="collection-detail-info"><header><div><h2 id="material-detail-title">素材详情</h2><p>{material.kind === "video" ? "视频素材" : "图像素材"} · {isGeneratedMaterial(material) ? "来自生成作品" : "本地上传"}</p></div><button type="button" aria-label="关闭素材详情" onClick={requestClose} disabled={busy}><X/></button></header>
-      <div className="collection-editor"><label><span>素材名称</span><input data-dialog-initial value={title} maxLength="120" disabled={busy} onChange={(event) => setTitle(event.target.value)}/></label><label><span>素材描述</span><textarea value={description} maxLength="800" placeholder="记录用途、视觉特征、适用场景或使用限制" disabled={busy} onChange={(event) => setDescription(event.target.value)}/></label><label><span>标签</span><input value={tags} placeholder="例如：保温杯，白底，电商主图" disabled={busy} onChange={(event) => setTags(event.target.value)}/><small>多个标签用逗号分隔</small></label></div>
+      <div className={`collection-editor ${editable ? "" : "readonly"}`}><label><span>素材名称</span><input data-dialog-initial value={title} maxLength="120" readOnly={!editable} disabled={busy} onChange={(event) => setTitle(event.target.value)}/></label><label><span>素材描述</span><textarea value={description} maxLength="800" placeholder="记录用途、视觉特征、适用场景或使用限制" readOnly={!editable} disabled={busy} onChange={(event) => setDescription(event.target.value)}/></label><label><span>标签</span><input value={tags} placeholder="例如：保温杯，白底，电商主图" readOnly={!editable} disabled={busy} onChange={(event) => setTags(event.target.value)}/><small>多个标签用逗号分隔</small></label></div>
       <dl className="collection-facts"><div><dt>文件大小</dt><dd>{formatBytes(material.byteSize)}</dd></div><div><dt>建立时间</dt><dd>{formatTime(material.createdAt)}</dd></div><div><dt>存储状态</dt><dd>{material.status === "ready" ? "本地原文件" : "待完成"}</dd></div><div><dt>来源</dt><dd>{isGeneratedMaterial(material) ? "生成资产副本" : "员工上传"}</dd></div></dl>
-      <div className="collection-detail-primary"><button type="button" className="save" onClick={save} disabled={busy || !title.trim()}>{saving ? <LoaderCircle className="rotating"/> : <Save/>}{saving ? "正在保存" : "保存素材信息"}</button>{confirmDelete ? <DeleteConfirm noun="素材" busy={busy} onCancel={() => setConfirmDelete(false)} onConfirm={remove}/> : <button type="button" className="delete" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash2/>删除素材</button>}</div>
+      {editable ? <div className="collection-detail-primary"><button type="button" className="save" onClick={save} disabled={busy || !title.trim()}>{saving ? <LoaderCircle className="rotating"/> : <Save/>}{saving ? "正在保存" : "保存素材信息"}</button>{confirmDelete ? <DeleteConfirm noun="素材" busy={busy} onCancel={() => setConfirmDelete(false)} onConfirm={remove}/> : <button type="button" className="delete" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash2/>删除素材</button>}</div> : <div className="system-character-note"><Check/>团队素材可查看和下载，仅创建者或管理员可修改。</div>}
     </aside>
   </section></div>;
 }
 
-function CharacterDetail({ character, onClose, onSaved, onDeleted, notify }) {
-  const editable = !character.isSystem;
+function CharacterDetail({ character, currentUser, onClose, onSaved, onDeleted, notify }) {
+  const editable = !character.isSystem && (currentUser?.role === "admin" || character.ownerUserId === currentUser?.id);
   const [name, setName] = useState(character.name || "");
   const [category, setCategory] = useState(character.category || "其他");
   const [description, setDescription] = useState(character.description || "");
@@ -435,10 +437,10 @@ function CharacterDetail({ character, onClose, onSaved, onDeleted, notify }) {
     && (character.status !== "ready" || !character.mediaPath);
   return <div className="collection-detail-backdrop" onMouseDown={requestClose}><section ref={dialogRef} className="collection-detail-dialog character-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="character-detail-title" tabIndex="-1" onMouseDown={(event) => event.stopPropagation()}>
     <div className="collection-detail-media character-detail-media"><div><CharacterMediaView character={character} detail source={source}/>{needsMediaRetry && <><button type="button" className="collection-media-retry" onClick={() => retryInput.current?.click()} disabled={busy}>{uploadingMedia ? <LoaderCircle className="rotating"/> : <Upload/>}{uploadingMedia ? "正在重传" : "重新选择参考图"}</button><input ref={retryInput} className="sr-only" type="file" accept={CHARACTER_ACCEPT} aria-label="选择需要重新上传的角色参考图" tabIndex="-1" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; retryMedia(file); }}/></>}</div></div>
-    <aside className="collection-detail-info"><header><div><h2 id="character-detail-title">角色详情</h2><p>{character.isSystem ? "默认角色 · 可直接使用" : "我的角色 · 可编辑"}</p></div><button type="button" aria-label="关闭角色详情" onClick={requestClose} disabled={busy}><X/></button></header>
+    <aside className="collection-detail-info"><header><div><h2 id="character-detail-title">角色详情</h2><p>{character.isSystem ? "默认角色 · 可直接使用" : editable ? "我的角色 · 可编辑" : "团队角色 · 只读"}</p></div><button type="button" aria-label="关闭角色详情" onClick={requestClose} disabled={busy}><X/></button></header>
       <div className={`collection-editor ${editable ? "" : "readonly"}`}><label><span>角色名称</span><input data-dialog-initial value={name} readOnly={!editable} disabled={busy} maxLength="80" onChange={(event) => setName(event.target.value)}/></label><label><span>角色类型</span><TypeSelect value={category} onChange={setCategory} options={CHARACTER_TYPES} disabled={!editable || busy} ariaLabel="角色类型"/></label><label><span>角色设定</span><textarea value={description} readOnly={!editable} disabled={busy} maxLength="1200" placeholder="描述外观、气质、服装、镜头风格和适用场景" onChange={(event) => setDescription(event.target.value)}/></label><label><span>特征标签</span><input value={tags} readOnly={!editable} disabled={busy} placeholder="例如：运动，亲和，棚拍" onChange={(event) => setTags(event.target.value)}/></label></div>
-      <dl className="collection-facts"><div><dt>角色范围</dt><dd>{character.isSystem ? "系统默认" : "我的角色"}</dd></div><div><dt>参考图</dt><dd>{character.isSystem || builtInCharacterSource(character) || character.mediaPath ? "1 张" : "暂无"}</dd></div><div><dt>创建时间</dt><dd>{character.isSystem ? "系统预置" : formatTime(character.createdAt)}</dd></div><div><dt>编辑权限</dt><dd>{editable ? "可编辑" : "只读"}</dd></div></dl>
-      {editable ? <div className="collection-detail-primary"><button type="button" className="save" onClick={save} disabled={busy || !name.trim()}>{saving ? <LoaderCircle className="rotating"/> : <Save/>}{saving ? "正在保存" : "保存角色设定"}</button>{confirmDelete ? <DeleteConfirm noun="角色" busy={busy} onCancel={() => setConfirmDelete(false)} onConfirm={remove}/> : <button type="button" className="delete" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash2/>删除角色</button>}</div> : <div className="system-character-note"><Check/>默认角色会保持统一设定，需要自定义时可上传新角色。</div>}
+      <dl className="collection-facts"><div><dt>角色范围</dt><dd>{character.isSystem ? "系统默认" : character.ownerUserId === currentUser?.id ? "我的角色" : "团队角色"}</dd></div><div><dt>参考图</dt><dd>{character.isSystem || builtInCharacterSource(character) || character.mediaPath ? "1 张" : "暂无"}</dd></div><div><dt>创建时间</dt><dd>{character.isSystem ? "系统预置" : formatTime(character.createdAt)}</dd></div><div><dt>编辑权限</dt><dd>{editable ? "可编辑" : "只读"}</dd></div></dl>
+      {editable ? <div className="collection-detail-primary"><button type="button" className="save" onClick={save} disabled={busy || !name.trim()}>{saving ? <LoaderCircle className="rotating"/> : <Save/>}{saving ? "正在保存" : "保存角色设定"}</button>{confirmDelete ? <DeleteConfirm noun="角色" busy={busy} onCancel={() => setConfirmDelete(false)} onConfirm={remove}/> : <button type="button" className="delete" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash2/>删除角色</button>}</div> : <div className="system-character-note"><Check/>{character.isSystem ? "默认角色会保持统一设定，需要自定义时可上传新角色。" : "团队角色可查看和使用，仅创建者或管理员可修改。"}</div>}
     </aside>
   </section></div>;
 }
@@ -564,7 +566,7 @@ function CharacterCreateDialog({ onClose, onCreated, notify }) {
   </div>;
 }
 
-export function MaterialLibrary({ notify }) {
+export function MaterialLibrary({ currentUser, notify }) {
   const [materials, setMaterials] = useState([]);
   const [materialFacets, setMaterialFacets] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -578,8 +580,8 @@ export function MaterialLibrary({ notify }) {
 
   async function refresh(sequence = requestSequence.current + 1) {
     requestSequence.current = sequence;
-    const filteredPath = listPath("/api/materials", { ownerUserId: "me", kind, source, q: query, limit: 500 });
-    const facetPath = listPath("/api/materials", { ownerUserId: "me", limit: 500 });
+    const filteredPath = listPath("/api/materials", { kind, source, q: query, limit: 500 });
+    const facetPath = listPath("/api/materials", { limit: 500 });
     try {
       const filteredRequest = apiRequest(filteredPath);
       const facetRequest = filteredPath === facetPath ? filteredRequest : apiRequest(facetPath);
@@ -660,11 +662,11 @@ export function MaterialLibrary({ notify }) {
     <div className="collection-filterbar"><nav aria-label="素材类型筛选">{[["all", "全部"], ["image", "图像"], ["video", "视频"]].map(([value, label]) => <button type="button" key={value} className={kind === value ? "active" : ""} onClick={() => setKind(value)}>{label}<span>{value === "all" ? materialFacets.length : materialFacets.filter((item) => item.kind === value).length}</span></button>)}</nav><label><FolderInput/><span>来源</span><select value={source} onChange={(event) => setSource(event.target.value)}><option value="all">全部来源</option><option value="asset">生成收藏</option><option value="upload">本地上传</option></select></label></div>
     <div className="collection-library-content">{loading ? <div className="collection-empty"><LoaderCircle className="rotating"/><h3>正在读取素材库</h3></div> : visible.length ? <div className="collection-grid">{visible.map((material) => <MaterialCard key={material.id} material={material} onOpen={setSelected}/>)}</div> : <div className="collection-empty"><Layers3/><h3>这里还没有匹配的素材</h3><p>可以从图像生成作品一键加入，也可直接上传本地图像或视频。</p><button type="button" onClick={() => input.current?.click()} disabled={uploading}><Upload/>上传第一个素材</button></div>}</div>
     <footer className="collection-library-footer"><span><HardDrive/>素材原文件独立保存在本机</span><b>{visible.filter((item) => item.status === "ready").length}/{visible.length} 可使用</b></footer>
-    {selected && <MaterialDetail key={selected.id} material={selected} notify={notify} onClose={() => setSelected(null)} onSaved={updateMaterial} onDeleted={(removed) => { requestSequence.current += 1; setMaterials((items) => items.filter((item) => item.id !== removed.id)); setMaterialFacets((items) => items.filter((item) => item.id !== removed.id)); setSelected(null); setLoading(false); }}/>} 
+    {selected && <MaterialDetail key={selected.id} material={selected} editable={currentUser?.role === "admin" || selected.ownerUserId === currentUser?.id} notify={notify} onClose={() => setSelected(null)} onSaved={updateMaterial} onDeleted={(removed) => { requestSequence.current += 1; setMaterials((items) => items.filter((item) => item.id !== removed.id)); setMaterialFacets((items) => items.filter((item) => item.id !== removed.id)); setSelected(null); setLoading(false); }}/>}
   </section>;
 }
 
-export function CharacterLibrary({ notify }) {
+export function CharacterLibrary({ currentUser, notify }) {
   const [characters, setCharacters] = useState([]);
   const [characterFacets, setCharacterFacets] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -677,9 +679,9 @@ export function CharacterLibrary({ notify }) {
 
   async function refresh(sequence = requestSequence.current + 1) {
     requestSequence.current = sequence;
-    // Fetch the complete owner-visible catalog once, then apply scope/category/search
+    // Fetch the complete team-visible catalog once, then apply scope/category/search
     // locally so the built-in standard catalog can participate in the same filters.
-    const catalogPath = listPath("/api/characters", { ownerUserId: "me", scope: "all", limit: 500 });
+    const catalogPath = listPath("/api/characters", { scope: "all", limit: 500 });
     try {
       const payload = await apiRequest(catalogPath);
       if (requestSequence.current !== sequence) return;
@@ -706,11 +708,11 @@ export function CharacterLibrary({ notify }) {
   const categories = useMemo(() => [...new Set(characterFacets.map((item) => item.category).filter(Boolean))], [characterFacets]);
   const visible = useMemo(() => characters.filter((item) => {
     if (scope === "system" && !item.isSystem) return false;
-    if (scope === "mine" && item.isSystem) return false;
+    if (scope === "mine" && (item.isSystem || item.ownerUserId !== currentUser?.id)) return false;
     if (category !== "all" && item.category !== category) return false;
     const needle = query.trim().toLowerCase();
     return !needle || `${item.name} ${item.description} ${(item.tags || []).join(" ")} ${item.category}`.toLowerCase().includes(needle);
-  }), [characters, scope, category, query]);
+  }), [characters, scope, category, query, currentUser?.id]);
 
   function updateCharacter(updated) {
     requestSequence.current += 1;
@@ -722,10 +724,10 @@ export function CharacterLibrary({ notify }) {
 
   return <section className="collection-library-shell character-library-shell">
     <header className="collection-library-toolbar"><div><span><Users/></span><div><h2>角色资料</h2><p>管理默认角色和自建人物，留存参考图、设定和稳定特征。</p></div></div><div className="collection-toolbar-actions"><label><Search/><input data-dialog-fallback value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索角色、设定或标签" aria-label="搜索角色、设定或标签"/></label><button type="button" className="primary" onClick={() => setCreating(true)}><UserPlus/>新建角色</button></div></header>
-    <div className="collection-filterbar"><nav aria-label="角色范围筛选">{[["all", "全部角色"], ["system", "默认角色"], ["mine", "我的角色"]].map(([value, label]) => <button type="button" key={value} className={scope === value ? "active" : ""} onClick={() => setScope(value)}>{label}<span>{value === "all" ? characterFacets.length : characterFacets.filter((item) => value === "system" ? item.isSystem : !item.isSystem).length}</span></button>)}</nav><div className="collection-type-filter"><Tag/><span>类型</span><TypeSelect value={category} onChange={setCategory} options={[{ value: "all", label: "全部类型" }, ...categories.map((item) => ({ value: item, label: item }))]} ariaLabel="筛选角色类型"/></div></div>
-    <div className="collection-library-content">{loading ? <div className="collection-empty"><LoaderCircle className="rotating"/><h3>正在读取角色库</h3></div> : visible.length ? <div className="collection-grid character-grid">{visible.map((character) => <CharacterCard key={character.id} character={character} onOpen={setSelected}/>)}</div> : <div className="collection-empty"><Users/><h3>这里还没有匹配的角色</h3><p>上传一张主参考图，补充人物设定后即可用于后续生成。</p><button type="button" onClick={() => setCreating(true)}><UserPlus/>创建我的角色</button></div>}</div>
+    <div className="collection-filterbar"><nav aria-label="角色范围筛选">{[["all", "全部角色"], ["system", "默认角色"], ["mine", "我的角色"]].map(([value, label]) => <button type="button" key={value} className={scope === value ? "active" : ""} onClick={() => setScope(value)}>{label}<span>{value === "all" ? characterFacets.length : characterFacets.filter((item) => value === "system" ? item.isSystem : !item.isSystem && item.ownerUserId === currentUser?.id).length}</span></button>)}</nav><div className="collection-type-filter"><Tag/><span>类型</span><TypeSelect value={category} onChange={setCategory} options={[{ value: "all", label: "全部类型" }, ...categories.map((item) => ({ value: item, label: item }))]} ariaLabel="筛选角色类型"/></div></div>
+    <div className="collection-library-content">{loading ? <div className="collection-empty"><LoaderCircle className="rotating"/><h3>正在读取角色库</h3></div> : visible.length ? <div className="collection-grid character-grid">{visible.map((character) => <CharacterCard key={character.id} character={character} currentUser={currentUser} onOpen={setSelected}/>)}</div> : <div className="collection-empty"><Users/><h3>这里还没有匹配的角色</h3><p>上传一张主参考图，补充人物设定后即可用于后续生成。</p><button type="button" onClick={() => setCreating(true)}><UserPlus/>创建我的角色</button></div>}</div>
     <footer className="collection-library-footer"><span><CalendarDays/>默认角色只读，自建角色可编辑与删除</span><b>{characterFacets.filter((item) => !item.isSystem).length} 个自建角色</b></footer>
-    {selected && <CharacterDetail key={selected.id} character={selected} notify={notify} onClose={() => setSelected(null)} onSaved={updateCharacter} onDeleted={(removed) => { requestSequence.current += 1; setCharacters((items) => items.filter((item) => item.id !== removed.id)); setCharacterFacets((items) => items.filter((item) => item.id !== removed.id)); setSelected(null); setLoading(false); }}/>} 
-    {creating && <CharacterCreateDialog notify={notify} onClose={() => setCreating(false)} onCreated={(created) => { requestSequence.current += 1; setCharacters((items) => [created, ...items.filter((item) => item.id !== created.id)]); setCharacterFacets((items) => [created, ...items.filter((item) => item.id !== created.id)]); setScope("mine"); setCategory(created.category || "all"); setQuery(""); setCreating(false); setSelected(created); setLoading(false); }}/>} 
+    {selected && <CharacterDetail key={selected.id} character={selected} currentUser={currentUser} notify={notify} onClose={() => setSelected(null)} onSaved={updateCharacter} onDeleted={(removed) => { requestSequence.current += 1; setCharacters((items) => items.filter((item) => item.id !== removed.id)); setCharacterFacets((items) => items.filter((item) => item.id !== removed.id)); setSelected(null); setLoading(false); }}/>}
+    {creating && <CharacterCreateDialog notify={notify} onClose={() => setCreating(false)} onCreated={(created) => { requestSequence.current += 1; setCharacters((items) => [created, ...items.filter((item) => item.id !== created.id)]); setCharacterFacets((items) => [created, ...items.filter((item) => item.id !== created.id)]); setScope("mine"); setCategory(created.category || "all"); setQuery(""); setCreating(false); setSelected(created); setLoading(false); }}/>}
   </section>;
 }
