@@ -835,10 +835,38 @@ function GuideModal({ guide, close }) {
   </section></div>;
 }
 
+const WORKSPACE_TOOL_IDS = new Set([
+  "assets", "materials", "characters", "text-chat", "audio-transcription",
+  "image-call", "image-decompose", "generate", "digital-human", "replicate",
+  "long-video", "data-collect", "settings",
+]);
+
+function workspaceSessionKey(userId) {
+  return `yingyan.workspace-session.${String(userId || "anonymous")}`;
+}
+
+function readWorkspaceSession(userId) {
+  try {
+    const stored = JSON.parse(window.sessionStorage.getItem(workspaceSessionKey(userId)) || "{}");
+    return {
+      activeTool: WORKSPACE_TOOL_IDS.has(stored.activeTool) ? stored.activeTool : "generate",
+      dataMode: ["resolver", "breakdown", "knowledge"].includes(stored.dataMode) ? stored.dataMode : "resolver",
+    };
+  } catch {
+    return { activeTool: "generate", dataMode: "resolver" };
+  }
+}
+
+function WorkspaceRoute({ active, children }) {
+  return <div className="workspace-route" style={{ display: active ? "contents" : "none" }} aria-hidden={!active}>{children}</div>;
+}
+
 function WorkspaceApp({ currentUser, onLogout }) {
+  const [initialSession] = useState(() => readWorkspaceSession(currentUser?.id));
   const [expanded, setExpanded] = useState(true);
-  const [activeTool, setActiveTool] = useState("generate");
-  const [dataMode, setDataMode] = useState("resolver");
+  const [activeTool, setActiveTool] = useState(initialSession.activeTool);
+  const [dataMode, setDataMode] = useState(initialSession.dataMode);
+  const [visitedTools, setVisitedTools] = useState(() => new Set([initialSession.activeTool]));
   const [ratio, setRatio] = useState("9:16");
   const [advanced, setAdvanced] = useState(false);
   const [selected, setSelected] = useState(0);
@@ -862,6 +890,15 @@ function WorkspaceApp({ currentUser, onLogout }) {
   };
 
   useEffect(() => () => {timers.current.forEach(clearTimeout); clearTimeout(timers.current.toast);}, []);
+
+  useEffect(() => {
+    setVisitedTools((current) => current.has(activeTool) ? current : new Set([...current, activeTool]));
+    try {
+      window.sessionStorage.setItem(workspaceSessionKey(currentUser?.id), JSON.stringify({ activeTool, dataMode }));
+    } catch {
+      // The in-memory keep-alive still preserves work when browser storage is unavailable.
+    }
+  }, [activeTool, dataMode, currentUser?.id]);
 
   const isGenerate = activeTool === "generate";
   const isDigitalHuman = activeTool === "digital-human";
@@ -912,7 +949,20 @@ function WorkspaceApp({ currentUser, onLogout }) {
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={setActiveTool} dataMode={dataMode} setDataMode={setDataMode} currentUser={currentUser} onLogout={onLogout}/>
     <main className="main-shell">
       <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1><p>{pageMeta[2]}</p></div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>
-      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isAudioTranscription ? <AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isImageDecompose ? <ImageDecomposer notify={notify}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials ? <MaterialLibrary notify={notify}/> : isCharacters ? <CharacterLibrary notify={notify}/> : isData ? <DataCollection notify={notify} mode={dataMode} currentUser={currentUser}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : isDigitalHuman ? <DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isReplicate ? <VideoReplacementWorkspace notify={notify}/> : activeTool === "long-video" ? <LongVideoImitationWorkspace notify={notify}/> : <>
+      {visitedTools.has("text-chat") && <WorkspaceRoute active={isText}><TextWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
+      {visitedTools.has("audio-transcription") && <WorkspaceRoute active={isAudioTranscription}><AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
+      {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
+      {visitedTools.has("image-decompose") && <WorkspaceRoute active={isImageDecompose}><ImageDecomposer notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("assets") && <WorkspaceRoute active={isAssets}><AssetLibrary notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("materials") && <WorkspaceRoute active={isMaterials}><MaterialLibrary notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("characters") && <WorkspaceRoute active={isCharacters}><CharacterLibrary notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("data-collect") && <WorkspaceRoute active={isData}><DataCollection notify={notify} mode={dataMode} currentUser={currentUser}/></WorkspaceRoute>}
+      {visitedTools.has("settings") && <WorkspaceRoute active={isSettings}><SettingsPage notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("generate") && <WorkspaceRoute active={isGenerate}><VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
+      {visitedTools.has("digital-human") && <WorkspaceRoute active={isDigitalHuman}><DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
+      {visitedTools.has("replicate") && <WorkspaceRoute active={isReplicate}><VideoReplacementWorkspace notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("long-video") && <WorkspaceRoute active={activeTool === "long-video"}><LongVideoImitationWorkspace notify={notify}/></WorkspaceRoute>}
+      {!WORKSPACE_TOOL_IDS.has(activeTool) && <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">
           <SettingsPanel ratio={ratio} setRatio={setRatio} advanced={advanced} setAdvanced={setAdvanced} status={status} generate={generate} toast={notify}/>
@@ -926,5 +976,5 @@ function WorkspaceApp({ currentUser, onLogout }) {
 }
 
 export function App() {
-  return <AuthGate>{({ currentUser, logout }) => <WorkspaceApp currentUser={currentUser} onLogout={logout} />}</AuthGate>;
+  return <AuthGate>{({ currentUser, logout }) => <WorkspaceApp key={currentUser.id} currentUser={currentUser} onLogout={logout} />}</AuthGate>;
 }

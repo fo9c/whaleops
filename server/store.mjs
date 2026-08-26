@@ -1499,7 +1499,14 @@ export function getConversation(id) {
 export function saveExchange({ conversationId, title, model, systemPrompt = "", prompt, attachments, answer, request = null, parameters = {}, response = null, usage = null, latencyMs = null, requestId = null, ownerUserId = null }) {
   const id = conversationId || crypto.randomUUID();
   const now = new Date().toISOString();
-  const exists = database.prepare("SELECT id FROM conversations WHERE id = ?").get(id);
+  const exists = database.prepare("SELECT id, owner_user_id AS ownerUserId FROM conversations WHERE id = ?").get(id);
+
+  if (exists?.ownerUserId && ownerUserId && exists.ownerUserId !== ownerUserId) {
+    const error = new Error("无权续写其他用户的对话");
+    error.code = "OWNER_REQUIRED";
+    error.statusCode = 403;
+    throw error;
+  }
 
   if (exists) {
     database.prepare("UPDATE conversations SET model = ?, system_prompt = ?, owner_user_id = COALESCE(owner_user_id, ?), updated_at = ? WHERE id = ?")
