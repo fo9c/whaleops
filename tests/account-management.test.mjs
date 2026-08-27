@@ -66,10 +66,23 @@ test("admin is the only built-in account and can update or logically delete memb
   const initial = await request(baseUrl, "/api/admin/users", { sessionToken: adminToken });
   assert.deepEqual(initial.payload.users.map(({ id, status }) => ({ id, status })), [{ id: "admin", status: "admin" }]);
 
+  const longUsername = `${"长账号".repeat(40)}@/with spaces`;
+  const longAccount = await request(baseUrl, "/api/admin/users", {
+    sessionToken: adminToken,
+    method: "POST",
+    body: { username: longUsername, password: "x" },
+  });
+  assert.equal(longAccount.response.status, 201);
+  await request(baseUrl, "/api/admin/status", {
+    sessionToken: adminToken,
+    method: "POST",
+    body: { id: longAccount.payload.user.id, status: "deleted" },
+  });
+
   const created = await request(baseUrl, "/api/admin/users", {
     sessionToken: adminToken,
     method: "POST",
-    body: { username: "editable.member", password: "initial-password", name: "旧名称" },
+    body: { username: "测试/账号@1", password: "1", name: "旧名称" },
   });
   assert.equal(created.response.status, 201);
   const memberId = created.payload.user.id;
@@ -77,22 +90,22 @@ test("admin is the only built-in account and can update or logically delete memb
   const changed = await request(baseUrl, `/api/admin/users/${memberId}`, {
     sessionToken: adminToken,
     method: "PATCH",
-    body: { name: "新名称", password: "updated-password" },
+    body: { name: "新名称", password: "!" },
   });
   assert.equal(changed.response.status, 200);
   assert.equal(changed.payload.user.name, "新名称");
-  assert.equal(changed.payload.user.username, "editable.member");
+  assert.equal(changed.payload.user.username, "测试/账号@1");
 
   const oldLogin = await request(baseUrl, "/api/auth/login", {
     deviceId: "member-device",
     method: "POST",
-    body: { username: "editable.member", password: "initial-password" },
+    body: { username: "测试/账号@1", password: "1" },
   });
   assert.equal(oldLogin.response.status, 401);
   const newLogin = await request(baseUrl, "/api/auth/login", {
     deviceId: "member-device",
     method: "POST",
-    body: { username: "editable.member", password: "updated-password" },
+    body: { username: "测试/账号@1", password: "!" },
   });
   assert.equal(newLogin.response.status, 200);
   assert.equal(newLogin.payload.user.name, "新名称");
