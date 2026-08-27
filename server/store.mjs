@@ -550,8 +550,6 @@ ensureColumn("audio_transcription_runs", "query_endpoint", "TEXT");
 
 const DEFAULT_USERS = [
   ["admin", "Admin", "admin", "#4D6BFE"],
-  ["xiao-chen", "小陈", "member", "#2F7DE1"],
-  ["operations", "运营同学", "member", "#159A8C"],
 ];
 const insertDefaultUser = database.prepare(`
   INSERT OR IGNORE INTO app_users (
@@ -984,14 +982,25 @@ try {
     database.prepare('UPDATE auth_sessions SET revoked_at=? WHERE revoked_at IS NULL').run(new Date().toISOString());
     database.prepare('INSERT INTO account_migrations VALUES (?)').run('password-approval-v1');
   }
+  if (!database.prepare('SELECT 1 FROM account_migrations WHERE version=?').get('admin-only-v1')) {
+    const deletedAt = new Date().toISOString();
+    database.prepare("UPDATE account_credentials SET status='deleted' WHERE user_id != 'admin'").run();
+    database.prepare("UPDATE app_users SET is_active=0 WHERE id != 'admin'").run();
+    database.prepare("UPDATE auth_sessions SET revoked_at=? WHERE user_id != 'admin' AND revoked_at IS NULL").run(deletedAt);
+    database.prepare('INSERT INTO account_migrations VALUES (?)').run('admin-only-v1');
+  }
   database.exec('COMMIT');
 } catch(error) { database.exec('ROLLBACK'); throw error; }
 export function accountStatus(id) {
   return database.prepare('SELECT status FROM account_credentials WHERE user_id = ?').get(id)?.status;
 }
 export function accountList() {
-  return database.prepare(`SELECT u.id, u.display_name AS name, c.username, COALESCE(c.status,'legacy') AS status,
-    c.device_id AS deviceId,c.ip,c.created_at AS createdAt FROM app_users u LEFT JOIN account_credentials c ON u.id=c.user_id`).all();
+  return database.prepare(`SELECT u.id, u.display_name AS name, u.role, c.username,
+    CASE WHEN u.role='admin' THEN 'admin' ELSE COALESCE(c.status,'legacy') END AS status,
+    c.device_id AS deviceId,c.ip,COALESCE(c.created_at,u.created_at) AS createdAt
+    FROM app_users u LEFT JOIN account_credentials c ON u.id=c.user_id
+    WHERE u.is_active=1 AND (c.status IS NULL OR c.status != 'deleted')
+    ORDER BY CASE WHEN u.role='admin' THEN 0 ELSE 1 END, u.created_at ASC`).all();
 }
 export function registerAccount({ username, password, name }, context, approved = false) {
   username = String(username || '').trim().toLowerCase();
@@ -1017,7 +1026,48 @@ export function authenticateAccount(username, password) {
 }
 export function changeAccountStatus(id,status) {
   if (!['approved','disabled','deleted'].includes(status)) throw Object.assign(new Error('状态无效'),{statusCode:400});
-  database.prepare('UPDATE account_credentials SET status=? WHERE user_id=?').run(status,id);
+  if (id === 'admin') throw Object.assign(new Error('管理员账户不能停用或删除'),{statusCode:400});
+  const credential = database.prepare('SELECT status FROM account_credentials WHERE user_id=?').get(id);
+  if (!credential) throw Object.assign(new Error('账号不存在'),{statusCode:404});
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    database.prepare('UPDATE account_credentials SET status=? WHERE user_id=?').run(status,id);
+    database.prepare('UPDATE app_users SET is_active=? WHERE id=?').run(status === 'deleted' ? 0 : 1,id);
+    if (status === 'disabled' || status === 'deleted') {
+      database.prepare('UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').run(new Date().toISOString(),id);
+    }
+    database.exec('COMMIT');
+  } catch (error) { database.exec('ROLLBACK'); throw error; }
+}
+
+export function updateAccount(id, { name, password } = {}) {
+  if (id === 'admin') throw Object.assign(new Error('管理员账户不在此处修改'), { statusCode: 400 });
+  const current = database.prepare(`SELECT u.id, u.display_name AS name, c.username, c.status
+    FROM app_users u JOIN account_credentials c ON c.user_id=u.id
+    WHERE u.id=? AND u.is_active=1 AND c.status!='deleted'`).get(id);
+  if (!current) throw Object.assign(new Error('账号不存在'), { statusCode: 404 });
+  const nextName = name === undefined ? current.name : String(name || '').trim().replace(/\s+/g, ' ');
+  if (!nextName || nextName.length > 24) throw Object.assign(new Error('名称需为 1–24 个字符'), { statusCode: 400 });
+  const nextPassword = password === undefined || password === '' ? null : String(password);
+  if (nextPassword && (nextPassword.length < 8 || nextPassword.length > 128)) {
+    throw Object.assign(new Error('密码需为 8–128 位'), { statusCode: 400 });
+  }
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    database.prepare('UPDATE app_users SET display_name=? WHERE id=?').run(nextName,id);
+    if (nextPassword) {
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = `${salt}:${crypto.scryptSync(nextPassword, salt, 64).toString('hex')}`;
+      database.prepare('UPDATE account_credentials SET password_hash=? WHERE user_id=?').run(hash,id);
+      database.prepare('UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').run(new Date().toISOString(),id);
+    }
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    if (String(error.message).includes('UNIQUE')) throw Object.assign(new Error('名称已被使用'), { statusCode: 409 });
+    throw error;
+  }
+  return accountList().find((account) => account.id === id);
 }
 
 function mapDeviceBinding(row) {
