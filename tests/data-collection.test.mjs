@@ -243,8 +243,12 @@ test("platform access gate never trusts renderer-supplied platform session heade
 
 test("collector API parses the sample URL and enforces platform login before resolution", async (context) => {
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
+  const previousAuthPassword = process.env.YINGYAN_AUTH_PASSWORD;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-data-collection-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  // The application login is password-gated; keep this integration test
+  // deterministic without depending on a developer's local password.
+  process.env.YINGYAN_AUTH_PASSWORD = "collector-test-password";
   const originalConsoleError = console.error;
   const errorLogs = [];
   console.error = (...parts) => errorLogs.push(parts.map(String).join(" "));
@@ -258,6 +262,8 @@ test("collector API parses the sample URL and enforces platform login before res
     await close(api);
     if (previousDataDirectory === undefined) delete process.env.YINGYAN_DATA_DIR;
     else process.env.YINGYAN_DATA_DIR = previousDataDirectory;
+    if (previousAuthPassword === undefined) delete process.env.YINGYAN_AUTH_PASSWORD;
+    else process.env.YINGYAN_AUTH_PASSWORD = previousAuthPassword;
     fs.rmSync(dataDirectory, { recursive: true, force: true });
   });
 
@@ -281,7 +287,7 @@ test("collector API parses the sample URL and enforces platform login before res
       "content-type": "application/json",
       ...deviceHeaders,
     },
-    body: JSON.stringify({ userId: identity.id }),
+    body: JSON.stringify({ password: "collector-test-password" }),
   });
   assert.equal(loginResponse.status, 200);
   const { sessionToken } = await loginResponse.json();

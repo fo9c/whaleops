@@ -6,7 +6,7 @@ import {
   Trash2, UserRound, Video, Volume2, WandSparkles, X,
 } from "lucide-react";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
-import { apiRequest, apiUrl, fetchAuthenticatedMedia, getProvider } from "./api.js";
+import { apiRequest, apiUrl, createClientId, fetchAuthenticatedMedia, getProvider } from "./api.js";
 import { CreditCost, CreditCostGroup } from "./credit-preview.jsx";
 import "./digital-human.css";
 
@@ -404,7 +404,7 @@ export function DigitalHumanWorkspace({ notify, openSettings }) {
   }
   async function analyzeAndCreateRecord() {
     if (!avatar?.dataUrl || !script.trim() || busy || !await requireProvider()) return;
-    const id = crypto.randomUUID();
+    const id = createClientId();
     const nextSettings = { ...settings };
     const pendingRecord = normalizeRecord({ id, title: recordTitle(script), script: script.trim(), createdAt: todayLabel(), status: "analyzing", avatarUrl: avatar.dataUrl, avatarName: avatar.name, avatarType: avatar.type, avatarSize: avatar.size, rules: DEFAULT_RULES, settings: nextSettings, storyboardUrl: "", storyboardPrompt: "", scenes: defaultScenes(nextSettings.storyboardDuration, DEFAULT_RULES), error: "" });
     setRecords((current) => [pendingRecord, ...current]);

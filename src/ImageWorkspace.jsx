@@ -11,6 +11,7 @@ import {
   Download,
   FileImage,
   FolderArchive,
+  FolderOpen,
   FolderPlus,
   Grid2X2,
   Image as ImageIcon,
@@ -20,13 +21,15 @@ import {
   RefreshCw,
   Settings2,
   Sparkles,
+  UserRound,
   UploadCloud,
   WandSparkles,
   X,
   Zap,
 } from "lucide-react";
-import { apiRequest, fetchAuthenticatedMedia, getProvider } from "./api.js";
+import { apiRequest, createClientId, fetchAuthenticatedMedia, getProvider } from "./api.js";
 import { AssetDetail, assetDownloadProps, useAssetMediaUrl } from "./AssetLibrary.jsx";
+import { getStandardCharacterSource, STANDARD_CHARACTER_CATALOG } from "./CollectionLibraries.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost } from "./credit-preview.jsx";
 
@@ -275,6 +278,10 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   const [prompt, setPrompt] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
   const [references, setReferences] = useState([]);
+  const [referenceSource, setReferenceSource] = useState("local");
+  const [libraryMaterials, setLibraryMaterials] = useState([]);
+  const [libraryCharacters, setLibraryCharacters] = useState([]);
+  const [libraryLoading, setLibraryLoading] = useState(false);
   const [mask, setMask] = useState(null);
   const [model, setModel] = useState("qwen-image-3.0");
   const [size, setSize] = useState("auto");
@@ -378,6 +385,22 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       setRuns(history.runs || []);
       setAssets(assetHistory.assets || []);
     }).catch(() => setProvider({ hasApiKey: false, baseUrl: "", name: "服务商" }));
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setLibraryLoading(true);
+    Promise.all([
+      apiRequest("/api/materials?kind=image&limit=120").catch(() => ({ materials: [] })),
+      apiRequest("/api/characters?scope=all&limit=120").catch(() => ({ characters: [] })),
+    ]).then(([materialPayload, characterPayload]) => {
+      if (!active) return;
+      setLibraryMaterials((materialPayload.materials || []).filter((item) => item.status === "ready" && item.mediaPath));
+      const legacyIds = new Set(["system-character-urban", "system-character-sport", "system-character-digital"]);
+      const userCharacters = (characterPayload.characters || []).filter((item) => item.status === "ready" && !legacyIds.has(item.id) && !item.isSystem);
+      setLibraryCharacters([...STANDARD_CHARACTER_CATALOG, ...userCharacters]);
+    }).finally(() => { if (active) setLibraryLoading(false); });
+    return () => { active = false; };
   }, []);
 
   const runningGenerations = pendingGenerations.filter((item) => ["running", "finishing"].includes(item.status));
@@ -497,6 +520,10 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
 
   async function addReferences(fileList) {
     const available = Math.max(0, 3 - references.length);
+    if (!available) {
+      notify("参考图最多 3 张，请先移除一张");
+      return;
+    }
     const incoming = [...fileList].slice(0, available);
     const next = [];
     for (const file of incoming) {
@@ -508,10 +535,37 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
         notify(`${file.name} 超过 10MB，已跳过`);
         continue;
       }
-      next.push({ id: crypto.randomUUID(), name: file.name, type: file.type, size: file.size, dataUrl: await readImage(file) });
+      next.push({ id: createClientId(), name: file.name, type: file.type, size: file.size, dataUrl: await readImage(file) });
     }
     setReferences((items) => [...items, ...next]);
     if (next.length) notify(`已加入 ${next.length} 张参考图，调用将切换为图像编辑`);
+  }
+
+  // Images copied from screenshots, design tools, or the browser arrive as
+  // clipboard File/Blob items rather than normal text. Convert them into the
+  // same local reference-file shape used by click and drag uploads.
+  function handleReferencePaste(event) {
+    const clipboardItems = [...(event.clipboardData?.items || [])];
+    const imageItem = clipboardItems.find((item) => item.kind === "file" && item.type?.startsWith("image/"));
+    const imageFile = [...(event.clipboardData?.files || [])].find((file) => file.type?.startsWith("image/"));
+    if (!imageItem && !imageFile) return;
+    event.preventDefault();
+    if (references.length >= 3) {
+      notify("参考图最多 3 张，请先移除一张");
+      return;
+    }
+    const blob = imageItem?.getAsFile?.() || imageFile;
+    if (!blob) {
+      notify("无法读取剪贴板中的图像");
+      return;
+    }
+    const mimeType = blob.type || imageItem?.type || "image/png";
+    const extension = mimeType.split("/")[1]?.replace("jpeg", "jpg") || "png";
+    const file = new File([blob], `剪贴板图片-${new Date().toISOString().replace(/[:.]/g, "-")}.${extension}`, {
+      type: mimeType,
+      lastModified: Date.now(),
+    });
+    addReferences([file]);
   }
 
   async function addGeneratedReference(payload) {
@@ -532,7 +586,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       if (!blob.type.startsWith("image/")) throw new Error("拖入的作品不是可用图像");
       if (blob.size > 10 * 1024 * 1024) throw new Error("这张作品超过 10MB，不能作为参考图");
       const reference = {
-        id: crypto.randomUUID(),
+        id: createClientId(),
         sourceAssetId: payload.id,
         name: payload.name || "历史生成作品.png",
         type: blob.type || payload.mimeType || "image/png",
@@ -543,6 +597,41 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       notify("已将右侧生成作品添加为参考图");
     } catch (error) {
       notify(`无法添加这张生成作品：${error.message}`);
+    }
+  }
+
+  async function addLibraryReference(item, kind = "material") {
+    if (!item || references.length >= 3) {
+      notify(references.length >= 3 ? "参考图最多 3 张，请先移除一张" : "无法读取该参考图");
+      return;
+    }
+    const builtInSource = kind === "character" ? getStandardCharacterSource(item) : "";
+    const sourcePath = item.mediaPath || builtInSource;
+    if (!sourcePath) {
+      notify(`${item.name || item.title || "该角色"} 暂无可用的主参考图，请先上传图像`);
+      return;
+    }
+    if (references.some((entry) => entry.libraryId === item.id)) {
+      notify("这张参考图已经在当前调用中");
+      return;
+    }
+    try {
+      const blob = item.mediaPath
+        ? await fetchAuthenticatedMedia(sourcePath)
+        : await fetch(builtInSource, { credentials: "same-origin" }).then((response) => {
+          if (!response.ok) throw new Error(`内置参考图读取失败（${response.status}）`);
+          return response.blob();
+        });
+      if (!blob.type.startsWith("image/")) throw new Error("素材库中只有图像可以作为图像参考");
+      if (blob.size > 10 * 1024 * 1024) throw new Error("该参考图超过 10MB，不能加入当前调用");
+      const dataUrl = await blobToDataUrl(blob);
+      const name = item.name || item.title || (kind === "character" ? "角色参考图" : "图像素材");
+      setReferences((current) => [...current, {
+        id: createClientId(), libraryId: item.id, libraryKind: kind, name, type: blob.type || "image/png", size: blob.size, dataUrl,
+      }]);
+      notify(`已从${kind === "character" ? "角色库" : "素材库"}加入参考图`);
+    } catch (error) {
+      notify(`无法读取${kind === "character" ? "角色" : "素材"}参考图：${error.message}`);
     }
   }
 
@@ -600,7 +689,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     const requestedCount = Math.max(1, Math.min(effectiveProtocol === "bailian-native" ? 6 : 10, Number.parseInt(n, 10) || 1));
     const phase = GENERATION_PHASES[0];
     const pending = {
-      id: crypto.randomUUID(),
+      id: createClientId(),
       status: "running",
       startedAt: Date.now(),
       phaseIndex: 0,
@@ -728,7 +817,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
         try {
           const blob = await fetchAuthenticatedMedia(item.mediaPath);
           return {
-            id: crypto.randomUUID(),
+            id: createClientId(),
             name: item.name || "历史参考图",
             type: item.type || blob.type || "image/png",
             size: item.byteSize || item.size || blob.size,
@@ -797,9 +886,24 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
 
           <section className="text-input-card image-reference-card">
             <div className="text-card-title"><span><Images/></span><div><b>参考图像</b></div></div>
-            <button type="button" className={`text-dropzone image-dropzone ${dragging ? "dragging" : ""}`} disabled={references.length >= 3} onClick={() => referenceInput.current?.click()} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={handleReferenceDrop}>
+            <div className="image-reference-source-tabs" role="tablist" aria-label="参考图来源">
+              <button type="button" role="tab" aria-selected={referenceSource === "local"} className={referenceSource === "local" ? "active" : ""} onClick={() => setReferenceSource("local")}><UploadCloud/>本地上传</button>
+              <button type="button" role="tab" aria-selected={referenceSource === "library"} className={referenceSource === "library" ? "active" : ""} onClick={() => setReferenceSource("library")}><FolderOpen/>从素材库选择</button>
+            </div>
+            {referenceSource === "local" ? <button type="button" className={`text-dropzone image-dropzone ${dragging ? "dragging" : ""}`} disabled={references.length >= 3} onClick={() => referenceInput.current?.click()} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={handleReferenceDrop}>
               <UploadCloud/><b>{references.length >= 3 ? "已达到 3 张上限" : "拖入参考图、右侧作品或点击选择"}</b><small>支持 1–3 张 · 单张不超过 10MB</small>
-            </button>
+            </button> : <div className="image-reference-library-picker">
+              {libraryLoading ? <div className="image-reference-library-empty"><LoaderCircle className="rotating"/><span>正在读取素材库和角色库…</span></div> : <>
+                <div className="image-reference-library-heading"><span><b>图像素材</b><small>仅显示可作为参考的已上传图像</small></span><em>{libraryMaterials.length} 项</em></div>
+                <div className="image-reference-library-grid">{libraryMaterials.map((item) => <button type="button" key={`material-${item.id}`} disabled={references.length >= 3} onClick={() => addLibraryReference(item, "material")}><span><ImageIcon/></span><b title={item.title || item.originalName}>{item.title || item.originalName || "未命名图像"}</b><small>素材库</small></button>)}{!libraryMaterials.length && <p>还没有可用图像素材</p>}</div>
+                <div className="image-reference-library-heading"><span><b>角色库人物</b><small>选择人物主参考图用于图像编辑</small></span><em>{libraryCharacters.length} 项</em></div>
+                <div className="image-reference-library-grid">{libraryCharacters.map((item) => {
+                  const builtInSource = getStandardCharacterSource(item);
+                  const source = item.mediaPath ? apiUrl(item.mediaPath) : builtInSource;
+                  return <button type="button" key={`character-${item.id}`} disabled={references.length >= 3 || !source} onClick={() => addLibraryReference(item, "character")}><span>{source ? <img src={source} alt=""/> : <UserRound/>}</span><b title={item.name}>{item.name || "未命名角色"}</b><small>{source ? item.category || "角色库" : "待上传参考图"}</small></button>;
+                })}{!libraryCharacters.length && <p>还没有可用角色</p>}</div>
+              </>}
+            </div>}
             <input ref={referenceInput} className="sr-only" type="file" multiple accept="image/*" onChange={(event) => { addReferences(event.target.files); event.target.value = ""; }}/>
             {references.length > 0 && <div className="image-reference-grid">{references.map((item, index) => <article key={item.id}><img src={item.dataUrl} alt={`参考图 ${index + 1}`}/><span>{index + 1}</span><button type="button" aria-label={`移除 ${item.name}`} onClick={() => setReferences((items) => items.filter((entry) => entry.id !== item.id))}><X/></button><footer><b>{item.name}</b><small>{formatBytes(item.size)}</small></footer></article>)}</div>}
             <div className={`image-mode-note ${references.length ? "editing" : ""}`}><FileImage/><span><b>{references.length ? `图像编辑 · ${references.length} 张参考图` : "文生图 · 无参考图"}</b><small>上传参考图后自动切换为图像编辑模式</small></span></div>
@@ -807,8 +911,8 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
 
           <section className="text-input-card prompt-card image-prompt-card">
             <div className="text-card-title"><span><WandSparkles/></span><div><b>图像提示词</b></div></div>
-            <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述希望生成的画面；上传参考图后，在这里填写编辑指令…"/>
-            <div className="text-count"><span>⌘ / Ctrl + Enter 调用</span><b>{prompt.length} 字符</b></div>
+            <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} onPaste={handleReferencePaste} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述希望生成的画面；也可以直接粘贴图片，自动加入参考图…"/>
+            <div className="text-count"><span>⌘ / Ctrl + Enter 调用 · 直接粘贴图片可加入参考图</span><b>{prompt.length} 字符</b></div>
             <div className="quick-prompt-row"><button type="button" onClick={() => setPrompt(QUICK_PROMPT)}>填入基础商品图测试提示词</button></div>
           </section>
         </div>}

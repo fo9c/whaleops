@@ -28,7 +28,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { apiRequest, getProvider, streamApiRequest } from "./api.js";
+import { apiRequest, createClientId, getProvider, streamApiRequest } from "./api.js";
 import { formatJsonResponse } from "./text-response-format.js";
 import { CreditCost } from "./credit-preview.jsx";
 
@@ -251,7 +251,7 @@ export function TextWorkspace({ notify, openSettings }) {
       }
       const data = await readFile(file);
       next.push({
-        id: crypto.randomUUID(),
+        id: createClientId(),
         name: file.name,
         type: file.type || "text/plain",
         size: file.size,
@@ -274,7 +274,7 @@ export function TextWorkspace({ notify, openSettings }) {
 
     const displayPrompt = prompt;
     const currentAttachments = attachments;
-    const streamMessageId = `stream-${crypto.randomUUID()}`;
+    const streamMessageId = createClientId("stream-");
     const history = messages.filter((item) => !item.pending).map(({ role, content }) => ({ role, content }));
     const userMessage = {
       role: "user",

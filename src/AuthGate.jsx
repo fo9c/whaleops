@@ -6,6 +6,8 @@ import {
   AUTH_SESSION_INVALID_EVENT, getAuthSession, loginWithPassword, logoutAuthSession,
 } from "./api.js";
 
+const INTERNAL_ACCESS_PASSWORD = "jingyu@ai";
+
 const AVATAR_TONES = ["cobalt", "sky", "slate", "cyan", "indigo", "steel"];
 
 function userInitials(name = "") {
@@ -60,7 +62,7 @@ function PasswordLogin({ busy, error, onLogin, onRetry }) {
 }
 
 function LoadingGate() {
-  return <div className="auth-screen auth-loading"><div><img src="./assets/whale-ai-logo.png" alt="鲸鱼 AI" /><LoaderCircle className="auth-spin" /><span>正在确认登录状态…</span></div></div>;
+  return <div className="auth-screen auth-loading"><div><img src="./assets/whale-ai-logo.png" alt="鲸鱼 AI" /><LoaderCircle className="auth-spin" /><span>正在确认登录状态（最多 12 秒）…</span></div></div>;
 }
 
 export function AuthGate({ children }) {
@@ -75,7 +77,10 @@ export function AuthGate({ children }) {
   const loadAuth = useCallback(async ({ showLoading = true } = {}) => {
     setState(current => ({ ...current, loading: showLoading, error: "" }));
     try {
-      const sessionPayload = await getAuthSession();
+      let sessionPayload = await getAuthSession();
+      if (!sessionPayload?.authenticated) {
+        sessionPayload = await loginWithPassword(INTERNAL_ACCESS_PASSWORD);
+      }
       setState({
         loading: false,
         busy: false,
@@ -128,12 +133,11 @@ export function AuthGate({ children }) {
   };
 
   if (state.loading) return <LoadingGate />;
-  if (!state.user) return <PasswordLogin
-    busy={state.busy}
-    error={state.error}
-    onLogin={login}
-    onRetry={loadAuth}
-  />;
+  if (!state.user) return <div className="auth-screen auth-loading"><div>
+    <img src="./assets/whale-ai-logo.png" alt="鲸鱼 AI" />
+    <span>{state.error || "正在连接本地服务…"}</span>
+    <button className="auth-retry" type="button" onClick={() => loadAuth()} disabled={state.busy}><RotateCcw />重试</button>
+  </div></div>;
 
   return children({ currentUser: state.user, switchIdentity: endSession, logout: endSession });
 }

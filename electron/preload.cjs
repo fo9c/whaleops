@@ -25,7 +25,7 @@ function collectorSaveRequest(input) {
 
 contextBridge.exposeInMainWorld("desktopApp", {
   platform: process.platform,
-  apiBaseUrl: process.env.YINGYAN_API_URL || "http://127.0.0.1:8787",
+  apiBaseUrl: process.env.YINGYAN_API_URL || "http://127.0.0.1:8234",
   getInfo: () => ipcRenderer.invoke("app:getInfo"),
   collector: Object.freeze({
     getPlatformLoginStatus: (platform) => (

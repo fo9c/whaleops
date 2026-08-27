@@ -1,8 +1,29 @@
 const desktopApi = typeof window !== "undefined" ? window.desktopApp?.apiBaseUrl : "";
-const API_BASE = desktopApi || (typeof location !== "undefined" && location.protocol === "file:" ? "http://127.0.0.1:8787" : "");
+const API_BASE = desktopApi || (typeof location !== "undefined" && location.protocol === "file:" ? "http://127.0.0.1:8234" : "");
 const DEVICE_ID_KEY = "whale-ai.device-id";
 const SESSION_TOKEN_KEY = "whale-ai.desktop-session-token";
 export const AUTH_SESSION_INVALID_EVENT = "whale-ai:auth-session-invalid";
+
+// LAN deployments use plain HTTP, where randomUUID may be unavailable.
+// Keep client-side identifiers working with a secure-context-independent
+// fallback so submissions do not crash before reaching the API.
+export function createClientId(prefix = "") {
+  const cryptoApi = typeof crypto !== "undefined" ? crypto : null;
+  let id = "";
+  if (typeof cryptoApi?.randomUUID === "function") {
+    id = cryptoApi.randomUUID();
+  } else if (typeof cryptoApi?.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    cryptoApi.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
+    id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  } else {
+    id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
+  }
+  return prefix ? `${prefix}${id}` : id;
+}
 
 let volatileDeviceId = "";
 
@@ -46,10 +67,7 @@ function handleUnauthorized(path) {
 }
 
 function createDeviceId() {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return `web-${crypto.randomUUID()}`;
-  }
-  return `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
+  return createClientId("web-");
 }
 
 export function getDeviceId() {
@@ -249,13 +267,16 @@ export function createAuthUser(name) {
 }
 
 export function getAuthSession() {
-  return apiRequest("/api/auth/session");
+  // The shell must never remain on the bootstrap "正在确认登录状态" screen
+  // when the local API process or a LAN reverse proxy stops responding.
+  return apiRequest("/api/auth/session", { timeoutMs: 12_000 });
 }
 
 export async function loginWithPassword(password) {
   const payload = await apiRequest("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({ password }),
+    timeoutMs: 15_000,
   });
   if (usesHeaderAuthTransport() && payload?.sessionToken) {
     setFallbackSessionToken(payload.sessionToken);
@@ -265,7 +286,7 @@ export async function loginWithPassword(password) {
 
 export async function logoutAuthSession() {
   try {
-    return await apiRequest("/api/auth/logout", { method: "POST" });
+    return await apiRequest("/api/auth/logout", { method: "POST", timeoutMs: 10_000 });
   } finally {
     setFallbackSessionToken("");
   }
@@ -275,6 +296,7 @@ export function parseCollectorUrl(url) {
   return apiRequest("/api/collector/parse", {
     method: "POST",
     body: JSON.stringify({ url }),
+    timeoutMs: 30_000,
   });
 }
 
@@ -282,6 +304,7 @@ export function resolveCollectorVideo(url) {
   return apiRequest("/api/collector/resolve", {
     method: "POST",
     body: JSON.stringify({ url }),
+    timeoutMs: 90_000,
   });
 }
 
@@ -305,7 +328,9 @@ export function startCollectorWebLogin(url) {
 }
 
 export function getCollectorWebLoginStatus(platform) {
-  return apiRequest(`/api/collector/login/status?platform=${encodeURIComponent(platform)}`);
+  return apiRequest(`/api/collector/login/status?platform=${encodeURIComponent(platform)}`, {
+    timeoutMs: 15_000,
+  });
 }
 
 // 爆款视频拆解使用独立的持久化接口。拆解内容本身不包含视频二进制，
@@ -326,6 +351,50 @@ export function updateVideoBreakdownRecord(id, record) {
     method: "PUT",
     body: JSON.stringify(record),
   });
+}
+
+// Audio transcription runs are separate from breakdown records so an
+// interrupted browser session can recover an in-flight ASR task by its durable
+// run id.  The server scopes both endpoints to the authenticated user.
+export function getAudioTranscriptionRuns() {
+  return apiRequest("/api/audio-transcription-runs");
+}
+
+export function getAudioTranscriptionRun(id) {
+  return apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(id)}`);
+}
+
+export function getLongVideoProjects(limit = 50) {
+  return apiRequest(`/api/long-video/projects?limit=${encodeURIComponent(limit)}`);
+}
+
+export function saveLongVideoProject(record) {
+  return apiRequest("/api/long-video/projects", {
+    method: "POST",
+    body: JSON.stringify(record),
+  });
+}
+
+export function updateLongVideoProject(id, record) {
+  return apiRequest(`/api/long-video/projects/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(record),
+  });
+}
+
+export function deleteLongVideoProject(id) {
+  return apiRequest(`/api/long-video/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function uploadLongVideoProjectMedia(id, file, { role = "source", mediaId = "" } = {}) {
+  const headers = {
+    "Content-Type": file.type || "application/octet-stream",
+    "X-Long-Video-Role": encodeURIComponent(role),
+    "X-Upload-Name": encodeURIComponent(file.name || "upload.bin"),
+    "X-Upload-Size": String(file.size || 0),
+  };
+  if (mediaId) headers["X-Long-Video-Media-Id"] = encodeURIComponent(mediaId);
+  return uploadBinary(`/api/long-video/projects/${encodeURIComponent(id)}/upload`, file, headers);
 }
 
 export function getKnowledgeEntries({ limit = 100, status = "" } = {}) {

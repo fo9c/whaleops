@@ -28,10 +28,10 @@
 .video-reference-image-tile > button:first-child:hover { color: #3f5c9f; background: #f5f7ff; border-color: #aebeed; }
 .video-reference-image-tile.has-image > button:first-child { background: #edf0f4; border-style: solid; border-color: #d8dee6; }
 .video-reference-image-tile img { width: 100%; height: 100%; display: block; object-fit: cover; }
-.video-reference-image-tile > button:first-child > span { padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; }
+.video-reference-image-tile > button:first-child > span { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; }
 .video-reference-image-tile > button:first-child > span svg { width: 20px; color: #7485af; }
 .video-reference-image-tile > button:first-child > span b { color: #526071; font-size: 10.5px; }
-.video-reference-image-tile > button:first-child > span small { color: #929ba6; font-size: 9.5px; }
+.video-reference-image-tile > button:first-child > span small { width: 100%; min-width: 0; max-width: 100%; overflow: hidden; color: #929ba6; font-size: 9.5px; text-overflow: ellipsis; white-space: nowrap; }
 .video-reference-image-tile > button:first-child > i { min-height: 27px; padding: 0 7px; position: absolute; left: 50%; bottom: 7px; display: flex; align-items: center; gap: 4px; color: #fff; background: rgba(25,31,41,.74); border: 1px solid rgba(255,255,255,.28); border-radius: 6px; backdrop-filter: blur(7px); font-size: 9.5px; font-style: normal; opacity: 0; transform: translate(-50%,4px); transition: opacity .16s ease, transform .16s ease; }
 .video-reference-image-tile > button:first-child:hover > i { opacity: 1; transform: translate(-50%,0); }
 .video-reference-image-tile > button:first-child > i svg { width: 12px; }
@@ -40,8 +40,8 @@
 .video-reference-image-remove:hover { background: rgba(155,61,61,.88); }
 .video-reference-image-remove svg { width: 12px; }
 .video-reference-image-tile > footer { min-width: 0; margin-top: 5px; display: flex; align-items: center; justify-content: space-between; gap: 5px; }
-.video-reference-image-tile > footer b { overflow: hidden; color: #606a77; font-size: 9.5px; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
-.video-reference-image-tile > footer small { color: #969ea8; font-size: 9px; white-space: nowrap; }
+.video-reference-image-tile > footer b { min-width: 0; flex: 1 1 auto; overflow: hidden; color: #606a77; font-size: 9.5px; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
+.video-reference-image-tile > footer small { flex: 0 0 auto; color: #969ea8; font-size: 9px; white-space: nowrap; }
 .video-reference-add-row { margin-top: 8px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
 .video-reference-add-row button { min-width: 0; height: 35px; padding: 0 7px; display: flex; align-items: center; justify-content: center; gap: 5px; color: #5d6875; background: #fff; border: 1px solid #dce2e8; border-radius: 7px; cursor: pointer; font-size: 10.5px; }
 .video-reference-add-row button:hover { color: #38579d; background: #f5f7ff; border-color: #c2cdf0; }
@@ -62,10 +62,10 @@
 .video-direct-media-tile.has-error > button:first-child > span svg, .video-direct-media-tile.has-error > button:first-child > span b { color: #945858; }
 .video-direct-media-tile.has-error > button:first-child > span small { color: #a56f6f; white-space: normal; }
 .video-direct-media-tile img { width: 100%; height: 100%; display: block; object-fit: cover; }
-.video-direct-media-tile > button:first-child > span { padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; }
+.video-direct-media-tile > button:first-child > span { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; }
 .video-direct-media-tile > button:first-child > span svg { width: 20px; height: 20px; flex: 0 0 20px; display: block; align-self: center; color: #7485af; }
 .video-direct-media-tile > button:first-child > span b { color: #526071; font-size: 10.5px; }
-.video-direct-media-tile > button:first-child > span small { max-width: 100%; overflow: hidden; color: #929ba6; font-size: 9.5px; text-overflow: ellipsis; white-space: nowrap; }
+.video-direct-media-tile > button:first-child > span small { width: 100%; min-width: 0; max-width: 100%; overflow: hidden; color: #929ba6; font-size: 9.5px; text-overflow: ellipsis; white-space: nowrap; }
 .video-direct-media-tile > button:first-child > i { min-height: 27px; padding: 0 7px; position: absolute; left: 50%; bottom: 7px; display: flex; align-items: center; gap: 4px; color: #fff; background: rgba(25,31,41,.74); border: 1px solid rgba(255,255,255,.28); border-radius: 6px; backdrop-filter: blur(7px); font-size: 9.5px; font-style: normal; opacity: 0; transform: translate(-50%,4px); transition: opacity .16s ease, transform .16s ease; }
 .video-direct-media-tile > button:first-child:hover > i { opacity: 1; transform: translate(-50%,0); }
 .video-direct-media-tile > button:first-child > i { justify-content: center; line-height: 1; white-space: nowrap; }
@@ -75,8 +75,8 @@
 .video-direct-media-remove:hover { background: rgba(155,61,61,.88); }
 .video-direct-media-remove svg { width: 12px; }
 .video-direct-media-tile > footer { min-width: 0; margin-top: 5px; display: flex; align-items: center; justify-content: space-between; gap: 5px; }
-.video-direct-media-tile > footer b { overflow: hidden; color: #606a77; font-size: 9.5px; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
-.video-direct-media-tile > footer small { color: #969ea8; font-size: 9px; white-space: nowrap; }
+.video-direct-media-tile > footer b { min-width: 0; flex: 1 1 auto; overflow: hidden; color: #606a77; font-size: 9.5px; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
+.video-direct-media-tile > footer small { flex: 0 0 auto; color: #969ea8; font-size: 9px; white-space: nowrap; }
 .video-media-list { display: flex; flex-direction: column; gap: 8px; }
 .video-media-item { padding: 10px; background: #fafbfc; border: 1px solid #e3e7eb; border-radius: 8px; }
 .video-media-item.has-value { border-color: #cdd8ee; background: #f8faff; }
