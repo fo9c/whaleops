@@ -957,7 +957,6 @@ function avatarColorFor(value) {
 export function createAppUser({ name, role = "member", avatarColor = null, createdByUserId = null }) {
   const displayName = typeof name === "string" ? name.trim().replace(/\s+/g, " ") : "";
   if (!displayName) throw new Error("请输入用户名称");
-  if (displayName.length > 24) throw new Error("用户名称不能超过 24 个字符");
   const normalizedRole = role === "admin" ? "admin" : "member";
   const normalizedColor = /^#[0-9a-f]{6}$/i.test(avatarColor || "") ? avatarColor : avatarColorFor(displayName);
   const id = crypto.randomUUID();
@@ -1004,8 +1003,8 @@ export function accountList() {
 }
 export function registerAccount({ username, password, name }, context, approved = false) {
   username = String(username || '').trim().toLowerCase();
-  if (!/^[a-z0-9_.-]{3,48}$/.test(username) || typeof password !== 'string' || password.length < 8 || password.length > 128)
-    throw Object.assign(new Error('账号需为 3–48 位字母、数字或 _.-，密码需为 8–128 位'), {statusCode:400});
+  if (!username || typeof password !== 'string' || !password.length)
+    throw Object.assign(new Error('请输入账号和密码'), {statusCode:400});
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = salt + ':' + crypto.scryptSync(password, salt, 64).toString('hex');
   database.exec('BEGIN IMMEDIATE');
@@ -1019,7 +1018,7 @@ export function registerAccount({ username, password, name }, context, approved 
 export function authenticateAccount(username, password) {
   const row = database.prepare('SELECT * FROM account_credentials WHERE username=?').get(String(username || '').trim().toLowerCase());
   const [salt,hash] = (row?.password_hash || 'invalid:' + '00'.repeat(64)).split(':');
-  const valid = crypto.timingSafeEqual(crypto.scryptSync(String(password || '').slice(0,128),salt,64),Buffer.from(hash,'hex'));
+  const valid = crypto.timingSafeEqual(crypto.scryptSync(String(password || ''),salt,64),Buffer.from(hash,'hex'));
   if (!row || !valid) throw Object.assign(new Error('账号或密码错误'),{statusCode:401});
   if (row.status !== 'approved') throw Object.assign(new Error('账号尚未开通或已停用，请联系管理员'),{statusCode:403});
   return getAppUser(row.user_id);
@@ -1049,9 +1048,6 @@ export function updateAccount(id, { name, password } = {}) {
   const nextName = name === undefined ? current.name : String(name || '').trim().replace(/\s+/g, ' ');
   if (!nextName || nextName.length > 24) throw Object.assign(new Error('名称需为 1–24 个字符'), { statusCode: 400 });
   const nextPassword = password === undefined || password === '' ? null : String(password);
-  if (nextPassword && (nextPassword.length < 8 || nextPassword.length > 128)) {
-    throw Object.assign(new Error('密码需为 8–128 位'), { statusCode: 400 });
-  }
   database.exec('BEGIN IMMEDIATE');
   try {
     database.prepare('UPDATE app_users SET display_name=? WHERE id=?').run(nextName,id);
