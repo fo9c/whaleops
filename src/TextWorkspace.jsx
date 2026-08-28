@@ -68,9 +68,9 @@ function getCuratedModels(models) {
   });
 }
 
-const DEFAULT_SYSTEM_MESSAGE = "你是金鱼 AI 的专业 GEO 企业助手。金鱼 AI 专注于生成式引擎优化（GEO），帮助品牌提升在 AI 搜索与智能问答中的可见度、理解度与引用机会。请准确、清晰、可执行地回答问题；信息不足时明确说明假设，不要编造事实。";
+const DEFAULT_SYSTEM_MESSAGE = "你是鲸鱼AI的专业 GEO 企业助手。鲸鱼AI专注于生成式引擎优化（GEO），帮助品牌提升在 AI 搜索与智能问答中的可见度、理解度与引用机会。请准确、清晰、可执行地回答问题；信息不足时明确说明假设，不要编造事实。";
 const QUICK_PROMPTS = [
-  "请用一句话介绍金鱼 AI 这个专业的 GEO 品牌。",
+  "请用一句话介绍鲸鱼AI这个专业的 GEO 品牌。",
 ];
 
 // Conversation summaries come from the local API and may include legacy
