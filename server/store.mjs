@@ -1039,24 +1039,30 @@ export function changeAccountStatus(id,status) {
   } catch (error) { database.exec('ROLLBACK'); throw error; }
 }
 
-export function updateAccount(id, { name, password } = {}) {
+export function updateAccount(id, { name, password, role } = {}) {
   if (id === 'admin') throw Object.assign(new Error('管理员账户不在此处修改'), { statusCode: 400 });
-  const current = database.prepare(`SELECT u.id, u.display_name AS name, c.username, c.status
+  const current = database.prepare(`SELECT u.id, u.display_name AS name, u.role, c.username, c.status
     FROM app_users u JOIN account_credentials c ON c.user_id=u.id
     WHERE u.id=? AND u.is_active=1 AND c.status!='deleted'`).get(id);
   if (!current) throw Object.assign(new Error('账号不存在'), { statusCode: 404 });
   const nextName = name === undefined ? current.name : String(name || '').trim().replace(/\s+/g, ' ');
   if (!nextName || nextName.length > 24) throw Object.assign(new Error('名称需为 1–24 个字符'), { statusCode: 400 });
   const nextPassword = password === undefined || password === '' ? null : String(password);
+  const nextRole = role === undefined ? current.role : String(role);
+  if (!['admin', 'member'].includes(nextRole)) throw Object.assign(new Error('账号权限无效'), { statusCode: 400 });
+  const roleChanged = nextRole !== current.role;
   database.exec('BEGIN IMMEDIATE');
   try {
-    database.prepare('UPDATE app_users SET display_name=? WHERE id=?').run(nextName,id);
+    database.prepare('UPDATE app_users SET display_name=?, role=? WHERE id=?').run(nextName,nextRole,id);
+    if (nextRole === 'admin' && current.status !== 'approved') {
+      database.prepare("UPDATE account_credentials SET status='approved' WHERE user_id=?").run(id);
+    }
     if (nextPassword) {
       const salt = crypto.randomBytes(16).toString('hex');
       const hash = `${salt}:${crypto.scryptSync(nextPassword, salt, 64).toString('hex')}`;
       database.prepare('UPDATE account_credentials SET password_hash=? WHERE user_id=?').run(hash,id);
-      database.prepare('UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').run(new Date().toISOString(),id);
     }
+    if (nextPassword || roleChanged) database.prepare('UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').run(new Date().toISOString(),id);
     database.exec('COMMIT');
   } catch (error) {
     database.exec('ROLLBACK');
