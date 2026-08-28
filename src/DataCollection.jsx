@@ -3112,32 +3112,7 @@ function KnowledgeLibrary({ notify, currentUser }) {
   </section>;
 }
 
-const DATA_MODE_OPTIONS = [
-  { id: "resolver", label: "数据采集", hint: "固定链接解析", icon: Download },
-  { id: "breakdown", label: "爆款视频拆解", hint: "AI 深度解析", icon: Scissors },
-  { id: "knowledge", label: "知识沉淀", hint: "审核与复用", icon: Bookmark },
-];
-
-function DataModeSwitcher({ mode, setMode }) {
-  return <nav className="data-mode-switcher" aria-label="数据工具工作区">
-    <span className="data-mode-switcher-label">数据工具</span>
-    <div role="tablist" aria-label="选择数据工具功能">
-      {DATA_MODE_OPTIONS.map(({ id, label, hint, icon: Icon }) => <button
-        key={id}
-        type="button"
-        role="tab"
-        aria-selected={mode === id}
-        className={mode === id ? "active" : ""}
-        onClick={() => setMode(id)}
-      >
-        <Icon />
-        <span><b>{label}</b><small>{hint}</small></span>
-      </button>)}
-    </div>
-  </nav>;
-}
-
-export function DataCollection({ notify, mode = "resolver", setMode = () => {}, currentUser = null }) {
+export function DataCollection({ notify, mode = "resolver", currentUser = null }) {
   const [url, setUrl] = useState(SAMPLE_URL);
   const [parsedTarget, setParsedTarget] = useState(null);
   const [status, setStatus] = useState("idle");
@@ -3560,7 +3535,6 @@ export function DataCollection({ notify, mode = "resolver", setMode = () => {}, 
 
   const processing = ["parsing", "checking", "resolving"].includes(status);
   return <section className="data-collection-shell">
-    <DataModeSwitcher mode={mode} setMode={setMode} />
     {mode === "breakdown" ? <VideoBreakdown notify={notify} currentUser={currentUser}/> : mode === "knowledge" ? <KnowledgeLibrary notify={notify} currentUser={currentUser}/> : <section className="data-collection-layout">
     <section className="data-input-panel">
       <header className="data-panel-head">
