@@ -1215,19 +1215,72 @@ function normalizeKnowledgeEntry(entry, sourceDuration = null) {
     ? entry.metadata
     : {};
   const normalizedMetadata = normalizeKnowledgeMetadata(metadata, sourceDuration);
+  const scope = String(entry?.scope || metadata.scope || (metadata.sourceSegmentId ? "segment" : "video")).trim() || "video";
+  normalizedMetadata.scope = scope;
+  const firstText = (...values) => values.map((value) => String(value ?? "").trim()).find(Boolean) || "";
+  const overallLogic = firstText(entry?.overallLogic, metadata.overallLogic, metadata.logicPattern, metadata.coreKernel);
+  const audience = firstText(entry?.audience, entry?.targetSubject, metadata.audience, metadata.targetAudience);
+  const reuseConditions = firstText(entry?.reuseConditions, metadata.reuseConditions, entry?.reuseRule, metadata.reuseRule, entry?.reuseMethod, entry?.purpose);
+  // The API persists arbitrary method dimensions inside metadata_json. Copy
+  // top-level aliases into that bounded object so a server round-trip does
+  // not silently lose the canonical fields (the SQL table predates them).
+  if (overallLogic) normalizedMetadata.overallLogic = overallLogic;
+  if (audience) normalizedMetadata.audience = audience;
+  if (reuseConditions) normalizedMetadata.reuseConditions = reuseConditions;
+  const canonicalTextFields = ["hookPattern", "stylePattern", "contentRoute", "structurePattern"];
+  canonicalTextFields.forEach((key) => {
+    const value = firstText(entry?.[key], metadata[key]);
+    if (value) normalizedMetadata[key] = value;
+  });
   return {
     status: "review",
     domain: "短视频运营",
     ...entry,
     metadata: normalizedMetadata,
-    targetSubject: String(entry?.targetSubject || metadata.targetSubject || "").trim(),
-    reuseMethod: String(entry?.reuseMethod || metadata.reuseMethod || entry?.purpose || "").trim(),
+    // Canonical whole-video method dimensions. Keep targetSubject/reuseMethod
+    // aliases below so records from older builds remain readable.
+    overallLogic,
+    audience,
+    targetSubject: firstText(entry?.targetSubject, entry?.audience, metadata.targetSubject, metadata.audience),
+    reuseConditions,
+    reuseMethod: firstText(entry?.reuseMethod, metadata.reuseMethod, reuseConditions, entry?.purpose),
     reviewNote: String(entry?.reviewNote || metadata.reviewNote || "").trim(),
     title: String(entry?.title || "").trim(),
     summary: String(entry?.summary || "").trim(),
     purpose: String(entry?.purpose || "").trim(),
     tag: String(entry?.tag || "").trim(),
+    scope,
+    hookPattern: String(entry?.hookPattern || metadata.hookPattern || "").trim(),
+    structurePattern: String(entry?.structurePattern || metadata.structurePattern || "").trim(),
+    stylePattern: String(entry?.stylePattern || metadata.stylePattern || "").trim(),
+    contentRoute: String(entry?.contentRoute || metadata.contentRoute || "").trim(),
   };
+}
+
+function isWholeVideoKnowledge(entry) {
+  const metadata = entry?.metadata && typeof entry.metadata === "object" && !Array.isArray(entry.metadata)
+    ? entry.metadata
+    : {};
+  if (String(entry?.scope || metadata.scope || "").trim() === "segment" || metadata.sourceSegmentId || entry?.sourceSegmentId || metadata.segmentId || entry?.segmentId) return false;
+  // New records carry an explicit type. Keep this strict so legacy, metadata-
+  // free segment snippets remain stored but never leak into this library.
+  const knowledgeType = String(entry?.knowledgeType || metadata.knowledgeType || "").trim();
+  if (knowledgeType === "video_method") return String(entry?.scope || metadata.scope || "video").trim() === "video";
+  // A few records created before the whole-video workflow used the segment
+  // title as their knowledge title (for example “开场钩子”). They may contain
+  // enough generic fields to pass the legacy shape check, but are still
+  // evidence snippets rather than a method for the complete video.
+  const legacySegmentTitle = /^(开场钩子|问题与场景|产品证据|功能拆解|对比强化|案例结果|信任补充|行动收口)$/u.test(String(entry?.title || "").trim());
+  if (legacySegmentTitle) return false;
+  // Accept older whole-video records only when their method dimensions make
+  // the record recognizable as an entire structure rather than one snippet.
+  const fields = [
+    entry?.overallLogic, metadata.overallLogic,
+    entry?.contentRoute, metadata.contentRoute,
+    entry?.structurePattern, metadata.structurePattern,
+    entry?.reuseConditions, metadata.reuseConditions,
+  ].map((value) => String(value ?? "").trim()).filter(Boolean);
+  return Boolean(String(entry?.title || "").trim() && String(entry?.summary || "").trim() && fields.length >= 2);
 }
 
 function finitePositiveNumber(value) {
@@ -1273,10 +1326,58 @@ function resolveKnowledgeSourceDuration(entry, sourceRecords = []) {
   return finitePositiveNumber(sourceRecord?.facts?.duration);
 }
 
+function knowledgeEntryGroupKey(entry, fallbackIndex = 0) {
+  if (!isWholeVideoKnowledge(entry)) return `id:${entry?.id || fallbackIndex}`;
+  const metadata = entry?.metadata && typeof entry.metadata === "object" && !Array.isArray(entry.metadata)
+    ? entry.metadata
+    : {};
+  const stableKey = String(
+    entry?.sourceStableKey
+      || metadata.sourceStableKey
+      || metadata.stableKey
+      || entry?.stableKey
+      || "",
+  ).trim();
+  if (stableKey) return `video:${stableKey}`;
+  const sourceRecordId = String(entry?.sourceRecordId || metadata.sourceRecordId || "").trim();
+  return sourceRecordId ? `record:${sourceRecordId}` : `id:${entry?.id || fallbackIndex}`;
+}
+
 function normalizeKnowledgeEntries(entries, sourceRecords = []) {
-  return Array.isArray(entries)
-    ? entries.map((entry) => normalizeKnowledgeEntry(entry, resolveKnowledgeSourceDuration(entry, sourceRecords)))
-    : [];
+  if (!Array.isArray(entries)) return [];
+  // Older builds could create one local draft and one explicit "保存整片
+  // 方法" entry for the same source video. Collapse those snapshots for the
+  // view while retaining the newest fields and merging metadata; this is a
+  // display normalization only and never deletes the server/local records.
+  const grouped = new Map();
+  entries.forEach((entry, index) => {
+    const normalized = normalizeKnowledgeEntry(entry, resolveKnowledgeSourceDuration(entry, sourceRecords));
+    const key = knowledgeEntryGroupKey(normalized, index);
+    const current = grouped.get(key);
+    if (!current) {
+      grouped.set(key, normalized);
+      return;
+    }
+    const newer = knowledgeEntryTimestamp(normalized) >= knowledgeEntryTimestamp(current) ? normalized : current;
+    const older = newer === normalized ? current : normalized;
+    grouped.set(key, {
+      ...older,
+      ...newer,
+      metadata: { ...(older.metadata || {}), ...(newer.metadata || {}) },
+      // Preserve a non-empty canonical dimension if the newest legacy
+      // snapshot did not carry it yet.
+      overallLogic: newer.overallLogic || older.overallLogic || "",
+      audience: newer.audience || older.audience || "",
+      targetSubject: newer.targetSubject || older.targetSubject || "",
+      reuseConditions: newer.reuseConditions || older.reuseConditions || "",
+      reuseMethod: newer.reuseMethod || older.reuseMethod || "",
+      hookPattern: newer.hookPattern || older.hookPattern || "",
+      stylePattern: newer.stylePattern || older.stylePattern || "",
+      contentRoute: newer.contentRoute || older.contentRoute || "",
+      structurePattern: newer.structurePattern || older.structurePattern || "",
+    });
+  });
+  return [...grouped.values()].sort((a, b) => knowledgeEntryTimestamp(b) - knowledgeEntryTimestamp(a));
 }
 
 function mergeKnowledgeEntries(serverEntries, localEntries) {
@@ -2113,55 +2214,6 @@ function VideoBreakdown({ notify, currentUser }) {
     video.play().catch(() => {});
   }
 
-  async function saveKnowledge(segment) {
-    const currentFile = fileRef.current;
-    const currentStableKey = breakdownStableKey(currentFile);
-    const sourceRecord = historyRef.current.find((record) => record.id === selectedHistoryId)
-      || historyRef.current.find((record) => record.stableKey === currentStableKey);
-    const entry = normalizeKnowledgeEntry({
-      id: createClientId(),
-      sourceRecordId: sourceRecord?.id || null,
-      sourceName: currentFile?.name || sourceRecord?.sourceName || "本地视频",
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      title: segment.title,
-      summary: segment.summary,
-      purpose: segment.purpose,
-      reuseMethod: segment.purpose,
-      targetSubject: "短视频用户",
-      tag: segment.tag,
-      domain: "短视频运营",
-      status: "review",
-      metadata: {
-        targetSubject: "短视频用户",
-        reuseMethod: segment.purpose,
-        sourceStart: segment.start,
-        sourceEnd: segment.end,
-        sourceSegmentId: segment.id,
-        stableKey: sourceRecord?.stableKey || currentStableKey,
-        sourceStableKey: sourceRecord?.stableKey || currentStableKey,
-        sourceDuration: finitePositiveNumber(sourceRecord?.facts?.duration || factsRef.current?.duration || facts?.duration),
-      },
-    }, sourceRecord?.facts?.duration || factsRef.current?.duration || facts?.duration);
-    const next = [entry, ...knowledgeRef.current].slice(0, 200);
-    setKnowledge(next);
-    knowledgeRef.current = next;
-    writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, next);
-    try {
-      const response = await saveKnowledgeEntry(entry);
-      const persisted = normalizeKnowledgeEntry(response?.entry || entry, resolveKnowledgeSourceDuration(response?.entry || entry, historyRef.current));
-      const updated = [persisted, ...knowledgeRef.current.filter((item) => item.id !== entry.id && item.id !== persisted.id)].slice(0, 200);
-      knowledgeRef.current = updated;
-      setKnowledge(updated);
-      writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, updated);
-      setPersistenceState("server");
-    } catch (error) {
-      setPersistenceState((current) => current === "server" ? "degraded" : current);
-      notify?.(`知识已保存在本机，云端同步失败：${breakdownErrorMessage(error, "请求失败")}`);
-    }
-    notify?.("已保存到知识复用记录");
-  }
-
   async function saveInsightKnowledge() {
     const currentFile = fileRef.current;
     const draft = facts?.breakdownInsights?.knowledgeDraft || {};
@@ -2174,16 +2226,33 @@ function VideoBreakdown({ notify, currentUser }) {
       updatedAt: new Date().toISOString(),
       title: draft.title || `可复用视频方法 · ${segments.length} 段`,
       summary: draft.summary || insightOverview.coreKernel || "待人工补充拆解总结",
-      purpose: draft.reuseRule || "仅复用人工审核通过的镜头与规则",
-      reuseMethod: draft.reuseRule || "先保留结构和证据关系，再替换主体素材",
+      purpose: draft.reuseConditions || draft.reuseRule || "仅复用人工审核通过的镜头与规则",
+      reuseMethod: draft.reuseConditions || draft.reuseRule || "先保留结构和证据关系，再替换主体素材",
+      overallLogic: draft.overallLogic || draft.logicPattern || insightOverview.coreKernel || "",
+      audience: draft.audience || draft.targetAudience || "",
+      reuseConditions: draft.reuseConditions || draft.reuseRule || "",
+      hookPattern: draft.hookPattern || insightOverview.hook || "",
+      structurePattern: draft.structurePattern || insightOverview.coreKernel || "",
+      stylePattern: draft.stylePattern || insightOverview.emotionalDriver || "",
+      contentRoute: draft.contentRoute || draft.applicability || "",
       targetSubject: draft.audience || "短视频运营团队",
       domain: draft.domain || "短视频运营",
       tag: "整片方法",
       status: "review",
       metadata: {
+        scope: "video",
+        knowledgeType: "video_method",
         ...(draft || {}),
+        overallLogic: draft.overallLogic || draft.logicPattern || insightOverview.coreKernel || "",
+        audience: draft.audience || draft.targetAudience || "",
+        reuseConditions: draft.reuseConditions || draft.reuseRule || "",
+        hookPattern: draft.hookPattern || insightOverview.hook || "",
+        structurePattern: draft.structurePattern || insightOverview.coreKernel || "",
+        stylePattern: draft.stylePattern || insightOverview.emotionalDriver || "",
+        contentRoute: draft.contentRoute || draft.applicability || "",
         reviewSummary,
         materialChecklist,
+        sourceStableKey: sourceRecord?.stableKey || breakdownStableKey(currentFile),
         sourceDuration: finitePositiveNumber(sourceRecord?.facts?.duration),
       },
     }, sourceRecord?.facts?.duration);
@@ -2244,7 +2313,7 @@ function VideoBreakdown({ notify, currentUser }) {
     notify?.(status === "approved" ? "已标记为通过" : status === "reconsider" ? "已标记为复议" : "已标记为不符合");
   }
 
-  async function persistAnalysisRecord(nextSegments, nextTranscript, nextKnowledge, nextTranscriptSource = "none", factsOverride = null, analysisToken = analysisTokenRef.current, transcriptSegmentsOverride = null, lifecycle = {}, modelInsightsOverride = undefined) {
+  async function persistAnalysisRecord(nextSegments, nextTranscript, _nextKnowledge, nextTranscriptSource = "none", factsOverride = null, analysisToken = analysisTokenRef.current, transcriptSegmentsOverride = null, lifecycle = {}, modelInsightsOverride = undefined) {
     const recordFacts = factsOverride || factsRef.current || facts;
     const currentFile = fileRef.current;
     if (!currentFile || !recordFacts) return;
@@ -2299,35 +2368,18 @@ function VideoBreakdown({ notify, currentUser }) {
       analysisErrorCode: lifecycleValue("analysisErrorCode", null),
       analysisErrorMessage: lifecycleValue("analysisErrorMessage", null),
       asrRunId: lifecycleValue("asrRunId", null),
-      knowledgeId: nextKnowledge?.id || existing?.knowledgeId || null,
+      // Analysis only produces an editable `knowledgeDraft` inside
+      // breakdownInsights. A knowledge entry is created exclusively by the
+      // report-level “保存整片方法” action; never auto-write one during a
+      // local/ASR pass.
+      knowledgeId: existing?.knowledgeId || null,
     };
     const next = [record, ...historyRef.current.filter((item) => item.id !== record.id && item.stableKey !== stableKey)].slice(0, 100);
     historyRef.current = next;
     setHistory(next);
     writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, next);
     if (analysisToken === analysisTokenRef.current) setSelectedHistoryId(record.id);
-    // Keep generated knowledge visible even when the server is offline.  The
-    // local snapshot is written before the record POST; a later sync pass can
-    // reconcile the sourceRecordId once the server accepts the record.
-    const localKnowledgeEntry = nextKnowledge?.id && analysisToken === analysisTokenRef.current
-      ? upsertKnowledgeLocal(nextKnowledge, existing?.id || null)
-      : null;
     const persisted = await persistRecord(record, { quiet: true, analysisToken });
-    if (persisted && nextKnowledge?.id && analysisToken === analysisTokenRef.current) {
-      // Link the generated knowledge entry to the durable record ID once the
-      // stable-key upsert has resolved a possible local/server ID difference.
-      await upsertKnowledge({
-        ...(localKnowledgeEntry || nextKnowledge),
-        sourceRecordId: persisted.id,
-        metadata: {
-          ...(nextKnowledge.metadata || {}),
-          sourceStart: Number.isFinite(Number(nextKnowledge.metadata?.sourceStart)) ? nextKnowledge.metadata.sourceStart : 0,
-          sourceEnd: Number.isFinite(Number(nextKnowledge.metadata?.sourceEnd)) ? nextKnowledge.metadata.sourceEnd : recordFacts.duration,
-          targetSubject: nextKnowledge.targetSubject || nextKnowledge.metadata?.targetSubject || "短视频用户",
-          reuseMethod: nextKnowledge.reuseMethod || nextKnowledge.purpose || nextKnowledge.metadata?.reuseMethod || "复用信息推进与行动收口节奏",
-        },
-      }, persisted.id);
-    }
     return persisted || record;
   }
 
@@ -2381,7 +2433,10 @@ function VideoBreakdown({ notify, currentUser }) {
       throw stale;
     }
     const fallbackKnowledge = {
-      id: `video-${breakdownStableKey(currentFile) || "record"}`.slice(0, 180),
+      // Use the same deterministic whole-video key as the explicit save
+      // action. A local/AI pass therefore updates one method record instead
+      // of creating a second entry for the same source video.
+      id: `breakdown-${breakdownStableKey(currentFile) || "record"}`.slice(0, 180),
       stableKey: breakdownStableKey(currentFile),
       sourceName: currentFile?.name || "本地视频",
       createdAt: new Date().toISOString(),
@@ -2389,6 +2444,15 @@ function VideoBreakdown({ notify, currentUser }) {
       title: `可复用视频结构 · ${mappedSegments.length} 段`,
       summary: mappedSegments.map((item) => `${item.title}：${item.summary}`).join("\n").slice(0, 1600),
       purpose: "复用这条视频的钩子、证据、卖点与收口节奏",
+      overallLogic: "按时间顺序组织结果、证据、方法与行动收口",
+      hookPattern: "待人工补充整片钩子使用方式",
+      stylePattern: "待人工补充整片内容风格",
+      contentRoute: "结果 → 证据 → 方法 → 行动",
+      structurePattern: "按时间码复用已审核的整片结构",
+      audience: "待人工补充目标受众",
+      reuseConditions: "仅复用已核对证据且人工审核通过的整片方法",
+      scope: "video",
+      metadata: { scope: "video", knowledgeType: "video_method", sourceStableKey: breakdownStableKey(currentFile) },
       tag: "整片结构",
     };
     if (!provider?.hasApiKey || !provider?.defaultModel) return { segments: mappedSegments, knowledge: fallbackKnowledge };
@@ -2403,7 +2467,7 @@ function VideoBreakdown({ notify, currentUser }) {
     await streamApiRequest("/api/chat/stream", {
       conversationId: null,
       systemPrompt: "你是短视频内容结构分析器。只根据输入的真实时间段、画面段落摘要与口播转写分析；不要编造平台数据、界面模块、产品效果、案例数字或视频中没有的事实。输出必须是合法 JSON。",
-      prompt: `请将下列视频转写整理为可复用的爆款视频拆解。\n输出严格 JSON（不要 Markdown）：{"overview":{"coreKernel":"一句话概括最小内核","contentMechanism":["内核成立原因1","原因2"],"hook":"脚本钩子","emotionalDriver":"情绪驱动","conversionMechanism":"转化机制"},"narrative":[{"segmentIndex":1,"label":"剧情阶段","purpose":"阶段作用"}],"segments":[{"index":1,"title":"","tag":"钩子|场景|证据|卖点|对比|案例|信任|CTA","summary":"保留对应时间段的具体文案与画面关系","purpose":"镜头目的"}],"replication":{"mustKeep":["必须保留"],"replaceable":["可替换"],"bonus":["加分项"],"avoid":["不适合"],"selectionReference":{"mustHave":"","strengthen":"","optional":"","unsuitable":""},"replicationAdvice":["复刻建议"],"materialChecklist":[{"name":"素材名称","purpose":"用途","required":true}]},"knowledgeDraft":{"domain":"","audience":"","need":"","hookPattern":"","sellingPointPattern":"","structurePattern":"","reuseRule":"","applicability":""},"knowledge":{"title":"","summary":"","purpose":"","tag":""}}。\n所有时间段只引用给定分段，不要假设未提供的事实；若无法判断就写“待人工校准”。\n视频信息：${factsSnapshot?.width || 0}×${factsSnapshot?.height || 0}，${Math.round(factsSnapshot?.duration || 0)}秒。\n分段：${JSON.stringify(compactSegments)}\n完整转写：${String(transcriptText || "").slice(0, 12000)}`,
+      prompt: `请将下列视频转写整理为可复用的爆款视频拆解。\n注意：knowledgeDraft 必须描述整条视频的方法论，不能把某一个开头、钩子或单个镜头当成一条知识；片段只用于证据和复制。\n输出严格 JSON（不要 Markdown）：{"overview":{"coreKernel":"一句话概括最小内核","contentMechanism":["内核成立原因1","原因2"],"hook":"脚本钩子","emotionalDriver":"情绪驱动","conversionMechanism":"转化机制"},"narrative":[{"segmentIndex":1,"label":"剧情阶段","purpose":"阶段作用"}],"segments":[{"index":1,"title":"","tag":"钩子|场景|证据|卖点|对比|案例|信任|CTA","summary":"保留对应时间段的具体文案与画面关系","purpose":"镜头目的"}],"replication":{"mustKeep":["必须保留"],"replaceable":["可替换"],"bonus":["加分项"],"avoid":["不适合"],"selectionReference":{"mustHave":"","strengthen":"","optional":"","unsuitable":""},"replicationAdvice":["复刻建议"],"materialChecklist":[{"name":"素材名称","purpose":"用途","required":true}]},"knowledgeDraft":{"domain":"内容领域","audience":"整条视频的目标受众","need":"受众需求","overallLogic":"整条视频从开场到收口的整体逻辑","hookPattern":"钩子如何使用及其与后文的关系","sellingPointPattern":"整片卖点与证据安排","stylePattern":"整条视频的语言、视觉与节奏风格","contentRoute":"整片内容走向/转化路线","structurePattern":"整片结构模式","reuseRule":"整片复用规则","reuseConditions":"适用条件、前置要求与不可直接复用的边界","applicability":"适用场景"},"knowledge":{"title":"","summary":"整片方法总结","purpose":"整片复用目的","tag":"整片方法"}}。\n所有时间段只引用给定分段，不要假设未提供的事实；若无法判断就写“待人工校准”。\n视频信息：${factsSnapshot?.width || 0}×${factsSnapshot?.height || 0}，${Math.round(factsSnapshot?.duration || 0)}秒。\n分段：${JSON.stringify(compactSegments)}\n完整转写：${String(transcriptText || "").slice(0, 12000)}`,
       attachments: [],
       model: provider.defaultModel,
       temperature: "0.2",
@@ -2467,19 +2531,6 @@ function VideoBreakdown({ notify, currentUser }) {
     // alone must not turn a free click into a billable call.
     if (analysisMode === "local" || !provider?.hasApiKey) {
       const transcriptText = segments.map((item) => `${item.title}：${item.summary}`).join("\n");
-      const localKnowledge = {
-        id: `local-${breakdownStableKey(currentFile)}`.slice(0, 180),
-        stableKey: sourceKey,
-        sourceName: currentFile.name,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        title: `可复用视频结构 · ${segments.length} 段`,
-        summary: transcriptText.slice(0, 1600),
-        purpose: "本地镜头扫描生成的结构骨架，可在审核后用于脚本复用",
-        tag: "本地结构",
-        domain: "短视频运营",
-        status: "review",
-      };
       transcriptRef.current = transcriptText;
       transcriptSegmentsRef.current = [];
       transcriptSourceRef.current = "local";
@@ -2489,7 +2540,7 @@ function VideoBreakdown({ notify, currentUser }) {
       void persistAnalysisRecord(
         segments,
         transcriptText,
-        localKnowledge,
+        null,
         "local",
         null,
         analysisToken,
@@ -2651,7 +2702,7 @@ function VideoBreakdown({ notify, currentUser }) {
       // means "preserve previous" in buildBreakdownInsights.
       void persistAnalysisRecord(mergedSegments, latestTranscript, knowledgeEntry, "asr", latestFacts, analysisToken, latestTimeline, { analysisStage: "ready", analysisStatus: "ready", analysisErrorCode: null, analysisErrorMessage: null, asrRunId: asrRun.id }, modelAnalysis ?? null);
       setAnalysisStage("ready");
-      notify?.("真实口播转写与结构拆解已完成，已自动生成知识复用记录");
+      notify?.("真实口播转写与结构拆解已完成；确认整片方法后可在报告顶部保存到知识沉淀");
     }).catch((error) => {
       if (!active || analysisToken !== analysisTokenRef.current || sourceKey !== fileKeyRef.current || error?.code === "STALE_ANALYSIS") return;
       const latestSegments = segmentsRef.current.length ? segmentsRef.current : mappedSegments;
@@ -2660,13 +2711,23 @@ function VideoBreakdown({ notify, currentUser }) {
       const latestTranscript = transcriptRef.current || transcriptText;
       const latestTimeline = transcriptSegmentsRef.current.length ? transcriptSegmentsRef.current : timeline;
       const fallback = {
-        id: `video-${breakdownStableKey(fileRef.current) || "record"}`.slice(0, 180),
+        id: `breakdown-${breakdownStableKey(fileRef.current) || "record"}`.slice(0, 180),
         stableKey: breakdownStableKey(fileRef.current),
         sourceName: fileRef.current?.name || "本地视频",
         createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
         title: `可复用视频结构 · ${fallbackSegments.length} 段`,
         summary: fallbackSegments.map((item) => `${item.title}：${item.summary}`).join("\n").slice(0, 1600),
         purpose: "基于真实转写复用口播节奏与信息结构",
+        overallLogic: "按时间顺序组织结果、证据、方法与行动收口",
+        hookPattern: "待人工补充整片钩子使用方式",
+        stylePattern: "待人工补充整片内容风格",
+        contentRoute: "结果 → 证据 → 方法 → 行动",
+        structurePattern: "按时间码复用已审核的整片结构",
+        audience: "待人工补充目标受众",
+        reuseConditions: "仅复用已核对证据且人工审核通过的整片方法",
+        scope: "video",
+        metadata: { scope: "video", knowledgeType: "video_method", sourceStableKey: breakdownStableKey(fileRef.current) },
         tag: "转写结构",
       };
       segmentsRef.current = fallbackSegments;
@@ -2962,7 +3023,7 @@ function VideoBreakdown({ notify, currentUser }) {
                 <button type="button" className={reviewStatus === "reconsider" ? "active reconsider" : "reconsider"} onClick={() => updateSegmentSignal(segment.id, "reviewStatus", "reconsider")}>复议</button>
                 <button type="button" className={reviewStatus === "rejected" ? "active rejected" : "rejected"} onClick={() => updateSegmentSignal(segment.id, "reviewStatus", "rejected")}><X/>不符合</button>
               </div>
-              <div className="breakdown-card-actions"><button type="button" onClick={() => saveKnowledge(segment)}><BookmarkPlus/>保存知识</button><button type="button" onClick={() => copySegment(segment)}><Copy/>复制</button></div>
+              <div className="breakdown-card-actions"><button type="button" onClick={() => copySegment(segment)}><Copy/>复制片段</button></div>
             </footer>
           </article>;
         })}</div>
@@ -2983,7 +3044,11 @@ function KnowledgeLibrary({ notify, currentUser }) {
   const [filter, setFilter] = useState("all");
   const loadedOwnerKeyRef = useRef(null);
   const statuses = [{ key: "all", label: "全部" }, { key: "approved", label: "通过" }, { key: "review", label: "待审核" }, { key: "reconsider", label: "复议" }, { key: "rejected", label: "不符合" }];
-  const visible = entries.filter((entry) => filter === "all" || (entry.status || "review") === filter);
+  // Knowledge is a reusable method for the complete video. Segment-level
+  // drafts from older versions remain stored for audit, but are excluded from
+  // the library so a hook or opening beat can never appear as a knowledge item.
+  const videoEntries = entries.filter(isWholeVideoKnowledge);
+  const visible = videoEntries.filter((entry) => filter === "all" || (entry.status || "review") === filter);
   useEffect(() => {
     let active = true;
     const ownerChanged = loadedOwnerKeyRef.current != null && loadedOwnerKeyRef.current !== ownerKey;
@@ -3062,10 +3127,10 @@ function KnowledgeLibrary({ notify, currentUser }) {
     try { await navigator.clipboard.writeText(`${entry.title}\n${entry.summary}\n用途：${entry.purpose || ""}`); notify?.("知识条目已复制"); } catch { notify?.("复制失败，请手动选择文本"); }
   };
   return <section className="knowledge-library">
-    <header className="knowledge-library-head"><div><span><Bookmark/></span><div><h2>知识沉淀</h2><p>把爆款视频拆解为可审核、可复用的内容方法资产</p></div></div><div className="knowledge-library-head-meta"><b>{entries.length} 条</b><small className={`breakdown-sync-state ${persistenceState}`}>{persistenceState === "server" ? "已同步" : persistenceState === "local" || persistenceState === "degraded" ? "本机暂存" : "同步中"}</small></div></header>
+    <header className="knowledge-library-head"><div><span><Bookmark/></span><div><h2>知识沉淀</h2><p>每条知识对应一整条视频的方法论：钩子、风格、内容路线与可复用条件</p></div></div><div className="knowledge-library-head-meta"><b>{videoEntries.length} 条整片方法</b><small className={`breakdown-sync-state ${persistenceState}`}>{persistenceState === "server" ? "已同步" : persistenceState === "local" || persistenceState === "degraded" ? "本机暂存" : "同步中"}</small></div></header>
     {(persistenceState === "degraded" || persistenceState === "local") && <p className="knowledge-sync-notice" role="status"><Info/>{persistenceState === "degraded" ? "云端同步暂时停止；本机记录仍保留。稍后可手动进入页面重试。" : "当前无法连接云端；本机记录仍保留。恢复连接后可重新进入页面同步。"}</p>}
-    <nav className="knowledge-filter" aria-label="知识审核状态">{statuses.map((item) => <button type="button" className={filter === item.key ? "active" : ""} key={item.key} onClick={() => setFilter(item.key)}>{item.label}<small>{item.key === "all" ? entries.length : entries.filter((entry) => (entry.status || "review") === item.key).length}</small></button>)}</nav>
-    {!visible.length ? <div className="knowledge-library-empty"><Bookmark/><h3>还没有知识条目</h3><p>在爆款视频拆解中保存段落后，会自动出现在这里。</p></div> : <div className="knowledge-library-grid">{visible.map((entry) => <article key={entry.id}><header><span>{entry.domain || "短视频运营"}</span><time>{formatDate(entry.createdAt, true)}</time></header><h3>{entry.title}</h3><div className="knowledge-attributes"><span>目标主体：{entry.targetSubject || "待补充"}</span>{(entry.metadata?.sourceStart != null || entry.metadata?.sourceEnd != null) && <span>来源 {breakdownClock(entry.metadata?.sourceStart)}–{breakdownClock(entry.metadata?.sourceEnd)}</span>}</div><p>{entry.summary}</p><small className="knowledge-purpose">复用方式：{entry.reuseMethod || entry.purpose || "待补充"}</small><footer><span className={`knowledge-status-pill ${entry.status || "review"}`}>{entry.status === "approved" ? "通过" : entry.status === "reconsider" ? "复议" : entry.status === "rejected" ? "不符合" : "待审核"}</span><div><button type="button" onClick={() => setStatus(entry.id, "approved")}>通过</button><button type="button" onClick={() => setStatus(entry.id, "reconsider")}>复议</button><button type="button" onClick={() => setStatus(entry.id, "rejected")}>不符合</button><button type="button" onClick={() => copy(entry)}><Copy/>复制</button></div></footer></article>)}</div>}
+    <nav className="knowledge-filter" aria-label="知识审核状态">{statuses.map((item) => <button type="button" className={filter === item.key ? "active" : ""} key={item.key} onClick={() => setFilter(item.key)}>{item.label}<small>{item.key === "all" ? videoEntries.length : videoEntries.filter((entry) => (entry.status || "review") === item.key).length}</small></button>)}</nav>
+    {!visible.length ? <div className="knowledge-library-empty"><Bookmark/><h3>还没有整片视频方法</h3><p>完成一条视频的拆解后，点击报告顶部“保存整片方法”，这里会生成一条可审核的完整知识。</p></div> : <div className="knowledge-library-grid">{visible.map((entry) => <article key={entry.id}><header><span>{entry.domain || "短视频运营"}</span><time>{formatDate(entry.createdAt, true)}</time></header><h3>{entry.title}</h3><div className="knowledge-attributes"><span>来源视频：{entry.sourceName || "本地视频"}</span><span>整体逻辑：{entry.overallLogic || "待补充"}</span><span>目标受众：{entry.audience || entry.targetSubject || "待补充"}</span><span>内容路线：{entry.contentRoute || entry.applicability || "待补充"}</span><span>整体风格：{entry.stylePattern || "待补充"}</span><span>整片钩子：{entry.hookPattern || "待补充"}</span><span>结构：{entry.structurePattern || "待补充"}</span></div><p>{entry.summary}</p><small className="knowledge-purpose">复用条件：{entry.reuseConditions || entry.reuseMethod || entry.purpose || "待补充"}</small><footer><span className={`knowledge-status-pill ${entry.status || "review"}`}>{entry.status === "approved" ? "通过" : entry.status === "reconsider" ? "复议" : entry.status === "rejected" ? "不符合" : "待审核"}</span><div><button type="button" onClick={() => setStatus(entry.id, "approved")}>通过</button><button type="button" onClick={() => setStatus(entry.id, "reconsider")}>复议</button><button type="button" onClick={() => setStatus(entry.id, "rejected")}>不符合</button><button type="button" onClick={() => copy(entry)}><Copy/>复制</button></div></footer></article>)}</div>}
   </section>;
 }
 

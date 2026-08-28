@@ -209,7 +209,7 @@ function VideoTaskPlaceholder({ run, refreshing, onRefresh, onEdit, onViewDetail
     <div className="video-asset-meta"><span>{taskDuration === -1 || run.smartDuration ? "智能时长" : `${taskDuration || 5}s`}</span><span>{taskRatio}</span><span>{taskResolution}</span></div>
     <footer><div><b>{run.prompt || "未填写视频提示词"}</b><small>{run.model} · {modeLabel(run.mode)} · {formatTime(run.createdAt)}</small></div>
       {!run.local && !failed && <button type="button" className="video-card-refresh-action" disabled={refreshing} onClick={() => onRefresh(run.id)}><RefreshCw className={refreshing ? "rotating" : ""}/>刷新</button>}
-      {failed && <><button type="button" onClick={() => onEdit(run)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" title="查看详情" onClick={() => onViewDetails(run)}><Maximize2/></button></>}
+      <button type="button" onClick={() => onEdit(run)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" title="查看详情" onClick={() => onViewDetails(run)}><Maximize2/></button>
       {run.local && !failed && <em>正在提交</em>}
     </footer>
   </article>;
@@ -249,7 +249,7 @@ function VideoFailureDetail({ run, onClose, onDelete, notify }) {
   }
 
   return <div className="video-failure-backdrop" onMouseDown={onClose}>
-    <section className="video-failure-dialog" role="dialog" aria-modal="true" aria-label="视频生成失败详情" onMouseDown={(event) => event.stopPropagation()}>
+    <section className="video-failure-dialog" role="dialog" aria-modal="true" aria-label="视频任务详情" onMouseDown={(event) => event.stopPropagation()}>
       <div className="video-failure-media">
         <div className="video-failure-poster"><span><TriangleAlert/></span><b>本次视频没有生成</b><small>调用记录已保留，不会影响其他历史作品</small></div>
       </div>
@@ -271,7 +271,7 @@ function VideoFailureDetail({ run, onClose, onDelete, notify }) {
         <section className="video-failure-parameters"><header>本次参数</header><pre>{JSON.stringify(run.parameters || {}, null, 2)}</pre></section>
         {responseText && <section className="video-failure-parameters"><header>上游响应</header><pre>{responseText}</pre></section>}
         <div className="video-failure-delete">
-          {!confirmingDelete ? <button type="button" onClick={() => setConfirmingDelete(true)}><Trash2/>删除本条记录</button> : <div className="video-failure-delete-confirm"><span><TriangleAlert/><span><b>确认删除这条未完成记录？</b><small>将移除本次视频调用记录及其已归档输入素材；后台审计事件仍会保留。</small></span></span><div><button type="button" disabled={deleting} onClick={() => setConfirmingDelete(false)}>取消</button><button type="button" className="danger" disabled={deleting} onClick={async () => { setDeleting(true); try { await onDelete(run); } finally { setDeleting(false); } }}>{deleting ? <LoaderCircle className="rotating"/> : <Trash2/>}{deleting ? "正在删除" : "确认删除"}</button></div></div>}
+          {!confirmingDelete ? <button type="button" onClick={() => setConfirmingDelete(true)}><Trash2/>删除本条记录</button> : <div className="video-failure-delete-confirm"><span><TriangleAlert/><span><b>确认删除这条视频任务记录？</b><small>将移除本次视频调用记录及其已归档输入素材；后台审计事件仍会保留。删除不会撤回已提交的上游任务。</small></span></span><div><button type="button" disabled={deleting} onClick={() => setConfirmingDelete(false)}>取消</button><button type="button" className="danger" disabled={deleting} onClick={async () => { setDeleting(true); try { await onDelete(run); } finally { setDeleting(false); } }}>{deleting ? <LoaderCircle className="rotating"/> : <Trash2/>}{deleting ? "正在删除" : "确认删除"}</button></div></div>}
         </div>
       </aside>
     </section>

@@ -14,6 +14,13 @@ test("参考视频的剧情时间码会按实际时长缩放", () => {
   assert.deepEqual(result.interfaceModules.map((item) => item.label), ["生产层", "学习层", "样本库", "资产层", "规则", "人工审核"]);
   assert.equal(result.applicationFlow.length, 5);
   assert.equal(result.architecture.modules.length, 6);
+  assert.equal(result.knowledgeDraft.overallLogic, "先以结果建立观看理由，再用证据证明方法，最后把拆解与审核回流生产");
+  assert.match(result.knowledgeDraft.hookPattern, /高结果数字/);
+  assert.ok(result.knowledgeDraft.stylePattern);
+  assert.ok(result.knowledgeDraft.contentRoute);
+  assert.ok(result.knowledgeDraft.structurePattern);
+  assert.ok(result.knowledgeDraft.audience);
+  assert.ok(result.knowledgeDraft.reuseConditions);
 });
 
 test("本地结构结果保留估算标记并生成镜头占比", () => {
@@ -126,7 +133,17 @@ test("真实口播深度分析会覆盖核心报告字段并保留本地时间�
       mustKeep: ["结果承诺"],
       selectionReference: { mustHave: "必须能被画面验证" },
     },
-    knowledgeDraft: { domain: "电商内容", reuseRule: "先证据后方法" },
+    knowledgeDraft: {
+      domain: "电商内容",
+      audience: "需要低成本获客的商家",
+      overallLogic: "结果先行，再以证据解释方法",
+      hookPattern: "先抛结果数字，再制造反差",
+      stylePattern: "快节奏访谈 + 屏幕证据",
+      contentRoute: "结果 → 证据 → 方法 → 行动",
+      structurePattern: "钩子—证明—拆解—收口",
+      reuseConditions: "替换业务数字前需重新核验",
+      reuseRule: "先证据后方法",
+    },
   };
   const result = buildBreakdownInsights({
     sourceName: "普通视频.mp4",
@@ -147,6 +164,41 @@ test("真实口播深度分析会覆盖核心报告字段并保留本地时间�
   assert.equal(result.replication.selectionReference.mustHave, "必须能被画面验证");
   assert.equal(result.ratioTables.shotTypes.reduce((sum, item) => sum + item.ratio, 0), 100);
   assert.equal(result.knowledgeDraft.reuseRule, "先证据后方法");
+  assert.equal(result.knowledgeDraft.overallLogic, "结果先行，再以证据解释方法");
+  assert.equal(result.knowledgeDraft.hookPattern, "先抛结果数字，再制造反差");
+  assert.equal(result.knowledgeDraft.stylePattern, "快节奏访谈 + 屏幕证据");
+  assert.equal(result.knowledgeDraft.contentRoute, "结果 → 证据 → 方法 → 行动");
+  assert.equal(result.knowledgeDraft.structurePattern, "钩子—证明—拆解—收口");
+  assert.equal(result.knowledgeDraft.audience, "需要低成本获客的商家");
+  assert.equal(result.knowledgeDraft.reuseConditions, "替换业务数字前需重新核验");
+});
+
+test("模型只返回旧别名时仍归一化为整片方法字段", () => {
+  const result = buildBreakdownInsights({
+    sourceName: "普通视频.mp4",
+    facts: { duration: 10 },
+    segments: [{ id: "s1", start: 0, end: 10, title: "镜头", summary: "画面" }],
+    transcriptSource: "asr",
+    modelInsights: {
+      overview: { coreKernel: "先证明痛点，再给出完整方案" },
+      knowledgeDraft: {
+        audience: "新手商家",
+        logicPattern: "结果—证据—行动",
+        hookUse: "问题开场后立即给结果",
+        visualStyle: "口播与产品近景快切",
+        route: "痛点 → 方案 → 咨询",
+        structure: "三段式",
+        reuseRule: "仅在素材授权且数据核验后复用",
+      },
+    },
+  });
+  assert.equal(result.knowledgeDraft.overallLogic, "结果—证据—行动");
+  assert.equal(result.knowledgeDraft.hookPattern, "问题开场后立即给结果");
+  assert.equal(result.knowledgeDraft.stylePattern, "口播与产品近景快切");
+  assert.equal(result.knowledgeDraft.contentRoute, "痛点 → 方案 → 咨询");
+  assert.equal(result.knowledgeDraft.structurePattern, "三段式");
+  assert.equal(result.knowledgeDraft.reuseConditions, "仅在素材授权且数据核验后复用");
+  assert.equal(result.knowledgeDraft.applicability, "痛点 → 方案 → 咨询");
 });
 
 test("模型返回非对象或未识别字段时不会污染报告", () => {
