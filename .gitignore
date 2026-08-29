@@ -9,6 +9,8 @@ release/
 .env
 .env.*
 !.env.example
+.data/
+.pnpm-store/
 
 # Runtime logs and temporary files
 *.log
