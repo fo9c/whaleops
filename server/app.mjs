@@ -98,9 +98,12 @@ import {
   updateVideoRun,
   consumeCredits,
   createCreditActivationCode,
+  getCreditAdminSummary,
   getCreditAccount,
+  listCreditAdminAccounts,
   listCreditActivationCodes,
   listCreditLedger,
+  listCreditLedgerAll,
   redeemCreditActivationCode,
 } from "./store.mjs";
 import { assetDownloadName, attachmentDisposition } from "./download-name.mjs";
@@ -3213,6 +3216,26 @@ export async function handleApi(request, response) {
       if (context.session?.userId !== 'admin') return json(response,403,{error:'请先进行管理员登录'});
       if (request.method === 'GET' && url.pathname === '/api/admin/users') return json(response,200,{users:accountList()});
       if (request.method === 'GET' && url.pathname === '/api/admin/audit') return json(response,200,{events:listAuditEvents(Object.fromEntries(url.searchParams))});
+      if (request.method === 'GET' && url.pathname === '/api/admin/credits') return json(response,200,{
+        summary:getCreditAdminSummary(),
+        accounts:listCreditAdminAccounts(),
+        ledger:listCreditLedgerAll(url.searchParams.get('limit') || 200),
+      });
+      if (request.method === 'GET' && url.pathname === '/api/admin/activation-codes') return json(response,200,{
+        codes:listCreditActivationCodes(url.searchParams.get('limit') || 200),
+      });
+      if (request.method === 'POST' && url.pathname === '/api/admin/activation-codes') {
+        let body={};
+        const created=await audited(context,{
+          action:'credits.activation_code.create',targetType:'credit_activation_code',
+          targetId:(code)=>code?.id || null,
+          details:(code)=>({amount:code?.amount || null,maxRedemptions:code?.maxRedemptions || null,expiresAt:code?.expiresAt || null,codeReturned:Boolean(code?.code)}),
+        },async()=>{
+          body=await readBody(request);
+          return createCreditActivationCode({amount:body.amount,maxRedemptions:body.maxRedemptions,expiresAt:body.expiresAt,createdByUserId:context.session.user.id});
+        });
+        return json(response,201,created);
+      }
       if (request.method === 'POST' && url.pathname === '/api/admin/users') {
         const user=registerAccount(await readBody(request),context,true);
         audit(context,{action:'admin.account.create',outcome:'success',targetType:'user',targetId:user.id});
