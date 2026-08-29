@@ -875,41 +875,127 @@ export function consumeCredits(userId, amount, { referenceId = null, description
 }
 
 function normalizeActivationCode(value) {
-  return String(value || "").trim().toUpperCase().replace(/[\s-]+/g, "");
+  const raw = String(value || "").trim();
+  return raw.startsWith("WHALE-L1.") ? raw : raw.toUpperCase().replace(/[\s-]+/g, "");
 }
 
 function hashActivationCode(value) {
   return crypto.createHash("sha256").update(normalizeActivationCode(value), "utf8").digest("hex");
 }
 
+const LICENSE_PREFIX = "WHALE-L1";
+const LICENSE_ISSUER = "yingyan-ai";
+const DEFAULT_LICENSE_HOURS = 10;
+const licensePrivateKeyPath = path.join(dataDirectory, "license-signing-private.pem");
+const licensePublicKeyPath = path.join(dataDirectory, "license-signing-public.pem");
+
+function envKey(name) {
+  const value = String(process.env[name] || "").trim();
+  if (!value) return null;
+  return value.includes("BEGIN ") ? value.replace(/\\n/g, "\n") : Buffer.from(value, "base64").toString("utf8");
+}
+
+function ensureLicenseKeys() {
+  const configuredPrivate = envKey("YINGYAN_LICENSE_PRIVATE_KEY");
+  const configuredPublic = envKey("YINGYAN_LICENSE_PUBLIC_KEY");
+  if (configuredPrivate) {
+    const privateKey = crypto.createPrivateKey(configuredPrivate);
+    return { privateKey, publicKey: configuredPublic ? crypto.createPublicKey(configuredPublic) : crypto.createPublicKey(privateKey) };
+  }
+  if (configuredPublic) {
+    return { privateKey: null, publicKey: crypto.createPublicKey(configuredPublic) };
+  }
+  if (!fs.existsSync(licensePrivateKeyPath)) {
+    const pair = crypto.generateKeyPairSync("ed25519");
+    fs.writeFileSync(licensePrivateKeyPath, pair.privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
+    fs.writeFileSync(licensePublicKeyPath, pair.publicKey.export({ type: "spki", format: "pem" }), { mode: 0o644 });
+  }
+  fs.chmodSync(licensePrivateKeyPath, 0o600);
+  const privateKey = crypto.createPrivateKey(fs.readFileSync(licensePrivateKeyPath));
+  const publicKey = configuredPublic
+    ? crypto.createPublicKey(configuredPublic)
+    : fs.existsSync(licensePublicKeyPath)
+      ? crypto.createPublicKey(fs.readFileSync(licensePublicKeyPath))
+      : crypto.createPublicKey(privateKey);
+  return { privateKey, publicKey };
+}
+
+function decodeSignedLicense(code) {
+  const normalized = normalizeActivationCode(code);
+  const parts = normalized.split(".");
+  if (parts.length !== 3 || parts[0] !== LICENSE_PREFIX) throw creditError("许可证格式无效", "CREDIT_LICENSE_INVALID", 400);
+  let payload;
+  try {
+    const payloadBytes = Buffer.from(parts[1], "base64url");
+    const signature = Buffer.from(parts[2], "base64url");
+    if (!crypto.verify(null, payloadBytes, ensureLicenseKeys().publicKey, signature)) throw new Error("signature");
+    payload = JSON.parse(payloadBytes.toString("utf8"));
+  } catch {
+    throw creditError("许可证签名无效或内容已被修改", "CREDIT_LICENSE_SIGNATURE_INVALID", 400);
+  }
+  if (payload?.v !== 1 || payload?.iss !== LICENSE_ISSUER || typeof payload?.jti !== "string"
+    || !Number.isSafeInteger(payload?.amt) || payload.amt <= 0 || !Number.isSafeInteger(payload?.iat)
+    || !Number.isSafeInteger(payload?.exp) || !Number.isSafeInteger(payload?.max) || payload.max < 1) {
+    throw creditError("许可证载荷无效", "CREDIT_LICENSE_PAYLOAD_INVALID", 400);
+  }
+  if (Date.now() >= payload.exp) throw creditError("许可证已过期", "CREDIT_LICENSE_EXPIRED", 400);
+  return { code: normalized, payload };
+}
+
+export function verifyCreditLicense(code) {
+  const { payload } = decodeSignedLicense(code);
+  return {
+    id: payload.jti,
+    amount: creditsToNumber(payload.amt),
+    maxRedemptions: payload.max,
+    issuedAt: new Date(payload.iat).toISOString(),
+    expiresAt: new Date(payload.exp).toISOString(),
+    issuer: payload.iss,
+  };
+}
+
 export function createCreditActivationCode({ amount, maxRedemptions = 1, expiresAt = null, createdByUserId = null } = {}) {
   const amountMicros = parseCreditAmount(amount);
   const max = Math.min(100000, Math.max(1, Math.floor(Number(maxRedemptions) || 1)));
-  const raw = `WHALE-${crypto.randomBytes(10).toString("hex").toUpperCase().match(/.{1,4}/g).join("-")}`;
-  let normalizedExpiry = null;
-  if (expiresAt) {
-    const expiryDate = new Date(expiresAt);
-    if (Number.isNaN(expiryDate.getTime())) throw creditError("激活码有效期无效", "CREDIT_EXPIRY_INVALID", 400);
-    normalizedExpiry = expiryDate.toISOString();
-  }
+  const issuedAt = new Date();
+  const expiryDate = expiresAt ? new Date(expiresAt) : new Date(issuedAt.getTime() + DEFAULT_LICENSE_HOURS * 60 * 60 * 1000);
+  if (Number.isNaN(expiryDate.getTime()) || expiryDate <= issuedAt) throw creditError("许可证有效期必须晚于当前时间", "CREDIT_EXPIRY_INVALID", 400);
+  const normalizedExpiry = expiryDate.toISOString();
   const id = crypto.randomUUID();
+  const payloadBytes = Buffer.from(JSON.stringify({
+    v: 1, jti: id, amt: amountMicros, iat: issuedAt.getTime(), exp: expiryDate.getTime(), max, iss: LICENSE_ISSUER,
+  }), "utf8");
+  const { privateKey } = ensureLicenseKeys();
+  if (!privateKey) throw creditError("当前节点未配置许可证签名私钥", "CREDIT_LICENSE_SIGNING_UNAVAILABLE", 503);
+  const raw = `${LICENSE_PREFIX}.${payloadBytes.toString("base64url")}.${crypto.sign(null, payloadBytes, privateKey).toString("base64url")}`;
   database.prepare(`
     INSERT INTO credit_activation_codes (
       id, code_hash, code_hint, amount_micros, max_redemptions,
       redeemed_count, expires_at, created_by_user_id, created_at, active
     ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1)
-  `).run(id, hashActivationCode(raw), raw.slice(-4), amountMicros, max, normalizedExpiry, createdByUserId || null, new Date().toISOString());
-  return { id, code: raw, amount: creditsToNumber(amountMicros), maxRedemptions: max, expiresAt: normalizedExpiry };
+  `).run(id, hashActivationCode(raw), raw.slice(-8), amountMicros, max, normalizedExpiry, createdByUserId || null, issuedAt.toISOString());
+  return { id, code: raw, licenseVersion: 1, amount: creditsToNumber(amountMicros), maxRedemptions: max, expiresAt: normalizedExpiry };
 }
 
 export function redeemCreditActivationCode(userId, code) {
   const normalized = normalizeActivationCode(code);
-  if (normalized.length < 8 || normalized.length > 128) throw creditError("激活码格式无效", "CREDIT_CODE_INVALID", 400);
+  if (normalized.length < 8 || normalized.length > 2048) throw creditError("激活码格式无效", "CREDIT_CODE_INVALID", 400);
   const user = getAppUser(userId);
   if (!user) throw creditError("用户不存在或已停用", "USER_NOT_FOUND", 404);
   database.exec("BEGIN IMMEDIATE");
   try {
     const now = new Date().toISOString();
+    if (normalized.startsWith(`${LICENSE_PREFIX}.`)) {
+      const { payload } = decodeSignedLicense(normalized);
+      const existing = database.prepare("SELECT code_hash AS codeHash FROM credit_activation_codes WHERE id = ?").get(payload.jti);
+      if (existing && existing.codeHash !== hashActivationCode(normalized)) throw creditError("许可证标识冲突", "CREDIT_LICENSE_ID_CONFLICT", 409);
+      if (!existing) database.prepare(`
+        INSERT INTO credit_activation_codes (
+          id, code_hash, code_hint, amount_micros, max_redemptions,
+          redeemed_count, expires_at, created_by_user_id, created_at, active
+        ) VALUES (?, ?, ?, ?, ?, 0, ?, NULL, ?, 1)
+      `).run(payload.jti, hashActivationCode(normalized), normalized.slice(-8), payload.amt, payload.max, new Date(payload.exp).toISOString(), new Date(payload.iat).toISOString());
+    }
     const activation = database.prepare(`
       SELECT id, code_hint AS codeHint, amount_micros AS amountMicros, max_redemptions AS maxRedemptions,
              redeemed_count AS redeemedCount, expires_at AS expiresAt
@@ -1022,6 +1108,19 @@ export function authenticateAccount(username, password) {
   if (!row || !valid) throw Object.assign(new Error('账号或密码错误'),{statusCode:401});
   if (row.status !== 'approved') throw Object.assign(new Error('账号尚未开通或已停用，请联系管理员'),{statusCode:403});
   return getAppUser(row.user_id);
+}
+export function verifyAccountPassword(userId, password) {
+  if (userId === "admin") {
+    const expected = crypto.scryptSync(process.env.YINGYAN_ADMIN_PASSWORD || "jingyu123", "yingyan-admin-v1", 64);
+    return crypto.timingSafeEqual(expected, crypto.scryptSync(String(password || ""), "yingyan-admin-v1", 64));
+  }
+  const row = database.prepare("SELECT password_hash FROM account_credentials WHERE user_id = ?").get(userId);
+  const [salt, hash] = (row?.password_hash || `invalid:${"00".repeat(64)}`).split(":");
+  try {
+    return Boolean(row) && crypto.timingSafeEqual(crypto.scryptSync(String(password || ""), salt, 64), Buffer.from(hash, "hex"));
+  } catch {
+    return false;
+  }
 }
 export function changeAccountStatus(id,status) {
   if (!['approved','disabled','deleted'].includes(status)) throw Object.assign(new Error('状态无效'),{statusCode:400});
