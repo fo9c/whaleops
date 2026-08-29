@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, Clock3, Eye, FileClock, KeyRound, LayoutDashboard, LoaderCircle, LockKeyhole, LogOut, Menu, Plus, RefreshCw, Search, ShieldCheck, UserCheck, UserRound, UsersRound, UserX, X } from "lucide-react";
 import { apiRequest, getAuthSession, logoutAuthSession, loginWithPassword, AUTH_SESSION_INVALID_EVENT } from "./api.js";
 
@@ -8,11 +8,11 @@ export const authToneForUser=()=>"cobalt";
 export const authUserInitials=name=>String(name||"?").trim().slice(-2);
 const Brand=()=> <div className="auth-brand"><img src="./assets/whale-ai-logo.png" alt="鲸鱼 AI"/></div>;
 
-function AuthForm({mode,setMode,username,setUsername,password,setPassword,message,busy,submit}){
+function AuthForm({mode,setMode,username,setUsername,password,setPassword,message,busy,submit,onAdminShortcut}){
   const copy=mode==="admin"?["管理员登录","进入账号审批与审计管理后台"]:mode==="register"?["创建工作账号","提交后由管理员审批开通"]:["欢迎回来","使用企业内部账号进入工作台"];
   return <div className="auth-screen"><div className="auth-ambient auth-ambient-one"/><div className="auth-ambient auth-ambient-two"/><section className="auth-shell">
     <aside className="auth-intro"><Brand/><div><span className="auth-kicker">INTERNAL AI WORKSPACE</span><h2>让每一次创作<br/>都有迹可循</h2><p>统一管理模型、素材与生成资产，并保留完整的账号与操作记录。</p></div><footer><ShieldCheck/><span>企业内部访问 · 审计记录已启用</span></footer></aside>
-    <form className="auth-panel auth-account-panel" onSubmit={submit}><div className="auth-mobile-brand"><Brand/></div><header className="auth-heading"><span>{mode==="admin"?<LockKeyhole/>:<UserRound/>}</span><h1>{copy[0]}</h1><p>{copy[1]}</p></header>
+    <form className="auth-panel auth-account-panel" onSubmit={submit}><div className="auth-mobile-brand"><Brand/></div><header className="auth-heading">{mode==="admin"?<button type="button" className="auth-admin-dev-trigger" aria-label="管理员登录" disabled={busy} onClick={onAdminShortcut}><LockKeyhole/></button>:<span><UserRound/></span>}<h1>{copy[0]}</h1><p>{copy[1]}</p></header>
       {mode!=="admin"&&<label className="password-field"><span>账号</span><div><UserRound/><input required autoFocus autoComplete="username" placeholder="请输入账号" value={username} onChange={e=>setUsername(e.target.value)}/></div></label>}
       <label className="password-field"><span>{mode==="admin"?"管理员密码":"密码"}</span><div><KeyRound/><input required autoFocus={mode==="admin"} type="password" autoComplete={mode==="register"?"new-password":"current-password"} placeholder={mode==="register"?"至少 8 位密码":"请输入密码"} value={password} onChange={e=>setPassword(e.target.value)}/></div></label>
       {mode==="register"&&<div className="auth-approval-note"><Clock3/><span><b>账号需要审批</b><small>注册完成后请联系管理员开通，审批前无法使用工作台。</small></span></div>}
@@ -24,14 +24,17 @@ function AuthForm({mode,setMode,username,setUsername,password,setPassword,messag
 
 export function AuthGate({children}){
   const [user,setUser]=useState(null),[loading,setLoading]=useState(true),[mode,setModeState]=useState("login"),[username,setUsername]=useState(""),[password,setPassword]=useState(""),[message,setMessage]=useState(""),[busy,setBusy]=useState(false),[adminView,setAdminView]=useState(false);
-  const setMode=next=>{setModeState(next);setMessage("");setPassword("");};
+  const shortcutClicks=useRef(0),shortcutTimer=useRef(null);
+  const resetShortcut=()=>{shortcutClicks.current=0;if(shortcutTimer.current)clearTimeout(shortcutTimer.current);shortcutTimer.current=null;};
+  const setMode=next=>{resetShortcut();setModeState(next);setMessage("");setPassword("");};
   useEffect(()=>{getAuthSession().then(p=>setUser(p.authenticated?p.user:null)).catch(e=>setMessage(e.message)).finally(()=>setLoading(false));const invalid=()=>setUser(null);const admin=()=>{setMode("admin");setAdminView(true);};window.addEventListener(AUTH_SESSION_INVALID_EVENT,invalid);window.addEventListener("yingyan:admin",admin);return()=>{window.removeEventListener(AUTH_SESSION_INVALID_EVENT,invalid);window.removeEventListener("yingyan:admin",admin);};},[]);
   async function submit(e){e.preventDefault();setBusy(true);setMessage("");try{if(mode==="register"){const p=await apiRequest("/api/auth/register",{method:"POST",body:JSON.stringify({username,password})});setMessage(p.message);setModeState("login");setPassword("");}else{const p=await loginWithPassword(password,{username,admin:mode==="admin"});setUser(p.user);setPassword("");setAdminView(mode==="admin");}}catch(e){setMessage(e.message);}finally{setBusy(false);}}
+  async function onAdminShortcut(){const hostname=window.location.hostname.replace(/^\[|\]$/g,"");if(hostname!=="localhost"&&!/^127(?:\.\d{1,3}){3}$/.test(hostname))return;shortcutClicks.current+=1;if(shortcutClicks.current<5){if(shortcutTimer.current)clearTimeout(shortcutTimer.current);shortcutTimer.current=setTimeout(resetShortcut,2500);return;}resetShortcut();setBusy(true);setMessage("");try{const p=await apiRequest("/api/auth/local-admin-shortcut",{method:"POST",timeoutMs:10000});setUser(p.user);setPassword("");setAdminView(true);}catch(e){setMessage(e.message);}finally{setBusy(false);}}
   async function logout(){await logoutAuthSession();setUser(null);setAdminView(false);setModeState("login");}
   if(loading)return <div className="auth-screen auth-loading"><div><Brand/><LoaderCircle className="auth-spin"/><span>正在确认登录状态…</span></div></div>;
   if(user&&adminView&&user.id==="admin")return <AdminView exit={()=>setAdminView(false)} logout={logout}/>;
   if(user&&!adminView)return children({currentUser:user,logout,switchIdentity:logout});
-  return <AuthForm {...{mode,setMode,username,setUsername,password,setPassword,message,busy,submit}}/>;
+  return <AuthForm {...{mode,setMode,username,setUsername,password,setPassword,message,busy,submit,onAdminShortcut}}/>;
 }
 
 function StatusBadge({status}){const [label,tone]=STATUS_META[status]||[status||"未知","neutral"];return <span className={`admin-status ${tone}`}><i/>{label}</span>;}
@@ -62,5 +65,5 @@ function Audit({events,query,setQuery,outcome,setOutcome,loading,setDetail}){
   const search=value=>{setQuery(value);setPage(1);},filter=value=>{setOutcome(value);setPage(1);};
   return <><PageHeading eyebrow="AUDIT LOG" title="审计记录" description="追踪登录、账号管理、模型调用及数据操作"/><div className="admin-toolbar"><SearchBox value={query} onChange={search} placeholder="搜索用户、操作、IP 或目标"/><div className="admin-segments">{[["all","全部结果"],["success","成功"],["failure","失败"]].map(([v,l])=><button className={outcome===v?"active":""} onClick={()=>filter(v)} key={v}>{l}</button>)}</div></div><section className="admin-table-shell"><div className="admin-table-scroll"><table className="admin-table admin-audit-table"><thead><tr><th>时间</th><th>操作用户</th><th>操作事件</th><th>来源 IP</th><th>结果</th><th/></tr></thead><tbody>{rows.map(e=><tr key={e.id} onClick={()=>setDetail(e)}><td>{formatDate(e.createdAt)}</td><td><div className="admin-actor"><span>{authUserInitials(e.actorName||"系统")}</span><b>{e.actorName||"未登录用户"}</b></div></td><td><div><b>{actionLabel(e.action)}</b><small>{e.action}</small></div></td><td><code>{e.ipAddress||"—"}</code></td><td><span className={`admin-outcome ${e.outcome}`}><i/>{e.outcome==="success"?"成功":"失败"}</span></td><td><button aria-label="查看详情"><Eye/></button></td></tr>)}</tbody></table></div>{!loading&&!events.length&&<EmptyState title="没有匹配的审计记录" description="调整搜索词或结果筛选后再试"/>}{events.length>0&&<footer className="admin-pagination"><span>共 {events.length} 条 · 第 {safePage}/{total} 页</span><div><button disabled={safePage===1} onClick={()=>setPage(safePage-1)}><ChevronLeft/></button><button disabled={safePage===total} onClick={()=>setPage(safePage+1)}><ChevronRight/></button></div></footer>}</section></>;
 }
-function actionLabel(action=""){const map={"auth.login":"账号登录","auth.login.denied":"登录被拒绝","account.register":"账号注册","admin.account.create":"管理员创建账号","admin.account.approved":"批准账号","admin.account.disabled":"停用账号","admin.account.deleted":"删除账号"};return map[action]||action.replaceAll("."," / ");}
+function actionLabel(action=""){const map={"auth.login":"账号登录","auth.login.denied":"登录被拒绝","auth.admin.local_shortcut":"本机快捷登录","auth.admin.local_shortcut.denied":"快捷登录被拒绝","account.register":"账号注册","admin.account.create":"管理员创建账号","admin.account.approved":"批准账号","admin.account.disabled":"停用账号","admin.account.deleted":"删除账号"};return map[action]||action.replaceAll("."," / ");}
 function formatDate(value){if(!value)return "—";try{return new Intl.DateTimeFormat("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date(value));}catch{return value;}}

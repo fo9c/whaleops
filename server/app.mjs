@@ -255,6 +255,16 @@ function isLoopbackAddress(address) {
   return value === "::1" || /^127(?:\.\d{1,3}){3}$/.test(value);
 }
 
+function localAdminShortcutAllowed(request, context) {
+  if (process.env.NODE_ENV === "production" || !isLoopbackAddress(context.ipAddress)) return false;
+  try {
+    const hostname = new URL(String(request.headers.origin || "")).hostname.replace(/^\[|\]$/g, "");
+    return hostname === "localhost" || isLoopbackAddress(hostname);
+  } catch {
+    return false;
+  }
+}
+
 function sessionTokenFromRequest(request, cookies) {
   const explicit = String(request.headers["x-session-token"] || "").trim();
   const headerTransport = String(request.headers["x-auth-transport"] || "").toLowerCase() === "header";
@@ -3185,6 +3195,18 @@ export async function handleApi(request, response) {
       const created = createAuthSession({userId:user.id,deviceId:context.deviceId,clientInstanceId:context.clientInstanceId,ipAddress:context.ipAddress,userAgent:context.userAgent,maxAgeSeconds:SESSION_MAX_AGE_SECONDS});
       appendSetCookie(response,cookieValue(SESSION_COOKIE,created.token,request,SESSION_MAX_AGE_SECONDS));
       audit(context,{action:'auth.login',outcome:'success',actorUserId:user.id,actorName:user.name,targetType:'user',targetId:user.id});
+      return json(response,200,sessionResponse(created.session,'cookie',{...(fallbackSessionRequested(request)?{sessionToken:created.token}:{})}));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/auth/local-admin-shortcut') {
+      if (!localAdminShortcutAllowed(request,context)) {
+        audit(context,{action:'auth.admin.local_shortcut.denied',outcome:'failure',targetType:'user',targetId:'admin',errorMessage:'本机开发快捷入口不可用'});
+        return json(response,403,{error:'本机开发快捷入口不可用'});
+      }
+      const user=getAppUser('admin');
+      if (!user) return json(response,503,{error:'管理员账号不可用'});
+      const created=createAuthSession({userId:user.id,deviceId:context.deviceId,clientInstanceId:context.clientInstanceId,ipAddress:context.ipAddress,userAgent:context.userAgent,maxAgeSeconds:SESSION_MAX_AGE_SECONDS});
+      appendSetCookie(response,cookieValue(SESSION_COOKIE,created.token,request,SESSION_MAX_AGE_SECONDS));
+      audit(context,{action:'auth.admin.local_shortcut',outcome:'success',actorUserId:user.id,actorName:user.name,targetType:'user',targetId:user.id,details:{developmentOnly:true}});
       return json(response,200,sessionResponse(created.session,'cookie',{...(fallbackSessionRequested(request)?{sessionToken:created.token}:{})}));
     }
     if (url.pathname.startsWith('/api/admin/')) {
