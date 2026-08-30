@@ -8,6 +8,7 @@ import {
 import { apiRequest, getAuthSession, logoutAuthSession, loginWithPassword, AUTH_SESSION_INVALID_EVENT } from "./api.js";
 
 const STATUS_META = {
+  admin: ["管理员", "admin"],
   pending: ["待审批", "warning"], approved: ["已开通", "success"],
   disabled: ["已停用", "muted"], deleted: ["已删除", "danger"], legacy: ["历史身份", "neutral"],
 };
@@ -102,6 +103,7 @@ function AdminView({ exit, logout }) {
   const [error, setError] = useState(""), [loading, setLoading] = useState(true), [section, setSection] = useState("overview"), [query, setQuery] = useState("");
   const [status, setStatus] = useState("all"), [outcome, setOutcome] = useState("all"), [auditCategory, setAuditCategory] = useState("all"), [detail, setDetail] = useState(null);
   const [createOpen, setCreateOpen] = useState(false), [mobileNav, setMobileNav] = useState(false), [username, setUsername] = useState(""), [password, setPassword] = useState(""), [creating, setCreating] = useState(false);
+  const [editUser, setEditUser] = useState(null), [editName, setEditName] = useState(""), [editPassword, setEditPassword] = useState(""), [updating, setUpdating] = useState(false);
   const [activationForm, setActivationForm] = useState({ amount: "10", maxRedemptions: "1", expiresAt: "" });
   const [creatingActivation, setCreatingActivation] = useState(false), [newActivationCode, setNewActivationCode] = useState(null);
 
@@ -126,6 +128,21 @@ function AdminView({ exit, logout }) {
     try { await apiRequest("/api/admin/users", { method: "POST", body: JSON.stringify({ username, password }) }); setUsername(""); setPassword(""); setCreateOpen(false); await refresh(); }
     catch (caught) { setError(caught.message); } finally { setCreating(false); }
   }
+  function beginEdit(user) {
+    setEditUser(user); setEditName(user.name || user.username || ""); setEditPassword(""); setError("");
+  }
+  async function updateUser(event) {
+    event.preventDefault();
+    if (!editUser) return;
+    setUpdating(true); setError("");
+    try {
+      await apiRequest(`/api/admin/users/${encodeURIComponent(editUser.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: editName, ...(editPassword ? { password: editPassword } : {}) }),
+      });
+      setEditUser(null); setEditPassword(""); await refresh();
+    } catch (caught) { setError(caught.message); } finally { setUpdating(false); }
+  }
   async function createActivation(event) {
     event.preventDefault(); setCreatingActivation(true); setNewActivationCode(null); setError("");
     try {
@@ -138,7 +155,7 @@ function AdminView({ exit, logout }) {
   const userRows = useMemo(() => users.filter((user) => (status === "all" || user.status === status) && `${user.username || ""} ${user.name || ""} ${user.ip || ""}`.toLowerCase().includes(query.toLowerCase())), [users, status, query]);
   const eventRows = useMemo(() => events.filter((event) => (outcome === "all" || event.outcome === outcome) && (auditCategory === "all" || auditCategoryFor(event.action) === auditCategory) && `${event.actorName || ""} ${event.action || ""} ${event.ipAddress || ""} ${event.targetType || ""}`.toLowerCase().includes(query.toLowerCase())), [events, outcome, auditCategory, query]);
   const creditRows = useMemo(() => (credits.accounts || []).filter((account) => `${account.name || ""} ${account.username || ""}`.toLowerCase().includes(query.toLowerCase())), [credits.accounts, query]);
-  const metrics = { total: users.filter((user) => !["deleted", "legacy"].includes(user.status)).length, pending: users.filter((user) => user.status === "pending").length, active: users.filter((user) => user.status === "approved").length, failed: events.filter((event) => event.outcome === "failure").length };
+  const metrics = { total: users.filter((user) => !["deleted", "legacy"].includes(user.status)).length, pending: users.filter((user) => user.status === "pending").length, active: users.filter((user) => ["approved", "admin"].includes(user.status)).length, failed: events.filter((event) => event.outcome === "failure").length };
   const go = (value) => { setSection(value); setQuery(""); setMobileNav(false); };
 
   return <div className="admin-app"><aside className={`admin-sidebar ${mobileNav ? "is-open" : ""}`}><header><Brand/><button className="admin-mobile-close" onClick={() => setMobileNav(false)}><X/></button><small>管理中心</small></header><nav>
@@ -152,12 +169,13 @@ function AdminView({ exit, logout }) {
     <main className="admin-main"><header className="admin-topbar"><button className="admin-menu" onClick={() => setMobileNav(true)}><Menu/></button><div><span>鲸鱼 AI</span><i/>管理后台</div><div><span className="admin-live"><i/>服务运行正常</span><button onClick={refresh} disabled={loading}><RefreshCw className={loading ? "auth-spin" : ""}/></button></div></header><div className="admin-content">
       {error && <div className="admin-error"><CircleAlert/><span>{error}</span><button onClick={() => setError("")}><X/></button></div>}
       {section === "overview" && <Overview {...{ metrics, users, events, go, loading }}/>}
-      {section === "accounts" && <Accounts {...{ users: userRows, query, setQuery, status, setStatus, change, loading, setCreateOpen }}/>}
+      {section === "accounts" && <Accounts {...{ users: userRows, query, setQuery, status, setStatus, change, loading, setCreateOpen, beginEdit }}/>}
       {section === "audit" && <Audit {...{ events: eventRows, allEvents: events, query, setQuery, outcome, setOutcome, category: auditCategory, setCategory: setAuditCategory, loading, setDetail }}/>}
       {section === "credits" && <AdminCredits data={credits} accounts={creditRows} query={query} setQuery={setQuery} loading={loading}/>}
       {section === "activation" && <ActivationCodes {...{ codes: activationCodes, form: activationForm, setForm: setActivationForm, creating: creatingActivation, createActivation, newCode: newActivationCode }}/>}
     </div></main>
     {createOpen && <div className="admin-modal-layer" onMouseDown={(event) => event.target === event.currentTarget && setCreateOpen(false)}><form className="admin-modal" onSubmit={create}><header><div><span><UserCheck/></span><h2>添加并开通账号</h2><p>由管理员创建的账号将直接获得访问权限。</p></div><button type="button" onClick={() => setCreateOpen(false)}><X/></button></header><label>账号<input required autoFocus value={username} onChange={(event) => setUsername(event.target.value)} placeholder="3–48 位字母、数字或 _.-"/></label><label>初始密码<input required type="password" minLength="8" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="至少 8 位密码"/></label><footer><button type="button" onClick={() => setCreateOpen(false)}>取消</button><button className="primary" disabled={creating}>{creating ? <LoaderCircle className="auth-spin"/> : <Plus/>}创建账号</button></footer></form></div>}
+    {editUser && <div className="admin-modal-layer" onMouseDown={(event) => event.target === event.currentTarget && !updating && setEditUser(null)}><form className="admin-modal" onSubmit={updateUser}><header><div><span><KeyRound/></span><h2>编辑账号</h2><p>修改员工名称，或设置一个新的登录密码。</p></div><button type="button" disabled={updating} onClick={() => setEditUser(null)}><X/></button></header><label>登录账号<input readOnly value={editUser.username || ""}/></label><label>显示名称<input required autoFocus maxLength="24" value={editName} onChange={(event) => setEditName(event.target.value)} placeholder="1–24 个字符"/></label><label>新密码<input type="password" minLength="8" value={editPassword} onChange={(event) => setEditPassword(event.target.value)} placeholder="留空表示不修改，至少 8 位"/><small>修改密码后，该账号已登录的会话将失效。</small></label><footer><button type="button" disabled={updating} onClick={() => setEditUser(null)}>取消</button><button className="primary" disabled={updating || !editName.trim()}>{updating ? <LoaderCircle className="auth-spin"/> : <Check/>}{updating ? "正在保存" : "保存修改"}</button></footer></form></div>}
     {detail && <AuditDetail detail={detail} close={() => setDetail(null)}/>}
   </div>;
 }
@@ -167,8 +185,8 @@ function Overview({ metrics, users, events, go, loading }) {
   return <><PageHeading eyebrow="OVERVIEW" title="工作台概览" description="查看账号状态与近期操作情况"/><section className="admin-metrics">{cards.map(([label, value, Icon, tone]) => <article key={label} className={tone}><span><Icon/></span><div><small>{label}</small><strong>{loading ? "—" : value}</strong></div></article>)}</section><section className="admin-overview-grid"><article className="admin-panel"><header><div><h2>待审批账号</h2><p>新注册账号需要管理员允许后才能访问</p></div><button onClick={() => go("accounts")}>查看全部<ChevronRight/></button></header>{users.filter((user) => user.status === "pending").slice(0, 5).map((user) => <div className="admin-compact-row" key={user.id}><span className="admin-user-avatar">{authUserInitials(user.name || user.username)}</span><div><b>{user.name || user.username}</b><small>{user.username} · {user.ip || "未记录 IP"}</small></div><StatusBadge status={user.status}/></div>)}{!users.some((user) => user.status === "pending") && <EmptyState title="暂无待审批账号" description="新的注册申请会显示在这里"/>}</article><article className="admin-panel"><header><div><h2>近期审计</h2><p>最近发生的登录与业务操作</p></div><button onClick={() => go("audit")}>查看全部<ChevronRight/></button></header>{events.slice(0, 6).map((event) => <div className="admin-compact-row audit" key={event.id}><span className={event.outcome === "success" ? "ok" : "fail"}>{event.outcome === "success" ? <Check/> : <CircleAlert/>}</span><div><b>{actionLabel(event.action)}</b><small>{event.actorName || "未登录用户"} · {formatDate(event.createdAt)}</small></div></div>)}{!events.length && <EmptyState title="暂无审计记录" description="账号和模型操作会显示在这里"/>}</article></section></>;
 }
 
-function Accounts({ users, query, setQuery, status, setStatus, change, loading, setCreateOpen }) {
-  return <><PageHeading eyebrow="ACCOUNT MANAGEMENT" title="账号管理" description="审批新账号并管理内部成员的访问状态" action={<button className="admin-primary" onClick={() => setCreateOpen(true)}><Plus/>添加账号</button>}/><div className="admin-toolbar"><SearchBox value={query} onChange={setQuery} placeholder="搜索账号、姓名或 IP"/><div className="admin-segments">{[["all", "全部"], ["pending", "待审批"], ["approved", "已开通"], ["disabled", "已停用"]].map(([value, label]) => <button className={status === value ? "active" : ""} onClick={() => setStatus(value)} key={value}>{label}</button>)}</div></div><section className="admin-table-shell"><div className="admin-table-scroll"><table className="admin-table"><thead><tr><th>账号信息</th><th>状态</th><th>注册 IP</th><th>设备标识</th><th>注册时间</th><th>操作</th></tr></thead><tbody>{users.map((user) => <tr key={user.id}><td><div className="admin-account-cell"><span>{authUserInitials(user.name || user.username)}</span><div><b>{user.name || user.username}</b><small>{user.username || "历史身份"}</small></div></div></td><td><StatusBadge status={user.status}/></td><td><code>{user.ip || "—"}</code></td><td><code className="admin-device-code" title={user.deviceId}>{user.deviceId || "—"}</code></td><td>{user.createdAt ? formatDate(user.createdAt) : "—"}</td><td><div className="admin-row-actions">{user.username && user.status !== "deleted" && <>{user.status !== "approved" && <button className="approve" onClick={() => change(user.id, "approved")}><UserCheck/>允许</button>}{user.status !== "disabled" && <button onClick={() => change(user.id, "disabled")}><UserX/>停用</button>}<button className="danger" onClick={() => change(user.id, "deleted")}>删除</button></>}</div></td></tr>)}</tbody></table></div>{!loading && !users.length && <EmptyState title="没有匹配的账号" description="调整搜索词或筛选条件后再试"/>}</section></>;
+function Accounts({ users, query, setQuery, status, setStatus, change, loading, setCreateOpen, beginEdit }) {
+  return <><PageHeading eyebrow="ACCOUNT MANAGEMENT" title="账号管理" description="审批新账号并管理内部成员的访问状态" action={<button className="admin-primary" onClick={() => setCreateOpen(true)}><Plus/>添加账号</button>}/><div className="admin-toolbar"><SearchBox value={query} onChange={setQuery} placeholder="搜索账号、姓名或 IP"/><div className="admin-segments">{[["all", "全部"], ["admin", "管理员"], ["pending", "待审批"], ["approved", "已开通"], ["disabled", "已停用"]].map(([value, label]) => <button className={status === value ? "active" : ""} onClick={() => setStatus(value)} key={value}>{label}</button>)}</div></div><section className="admin-table-shell"><div className="admin-table-scroll"><table className="admin-table"><thead><tr><th>账号信息</th><th>状态</th><th>注册 IP</th><th>设备标识</th><th>注册时间</th><th>操作</th></tr></thead><tbody>{users.map((user) => <tr key={user.id}><td><div className="admin-account-cell"><span>{authUserInitials(user.name || user.username)}</span><div><b>{user.name || user.username}</b><small>{user.role === "admin" ? "Administrator" : user.username || "历史身份"}</small></div></div></td><td><StatusBadge status={user.status}/></td><td><code>{user.ip || "—"}</code></td><td><code className="admin-device-code" title={user.deviceId}>{user.deviceId || "—"}</code></td><td>{user.createdAt ? formatDate(user.createdAt) : "—"}</td><td><div className="admin-row-actions">{user.role !== "admin" && user.username && <><button onClick={() => beginEdit(user)}><KeyRound/>编辑</button>{user.status !== "approved" && <button className="approve" onClick={() => change(user.id, "approved")}><UserCheck/>允许</button>}{user.status !== "disabled" && <button onClick={() => change(user.id, "disabled")}><UserX/>停用</button>}<button className="danger" onClick={() => change(user.id, "deleted")}>删除</button></>}</div></td></tr>)}</tbody></table></div>{!loading && !users.length && <EmptyState title="没有匹配的账号" description="调整搜索词或筛选条件后再试"/>}</section></>;
 }
 
 function Audit({ events, allEvents, query, setQuery, outcome, setOutcome, category, setCategory, loading, setDetail }) {
@@ -205,7 +223,7 @@ function actionLabel(action = "") {
     "auth.login": "账号登录", "auth.logout": "退出登录", "auth.login.denied": "登录被拒绝",
     "auth.admin.local_shortcut": "本机快捷登录", "auth.admin.local_shortcut.denied": "快捷登录被拒绝",
     "account.register": "账号注册", "admin.account.create": "管理员创建账号",
-    "admin.account.approved": "批准账号", "admin.account.disabled": "停用账号", "admin.account.deleted": "删除账号",
+    "admin.account.approved": "批准账号", "admin.account.disabled": "停用账号", "admin.account.deleted": "删除账号", "admin.account.update": "修改账号资料",
     "credits.redeem": "兑换激活码", "credits.activation_code.create": "生成激活码",
     "model.text.generate": "文本模型调用", "model.image.generate": "图像模型调用",
     "model.video.generate": "视频模型调用", "model.audio.transcribe": "音频转文字",
