@@ -758,6 +758,24 @@ function requireOwnedRecord(context, record, label = "记录") {
   throw apiError(`无权修改其他用户的${label}`, 403, "OWNER_REQUIRED");
 }
 
+function requireReadableCharacter(context, character) {
+  if (character?.isSystem) return character;
+  return requireOwnedRecord(context, character, "角色");
+}
+
+function scopedOwnerUserId(context, url) {
+  const requested = String(url.searchParams.get("ownerUserId") || url.searchParams.get("userId") || "").trim();
+  if (!requested || requested === "me" || requested === context.session.user.id) return context.session.user.id;
+  if (context.session.user.role === "admin") return requested;
+  throw apiError("无权读取其他用户的数据", 403, "OWNER_REQUIRED");
+}
+
+function requireConversationWriteAccess(context, conversationId) {
+  const id = String(conversationId || "").trim();
+  if (!id) return null;
+  return requireOwnedRecord(context, getConversation(id), "对话");
+}
+
 function sanitizeDigitalHumanRecord(input, id) {
   const source = input?.record && typeof input.record === "object" && !Array.isArray(input.record)
     ? input.record
@@ -3933,24 +3951,18 @@ export async function handleApi(request, response) {
       return json(response, 200, publicAudioToolTemplate(provider, catalog));
     }
     if (request.method === "GET" && url.pathname === "/api/conversations") {
-      const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
-      const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
-      return json(response, 200, { conversations: listConversations(ownerUserId || null) });
+      return json(response, 200, { conversations: listConversations(scopedOwnerUserId(context, url)) });
     }
     if (request.method === "GET" && url.pathname === "/api/image-runs") {
-      const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
-      const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
-      return json(response, 200, { runs: listImageRuns(ownerUserId || null) });
+      return json(response, 200, { runs: listImageRuns(scopedOwnerUserId(context, url)) });
     }
     if (request.method === "GET" && /^\/api\/image-runs\/[^/]+\/references\/\d+$/.test(url.pathname)) {
       const parts = url.pathname.split("/");
-      const run = getImageRun(decodeURIComponent(parts[3]));
+      const run = requireOwnedRecord(context, getImageRun(decodeURIComponent(parts[3])), "图像调用记录");
       return sendImageReference(response, run, Number(parts[5]));
     }
     if (request.method === "GET" && url.pathname === "/api/video-runs") {
-      const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
-      const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
-      return json(response, 200, { runs: listVideoRuns(ownerUserId || null).map(publicVideoRun) });
+      return json(response, 200, { runs: listVideoRuns(scopedOwnerUserId(context, url)).map(publicVideoRun) });
     }
     if (request.method === "GET" && url.pathname === "/api/audio-transcription-runs") {
       return json(response, 200, { runs: listAudioTranscriptionRuns(context.session.user.id).map(publicAudioTranscriptionRun) });
@@ -3978,8 +3990,7 @@ export async function handleApi(request, response) {
       });
     }
     if (request.method === "GET" && url.pathname === "/api/assets") {
-      const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
-      const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
+      const ownerUserId = scopedOwnerUserId(context, url);
       const createdFrom = parseDateFilter(url.searchParams.get("createdFrom") || url.searchParams.get("from"), "createdFrom");
       const createdTo = parseDateFilter(url.searchParams.get("createdTo") || url.searchParams.get("to"), "createdTo", true);
       return json(response, 200, { assets: listAssets(
@@ -3995,11 +4006,11 @@ export async function handleApi(request, response) {
     }
     if (request.method === "GET" && /^\/api\/assets\/[^/]+\/media$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").at(-2));
-      return sendAssetMedia(response, getAsset(id));
+      return sendAssetMedia(response, requireOwnedRecord(context, getAsset(id), "资产"));
     }
     if (request.method === "GET" && /^\/api\/assets\/[^/]+\/download$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").at(-2));
-      return sendAssetDownload(response, getAsset(id));
+      return sendAssetDownload(response, requireOwnedRecord(context, getAsset(id), "资产"));
     }
     if (request.method === "POST" && /^\/api\/assets\/[^/]+\/archive$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").at(-2));
@@ -4043,13 +4054,11 @@ export async function handleApi(request, response) {
       return json(response, 200, { ok: true, id, kind: deleted.kind, localFileRemoved: deleted.localFileRemoved });
     }
     if (request.method === "GET" && url.pathname.startsWith("/api/assets/")) {
-      const asset = getAsset(decodeURIComponent(url.pathname.split("/").pop()));
-      return asset ? json(response, 200, asset) : json(response, 404, { error: "资产不存在" });
+      return json(response, 200, requireOwnedRecord(context, getAsset(decodeURIComponent(url.pathname.split("/").pop())), "资产"));
     }
 
     if (request.method === "GET" && url.pathname === "/api/materials") {
-      const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
-      const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
+      const ownerUserId = scopedOwnerUserId(context, url);
       const materials = listMaterials({
         kind: url.searchParams.get("kind") || "all",
         source: url.searchParams.get("source") || "all",
@@ -4143,7 +4152,7 @@ export async function handleApi(request, response) {
     }
     if (request.method === "GET" && /^\/api\/materials\/[^/]+\/media$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").at(-2));
-      return sendLibraryMedia(request, response, getMaterial(id), storageInfo.materialsDirectory, "素材");
+      return sendLibraryMedia(request, response, requireOwnedRecord(context, getMaterial(id), "素材"), storageInfo.materialsDirectory, "素材");
     }
     if (request.method === "PUT" && /^\/api\/materials\/[^/]+$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").pop());
@@ -4183,14 +4192,13 @@ export async function handleApi(request, response) {
       return json(response, 200, { ok: true, id, localFileRemoved: deleted.localFileRemoved });
     }
     if (request.method === "GET" && /^\/api\/materials\/[^/]+$/.test(url.pathname)) {
-      const material = getMaterial(decodeURIComponent(url.pathname.split("/").pop()));
-      return material ? json(response, 200, { material: publicMaterial(material) }) : json(response, 404, { error: "素材不存在" });
+      const material = requireOwnedRecord(context, getMaterial(decodeURIComponent(url.pathname.split("/").pop())), "素材");
+      return json(response, 200, { material: publicMaterial(material) });
     }
 
     if (request.method === "GET" && url.pathname === "/api/characters") {
       const scope = ["all", "mine", "system"].includes(url.searchParams.get("scope")) ? url.searchParams.get("scope") : "all";
-      const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
-      const ownerUserId = scope === "mine" || requestedOwner === "me" ? context.session.user.id : requestedOwner;
+      const ownerUserId = scopedOwnerUserId(context, url);
       const characters = listCharacters({
         scope,
         ownerUserId: ownerUserId || null,
@@ -4263,7 +4271,7 @@ export async function handleApi(request, response) {
     }
     if (request.method === "GET" && /^\/api\/characters\/[^/]+\/media$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").at(-2));
-      return sendLibraryMedia(request, response, getCharacter(id), storageInfo.charactersDirectory, "角色");
+      return sendLibraryMedia(request, response, requireReadableCharacter(context, getCharacter(id)), storageInfo.charactersDirectory, "角色");
     }
     if (request.method === "PUT" && /^\/api\/characters\/[^/]+$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").pop());
@@ -4305,8 +4313,8 @@ export async function handleApi(request, response) {
       return json(response, 200, { ok: true, id, localFileRemoved: deleted.localFileRemoved });
     }
     if (request.method === "GET" && /^\/api\/characters\/[^/]+$/.test(url.pathname)) {
-      const character = getCharacter(decodeURIComponent(url.pathname.split("/").pop()));
-      return character ? json(response, 200, { character: publicCharacter(character) }) : json(response, 404, { error: "角色不存在" });
+      const character = requireReadableCharacter(context, getCharacter(decodeURIComponent(url.pathname.split("/").pop())));
+      return json(response, 200, { character: publicCharacter(character) });
     }
     if (request.method === "POST" && url.pathname === "/api/digital-human-records") {
       const body = await readBody(request);
@@ -4564,7 +4572,7 @@ export async function handleApi(request, response) {
     }
     if (request.method === "POST" && /^\/api\/video-runs\/[^/]+\/refresh$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").at(-2));
-      const previous = getVideoRun(id);
+      const previous = requireOwnedRecord(context, getVideoRun(id), "视频调用记录");
       try {
         const refreshed = await refreshVideoTask(id);
         const terminalStatuses = new Set(["SUCCEEDED", "FAILED", "CANCELED", "UNKNOWN"]);
@@ -4630,10 +4638,11 @@ export async function handleApi(request, response) {
     if (request.method === "GET" && url.pathname.startsWith("/api/video-runs/")) {
       if (/^\/api\/video-runs\/[^/]+\/media\/\d+$/.test(url.pathname)) {
         const parts = url.pathname.split("/");
-        return sendVideoInput(request, response, getVideoRun(decodeURIComponent(parts[3])), Number(parts[5]));
+        const run = requireOwnedRecord(context, getVideoRun(decodeURIComponent(parts[3])), "视频调用记录");
+        return sendVideoInput(request, response, run, Number(parts[5]));
       }
-      const run = getVideoRun(decodeURIComponent(url.pathname.split("/").pop()));
-      return run ? json(response, 200, publicVideoRun(run)) : json(response, 404, { error: "视频调用记录不存在" });
+      const run = requireOwnedRecord(context, getVideoRun(decodeURIComponent(url.pathname.split("/").pop())), "视频调用记录");
+      return json(response, 200, publicVideoRun(run));
     }
     if (request.method === "POST" && url.pathname === "/api/images/decompose") {
       let body = {};
@@ -4738,7 +4747,7 @@ export async function handleApi(request, response) {
     }
     if (request.method === "DELETE" && url.pathname.startsWith("/api/image-runs/")) {
       const id = decodeURIComponent(url.pathname.split("/").pop());
-      const run = getImageRun(id);
+      const run = requireOwnedRecord(context, getImageRun(id), "图像调用记录");
       await audited(context, {
         action: "image_run.delete",
         targetType: "image_run",
@@ -4763,12 +4772,12 @@ export async function handleApi(request, response) {
       return json(response, 200, { ok: true, id });
     }
     if (request.method === "GET" && url.pathname.startsWith("/api/image-runs/")) {
-      const run = getImageRun(decodeURIComponent(url.pathname.split("/").pop()));
-      return run ? json(response, 200, publicImageRun(run)) : json(response, 404, { error: "图像调用记录不存在" });
+      const run = requireOwnedRecord(context, getImageRun(decodeURIComponent(url.pathname.split("/").pop())), "图像调用记录");
+      return json(response, 200, publicImageRun(run));
     }
     if (request.method === "DELETE" && url.pathname.startsWith("/api/conversations/")) {
       const id = decodeURIComponent(url.pathname.split("/").pop());
-      const conversation = getConversation(id);
+      const conversation = requireOwnedRecord(context, getConversation(id), "对话");
       await audited(context, {
         action: "conversation.delete",
         targetType: "conversation",
@@ -4789,8 +4798,8 @@ export async function handleApi(request, response) {
       return json(response, 200, { ok: true, id });
     }
     if (request.method === "GET" && url.pathname.startsWith("/api/conversations/")) {
-      const conversation = getConversation(decodeURIComponent(url.pathname.split("/").pop()));
-      return conversation ? json(response, 200, conversation) : json(response, 404, { error: "对话不存在" });
+      const conversation = requireOwnedRecord(context, getConversation(decodeURIComponent(url.pathname.split("/").pop())), "对话");
+      return json(response, 200, conversation);
     }
     if (request.method === "POST" && url.pathname === "/api/chat/stream") {
       let body = {};
@@ -4814,6 +4823,7 @@ export async function handleApi(request, response) {
         }),
       }, async () => {
         body = await readBody(request);
+        requireConversationWriteAccess(context, body.conversationId);
         return streamChat(body, response, context.session.user.id, {
           onCallStart: () => {
             recordModelCallStart(context, "model.text.generate", operationId, "conversation", textAuditDetails(body));
@@ -4844,6 +4854,7 @@ export async function handleApi(request, response) {
         }),
       }, async () => {
         body = await readBody(request);
+        requireConversationWriteAccess(context, body.conversationId);
         return completeChat(body, context.session.user.id, {
           onCallStart: () => {
             recordModelCallStart(context, "model.text.generate", operationId, "conversation", textAuditDetails(body));
