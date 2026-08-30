@@ -953,9 +953,9 @@ function WorkspaceApp({ currentUser, onLogout }) {
       {visitedTools.has("audio-transcription") && <WorkspaceRoute active={isAudioTranscription}><AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
       {visitedTools.has("image-decompose") && <WorkspaceRoute active={isImageDecompose}><ImageDecomposer notify={notify}/></WorkspaceRoute>}
-      {visitedTools.has("assets") && <WorkspaceRoute active={isAssets}><AssetLibrary notify={notify}/></WorkspaceRoute>}
-      {visitedTools.has("materials") && <WorkspaceRoute active={isMaterials}><MaterialLibrary notify={notify}/></WorkspaceRoute>}
-      {visitedTools.has("characters") && <WorkspaceRoute active={isCharacters}><CharacterLibrary notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("assets") && <WorkspaceRoute active={isAssets}><AssetLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("materials") && <WorkspaceRoute active={isMaterials}><MaterialLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("characters") && <WorkspaceRoute active={isCharacters}><CharacterLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("data-collect") && <WorkspaceRoute active={isData}><DataCollection notify={notify} mode={dataMode} currentUser={currentUser}/></WorkspaceRoute>}
       {visitedTools.has("settings") && <WorkspaceRoute active={isSettings}><SettingsPage notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("generate") && <WorkspaceRoute active={isGenerate}><VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
