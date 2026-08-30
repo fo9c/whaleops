@@ -1,0 +1,545 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowUp,
+  Archive,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  Code2,
+  Database,
+  FileImage,
+  FolderArchive,
+  Grid2X2,
+  Image as ImageIcon,
+  Images,
+  List,
+  LoaderCircle,
+  Maximize2,
+  Settings2,
+  Sparkles,
+  UploadCloud,
+  WandSparkles,
+  X,
+  Zap,
+} from "lucide-react";
+import { apiRequest, getProvider } from "./api.js";
+import { AssetDetail, mediaSource } from "./AssetLibrary.jsx";
+
+const MODEL_SUGGESTIONS = [
+  "qwen-image-2.0-pro",
+  "qwen-image-2.0",
+  "qwen-image-edit-max",
+  "qwen-image-edit-plus",
+  "qwen-image-edit",
+  "qwen-image-max",
+  "qwen-image-plus",
+  "qwen-image-3.0-pro",
+  "qwen-image-3.0",
+];
+
+const ASPECT_PRESETS = [
+  { id: "1:1", label: "1:1", name: "方形" },
+  { id: "4:3", label: "4:3", name: "横图" },
+  { id: "3:4", label: "3:4", name: "竖图" },
+  { id: "16:9", label: "16:9", name: "宽屏" },
+  { id: "9:16", label: "9:16", name: "竖屏" },
+];
+
+const RESOLUTION_PRESETS = [
+  { id: "fast", label: "快速预览", hint: "更快验证构图" },
+  { id: "standard", label: "标准成图", hint: "日常生成推荐" },
+  { id: "fine", label: "精细输出", hint: "更高像素细节" },
+];
+
+const SIZE_PRESET_MATRIX = {
+  fast: {
+    "1:1": "1024*1024",
+    "4:3": "1024*768",
+    "3:4": "768*1024",
+    "16:9": "1344*768",
+    "9:16": "768*1344",
+  },
+  standard: {
+    "1:1": "1536*1536",
+    "4:3": "1536*1152",
+    "3:4": "1152*1536",
+    "16:9": "1792*1024",
+    "9:16": "1024*1792",
+  },
+  fine: {
+    "1:1": "2048*2048",
+    "4:3": "2304*1728",
+    "3:4": "1728*2304",
+    "16:9": "2688*1536",
+    "9:16": "1536*2688",
+  },
+};
+
+const QUICK_PROMPT = "一张极简白底电商主图：磨砂银色保温杯置于浅灰石材台面，柔和棚拍光，产品居中，保留充足留白，真实材质，高级商业摄影。";
+
+const GENERATION_PHASES = [
+  { afterMs: 0, label: "正在提交生成请求", progress: 16 },
+  { afterMs: 1200, label: "模型正在解析画面", progress: 38 },
+  { afterMs: 4500, label: "正在生成并完善细节", progress: 66 },
+  { afterMs: 12000, label: "等待结果并准备归档", progress: 88 },
+];
+
+function readImage(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`${file.name} 读取失败`));
+    reader.onload = () => resolve(reader.result);
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatBytes(value) {
+  if (!value) return "0 KB";
+  return value >= 1024 * 1024 ? `${(value / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(value / 1024))} KB`;
+}
+
+function formatTime(value) {
+  if (!value) return "刚刚";
+  return new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+}
+
+function isBailianBaseUrl(baseUrl = "") {
+  try {
+    const host = new URL(baseUrl).hostname;
+    return /(^|\.)aliyuncs\.com$/i.test(host) || /dashscope/i.test(host);
+  } catch { return false; }
+}
+
+function resolveProtocol(protocol, baseUrl) {
+  if (protocol !== "auto") return protocol;
+  return isBailianBaseUrl(baseUrl) ? "bailian-native" : "openai-compatible";
+}
+
+function parseExtra(value) {
+  if (!value.trim()) return {};
+  const parsed = JSON.parse(value);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("extra_parameters 必须是 JSON 对象");
+  return parsed;
+}
+
+function normalizeSize(value) {
+  const match = String(value).trim().match(/^(\d+)\s*[x*×]\s*(\d+)$/i);
+  return match ? `${match[1]}*${match[2]}` : "";
+}
+
+function matchSizePreset(value) {
+  const normalized = normalizeSize(value);
+  if (!normalized) return { aspect: "custom", resolution: "custom" };
+  for (const resolution of RESOLUTION_PRESETS) {
+    for (const aspect of ASPECT_PRESETS) {
+      if (SIZE_PRESET_MATRIX[resolution.id][aspect.id] === normalized) {
+        return { aspect: aspect.id, resolution: resolution.id };
+      }
+    }
+  }
+  const [width, height] = normalized.split("*").map(Number);
+  const matchedAspect = ASPECT_PRESETS.find((preset) => {
+    const [ratioWidth, ratioHeight] = preset.id.split(":").map(Number);
+    return Math.abs(width / height - ratioWidth / ratioHeight) < 0.015;
+  });
+  return { aspect: matchedAspect?.id || "custom", resolution: "custom" };
+}
+
+function NumberParameter({ label, value, onChange, min, max, hint, placeholder = "不发送" }) {
+  return <label className="developer-parameter">
+    <span><code>{label}</code><small>{hint}</small></span>
+    <input type="number" value={value} min={min} max={max} step="1" placeholder={placeholder} onChange={(event) => onChange(event.target.value)}/>
+  </label>;
+}
+
+function ToggleParameter({ label, checked, onChange, hint }) {
+  return <label className="image-toggle-parameter">
+    <span><code>{label}</code><small>{hint}</small></span>
+    <button type="button" className={checked ? "active" : ""} role="switch" aria-checked={checked} onClick={() => onChange(!checked)}><i/></button>
+  </label>;
+}
+
+function GenerationPlaceholder({ generation, index }) {
+  const failed = generation.status === "failed";
+  const outputLabel = generation.count > 1 ? ` · 输出 ${index + 1}` : "";
+  return <article className={`image-gallery-card image-pending-card ${failed ? "failed" : ""}`}>
+    <div className="image-gallery-preview image-pending-preview" aria-live="polite" aria-label={failed ? "图像生成未完成" : "图像正在制作"}>
+      <span className={failed ? "failed" : "pending"}>{failed ? <CircleHelp/> : <LoaderCircle className="rotating"/>}{failed ? "未完成" : "制作中"}</span>
+      <div className="image-pending-visual">
+        {failed ? <CircleHelp/> : <ImageIcon/>}
+        <b>{failed ? "本次生成没有完成" : "图像正在制作"}</b>
+        <small>{failed ? generation.error : generation.stage}</small>
+      </div>
+      {!failed && <div className="image-pending-progress" role="progressbar" aria-label="生成阶段进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow={generation.progress}><i style={{ width: `${generation.progress}%` }}/></div>}
+    </div>
+    <footer><div><b>{generation.prompt}{outputLabel}</b><small>{generation.model} · {generation.size.replace("*", " × ")}</small></div><em>{failed ? "调用失败" : `阶段 ${Math.min(generation.phaseIndex + 1, 4)}/4`}</em></footer>
+  </article>;
+}
+
+export function ImageWorkspace({ notify, openSettings, openAssets }) {
+  const [prompt, setPrompt] = useState("");
+  const [negativePrompt, setNegativePrompt] = useState("");
+  const [references, setReferences] = useState([]);
+  const [mask, setMask] = useState(null);
+  const [model, setModel] = useState("qwen-image-2.0-pro");
+  const [size, setSize] = useState("1024*1024");
+  const [n, setN] = useState("1");
+  const [aspectPreset, setAspectPreset] = useState("1:1");
+  const [resolutionPreset, setResolutionPreset] = useState("fast");
+  const [promptExtend, setPromptExtend] = useState(true);
+  const [watermark, setWatermark] = useState(false);
+  const [seed, setSeed] = useState("");
+  const [protocol, setProtocol] = useState("auto");
+  const [quality, setQuality] = useState("");
+  const [background, setBackground] = useState("");
+  const [outputFormat, setOutputFormat] = useState("");
+  const [responseFormat, setResponseFormat] = useState("");
+  const [moderation, setModeration] = useState("");
+  const [inputFidelity, setInputFidelity] = useState("");
+  const [outputCompression, setOutputCompression] = useState("");
+  const [user, setUser] = useState("");
+  const [extraParameters, setExtraParameters] = useState("");
+  const [inputStage, setInputStage] = useState("basic");
+  const [provider, setProvider] = useState(null);
+  const [runs, setRuns] = useState([]);
+  const [assets, setAssets] = useState([]);
+  const [galleryView, setGalleryView] = useState("grid");
+  const [presetMenu, setPresetMenu] = useState(null);
+  const [detailAsset, setDetailAsset] = useState(null);
+  const [detailRun, setDetailRun] = useState(null);
+  const [archiving, setArchiving] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [pendingGeneration, setPendingGeneration] = useState(null);
+  const [dragging, setDragging] = useState(false);
+  const referenceInput = useRef(null);
+  const maskInput = useRef(null);
+  const inputScroll = useRef(null);
+  const presetMenuRoot = useRef(null);
+
+  const effectiveProtocol = resolveProtocol(protocol, provider?.baseUrl);
+  const normalizedSize = normalizeSize(size);
+  const selectedAspect = ASPECT_PRESETS.find((preset) => preset.id === aspectPreset);
+  const selectedResolution = RESOLUTION_PRESETS.find((preset) => preset.id === resolutionPreset);
+  const localAssetCount = assets.filter((asset) => asset.isLocal).length;
+
+  function applySizePreset(nextAspect = aspectPreset, nextResolution = resolutionPreset) {
+    const resolvedAspect = nextAspect === "custom" ? "1:1" : nextAspect;
+    const resolvedResolution = nextResolution === "custom" ? "fast" : nextResolution;
+    setAspectPreset(resolvedAspect);
+    setResolutionPreset(resolvedResolution);
+    setSize(SIZE_PRESET_MATRIX[resolvedResolution][resolvedAspect]);
+  }
+
+  function updateManualSize(value) {
+    setSize(value);
+    const matched = matchSizePreset(value);
+    setAspectPreset(matched.aspect);
+    setResolutionPreset(matched.resolution);
+  }
+
+  useEffect(() => {
+    Promise.all([
+      getProvider(),
+      apiRequest("/api/image-runs").catch(() => ({ runs: [] })),
+      apiRequest("/api/assets?kind=image").catch(() => ({ assets: [] })),
+    ]).then(([providerData, history, assetHistory]) => {
+      setProvider(providerData);
+      setRuns(history.runs || []);
+      setAssets(assetHistory.assets || []);
+    }).catch(() => setProvider({ hasApiKey: false, baseUrl: "", name: "服务商" }));
+  }, []);
+
+  useEffect(() => {
+    if (!pendingGeneration || pendingGeneration.status !== "running") return undefined;
+    const timer = window.setInterval(() => {
+      setPendingGeneration((current) => {
+        if (!current || current.status !== "running") return current;
+        const elapsed = Date.now() - current.startedAt;
+        let phaseIndex = 0;
+        for (let index = 1; index < GENERATION_PHASES.length; index += 1) {
+          if (elapsed >= GENERATION_PHASES[index].afterMs) phaseIndex = index;
+        }
+        const phase = GENERATION_PHASES[phaseIndex];
+        if (current.phaseIndex === phaseIndex) return current;
+        return { ...current, phaseIndex, stage: phase.label, progress: phase.progress };
+      });
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [pendingGeneration?.id, pendingGeneration?.status]);
+
+  useEffect(() => {
+    inputScroll.current?.scrollTo({ top: 0, behavior: "auto" });
+    setPresetMenu(null);
+  }, [inputStage]);
+
+  useEffect(() => {
+    function closePresetMenu(event) {
+      if (!presetMenuRoot.current?.contains(event.target)) setPresetMenu(null);
+    }
+    function closePresetMenuWithKeyboard(event) {
+      if (event.key === "Escape") setPresetMenu(null);
+    }
+    document.addEventListener("pointerdown", closePresetMenu);
+    document.addEventListener("keydown", closePresetMenuWithKeyboard);
+    return () => {
+      document.removeEventListener("pointerdown", closePresetMenu);
+      document.removeEventListener("keydown", closePresetMenuWithKeyboard);
+    };
+  }, []);
+
+  async function addReferences(fileList) {
+    const available = Math.max(0, 3 - references.length);
+    const incoming = [...fileList].slice(0, available);
+    const next = [];
+    for (const file of incoming) {
+      if (!file.type.startsWith("image/")) {
+        notify(`${file.name} 不是可用图像`);
+        continue;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        notify(`${file.name} 超过 10MB，已跳过`);
+        continue;
+      }
+      next.push({ id: crypto.randomUUID(), name: file.name, type: file.type, size: file.size, dataUrl: await readImage(file) });
+    }
+    setReferences((items) => [...items, ...next]);
+    if (next.length) notify(`已加入 ${next.length} 张参考图，调用将切换为图像编辑`);
+  }
+
+  async function addMask(file) {
+    if (!file) return;
+    if (!file.type.startsWith("image/") || file.size > 10 * 1024 * 1024) {
+      notify("蒙版必须是 10MB 以内的图像文件");
+      return;
+    }
+    setMask({ name: file.name, type: file.type, size: file.size, dataUrl: await readImage(file) });
+  }
+
+  async function refreshRuns() {
+    const [history, assetHistory] = await Promise.all([
+      apiRequest("/api/image-runs"),
+      apiRequest("/api/assets?kind=image"),
+    ]);
+    setRuns(history.runs || []);
+    setAssets(assetHistory.assets || []);
+  }
+
+  async function submit() {
+    if (!prompt.trim() || !model.trim() || generating) return;
+    if (!provider?.hasApiKey) {
+      notify("请先在设置中配置服务商 API Key");
+      openSettings();
+      return;
+    }
+    try { parseExtra(extraParameters); } catch (parseError) {
+      notify(parseError.message);
+      setInputStage("advanced");
+      return;
+    }
+    const requestSize = size.trim().toLowerCase() === "auto" ? "auto" : normalizeSize(size);
+    if (!requestSize) {
+      notify("size 应使用宽*高格式，例如 768*1344");
+      setInputStage("advanced");
+      return;
+    }
+    const requestedCount = Math.max(1, Math.min(effectiveProtocol === "bailian-native" ? 6 : 10, Number.parseInt(n, 10) || 1));
+    const phase = GENERATION_PHASES[0];
+    setPendingGeneration({
+      id: crypto.randomUUID(),
+      status: "running",
+      startedAt: Date.now(),
+      phaseIndex: 0,
+      stage: phase.label,
+      progress: phase.progress,
+      prompt: prompt.trim(),
+      model: model.trim(),
+      size: requestSize,
+      count: requestedCount,
+    });
+    setGenerating(true);
+    try {
+      const result = await apiRequest("/api/images/generate", {
+        method: "POST",
+        body: JSON.stringify({
+          prompt,
+          negativePrompt,
+          images: references,
+          mask,
+          model,
+          size: requestSize,
+          n,
+          promptExtend,
+          watermark,
+          seed,
+          protocol,
+          quality,
+          background,
+          outputFormat,
+          responseFormat,
+          moderation,
+          inputFidelity,
+          outputCompression,
+          user,
+          extraParameters,
+        }),
+      });
+      setPendingGeneration((current) => current ? { ...current, status: "finishing", phaseIndex: 3, stage: "作品已生成，正在写入资产库", progress: 100 } : current);
+      await refreshRuns();
+      setPendingGeneration(null);
+      notify(`图像调用完成，返回 ${result.run.resultImages.length} 张图并写入 SQLite`);
+    } catch (requestError) {
+      setPendingGeneration((current) => current ? { ...current, status: "failed", error: requestError.message } : current);
+      notify(requestError.message);
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function openAsset(asset) {
+    setDetailAsset(asset);
+    setDetailRun(null);
+    try {
+      const run = await apiRequest(`/api/image-runs/${encodeURIComponent(asset.sourceRunId)}`);
+      setDetailRun(run);
+    } catch (requestError) {
+      notify(`作品仍可查看，但原调用详情不可用：${requestError.message}`);
+    }
+  }
+
+  async function archiveDetailAsset() {
+    if (!detailAsset || detailAsset.isLocal || archiving) return;
+    setArchiving(true);
+    try {
+      const saved = await apiRequest(`/api/assets/${encodeURIComponent(detailAsset.id)}/archive`, { method: "POST" });
+      setDetailAsset(saved);
+      setAssets((items) => items.map((item) => item.id === saved.id ? saved : item));
+      notify("原始图像已保存到本地资产库");
+    } catch (requestError) {
+      notify(requestError.message);
+    } finally {
+      setArchiving(false);
+    }
+  }
+
+  return <div className="text-tool-layout developer-playground image-playground">
+    <aside className="text-input-panel">
+      <nav className="text-input-stage-tabs" aria-label="图像调用配置阶段">
+        <button type="button" className={inputStage === "basic" ? "active" : ""} onClick={() => setInputStage("basic")}><span>1</span>基础参数</button>
+        <button type="button" className={inputStage === "advanced" ? "active" : ""} onClick={() => setInputStage("advanced")}><span>2</span>高级参数</button>
+      </nav>
+      <div className="text-input-scroll" ref={inputScroll}>
+        {inputStage === "basic" && <div className="text-stage-content" key="image-basic">
+          <section className="text-input-card image-quick-settings-card" ref={presetMenuRoot}>
+            <div className="text-card-title"><span><Settings2/></span><div><b>常用输出</b></div></div>
+            <div className="image-compact-presets">
+              <div className="image-popover-field">
+                <span><b>图像比例</b><small>画幅方向</small></span>
+                <button type="button" className="image-popover-trigger" aria-haspopup="menu" aria-expanded={presetMenu === "aspect"} onClick={() => setPresetMenu((current) => current === "aspect" ? null : "aspect")}><span><b>{selectedAspect ? `${selectedAspect.label} · ${selectedAspect.name}` : "自定义比例"}</b><small>{normalizedSize ? normalizedSize.replace("*", " × ") : "检查 size"}</small></span><ChevronDown/></button>
+                {presetMenu === "aspect" && <div className="image-preset-menu" role="menu" aria-label="选择图像比例">{ASPECT_PRESETS.map((preset) => {
+                  const previewResolution = resolutionPreset === "custom" ? "fast" : resolutionPreset;
+                  return <button type="button" role="menuitemradio" aria-checked={aspectPreset === preset.id} className={aspectPreset === preset.id ? "active" : ""} key={preset.id} onClick={() => { applySizePreset(preset.id, resolutionPreset); setPresetMenu(null); }}><span><b>{preset.label} · {preset.name}</b><small>{SIZE_PRESET_MATRIX[previewResolution][preset.id].replace("*", " × ")}</small></span>{aspectPreset === preset.id && <Check/>}</button>;
+                })}</div>}
+              </div>
+
+              <div className="image-popover-field">
+                <span><b>图像质量</b><small>像素档位</small></span>
+                <button type="button" className="image-popover-trigger" aria-haspopup="menu" aria-expanded={presetMenu === "resolution"} onClick={() => setPresetMenu((current) => current === "resolution" ? null : "resolution")}><span><b>{selectedResolution?.label || "自定义尺寸"}</b><small>{normalizedSize ? `${normalizedSize.replace("*", " × ")} px` : "检查 size"}</small></span><ChevronDown/></button>
+                {presetMenu === "resolution" && <div className="image-preset-menu image-quality-menu" role="menu" aria-label="选择图像质量">{RESOLUTION_PRESETS.map((preset) => {
+                  const previewAspect = aspectPreset === "custom" ? "1:1" : aspectPreset;
+                  return <button type="button" role="menuitemradio" aria-checked={resolutionPreset === preset.id} className={resolutionPreset === preset.id ? "active" : ""} key={preset.id} onClick={() => { applySizePreset(aspectPreset, preset.id); setPresetMenu(null); }}><span><b>{preset.label}</b><small>{preset.hint} · {SIZE_PRESET_MATRIX[preset.id][previewAspect].replace("*", " × ")}</small></span>{resolutionPreset === preset.id && <Check/>}</button>;
+                })}</div>}
+              </div>
+            </div>
+          </section>
+
+          <section className="text-input-card image-reference-card">
+            <div className="text-card-title"><span><Images/></span><div><b>参考图像</b></div></div>
+            <button type="button" className={`text-dropzone image-dropzone ${dragging ? "dragging" : ""}`} disabled={references.length >= 3} onClick={() => referenceInput.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); addReferences(event.dataTransfer.files); }}>
+              <UploadCloud/><b>{references.length >= 3 ? "已达到 3 张上限" : "拖入参考图或点击选择"}</b><small>支持 1–3 张 · 单张不超过 10MB</small>
+            </button>
+            <input ref={referenceInput} className="sr-only" type="file" multiple accept="image/*" onChange={(event) => { addReferences(event.target.files); event.target.value = ""; }}/>
+            {references.length > 0 && <div className="image-reference-grid">{references.map((item, index) => <article key={item.id}><img src={item.dataUrl} alt={`参考图 ${index + 1}`}/><span>{index + 1}</span><button type="button" aria-label={`移除 ${item.name}`} onClick={() => setReferences((items) => items.filter((entry) => entry.id !== item.id))}><X/></button><footer><b>{item.name}</b><small>{formatBytes(item.size)}</small></footer></article>)}</div>}
+            <div className={`image-mode-note ${references.length ? "editing" : ""}`}><FileImage/><span><b>{references.length ? `图像编辑 · ${references.length} 张参考图` : "文生图 · 无参考图"}</b><small>上传参考图后自动切换为图像编辑模式</small></span></div>
+          </section>
+
+          <section className="text-input-card prompt-card image-prompt-card">
+            <div className="text-card-title"><span><WandSparkles/></span><div><b>图像提示词</b></div></div>
+            <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述希望生成的画面；上传参考图后，在这里填写编辑指令…"/>
+            <div className="text-count"><span>⌘ / Ctrl + Enter 调用</span><b>{prompt.length} 字符</b></div>
+            <div className="quick-prompt-row"><button type="button" onClick={() => setPrompt(QUICK_PROMPT)}>填入基础商品图测试提示词</button></div>
+          </section>
+        </div>}
+
+        {inputStage === "advanced" && <div className="text-stage-content" key="image-advanced">
+          <section className="text-input-card options-card developer-options image-options-card">
+            <div className="text-card-title"><span><Settings2/></span><div><b>模型与输出参数</b></div></div>
+            <label className="model-field image-model-field"><span><code>model</code><small>可自由输入模型 ID</small></span><div><input list="image-models" value={model} onChange={(event) => setModel(event.target.value)} placeholder="qwen-image-2.0-pro"/></div></label>
+            <datalist id="image-models">{MODEL_SUGGESTIONS.map((item) => <option key={item} value={item}/>)}</datalist>
+            <div className="model-capability-row"><span className="supported"><Check/>文生图 / 图像编辑</span><span><Images/>1–3 张输入</span><span><Sparkles/>1–6 张输出</span></div>
+            <div className="developer-parameter-grid image-main-parameters">
+              <label className="developer-parameter image-size-field"><span><code>size</code><small>宽*高</small></span><input value={size} onChange={(event) => updateManualSize(event.target.value)} list="image-sizes" placeholder="1024*1024"/></label>
+              <NumberParameter label="n" value={n} onChange={setN} min="1" max={effectiveProtocol === "bailian-native" ? "6" : "10"} hint={effectiveProtocol === "bailian-native" ? "1–6 张" : "1–10 张"}/>
+            </div>
+            <datalist id="image-sizes">{Object.values(SIZE_PRESET_MATRIX).flatMap((values) => Object.values(values)).map((presetSize) => <option key={presetSize} value={presetSize}/>)}</datalist>
+            <div className={`image-final-size ${normalizedSize ? "valid" : "invalid"}`}><ImageIcon/><span><b>最终发送</b><code>{normalizedSize || size || "尚未填写"}</code></span><small>{normalizedSize ? `${normalizedSize.split("*").join(" × ")} px` : "请输入例如 1024*1024"}</small></div>
+          </section>
+
+          <section className="text-input-card options-card developer-options image-options-card">
+            <div className="text-card-title"><span><Settings2/></span><div><b>生成控制</b></div></div>
+            <label className="image-negative-field"><span><code>negative_prompt</code><small>可选 · 留空不发送</small></span><textarea value={negativePrompt} onChange={(event) => setNegativePrompt(event.target.value)} placeholder="不希望出现的画面内容"/></label>
+            <div className="developer-parameter-grid image-main-parameters">
+              <NumberParameter label="seed" value={seed} onChange={setSeed} min="0" max="2147483647" hint="可复现随机种子"/>
+            </div>
+            <div className="image-toggle-grid"><ToggleParameter label="prompt_extend" checked={promptExtend} onChange={setPromptExtend} hint="提示词智能扩写"/><ToggleParameter label="watermark" checked={watermark} onChange={setWatermark} hint="输出水印"/></div>
+          </section>
+
+          <section className="text-input-card options-card developer-options image-options-card">
+            <div className="text-card-title"><span><Code2/></span><div><b>高级兼容参数</b></div></div>
+            <div className="developer-parameter-grid">
+              <label className="developer-parameter"><span><code>protocol</code><small>端点策略</small></span><select value={protocol} onChange={(event) => setProtocol(event.target.value)}><option value="auto">auto · 自动判断</option><option value="bailian-native">bailian-native</option><option value="openai-compatible">openai-compatible</option></select></label>
+            </div>
+            {effectiveProtocol === "openai-compatible" && <>
+              <div className="developer-parameter-grid image-openai-grid">
+                <label className="developer-parameter"><span><code>quality</code><small>GPT Image</small></span><select value={quality} onChange={(event) => setQuality(event.target.value)}><option value="">不发送</option><option value="auto">auto</option><option value="high">high</option><option value="medium">medium</option><option value="low">low</option><option value="hd">hd</option><option value="standard">standard</option></select></label>
+                <label className="developer-parameter"><span><code>background</code><small>GPT Image</small></span><select value={background} onChange={(event) => setBackground(event.target.value)}><option value="">不发送</option><option value="auto">auto</option><option value="opaque">opaque</option><option value="transparent">transparent</option></select></label>
+                <label className="developer-parameter"><span><code>output_format</code><small>GPT Image</small></span><select value={outputFormat} onChange={(event) => setOutputFormat(event.target.value)}><option value="">不发送</option><option value="png">png</option><option value="jpeg">jpeg</option><option value="webp">webp</option></select></label>
+                <label className="developer-parameter"><span><code>response_format</code><small>兼容模型</small></span><select value={responseFormat} onChange={(event) => setResponseFormat(event.target.value)}><option value="">不发送</option><option value="url">url</option><option value="b64_json">b64_json</option></select></label>
+                <label className="developer-parameter"><span><code>moderation</code><small>GPT Image</small></span><select value={moderation} onChange={(event) => setModeration(event.target.value)}><option value="">不发送</option><option value="auto">auto</option><option value="low">low</option></select></label>
+                <label className="developer-parameter"><span><code>input_fidelity</code><small>编辑模式</small></span><select value={inputFidelity} onChange={(event) => setInputFidelity(event.target.value)} disabled={!references.length}><option value="">不发送</option><option value="high">high</option><option value="low">low</option></select></label>
+                <NumberParameter label="output_compression" value={outputCompression} onChange={setOutputCompression} min="0" max="100" hint="0–100"/>
+                <label className="developer-parameter"><span><code>user</code><small>终端用户 ID</small></span><input value={user} onChange={(event) => setUser(event.target.value)} placeholder="不发送"/></label>
+              </div>
+              {references.length > 0 && <div className="image-mask-row"><button type="button" onClick={() => maskInput.current?.click()}><UploadCloud/>{mask ? "更换 mask" : "上传可选 mask"}</button>{mask && <span><b>{mask.name}</b><small>{formatBytes(mask.size)}</small><button type="button" aria-label="移除 mask" onClick={() => setMask(null)}><X/></button></span>}<input ref={maskInput} className="sr-only" type="file" accept="image/*" onChange={(event) => { addMask(event.target.files?.[0]); event.target.value = ""; }}/></div>}
+            </>}
+            <label className="image-extra-field"><span><code>extra_parameters</code><small>JSON 对象 · 后端透传</small></span><textarea value={extraParameters} onChange={(event) => setExtraParameters(event.target.value)} placeholder={'{\n  "provider_specific_field": true\n}'}/></label>
+            <div className="parameter-reference"><p><code>Qwen native</code><span>常用参数写入 parameters。</span></p><p><code>OpenAI Images</code><span>编辑使用 /images/edits，生成使用 /images/generations。</span></p><p><code>extra_parameters</code><span>适配新模型或服务商扩展字段。</span></p></div>
+            <div className="parameter-compatibility-note"><CircleHelp/><span>文字与图像复用设置页 API Key。百炼 Qwen-Image 自动使用 Workspace 原生多模态端点。</span></div>
+          </section>
+        </div>}
+      </div>
+      <footer className="text-submit-footer image-submit-footer">
+        <button type="button" disabled={!prompt.trim() || !model.trim() || generating} onClick={submit}>{generating ? <LoaderCircle className="rotating"/> : <Zap/>}<span>{generating ? "正在等待图像结果" : references.length ? "调用图像编辑模型" : "调用图像生成模型"}</span><ArrowUp/></button>
+        <small><i className={provider?.hasApiKey ? "connected" : ""}/>{provider?.hasApiKey ? `${provider.name} · ${effectiveProtocol}` : "服务商尚未配置"}</small>
+      </footer>
+    </aside>
+
+    <section className="text-conversation-panel image-result-panel">
+      <header className="text-conversation-head developer-head image-history-head">
+        <div className="developer-head-main image-history-heading"><h2>历史生成作品</h2><small>{assets.length} 张图像 · {runs.length} 次调用{generating ? " · 制作中" : ""}</small></div>
+        <div className="developer-head-actions image-history-actions"><div className="image-view-switcher" role="group" aria-label="作品查看方式"><button type="button" className={galleryView === "grid" ? "active" : ""} aria-pressed={galleryView === "grid"} onClick={() => setGalleryView("grid")}><Grid2X2/>四宫格</button><button type="button" className={galleryView === "list" ? "active" : ""} aria-pressed={galleryView === "list"} onClick={() => setGalleryView("list")}><List/>列表</button></div><button type="button" className="asset-library-link" onClick={openAssets}><FolderArchive/>资产库</button></div>
+      </header>
+
+      <div className="image-preview-surface">
+        {(pendingGeneration || assets.length) ? <div className={`image-gallery-grid ${galleryView === "list" ? "list-view" : "grid-view"}`}>
+          {pendingGeneration && Array.from({ length: pendingGeneration.count }, (_, index) => <GenerationPlaceholder generation={pendingGeneration} index={index} key={`${pendingGeneration.id}-${index}`}/>)}
+          {assets.map((asset) => <article className="image-gallery-card" key={asset.id}>
+          <button type="button" className="image-gallery-preview" onClick={() => openAsset(asset)}><img src={mediaSource(asset)} alt={asset.prompt || "模型生成图像"}/><span className={asset.isLocal ? "local" : "temporary"}>{asset.isLocal ? <Archive/> : <Database/>}{asset.isLocal ? "已保存" : "已完成"}</span><i><Maximize2/>查看大图与参数</i></button>
+          <footer><div><b>{asset.prompt || asset.title || "未命名图像"}</b><small>{asset.model} · {formatTime(asset.createdAt)}</small></div><button type="button" aria-label="查看详情" onClick={() => openAsset(asset)}><ChevronRight/></button></footer>
+        </article>)}</div> : <div className="image-empty-state"><div className="image-empty-heading"><span><ImageIcon/></span><div><h3>尚无图像作品</h3><p>完成文生图或上传参考图进行图像编辑后，真实结果会出现在这里。点击作品可查看大图与完整参数。</p></div></div></div>}
+      </div>
+      <footer className="text-workspace-footer developer-footer image-workspace-footer"><span><Database/>历史索引保存在 SQLite，原图会自动尝试本地归档</span><b>{localAssetCount}/{assets.length} 已本地保存</b></footer>
+    </section>
+    <AssetDetail asset={detailAsset} run={detailRun} archiving={archiving} onArchive={archiveDetailAsset} onClose={() => setDetailAsset(null)}/>
+  </div>;
+}
