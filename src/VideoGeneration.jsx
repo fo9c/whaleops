@@ -404,10 +404,11 @@ export function VideoGeneration({ notify, openAssets }) {
               </div>
             </div>
             <div className={`video-duration-control ${smartDuration ? "smart" : "fixed"}`}>
-              <header><span><b>视频时长</b><small>拖动滑条即切换为固定时长</small></span><output aria-live="polite">{smartDuration ? "智能时长" : `${durationValue} 秒`}</output></header>
+              <header><span><b>视频时长</b><small>选择智能，或按秒精确控制</small></span><output aria-live="polite">{smartDuration ? "智能时长" : `${durationValue} 秒`}</output></header>
               <div className="video-duration-bar">
                 <button type="button" className={smartDuration ? "active" : ""} aria-pressed={smartDuration} onClick={() => setSmartDuration(true)}><Sparkles/>智能</button>
-                <div><input type="range" min="2" max="30" step="1" value={durationValue} style={{ "--video-duration-progress": `${durationProgress}%` }} aria-label="固定视频时长" onChange={(event) => { setSmartDuration(false); setDuration(event.target.value); }}/><span><small>2 秒</small><small>30 秒</small></span></div>
+                <button type="button" className={!smartDuration ? "active" : ""} aria-pressed={!smartDuration} onClick={() => setSmartDuration(false)}><Clock3/>固定</button>
+                <div><input type="range" min="2" max="30" step="1" value={durationValue} style={{ "--video-duration-progress": `${durationProgress}%` }} aria-label="固定视频时长" onInput={(event) => { setSmartDuration(false); setDuration(event.target.value); }} onChange={(event) => { setSmartDuration(false); setDuration(event.target.value); }}/><span><small>2 秒</small><small>30 秒</small></span></div>
               </div>
               <p>{smartDuration ? "模型会结合提示词与素材自动决定输出时长。" : `固定输出 ${durationValue} 秒；有参考视频时，输入与输出总时长不能超过 30 秒。`}</p>
             </div>
