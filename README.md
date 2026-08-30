@@ -1,20 +1,37 @@
 # 影研 AI · 电商视频工作台
 
-面向企业内部员工的 AI 电商视频生产工具。目前完成的是 React/Vite 页面原型和 Electron 桌面壳层，后续可接入阿里云百炼 WAN3 视频 API 与业务后端。
+面向企业内部员工的 AI 电商内容生产工具。项目包含 React/Vite 界面、Electron 桌面壳、本地 Node API、SQLite 数据库和阿里云百炼 OpenAI 兼容接口连接。
 
-## 当前页面
+## 当前能力
 
-- WAN3 视频生成：文生视频、首帧、首尾帧、全模态参考、视频编辑、视频延长、文件/网页参考。
-- 参数面板：地域、Workspace ID、模型、提示词、媒体输入、分辨率、比例、时长、音频、随机种子、提示词改写、水印。
-- API 请求查验：实时展示创建任务 POST 地址、请求头、JSON 请求体和查询任务 GET 地址。
+- 文本模型调用：面向开发者的基础模型 Playground，默认 `qwen3.8-flash`；System Message 可见、可编辑或清空，不添加任何隐藏业务提示词；支持基础测试问题、完整模型列表、原始兼容参数、Thinking 默认关闭、SSE 流式输出、安全 GFM Markdown（标题、加粗、列表、代码、表格）、Request/Response 查验和可删除的本地历史记录。
+- 图像模型调用：面向开发者的 Qwen-Image Playground，支持文生图、1–3 张参考图编辑/融合、1–6 张输出、完整百炼原生参数、OpenAI Images 高级兼容字段、Request/Response/Metrics 查验和可删除的 SQLite 调用记录。
+- 设置中心：统一管理阿里云百炼服务地址、Workspace ID、默认模型和 API Key，并支持模型列表连接测试。
+- 视频模型调用：面向开发者的 Wan 3.0 All-in-One Playground，支持文生、首帧、首尾帧、全模态参考、视频编辑、视频延长与文件/网页参考；本地图片以 Base64 发送，本地视频、音频和文档自动上传到百炼临时存储。
+- 视频参数与任务：地域、模型、分辨率、比例、2–30 秒或智能时长、音频、随机种子、提示词改写、水印、兼容扩展字段，以及异步创建、15 秒轮询、真实视频预览和 SQLite 任务历史。
+- API 请求查验：文字、图像和视频工具均可查看脱敏后的 Request JSON、原始 Response、usage、耗时和 request ID。
 - 爆款视频复刻：保留既有静态交互原型，后续继续扩展真实服务。
 - Electron 桌面端：同一套页面可在独立 Windows 软件窗口中运行。
 
-> 当前没有配置 API Key，也不会真实上传素材或调用视频生成接口。历史任务和视频结果均为界面演示数据。
+> 文字、图像和视频工具已接入真实百炼接口并复用同一 API Key；文字走 OpenAI 兼容端点，Qwen-Image 与 Wan 3.0 按官方要求走 Workspace 原生端点。只有员工主动点击调用按钮时才会创建模型任务。API Key 不会回传到前端，保存时使用本机随机密钥和 AES-256-GCM 加密。
+
+## 本地配置与数据
+
+- 开发数据保存在项目的 `.data/` 目录，已加入 `.gitignore`。
+- Electron 正式应用的数据保存在系统应用数据目录。
+- SQLite 保存服务商元数据、文本对话与模型运行记录，以及图像和视频调用的请求 JSON、参数、响应、任务状态、结果 URL、耗时和请求 ID；各类调用记录均支持显式确认后删除。API Key 以加密字段保存，解密密钥单独存放且权限为仅当前用户可读写。
+
+从百炼导出的纵向 CSV 导入服务商配置：
+
+```bash
+npm run provider:import -- "/absolute/path/to/api-key.csv"
+```
+
+导入命令只输出服务商、Workspace、默认模型和是否存在 Key，不打印密钥内容。
 
 ## 在另一台电脑继续开发
 
-准备 Node.js 20 或更高版本，然后执行：
+准备 Node.js 22 或更高版本，然后执行：
 
 ```bash
 git clone <仓库地址>
@@ -30,8 +47,11 @@ npm run dev
 ## 常用命令
 
 ```bash
-# 启动网页开发服务
+# 同时启动本地 API 与网页开发服务
 npm run dev
+
+# 仅启动本地 API
+npm run api
 
 # 启动 Electron 开发窗口
 npm run desktop:dev
@@ -51,6 +71,7 @@ npm run desktop:build
 ```text
 src/          React 页面与样式
 public/       页面图片素材
+server/       本地 API、SQLite、Key 加密与百炼调用
 electron/     Electron 主进程与预加载脚本
 scripts/      开发、构建和检查脚本
 tests/        页面服务测试
