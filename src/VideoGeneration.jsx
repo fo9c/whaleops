@@ -161,6 +161,7 @@ export function VideoGeneration({ notify, openAssets }) {
   const [openMenu, setOpenMenu] = useState(null);
 
   const selectedMode = MODES.find((item) => item.id === mode) || MODES[0];
+  const SelectedModeIcon = selectedMode.icon;
   const selectedModel = MODEL_OPTIONS.find((item) => item.id === model) || {
     id: model,
     label: "自定义模型",
@@ -369,7 +370,7 @@ export function VideoGeneration({ notify, openAssets }) {
             <div className="text-card-title"><span><WandSparkles/></span><div><b>调用模式</b></div></div>
             <div className="image-popover-field video-call-mode-field">
               <span><b>生成方式</b><small>按素材类型选择</small></span>
-              <button type="button" className="image-popover-trigger video-mode-trigger" aria-haspopup="menu" aria-expanded={openMenu === "mode"} onClick={() => setOpenMenu((current) => current === "mode" ? null : "mode")}><i><selectedMode.icon/></i><span><b>{selectedMode.label}</b><small>{selectedMode.short}</small></span><ChevronDown/></button>
+              <button type="button" className="image-popover-trigger video-mode-trigger" aria-haspopup="menu" aria-expanded={openMenu === "mode"} onClick={() => setOpenMenu((current) => current === "mode" ? null : "mode")}><i><SelectedModeIcon/></i><span><b>{selectedMode.label}</b><small>{selectedMode.short}</small></span><ChevronDown/></button>
               {openMenu === "mode" && <div className="image-preset-menu video-mode-menu" role="menu" aria-label="选择视频调用模式">{MODES.map((item) => { const Icon = item.icon; return <button type="button" role="menuitemradio" aria-checked={mode === item.id} className={mode === item.id ? "active" : ""} key={item.id} onClick={() => switchMode(item.id)}><i><Icon/></i><span><b>{item.label}</b><small>{item.short}</small></span>{mode === item.id && <Check/>}</button>; })}</div>}
             </div>
           </section>
