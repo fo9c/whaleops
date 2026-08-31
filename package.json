@@ -10,6 +10,7 @@
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "node scripts/start-local-dev.mjs",
+    "dev:lan": "node scripts/start-local-dev.mjs --lan",
     "dev:ui": "vite --host 127.0.0.1 --port 5174 --strictPort",
     "api": "node server/index.mjs",
     "provider:import": "node scripts/import-provider.mjs",
