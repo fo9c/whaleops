@@ -296,7 +296,7 @@
 .admin-activation-builder > header svg { width: 19px; }
 .admin-activation-builder h2 { margin: 0; color: #344055; font-size: 14px; }
 .admin-activation-builder p { margin: 5px 0 0; color: #929baa; font-size: 11px; }
-.admin-activation-builder > div { padding: 15px 17px 17px; display: grid; grid-template-columns: 1fr 1fr 1.35fr auto; align-items: end; gap: 11px; background: #fafbfc; }
+.admin-activation-builder > div { padding: 15px 17px 17px; display: grid; grid-template-columns: .8fr .8fr 1.15fr 1.15fr auto; align-items: end; gap: 11px; background: #fafbfc; }
 .admin-activation-builder label { display: grid; gap: 7px; color: #596477; font-size: 11px; font-weight: 650; }
 .admin-activation-builder input { width: 100%; height: 38px; padding: 0 10px; color: #344055; background: #fff; border: 1px solid #dce2e9; border-radius: 8px; outline: none; font: inherit; font-size: 12px; }
 .admin-activation-builder input:focus { border-color: #7894e7; box-shadow: 0 0 0 3px rgba(70,101,210,.08); }
