@@ -352,6 +352,15 @@ export function selectDouyinMediaCandidates(candidates) {
   return { downloadCandidates, previewCandidates };
 }
 
+function prioritizePlaybackCandidates(candidates, platformDownloadAllowed) {
+  if (platformDownloadAllowed) return candidates;
+  const values = Array.isArray(candidates) ? candidates : [];
+  return [
+    ...values.filter((candidate) => String(candidate?.source || "") !== "download"),
+    ...values.filter((candidate) => String(candidate?.source || "") === "download"),
+  ];
+}
+
 function publicMediaQuality(candidate) {
   if (!candidate) return null;
   return {
@@ -1123,19 +1132,6 @@ export class WebDataCollector {
           contentId: target.contentId,
         });
       }
-      if (page.metadata.downloadAllowed !== true) {
-        session.state = "authenticated";
-        return {
-          ok: false,
-          platform: PLATFORM,
-          state: "download_not_allowed",
-          code: "DOWNLOAD_NOT_ALLOWED",
-          metadata,
-          message: "发布者或平台未允许下载该视频",
-          resolvedAt: new Date().toISOString(),
-        };
-      }
-
       const structuredCandidates = Array.isArray(page.mediaCandidates) ? page.mediaCandidates : [];
       const genericCandidates = (page.mediaUrls || []).map((url) => ({
         url,
@@ -1159,6 +1155,10 @@ export class WebDataCollector {
         }
       });
       const { downloadCandidates, previewCandidates } = selectDouyinMediaCandidates([...candidatesByUrl.values()]);
+      const rankedDownloadCandidates = prioritizePlaybackCandidates(
+        downloadCandidates,
+        page.metadata.downloadAllowed === true,
+      );
       const cookieHeader = cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join("; ");
       const errors = [];
       const requestContext = {
@@ -1181,7 +1181,7 @@ export class WebDataCollector {
         return null;
       };
 
-      const download = await archiveFirst(downloadCandidates, "download");
+      const download = await archiveFirst(rankedDownloadCandidates, "download");
       let preview = null;
       if (download) {
         const samePreviewCandidate = previewCandidates.find((candidate) => candidate.url === download.candidate.url);
@@ -1206,8 +1206,8 @@ export class WebDataCollector {
       }
       session.state = "authenticated";
       throw collectorError(
-        downloadCandidates.length ? "video_archive_failed" : "video_media_not_found",
-        downloadCandidates.length ? "已解析视频信息，但无法安全归档媒体文件" : "已解析视频信息，但未找到可下载的视频流",
+        rankedDownloadCandidates.length ? "video_archive_failed" : "video_media_not_found",
+        rankedDownloadCandidates.length ? "已解析视频信息，但无法安全归档媒体文件" : "已解析视频信息，但未找到可归档的播放视频流",
         502,
         { platform: PLATFORM, contentId: target.contentId, attempts: errors.length },
       );
