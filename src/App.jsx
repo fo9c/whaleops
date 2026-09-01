@@ -4,7 +4,7 @@ import {
   CircleHelp, ClipboardList, Download, FolderOpen,
   Database,
   GripVertical, House, Image, Layers3, List, Maximize2, MoreHorizontal, Pause,
-  LogOut, Pencil, Play, Plus, RefreshCw, Scissors, Settings, Settings2, Sparkles, Trash2,
+  LogOut, Mic2, Pencil, Play, Plus, RefreshCw, Scissors, Settings, Settings2, Sparkles, Trash2,
   Type, Upload, Users, Video, Volume2, WandSparkles, X,
 } from "lucide-react";
 import { VideoGeneration } from "./VideoGeneration.jsx";
@@ -14,6 +14,7 @@ import { AssetLibrary } from "./AssetLibrary.jsx";
 import { CharacterLibrary, MaterialLibrary } from "./CollectionLibraries.jsx";
 import { SettingsPage } from "./SettingsPage.jsx";
 import { DataCollection } from "./DataCollection.jsx";
+import { DigitalHumanWorkspace } from "./DigitalHumanWorkspace.jsx";
 import { AuthGate, authToneForUser, authUserInitials } from "./AuthGate.jsx";
 
 const steps = [
@@ -54,6 +55,14 @@ const TOOL_GUIDES = {
       ["01", "选择调用模式", "根据任务选择文生视频、首帧、首尾帧、多模态参考、视频编辑、延长或内容文件模式。"],
       ["02", "上传材料并设置输出", "按当前模式上传必需材料，在基础参数中设置比例、画质、时长和音频；模型版本与兼容字段位于高级参数。"],
       ["03", "提交并等待异步任务", "提交后生成卡会立即加入右侧作品区；系统持续轮询真实任务状态，完成后自动归档视频资产。"],
+    ],
+  },
+  "digital-human": {
+    title: "数字人口播使用指南",
+    steps: [
+      ["01", "提交人物图与口播稿", "只需上传一张清晰人物图并填写完整口播稿，不需要选择模型或调整技术参数。"],
+      ["02", "审核动作分镜", "系统自动整理演绎规则并生成动作分镜；检查人物身份、固定机位和动作节奏是否自然。"],
+      ["03", "确认并进入视频生成", "分镜确认后进入分段生成与合成流程；生产进度和最终结果保留在对应记录详情中。"],
     ],
   },
   replicate: {
@@ -136,9 +145,10 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, curr
           <button aria-label="商品图生成" title="商品图生成" onClick={() => future("商品图生成")}><Sparkles/><span>商品图生成</span></button>
           <button aria-label="背景替换" title="背景替换" onClick={() => future("背景替换")}><RefreshCw/><span>背景替换</span></button>
         </div>}
-        <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "replicate" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
+        <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "digital-human" || activeTool === "replicate" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && videoOpen && <div className="nav-children">
           <button className={activeTool === "generate" ? "active" : ""} aria-label="视频模型调用" title="视频模型调用" onClick={() => setActiveTool("generate")}><Code2/><span>视频模型调用</span></button>
+          <button className={activeTool === "digital-human" ? "active" : ""} aria-label="数字人口播" title="数字人口播" onClick={() => setActiveTool("digital-human")}><Mic2/><span>数字人口播</span></button>
           <button className={activeTool === "replicate" ? "active" : ""} aria-label="爆款视频复刻" title="爆款视频复刻" onClick={() => setActiveTool("replicate")}><RefreshCw/><span>爆款视频复刻</span></button>
           <button aria-label="AI 分镜" title="AI 分镜" onClick={() => future("AI 分镜")}><Layers3/><span>AI 分镜</span></button>
           <button aria-label="智能剪辑" title="智能剪辑" onClick={() => future("智能剪辑")}><Scissors/><span>智能剪辑</span></button>
@@ -319,6 +329,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
   useEffect(() => () => {timers.current.forEach(clearTimeout); clearTimeout(timers.current.toast);}, []);
 
   const isGenerate = activeTool === "generate";
+  const isDigitalHuman = activeTool === "digital-human";
   const isText = activeTool === "text-chat";
   const isImage = activeTool === "image-call";
   const isAssets = activeTool === "assets";
@@ -343,13 +354,15 @@ function WorkspaceApp({ currentUser, onLogout }) {
       ? ["应用设置 · 本地模式", "设置", "统一管理模型服务商、API Key、默认模型和本地数据。"]
       : isGenerate
         ? ["视频工具 · Developer Playground", "视频模型调用", "直接调用 Wan 3.0 原生异步 API，支持全模态输入、常用生产参数、任务轮询与本地资产归档。"]
+        : isDigitalHuman
+          ? ["视频工具 · 业务流程", "数字人口播", "上传人物图与口播稿，系统自动整理演绎规则并生成分镜；审核确认后进入视频生产。"]
         : ["视频工具 · 复刻工作台", "爆款视频复刻", "上传参考视频，智能拆解镜头并替换素材，一键生成同款视频。"];
 
   return <div className="app-shell">
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={setActiveTool} currentUser={currentUser} onLogout={onLogout}/>
     <main className="main-shell">
       <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1><p>{pageMeta[2]}</p></div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>
-      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials ? <MaterialLibrary notify={notify}/> : isCharacters ? <CharacterLibrary notify={notify}/> : isData ? <DataCollection notify={notify}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : <>
+      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials ? <MaterialLibrary notify={notify}/> : isCharacters ? <CharacterLibrary notify={notify}/> : isData ? <DataCollection notify={notify}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : isDigitalHuman ? <DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">
           <SettingsPanel ratio={ratio} setRatio={setRatio} advanced={advanced} setAdvanced={setAdvanced} status={status} generate={generate} toast={notify}/>
