@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  BadgeCheck, Bell, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
-  CircleHelp, ClipboardList, Download, FileVideo, FolderOpen,
+  BadgeCheck, BarChart3, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
+  CircleHelp, ClipboardList, Download, FolderOpen,
+  Database,
   GripVertical, House, Image, Layers3, List, Maximize2, MoreHorizontal, Pause,
-  Pencil, Play, Plus, RefreshCw, Scissors, Settings, Settings2, Sparkles, Trash2,
+  LogOut, Pencil, Play, Plus, RefreshCw, Scissors, Settings, Settings2, Sparkles, Trash2,
   Type, Upload, Users, Video, Volume2, WandSparkles, X,
 } from "lucide-react";
 import { VideoGeneration } from "./VideoGeneration.jsx";
 import { TextWorkspace } from "./TextWorkspace.jsx";
 import { ImageWorkspace } from "./ImageWorkspace.jsx";
 import { AssetLibrary } from "./AssetLibrary.jsx";
+import { CharacterLibrary, MaterialLibrary } from "./CollectionLibraries.jsx";
 import { SettingsPage } from "./SettingsPage.jsx";
+import { DataCollection } from "./DataCollection.jsx";
+import { AuthGate, authToneForUser, authUserInitials } from "./AuthGate.jsx";
 
 const steps = [
   ["准备素材", "素材已就绪"],
@@ -27,14 +31,60 @@ const shots = [
   ["结尾展示", "产品陈列，强化卖点", "8.9s", "./assets/result-tumbler.png", "替换商品", "64% center"],
 ];
 
+const TOOL_GUIDES = {
+  "text-chat": {
+    title: "文本模型调用指南",
+    steps: [
+      ["01", "填写消息与参考材料", "基础参数中添加参考材料和 User Message；高级参数中的 System Message 始终可见、可编辑，也可以清空。"],
+      ["02", "选择模型并按需调参", "在高级参数中选择模型。Thinking 默认明确关闭，其余可选字段只有填写后才会发送给服务商。"],
+      ["03", "查看流式结果与历史", "提交后在右侧查看 SSE 流式回复；完整消息、Token、耗时和请求结果会保存到本地运行记录。"],
+    ],
+  },
+  "image-call": {
+    title: "图像模型调用指南",
+    steps: [
+      ["01", "确定比例、画质与提示词", "在基础参数中先选择画面比例和画质，再描述主体、场景、风格及需要保留的细节。"],
+      ["02", "按需添加参考图", "不上传参考图时执行文生图；可直接上传 1–3 张参考图进行编辑或融合，无需先存入资产库。"],
+      ["03", "跟踪生成并查看详情", "提交后任务卡会立即出现在历史作品中；完成后可预览、下载，并在详情里核对参数、参考图和运行信息。"],
+    ],
+  },
+  generate: {
+    title: "视频模型调用指南",
+    steps: [
+      ["01", "选择调用模式", "根据任务选择文生视频、首帧、首尾帧、多模态参考、视频编辑、延长或内容文件模式。"],
+      ["02", "上传材料并设置输出", "按当前模式上传必需材料，在基础参数中设置比例、画质、时长和音频；模型版本与兼容字段位于高级参数。"],
+      ["03", "提交并等待异步任务", "提交后生成卡会立即加入右侧作品区；系统持续轮询真实任务状态，完成后自动归档视频资产。"],
+    ],
+  },
+  replicate: {
+    title: "爆款视频复刻指南",
+    steps: [
+      ["01", "准备参考视频", "上传镜头逻辑清晰的参考视频，并补充需要替换的商品、模特或业务素材。"],
+      ["02", "检查镜头拆解", "确认拆解后的镜头顺序、素材对应关系和输出比例，必要时逐镜头调整替换内容。"],
+      ["03", "生成并检查结果", "确认设置后创建复刻任务；生成完成后在预览区检查画面与节奏，再下载最终视频。"],
+    ],
+  },
+  "data-collect": {
+    title: "视频链接解析指南",
+    steps: [
+      ["01", "粘贴固定作品链接", "粘贴受支持短视频平台的完整作品链接；系统按 URL 规则自动识别平台、链接类型和内容 ID。"],
+      ["02", "完成平台登录校验", "解析前会检查对应平台的独立登录会话。若登录缺失、过期或遇到登录墙，请在打开的平台窗口中手动完成登录或验证。"],
+      ["03", "核对真实解析结果", "页面只展示实际读取到的作品信息；仅在发布者与平台允许下载时，提供本机下载操作。"],
+    ],
+  },
+};
+
 function IconButton({ label, children, className = "", onClick }) {
   return <button className={`icon-button ${className}`} type="button" aria-label={label} title={label} onClick={onClick}>{children}</button>;
 }
 
-function Sidebar({ expanded, setExpanded, toast, openRecords, activeTool, setActiveTool }) {
+function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, currentUser, onLogout }) {
   const [textOpen, setTextOpen] = useState(true);
   const [imageOpen, setImageOpen] = useState(true);
   const [videoOpen, setVideoOpen] = useState(true);
+  const [dataOpen, setDataOpen] = useState(true);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profileRef = useRef(null);
   const future = (name) => toast(`${name}会沿用当前产品框架继续接入`);
   const toggleSection = (setOpen) => {
     if (!expanded) {
@@ -42,6 +92,26 @@ function Sidebar({ expanded, setExpanded, toast, openRecords, activeTool, setAct
       return;
     }
     setOpen(value => !value);
+  };
+  useEffect(() => {
+    if (!profileOpen) return undefined;
+    const closeOnOutside = event => {
+      if (!profileRef.current?.contains(event.target)) setProfileOpen(false);
+    };
+    const closeOnEscape = event => {
+      if (event.key === "Escape") setProfileOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [profileOpen]);
+
+  const runProfileAction = async action => {
+    setProfileOpen(false);
+    await action?.();
   };
   return (
     <aside className={`sidebar ${expanded ? "is-expanded" : "is-compact"}`}>
@@ -73,14 +143,31 @@ function Sidebar({ expanded, setExpanded, toast, openRecords, activeTool, setAct
           <button aria-label="AI 分镜" title="AI 分镜" onClick={() => future("AI 分镜")}><Layers3/><span>AI 分镜</span></button>
           <button aria-label="智能剪辑" title="智能剪辑" onClick={() => future("智能剪辑")}><Scissors/><span>智能剪辑</span></button>
         </div>}
+        <button className={`nav-item nav-section ${activeTool === "data-collect" ? "section-active" : ""}`} aria-label="数据工具" title="数据工具" aria-expanded={expanded && dataOpen} onClick={() => toggleSection(setDataOpen)}><Database/><span>数据工具</span><ChevronDown className="nav-tail"/></button>
+        {expanded && dataOpen && <div className="nav-children">
+          <button aria-label="数据分析" title="数据分析" onClick={() => future("数据分析")}><BarChart3/><span>数据分析</span></button>
+          <button className={activeTool === "data-collect" ? "active" : ""} aria-label="数据采集" title="数据采集" onClick={() => setActiveTool("data-collect")}><Download/><span>数据采集</span></button>
+        </div>}
         <div className="nav-bottom-actions">
           <div className="nav-rule" />
-          <button className="nav-item" aria-label="任务记录" title="任务记录" onClick={openRecords}><ClipboardList/><span>任务记录</span></button>
           <button className={`nav-item ${activeTool === "settings" ? "active" : ""}`} aria-label="设置" title="设置" onClick={() => setActiveTool("settings")}><Settings/><span>设置</span></button>
         </div>
       </nav>
       <div className="sidebar-footer">
-        <div className="team"><span><Users/></span><div><small>团队空间</small><b>市场运营部</b></div></div>
+        <div className="user-profile" ref={profileRef}>
+          {profileOpen && <div className="user-menu" role="menu">
+            <div className="user-menu-current">
+              <span className={`user-avatar tone-${authToneForUser(currentUser)}`}>{authUserInitials(currentUser?.name)}</span>
+              <p><b>{currentUser?.name || "当前用户"}</b></p>
+            </div>
+            <button type="button" role="menuitem" className="logout-action" onClick={() => runProfileAction(onLogout)}><LogOut/>退出登录</button>
+          </div>}
+          <button className="user-profile-trigger" type="button" aria-haspopup="menu" aria-expanded={profileOpen} title={currentUser?.name || "用户"} onClick={() => setProfileOpen(value => !value)}>
+            <span className={`user-avatar tone-${authToneForUser(currentUser)}`}>{authUserInitials(currentUser?.name)}</span>
+            <span className="user-profile-copy"><b>{currentUser?.name || "当前用户"}</b></span>
+            <ChevronDown className="user-profile-chevron" />
+          </button>
+        </div>
         <IconButton label={expanded ? "收起导航" : "展开导航"} className="sidebar-toggle" onClick={() => setExpanded(v => !v)}>
           {expanded ? <ChevronLeft/> : <ChevronRight/>}
         </IconButton>
@@ -189,18 +276,22 @@ function Storyboard({ selected, setSelected, toast }) {
   </section>;
 }
 
-function Modal({ type, close, activeTool }) {
-  const guide = type === "guide";
-  const wanGuide = activeTool === "generate";
-  const textGuide = activeTool === "text-chat";
-  const imageGuide = activeTool === "image-call";
-  return <div className="modal-backdrop" onMouseDown={close}><section className="modal" role="dialog" aria-modal="true" onMouseDown={e => e.stopPropagation()}>
-    <header><div><small>{guide ? "WORKFLOW" : "TASKS"}</small><h2>{guide ? "快速使用指南" : "最近任务"}</h2></div><IconButton label="关闭" onClick={close}><X/></IconButton></header>
-    {guide ? <div className="guide-list">{(textGuide ? [["01","填写可见消息","System message 可编辑或清空，User message 原样发送，不会追加隐藏文本。"],["02","设置原始 API 参数","Thinking 默认明确关闭；其他留空字段不发送，填写后才直接映射到请求。"],["03","查验流与 SQL 记录","Request、Response、Token、耗时和流式分片可查验，完成后写入 SQLite。"]] : imageGuide ? [["01","填写提示词","无参考图时执行文生图；上传 1–3 张参考图后自动改为编辑或多图融合。"],["02","设置图像参数","常用 Qwen 参数直接可见，OpenAI Images 与服务商扩展字段放在高级兼容区。"],["03","查验图像与记录","右侧显示真实图像、Request、Response 与耗时，成功调用会写入 SQLite。"]] : wanGuide ? [["01","选择模型与输入模式","Wan 3.0 的文生、首尾帧、全模态参考、编辑与延长共享同一异步端点。"],["02","上传素材并设置常用参数","基础阶段可直接调整比例、画质、时长和音频；兼容字段保留在高级阶段。"],["03","创建任务并管理资产","右侧只展示真实任务状态与最近生成视频，结果自动加入本地资产索引。"]] : [["01","上传参考视频","建议选择 15 至 60 秒、镜头逻辑清晰的电商视频。"],["02","替换商品与模特","保留原片节奏，只替换指定的业务素材。"],["03","确认镜头后生成","生成前可调整单个镜头和输出比例。"]]).map(([n,t,d]) => <div key={n}><span>{n}</span><p><b>{t}</b><small>{d}</small></p></div>)}</div> : <div className="task-list">{[["保温杯夏季投放版","处理中","今天 14:32"],["瑜伽服通勤场景","已完成","昨天 18:06"],["户外水杯横版","已完成","8 月 26 日"]].map(([t,s,d]) => <button key={t}><span><FileVideo/></span><p><b>{t}</b><small>{d}</small></p><em className={s === "处理中" ? "pending" : ""}>{s}</em></button>)}</div>}
+function GuideModal({ guide, close }) {
+  useEffect(() => {
+    const closeOnEscape = event => {
+      if (event.key === "Escape") close();
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [close]);
+
+  return <div className="modal-backdrop" onMouseDown={close}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="tool-guide-title" onMouseDown={event => event.stopPropagation()}>
+    <header><div><small>WORKFLOW</small><h2 id="tool-guide-title">{guide.title}</h2></div><IconButton label="关闭" onClick={close}><X/></IconButton></header>
+    <div className="guide-list">{guide.steps.map(([number, title, description]) => <div key={number}><span>{number}</span><p><b>{title}</b><small>{description}</small></p></div>)}</div>
   </section></div>;
 }
 
-export function App() {
+function WorkspaceApp({ currentUser, onLogout }) {
   const [expanded, setExpanded] = useState(true);
   const [activeTool, setActiveTool] = useState("generate");
   const [ratio, setRatio] = useState("9:16");
@@ -209,7 +300,7 @@ export function App() {
   const [status, setStatus] = useState("ready");
   const [active, setActive] = useState(1);
   const [toast, setToast] = useState("");
-  const [modal, setModal] = useState(null);
+  const [guideOpen, setGuideOpen] = useState(false);
   const timers = useRef([]);
 
   const notify = (message) => {
@@ -234,6 +325,8 @@ export function App() {
   const isMaterials = activeTool === "materials";
   const isCharacters = activeTool === "characters";
   const isSettings = activeTool === "settings";
+  const isData = activeTool === "data-collect";
+  const activeGuide = TOOL_GUIDES[activeTool];
   const pageMeta = isText
     ? ["文字工具 · Developer Playground", "文本模型调用", "直接调用 OpenAI Compatible API，调试模型、原始参数、Thinking、SSE 流与 Token 指标。"]
     : isImage
@@ -244,6 +337,8 @@ export function App() {
       ? ["生产素材管理", "素材库", "统一管理可复用的商品、参考媒体与生产资料。"]
     : isCharacters
       ? ["角色资产管理", "角色库", "统一管理模特、数字人与品牌角色。"]
+    : isData
+      ? ["数据工具 · 数据采集", "视频链接解析", "粘贴固定作品链接，按 URL 规则自动识别平台与内容 ID；登录校验通过后读取真实视频信息。"]
     : isSettings
       ? ["应用设置 · 本地模式", "设置", "统一管理模型服务商、API Key、默认模型和本地数据。"]
       : isGenerate
@@ -251,10 +346,10 @@ export function App() {
         : ["视频工具 · 复刻工作台", "爆款视频复刻", "上传参考视频，智能拆解镜头并替换素材，一键生成同款视频。"];
 
   return <div className="app-shell">
-    <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} openRecords={() => setModal("records")} activeTool={activeTool} setActiveTool={setActiveTool}/>
+    <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={setActiveTool} currentUser={currentUser} onLogout={onLogout}/>
     <main className="main-shell">
-      <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1><p>{pageMeta[2]}</p></div><div className="header-actions"><IconButton label="通知"><Bell/></IconButton>{!isSettings && !isAssets && !isMaterials && !isCharacters && <button onClick={() => setModal("guide")}><CircleHelp/>使用指南</button>}<button onClick={() => setModal("records")}><ClipboardList/>任务记录</button></div></header>
-      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials || isCharacters ? <CollectionPlaceholder kind={activeTool} openAssets={() => setActiveTool("assets")}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : <>
+      <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1><p>{pageMeta[2]}</p></div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>
+      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials ? <MaterialLibrary notify={notify}/> : isCharacters ? <CharacterLibrary notify={notify}/> : isData ? <DataCollection notify={notify}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">
           <SettingsPanel ratio={ratio} setRatio={setRatio} advanced={advanced} setAdvanced={setAdvanced} status={status} generate={generate} toast={notify}/>
@@ -263,6 +358,10 @@ export function App() {
       </>}
     </main>
     {toast && <div className="toast"><CheckCircle2/>{toast}</div>}
-    {modal && <Modal type={modal} activeTool={activeTool} close={() => setModal(null)}/>}
+    {guideOpen && activeGuide && <GuideModal guide={activeGuide} close={() => setGuideOpen(false)}/>}
   </div>;
+}
+
+export function App() {
+  return <AuthGate>{({ currentUser, logout }) => <WorkspaceApp currentUser={currentUser} onLogout={logout} />}</AuthGate>;
 }

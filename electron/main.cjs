@@ -1,12 +1,122 @@
-const { app, BrowserWindow, ipcMain, Menu, shell } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  protocol,
+  shell,
+  session: electronSession,
+} = require("electron");
 const { spawn } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const { promises: dns } = require("node:dns");
 const fs = require("node:fs");
+const { BlockList, isIP } = require("node:net");
 const path = require("node:path");
+const { Readable, Transform } = require("node:stream");
+const { pipeline } = require("node:stream/promises");
 
 const APP_ID = "com.yingyan.ai";
 const DEV_URL = process.env.ELECTRON_RENDERER_URL;
 const SMOKE_MODE = process.env.ELECTRON_SMOKE === "1";
+const COLLECTOR_MEDIA_SCHEME = "yingyan-media";
+const MAX_COLLECTOR_MEDIA_BYTES = 1024 * 1024 * 1024;
+const MAX_COLLECTOR_MEDIA_REDIRECTS = 4;
+const COLLECTOR_PLATFORMS = Object.freeze({
+  douyin: Object.freeze({
+    id: "douyin",
+    label: "抖音",
+    partition: "persist:collector-douyin",
+    loginUrl: "https://www.douyin.com/",
+    cookieProbeUrl: "https://www.douyin.com/",
+    directHosts: Object.freeze(["douyin.com", "www.douyin.com"]),
+    allowedDomains: Object.freeze(["douyin.com"]),
+    loginWindowSupported: true,
+    authCookieGroups: Object.freeze([
+      Object.freeze(["sessionid", "sessionid_ss", "sid_tt", "sid_guard"]),
+      Object.freeze(["uid_tt", "uid_tt_ss", "passport_auth_status", "passport_auth_status_ss"]),
+    ]),
+  }),
+  kuaishou: Object.freeze({
+    id: "kuaishou",
+    label: "快手",
+    partition: "persist:collector-kuaishou",
+    loginUrl: "https://www.kuaishou.com/",
+    cookieProbeUrl: "https://www.kuaishou.com/",
+    directHosts: Object.freeze(["kuaishou.com", "www.kuaishou.com"]),
+    allowedDomains: Object.freeze(["kuaishou.com"]),
+    loginWindowSupported: false,
+    authCookieGroups: Object.freeze([
+      Object.freeze(["userId"]),
+      Object.freeze(["passToken", "kuaishou.server.web_st"]),
+    ]),
+  }),
+  xiaohongshu: Object.freeze({
+    id: "xiaohongshu",
+    label: "小红书",
+    partition: "persist:collector-xiaohongshu",
+    loginUrl: "https://www.xiaohongshu.com/",
+    cookieProbeUrl: "https://www.xiaohongshu.com/",
+    directHosts: Object.freeze(["xiaohongshu.com", "www.xiaohongshu.com"]),
+    allowedDomains: Object.freeze(["xiaohongshu.com", "xhslink.com"]),
+    loginWindowSupported: false,
+    authCookieGroups: Object.freeze([
+      Object.freeze(["web_session"]),
+    ]),
+  }),
+});
+
 let apiProcess;
+let mainWindow;
+const platformLoginOperations = new Map();
+const hardenedCollectorSessions = new WeakSet();
+
+const NON_PUBLIC_NETWORKS = new BlockList();
+[
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.0.2.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["198.51.100.0", 24],
+  ["203.0.113.0", 24],
+  ["224.0.0.0", 4],
+  ["240.0.0.0", 4],
+].forEach(([network, prefix]) => NON_PUBLIC_NETWORKS.addSubnet(network, prefix, "ipv4"));
+[
+  ["::", 96],
+  ["64:ff9b::", 96],
+  ["64:ff9b:1::", 48],
+  ["100::", 64],
+  ["2001::", 32],
+  ["2001:2::", 48],
+  ["2001:10::", 28],
+  ["2001:20::", 28],
+  ["2001:db8::", 32],
+  ["2002::", 16],
+  ["fc00::", 7],
+  ["fe80::", 10],
+  ["ff00::", 8],
+].forEach(([network, prefix]) => NON_PUBLIC_NETWORKS.addSubnet(network, prefix, "ipv6"));
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: COLLECTOR_MEDIA_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: false,
+      corsEnabled: false,
+      stream: true,
+    },
+  },
+]);
 
 if (SMOKE_MODE) app.disableHardwareAcceleration();
 
@@ -14,7 +124,975 @@ app.setName("影研 AI");
 app.setAppUserModelId(APP_ID);
 
 function isExternalUrl(url) {
-  return /^https?:\/\//i.test(url) && (!DEV_URL || !url.startsWith(DEV_URL));
+  let target;
+  try {
+    target = new URL(url);
+  } catch {
+    return false;
+  }
+  if (!["http:", "https:"].includes(target.protocol)) return false;
+  if (!DEV_URL) return true;
+  try {
+    return target.origin !== new URL(DEV_URL).origin;
+  } catch {
+    return true;
+  }
+}
+
+function getCollectorPlatform(platform) {
+  if (typeof platform !== "string") return null;
+  return COLLECTOR_PLATFORMS[platform.trim().toLowerCase()] || null;
+}
+
+function hostnameMatchesPlatform(hostname, platform) {
+  const normalizedHostname = String(hostname || "").toLowerCase().replace(/\.$/, "");
+  return platform.allowedDomains.some(
+    (domain) => normalizedHostname === domain || normalizedHostname.endsWith(`.${domain}`),
+  );
+}
+
+function parseHttpsPlatformUrl(value, platform, { exactHosts = false } = {}) {
+  if (typeof value !== "string" || !value.trim() || value.length > 8192) return null;
+
+  try {
+    const parsed = new URL(value.trim());
+    const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return null;
+    const hostAllowed = exactHosts
+      ? platform.directHosts.includes(hostname)
+      : hostnameMatchesPlatform(hostname, platform);
+    if (!hostAllowed) return null;
+    parsed.hash = "";
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function parsePlatformLoginNavigationUrl(value, platform) {
+  return parseHttpsPlatformUrl(value, platform);
+}
+
+function parseCollectorResolverUrl(value, platform) {
+  const parsed = parseHttpsPlatformUrl(value, platform, { exactHosts: true });
+  if (!parsed) return null;
+
+  if (platform.id === "douyin") {
+    const videoId = /^\/video\/(\d{5,32})\/?$/.exec(parsed.pathname)?.[1]
+      || (/^\/jingxuan\/?$/.test(parsed.pathname) && /^\d{5,32}$/.test(parsed.searchParams.get("modal_id") || "")
+        ? parsed.searchParams.get("modal_id")
+        : "");
+    return videoId ? parsed : null;
+  }
+  if (platform.id === "kuaishou") {
+    return /^\/short-video\/[A-Za-z0-9_-]{5,80}\/?$/.test(parsed.pathname) ? parsed : null;
+  }
+  if (platform.id === "xiaohongshu") {
+    return /^\/explore\/[A-Za-z0-9_-]{5,80}\/?$/.test(parsed.pathname) ? parsed : null;
+  }
+  return null;
+}
+
+function douyinVideoIdFromUrl(url) {
+  if (!url) return "";
+  const modalId = url.searchParams.get("modal_id");
+  if (/^\d{5,32}$/.test(modalId || "") && /^\/jingxuan\/?$/.test(url.pathname)) return modalId;
+  return /^\/video\/(\d{5,32})\/?$/.exec(url.pathname)?.[1] || "";
+}
+
+function getCollectorSession(platform) {
+  const platformSession = electronSession.fromPartition(platform.partition, { cache: true });
+  if (!hardenedCollectorSessions.has(platformSession)) {
+    hardenedCollectorSessions.add(platformSession);
+    platformSession.setPermissionCheckHandler(() => false);
+    platformSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+    platformSession.on("will-download", (event) => event.preventDefault());
+  }
+  return platformSession;
+}
+
+function cookieIsActive(cookie) {
+  if (!cookie || !cookie.value) return false;
+  return !cookie.expirationDate || cookie.expirationDate > Date.now() / 1000;
+}
+
+async function getPlatformLoginStatus(platformId) {
+  const platform = getCollectorPlatform(platformId);
+  const checkedAt = new Date().toISOString();
+
+  if (!platform) {
+    return {
+      ok: false,
+      platform: typeof platformId === "string" ? platformId : null,
+      supported: false,
+      authenticated: false,
+      state: "unsupported",
+      reason: "unsupported-platform",
+      checkedAt,
+    };
+  }
+
+  try {
+    const cookies = await getCollectorSession(platform).cookies.get({ url: platform.cookieProbeUrl });
+    const activeCookieNames = new Set(
+      cookies.filter(cookieIsActive).map((cookie) => cookie.name),
+    );
+    const evidence = platform.authCookieGroups.map(
+      (group) => group.some((cookieName) => activeCookieNames.has(cookieName)),
+    );
+    const authenticated = evidence.every(Boolean);
+
+    return {
+      ok: true,
+      platform: platform.id,
+      platformLabel: platform.label,
+      supported: true,
+      loginWindowSupported: platform.loginWindowSupported,
+      loginWindowOpen: platformLoginOperations.has(platform.id),
+      authenticated,
+      state: authenticated ? "authenticated" : "login_required",
+      reason: authenticated ? "auth-cookie-evidence-present" : "auth-cookie-evidence-missing",
+      evidence: {
+        requiredGroups: evidence.length,
+        satisfiedGroups: evidence.filter(Boolean).length,
+      },
+      checkedAt,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      platform: platform.id,
+      platformLabel: platform.label,
+      supported: true,
+      loginWindowSupported: platform.loginWindowSupported,
+      loginWindowOpen: platformLoginOperations.has(platform.id),
+      authenticated: false,
+      state: "error",
+      reason: "cookie-read-failed",
+      message: error.message,
+      checkedAt,
+    };
+  }
+}
+
+function createPlatformLoginWindow(platform, parentWindow, manualVerification) {
+  const platformSession = getCollectorSession(platform);
+  const loginWindow = new BrowserWindow({
+    width: 1120,
+    height: 820,
+    minWidth: 820,
+    minHeight: 640,
+    show: false,
+    parent: parentWindow && !parentWindow.isDestroyed() ? parentWindow : undefined,
+    modal: false,
+    backgroundColor: "#ffffff",
+    title: manualVerification
+      ? `完成${platform.label}安全验证`
+      : `登录${platform.label}以继续提取`,
+    autoHideMenuBar: true,
+    webPreferences: {
+      session: platformSession,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      safeDialogs: true,
+    },
+  });
+
+  loginWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (parsePlatformLoginNavigationUrl(url, platform)) loginWindow.loadURL(url).catch(() => {});
+    return { action: "deny" };
+  });
+
+  const keepNavigationOnPlatform = (event, url) => {
+    if (!parsePlatformLoginNavigationUrl(url, platform)) event.preventDefault();
+  };
+  loginWindow.webContents.on("will-navigate", keepNavigationOnPlatform);
+  loginWindow.webContents.on("will-redirect", keepNavigationOnPlatform);
+  loginWindow.webContents.on("will-attach-webview", (event) => event.preventDefault());
+  loginWindow.once("ready-to-show", () => {
+    loginWindow.show();
+    loginWindow.focus();
+  });
+
+  return loginWindow;
+}
+
+async function openPlatformLogin(input, parentWindow) {
+  const loginRequest = typeof input === "string" ? { platform: input } : input || {};
+  const platformId = loginRequest.platform;
+  const platform = getCollectorPlatform(platformId);
+  if (!platform) return getPlatformLoginStatus(platformId);
+
+  const manualVerification = loginRequest.force === true;
+  const requestedTarget = parseCollectorResolverUrl(loginRequest.url, platform);
+  if (loginRequest.url != null && !requestedTarget) {
+    return {
+      ok: false,
+      platform: platform.id,
+      opened: false,
+      state: "invalid_url",
+      reason: "invalid-platform-url",
+    };
+  }
+  const targetUrl = requestedTarget?.href || platform.loginUrl;
+
+  if (!platform.loginWindowSupported) {
+    return {
+      ...(await getPlatformLoginStatus(platform.id)),
+      ok: false,
+      opened: false,
+      state: "login_window_unsupported",
+      reason: "login-window-not-implemented",
+    };
+  }
+
+  const existingStatus = await getPlatformLoginStatus(platform.id);
+  if (existingStatus.authenticated && !manualVerification) {
+    return { ...existingStatus, opened: false, completed: "already_authenticated" };
+  }
+
+  const existingOperation = platformLoginOperations.get(platform.id);
+  if (existingOperation) {
+    if (!existingOperation.window.isDestroyed()) {
+      if (manualVerification && requestedTarget) {
+        existingOperation.window.loadURL(targetUrl).catch(() => {});
+      }
+      existingOperation.window.show();
+      existingOperation.window.focus();
+    }
+    return existingOperation.promise;
+  }
+
+  const loginWindow = createPlatformLoginWindow(platform, parentWindow, manualVerification);
+  let checking = false;
+  let terminalError = "";
+  let interval;
+  let resolveOperation;
+  const operationPromise = new Promise((resolve) => {
+    resolveOperation = resolve;
+  });
+
+  platformLoginOperations.set(platform.id, {
+    window: loginWindow,
+    promise: operationPromise,
+  });
+
+  const checkForLogin = async () => {
+    if (checking || loginWindow.isDestroyed()) return;
+    checking = true;
+    try {
+      const status = await getPlatformLoginStatus(platform.id);
+      if (!manualVerification && status.authenticated && !loginWindow.isDestroyed()) loginWindow.close();
+    } finally {
+      checking = false;
+    }
+  };
+
+  interval = setInterval(checkForLogin, 1200);
+  loginWindow.webContents.on("did-navigate", checkForLogin);
+  loginWindow.webContents.on("did-navigate-in-page", checkForLogin);
+  loginWindow.once("closed", async () => {
+    clearInterval(interval);
+    platformLoginOperations.delete(platform.id);
+    const status = await getPlatformLoginStatus(platform.id);
+    resolveOperation({
+      ...status,
+      ok: terminalError ? false : status.ok,
+      opened: true,
+      mode: manualVerification ? "manual_verification" : "login",
+      completed: terminalError
+        ? "error"
+        : manualVerification
+          ? "verification_window_closed"
+          : status.authenticated
+            ? "authenticated"
+            : "closed",
+      ...(terminalError ? { state: "error", reason: "login-window-load-failed", message: terminalError } : {}),
+    });
+  });
+
+  loginWindow.loadURL(targetUrl).catch((error) => {
+    terminalError = error.message;
+    if (!loginWindow.isDestroyed()) loginWindow.close();
+  });
+
+  return operationPromise;
+}
+
+function getCollectorMediaDirectory() {
+  return path.join(app.getPath("userData"), "collector-media");
+}
+
+function mediaMimeType(fileName) {
+  if (fileName.endsWith(".webm")) return "video/webm";
+  if (fileName.endsWith(".mov")) return "video/quicktime";
+  return "video/mp4";
+}
+
+function resolveCollectorMediaUrl(value) {
+  try {
+    const parsed = new URL(value);
+    const fileName = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+    if (
+      parsed.protocol !== `${COLLECTOR_MEDIA_SCHEME}:`
+      || parsed.hostname !== "asset"
+      || !/^[a-f0-9]{64}\.(mp4|webm|mov)$/.test(fileName)
+    ) {
+      return null;
+    }
+
+    const mediaDirectory = getCollectorMediaDirectory();
+    const filePath = path.join(mediaDirectory, fileName);
+    return path.dirname(filePath) === mediaDirectory ? { fileName, filePath } : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseByteRange(value, size) {
+  if (!value) return null;
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(value.trim());
+  if (!match || (!match[1] && !match[2])) return false;
+
+  let start;
+  let end;
+  if (!match[1]) {
+    const suffixLength = Number(match[2]);
+    if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) return false;
+    start = Math.max(0, size - suffixLength);
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Number(match[2]) : size - 1;
+  }
+
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= size || end < start) {
+    return false;
+  }
+  return { start, end: Math.min(end, size - 1) };
+}
+
+function registerCollectorMediaProtocol() {
+  protocol.handle(COLLECTOR_MEDIA_SCHEME, async (request) => {
+    if (!["GET", "HEAD"].includes(request.method)) {
+      return new Response("Method not allowed", {
+        status: 405,
+        headers: { Allow: "GET, HEAD" },
+      });
+    }
+    const asset = resolveCollectorMediaUrl(request.url);
+    if (!asset) return new Response("Not found", { status: 404 });
+
+    try {
+      const stats = await fs.promises.stat(asset.filePath);
+      if (!stats.isFile()) return new Response("Not found", { status: 404 });
+
+      const requestedRange = parseByteRange(request.headers.get("range"), stats.size);
+      if (requestedRange === false) {
+        return new Response(null, {
+          status: 416,
+          headers: { "Content-Range": `bytes */${stats.size}` },
+        });
+      }
+
+      const range = requestedRange || { start: 0, end: stats.size - 1 };
+      const contentLength = range.end - range.start + 1;
+      const headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, max-age=3600",
+        "Content-Length": String(contentLength),
+        "Content-Type": mediaMimeType(asset.fileName),
+      };
+      if (requestedRange) headers["Content-Range"] = `bytes ${range.start}-${range.end}/${stats.size}`;
+
+      if (request.method === "HEAD") {
+        return new Response(null, { status: requestedRange ? 206 : 200, headers });
+      }
+
+      const body = Readable.toWeb(fs.createReadStream(asset.filePath, range));
+      return new Response(body, { status: requestedRange ? 206 : 200, headers });
+    } catch (error) {
+      if (error.code === "ENOENT") return new Response("Not found", { status: 404 });
+      return new Response("Unable to read media", { status: 500 });
+    }
+  });
+}
+
+function archivedMediaExtension(contentType, mediaUrl) {
+  const normalizedType = String(contentType || "").split(";", 1)[0].trim().toLowerCase();
+  if (normalizedType === "video/webm") return "webm";
+  if (normalizedType === "video/quicktime") return "mov";
+  if (normalizedType === "video/mp4") return "mp4";
+
+  try {
+    const extension = path.extname(new URL(mediaUrl).pathname).slice(1).toLowerCase();
+    if (["mp4", "webm", "mov"].includes(extension)) return extension;
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+function hostnameAtBoundary(hostname, boundary) {
+  const normalizedHostname = String(hostname || "").toLowerCase().replace(/\.$/, "");
+  return normalizedHostname === boundary || normalizedHostname.endsWith(`.${boundary}`);
+}
+
+function parseDouyinMediaUrl(value) {
+  if (typeof value !== "string" || !value.trim() || value.length > 8192) return null;
+  try {
+    const parsed = new URL(value.trim());
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return null;
+    const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    const isDouyinPlayback = hostname === "www.douyin.com"
+      && [
+        "/aweme/v1/play",
+        "/aweme/v1/play/",
+        "/aweme/v1/play/dash",
+        "/aweme/v1/play/dash/",
+      ].includes(parsed.pathname);
+    const isDouyinVod = hostnameAtBoundary(hostname, "douyinvod.com");
+    if (!isDouyinPlayback && !isDouyinVod) return null;
+    parsed.hash = "";
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeDouyinCoverUrl(value) {
+  if (typeof value !== "string" || !value.trim() || value.length > 8192) return "";
+  try {
+    const parsed = new URL(value.trim());
+    if (
+      parsed.protocol !== "https:"
+      || parsed.username
+      || parsed.password
+      || parsed.port
+      || !hostnameAtBoundary(parsed.hostname, "douyinpic.com")
+    ) {
+      return "";
+    }
+    parsed.hash = "";
+    return parsed.href;
+  } catch {
+    return "";
+  }
+}
+
+function isPublicNetworkAddress(address) {
+  const family = isIP(address);
+  if (!family) return false;
+  if (family === 6 && (
+    address.includes(".")
+    || address.toLowerCase().startsWith("::ffff:")
+    || /^(?:0{1,4}:){5}ffff:/i.test(address)
+  )) return false;
+  return !NON_PUBLIC_NETWORKS.check(address, family === 4 ? "ipv4" : "ipv6");
+}
+
+async function assertPublicMediaTarget(target) {
+  const records = await dns.lookup(target.hostname, { all: true, verbatim: true });
+  if (!records.length || records.some((record) => !isPublicNetworkAddress(record.address))) {
+    throw new Error("Resolved media host is not publicly routable");
+  }
+}
+
+async function fetchAuthenticatedMedia(platform, pageUrl, initialMediaUrl) {
+  const platformSession = getCollectorSession(platform);
+  const visited = new Set();
+  let current = parseDouyinMediaUrl(initialMediaUrl);
+  if (!current) throw new Error("Resolved media URL is outside the approved Douyin playback boundary");
+
+  for (let redirectCount = 0; redirectCount <= MAX_COLLECTOR_MEDIA_REDIRECTS; redirectCount += 1) {
+    if (visited.has(current.href)) throw new Error("Resolved media redirect loop detected");
+    visited.add(current.href);
+    await assertPublicMediaTarget(current);
+
+    const response = await platformSession.fetch(current.href, {
+      method: "GET",
+      redirect: "manual",
+      credentials: "include",
+      headers: {
+        Accept: "video/*,*/*;q=0.8",
+        Referer: pageUrl,
+        "User-Agent": platformSession.getUserAgent(),
+      },
+    });
+
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get("location") || "";
+      await response.body?.cancel().catch(() => {});
+      if (!location) throw new Error("Resolved media redirect did not include a target");
+      if (redirectCount >= MAX_COLLECTOR_MEDIA_REDIRECTS) {
+        throw new Error("Resolved media redirected too many times");
+      }
+      let redirected;
+      try {
+        redirected = new URL(location, current);
+      } catch {
+        throw new Error("Resolved media redirect target is invalid");
+      }
+      current = parseDouyinMediaUrl(redirected.href);
+      if (!current) throw new Error("Resolved media redirect left the approved Douyin playback boundary");
+      continue;
+    }
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(`Resolved media returned unsupported redirect status ${response.status}`);
+    }
+    return { response, finalUrl: current.href };
+  }
+
+  throw new Error("Resolved media redirected too many times");
+}
+
+async function archiveAuthenticatedMedia(platform, pageUrl, mediaUrl) {
+  const { response, finalUrl } = await fetchAuthenticatedMedia(platform, pageUrl, mediaUrl);
+
+  if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`Media request failed with HTTP ${response.status}`);
+  }
+
+  const contentType = response.headers.get("content-type") || "";
+  const extension = archivedMediaExtension(contentType, finalUrl);
+  const normalizedType = contentType.split(";", 1)[0].trim().toLowerCase();
+  if (!extension || (!normalizedType.startsWith("video/") && normalizedType !== "application/octet-stream")) {
+    await response.body.cancel().catch(() => {});
+    throw new Error(`Resolved resource is not a downloadable video (${contentType || "unknown content type"})`);
+  }
+
+  const declaredSize = Number(response.headers.get("content-length") || 0);
+  if (Number.isFinite(declaredSize) && declaredSize > MAX_COLLECTOR_MEDIA_BYTES) {
+    await response.body.cancel().catch(() => {});
+    throw new Error("Resolved video exceeds the 1 GB local archive limit");
+  }
+
+  const id = createHash("sha256")
+    .update(`${platform.id}\0${pageUrl}\0${finalUrl}`)
+    .digest("hex");
+  const fileName = `${id}.${extension}`;
+  const mediaDirectory = getCollectorMediaDirectory();
+  const filePath = path.join(mediaDirectory, fileName);
+  await fs.promises.mkdir(mediaDirectory, { recursive: true });
+
+  if (fs.existsSync(filePath)) {
+    await response.body.cancel().catch(() => {});
+  } else {
+    const temporaryPath = path.join(mediaDirectory, `.${fileName}.${process.pid}.${Date.now()}.partial`);
+    let receivedBytes = 0;
+    const sizeLimiter = new Transform({
+      transform(chunk, _encoding, callback) {
+        receivedBytes += chunk.length;
+        if (receivedBytes > MAX_COLLECTOR_MEDIA_BYTES) {
+          callback(new Error("Resolved video exceeds the 1 GB local archive limit"));
+        } else {
+          callback(null, chunk);
+        }
+      },
+    });
+
+    try {
+      await pipeline(
+        Readable.fromWeb(response.body),
+        sizeLimiter,
+        fs.createWriteStream(temporaryPath, { flags: "wx" }),
+      );
+      await fs.promises.rename(temporaryPath, filePath);
+    } catch (error) {
+      await fs.promises.unlink(temporaryPath).catch(() => {});
+      throw error;
+    }
+  }
+
+  const stats = await fs.promises.stat(filePath);
+  return {
+    id,
+    localUrl: `${COLLECTOR_MEDIA_SCHEME}://asset/${fileName}`,
+    fileName,
+    mimeType: mediaMimeType(fileName),
+    bytes: stats.size,
+    archivedAt: stats.mtime.toISOString(),
+  };
+}
+
+async function saveCollectorMedia(event, request) {
+  const asset = resolveCollectorMediaUrl(request?.localUrl);
+  if (!asset || !fs.existsSync(asset.filePath)) {
+    return { ok: false, state: "not_found", reason: "local-media-not-found" };
+  }
+
+  const extension = asset.fileName.split(".").pop();
+  const requestedName = typeof request?.suggestedName === "string" ? request.suggestedName.trim() : "";
+  const safeBaseName = requestedName.length <= 180 && requestedName && !/[\\/:*?"<>|]/.test(requestedName)
+    ? requestedName
+    : "提取视频";
+  const safeName = safeBaseName.toLowerCase().endsWith(`.${extension}`)
+    ? safeBaseName
+    : `${safeBaseName}.${extension}`;
+  const parentWindow = BrowserWindow.fromWebContents(event.sender);
+  const options = {
+    title: "保存提取的视频",
+    defaultPath: path.join(app.getPath("downloads"), safeName),
+    filters: [{ name: "Video", extensions: [extension] }],
+  };
+  const result = parentWindow && !parentWindow.isDestroyed()
+    ? await dialog.showSaveDialog(parentWindow, options)
+    : await dialog.showSaveDialog(options);
+  if (result.canceled || !result.filePath) return { ok: true, state: "cancelled", saved: false };
+
+  await fs.promises.copyFile(asset.filePath, result.filePath);
+  return { ok: true, state: "saved", saved: true, path: result.filePath };
+}
+
+function withTimeout(promise, milliseconds, message) {
+  let timeout;
+  return Promise.race([
+    promise.finally(() => clearTimeout(timeout)),
+    new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error(message)), milliseconds);
+    }),
+  ]);
+}
+
+async function inspectDouyinPage(resolverWindow) {
+  return resolverWindow.webContents.executeJavaScript(`(async () => {
+    const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+    const isVisible = (element) => {
+      if (!element) return false;
+      const style = getComputedStyle(element);
+      const bounds = element.getBoundingClientRect();
+      return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) !== 0
+        && bounds.width > 0 && bounds.height > 0;
+    };
+    const normalizeUrl = (value) => {
+      if (typeof value !== "string" || !value.trim()) return "";
+      let candidate = value.trim();
+      if (/^https?%3a/i.test(candidate)) {
+        try { candidate = decodeURIComponent(candidate); } catch {}
+      }
+      try {
+        const parsed = new URL(candidate, location.href);
+        return ["http:", "https:"].includes(parsed.protocol) ? parsed.href : "";
+      } catch {
+        return "";
+      }
+    };
+    const collectUrls = (value, output, depth = 0) => {
+      if (depth > 5 || value == null) return;
+      if (typeof value === "string") {
+        const url = normalizeUrl(value);
+        if (url) output.add(url);
+        return;
+      }
+      if (Array.isArray(value)) {
+        value.forEach((item) => collectUrls(item, output, depth + 1));
+        return;
+      }
+      if (typeof value === "object") {
+        ["url", "src", "urlList", "url_list", "urls", "playUrl", "play_url", "downloadUrl", "download_url"]
+          .forEach((key) => collectUrls(value[key], output, depth + 1));
+      }
+    };
+    const parseRenderData = () => {
+      const node = document.querySelector("#RENDER_DATA");
+      if (!node?.textContent) return null;
+      const source = node.textContent.trim();
+      for (const candidate of [source, (() => { try { return decodeURIComponent(source); } catch { return ""; } })()]) {
+        if (!candidate) continue;
+        try { return JSON.parse(candidate); } catch {}
+      }
+      return null;
+    };
+    const detectGates = () => {
+      const overlays = [...document.querySelectorAll('[role="dialog"], [class*="modal"], [class*="mask"], [class*="popup"]')]
+        .filter(isVisible);
+      const loginPromptDetected = overlays.some((element) => /(登录|扫码登录|手机号登录)/.test(element.innerText || ""))
+        || [...document.querySelectorAll('input[type="password"]')].some(isVisible);
+      const challengeDetected = overlays.some((element) => /(完成验证|拖动滑块|安全验证|验证码|请进行验证)/.test(element.innerText || ""))
+        || [...document.querySelectorAll('iframe[src*="verify"], iframe[src*="captcha"], [id*="captcha"], [class*="captcha"], [class*="verify-dialog"], [class*="verifyDialog"], [class*="verify-mask"]')]
+          .some(isVisible);
+      return { loginPromptDetected, challengeDetected };
+    };
+
+    const deadline = Date.now() + 9000;
+    let renderData;
+    let gates;
+    let detailSeenAt = 0;
+    do {
+      renderData = parseRenderData();
+      gates = detectGates();
+      if (gates.loginPromptDetected || gates.challengeDetected) break;
+      if (renderData?.app?.videoDetail && !detailSeenAt) detailSeenAt = Date.now();
+      if (detailSeenAt && Date.now() - detailSeenAt >= 1200) break;
+      await delay(250);
+    } while (Date.now() < deadline);
+
+    const detail = renderData?.app?.videoDetail || null;
+    const video = detail?.video || detail?.videoInfo || {};
+    const download = detail?.download || {};
+    const authorInfo = detail?.authorInfo || detail?.author || {};
+    const detailMediaUrls = new Set();
+    let hasBlobSource = false;
+
+    document.querySelectorAll("video").forEach((element) => {
+      [element.currentSrc, element.src, ...[...element.querySelectorAll("source")].map((source) => source.src)]
+        .forEach((value) => {
+          if (typeof value === "string" && value.startsWith("blob:")) hasBlobSource = true;
+        });
+    });
+
+    [
+      download.url,
+      download.urlList,
+      download.url_list,
+      download.downloadUrl,
+      download.download_url,
+      video.downloadAddr,
+      video.download_addr,
+      video.playAddr,
+      video.play_addr,
+      video.playApi,
+      video.playUrl,
+      video.play_url,
+      video.bitRateList,
+      video.bit_rate,
+    ]
+      .forEach((value) => collectUrls(value, detailMediaUrls));
+
+    const coverUrls = new Set();
+    [video.cover, video.originCover, video.origin_cover, detail?.cover]
+      .forEach((value) => collectUrls(value, coverUrls));
+    const durationValue = Number(video.duration ?? detail?.duration ?? 0);
+    const widthValue = Number(video.width ?? detail?.width ?? 0);
+    const heightValue = Number(video.height ?? detail?.height ?? 0);
+    const downloadAllowed = download.allowDownload === true;
+
+    return {
+      pageTitle: document.title || "",
+      pageDescription: document.querySelector('meta[name="description"], meta[property="og:description"]')?.content || "",
+      loginPromptDetected: Boolean(gates?.loginPromptDetected),
+      challengeDetected: Boolean(gates?.challengeDetected),
+      detailFound: Boolean(detail),
+      metadata: detail ? {
+        id: String(detail.awemeId || detail.aweme_id || detail.id || ""),
+        title: String(detail.desc || detail.title || ""),
+        author: {
+          id: String(authorInfo.uid || authorInfo.userId || authorInfo.user_id || ""),
+          secUid: String(authorInfo.secUid || authorInfo.sec_uid || ""),
+          nickname: String(authorInfo.nickname || authorInfo.nickName || ""),
+        },
+        durationMs: Number.isFinite(durationValue) && durationValue > 0 ? durationValue : null,
+        width: Number.isFinite(widthValue) && widthValue > 0 ? widthValue : null,
+        height: Number.isFinite(heightValue) && heightValue > 0 ? heightValue : null,
+        coverUrl: [...coverUrls][0] || "",
+        downloadAllowed,
+        play: {
+          available: detailMediaUrls.size > 0 || hasBlobSource,
+          candidateCount: detailMediaUrls.size,
+          bitrateVariantCount: Array.isArray(video.bitRateList)
+            ? video.bitRateList.length
+            : Array.isArray(video.bit_rate)
+              ? video.bit_rate.length
+              : 0,
+          format: String(video.format || video.mimeType || ""),
+          ratio: String(video.ratio || ""),
+          hasBlobSource,
+        },
+      } : null,
+      detailMediaUrls: [...detailMediaUrls].slice(0, 24),
+    };
+  })()`, true);
+}
+
+async function resolveAuthenticatedPage(request) {
+  const platform = getCollectorPlatform(request?.platform);
+  const requestedUrl = platform ? parseCollectorResolverUrl(request?.url, platform) : null;
+  const resolvedAt = new Date().toISOString();
+  if (!platform) {
+    return { ok: false, state: "unsupported", code: "UNSUPPORTED_PLATFORM", resolvedAt };
+  }
+  if (!requestedUrl) {
+    return {
+      ok: false,
+      platform: platform.id,
+      state: "invalid_url",
+      code: "INVALID_PLATFORM_URL",
+      resolvedAt,
+    };
+  }
+  if (platform.id !== "douyin") {
+    return {
+      ok: false,
+      platform: platform.id,
+      state: "parser_unsupported",
+      code: "PLATFORM_PARSER_NOT_IMPLEMENTED",
+      resolvedAt,
+    };
+  }
+
+  const loginStatus = await getPlatformLoginStatus(platform.id);
+  if (!loginStatus.authenticated) {
+    return {
+      ok: false,
+      platform: platform.id,
+      state: "login_required",
+      code: "LOGIN_REQUIRED",
+      loginStatus,
+      resolvedAt,
+    };
+  }
+
+  const platformSession = getCollectorSession(platform);
+  const resolverWindow = new BrowserWindow({
+    width: 1280,
+    height: 900,
+    show: false,
+    paintWhenInitiallyHidden: true,
+    webPreferences: {
+      session: platformSession,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+      safeDialogs: true,
+    },
+  });
+
+  resolverWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  resolverWindow.webContents.on("will-attach-webview", (event) => event.preventDefault());
+  const keepNavigationOnPlatform = (event, url) => {
+    if (!parsePlatformLoginNavigationUrl(url, platform)) event.preventDefault();
+  };
+  resolverWindow.webContents.on("will-navigate", keepNavigationOnPlatform);
+  resolverWindow.webContents.on("will-redirect", keepNavigationOnPlatform);
+
+  try {
+    await withTimeout(
+      resolverWindow.loadURL(requestedUrl.href),
+      20000,
+      "Timed out while loading the platform page",
+    );
+    const page = await withTimeout(
+      inspectDouyinPage(resolverWindow),
+      15000,
+      "Timed out while reading the platform page",
+    );
+    const expectedVideoId = douyinVideoIdFromUrl(requestedUrl);
+    const canonicalUrl = `https://www.douyin.com/video/${expectedVideoId}`;
+    const publicMetadata = {
+      ...(page.metadata || {}),
+      coverUrl: sanitizeDouyinCoverUrl(page.metadata?.coverUrl),
+      pageTitle: page.pageTitle,
+      pageDescription: page.pageDescription,
+      canonicalUrl,
+    };
+
+    if (page.challengeDetected) {
+      return {
+        ok: false,
+        platform: platform.id,
+        state: "challenge_required",
+        code: "CHALLENGE_REQUIRED",
+        metadata: publicMetadata,
+        message: "平台要求人工完成安全验证",
+        resolvedAt,
+      };
+    }
+    if (page.loginPromptDetected) {
+      return {
+        ok: false,
+        platform: platform.id,
+        state: "login_required",
+        code: "LOGIN_REQUIRED",
+        metadata: publicMetadata,
+        message: "当前会话已无法渲染视频详情，请重新登录抖音",
+        resolvedAt,
+      };
+    }
+    if (!page.detailFound || !page.metadata) {
+      return {
+        ok: false,
+        platform: platform.id,
+        state: "metadata_not_found",
+        code: "VIDEO_METADATA_NOT_FOUND",
+        metadata: publicMetadata,
+        message: "页面已加载，但未找到可验证的视频详情数据",
+        resolvedAt,
+      };
+    }
+    if (!expectedVideoId || page.metadata.id !== expectedVideoId) {
+      return {
+        ok: false,
+        platform: platform.id,
+        state: "metadata_mismatch",
+        code: "VIDEO_ID_MISMATCH",
+        metadata: publicMetadata,
+        message: "页面返回的视频与请求链接不一致",
+        resolvedAt,
+      };
+    }
+    if (page.metadata.downloadAllowed !== true) {
+      return {
+        ok: false,
+        platform: platform.id,
+        state: "download_not_allowed",
+        code: "DOWNLOAD_NOT_ALLOWED",
+        metadata: publicMetadata,
+        message: "发布者或平台未允许下载该视频",
+        resolvedAt,
+      };
+    }
+
+    const candidateUrls = [...new Set(
+      (Array.isArray(page.detailMediaUrls) ? page.detailMediaUrls : [])
+        .map((value) => parseDouyinMediaUrl(value)?.href || "")
+        .filter(Boolean),
+    )];
+    const archiveErrors = [];
+    for (const candidateUrl of candidateUrls.slice(0, 8)) {
+      try {
+        const localAsset = await archiveAuthenticatedMedia(platform, canonicalUrl, candidateUrl);
+        return {
+          ok: true,
+          platform: platform.id,
+          state: "resolved",
+          code: "VIDEO_ARCHIVED",
+          metadata: publicMetadata,
+          localAsset,
+          resolvedAt,
+        };
+      } catch (error) {
+        archiveErrors.push(error.message);
+      }
+    }
+
+    return {
+      ok: false,
+      platform: platform.id,
+      state: candidateUrls.length ? "archive_failed" : "media_not_found",
+      code: candidateUrls.length ? "VIDEO_ARCHIVE_FAILED" : "VIDEO_MEDIA_NOT_FOUND",
+      metadata: publicMetadata,
+      message: candidateUrls.length
+        ? "已解析视频信息，但无法安全归档媒体文件"
+        : "已解析视频信息，但未找到可下载的视频流",
+      attempts: archiveErrors.length,
+      resolvedAt,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      platform: platform.id,
+      state: "error",
+      code: "PAGE_RESOLUTION_FAILED",
+      message: error.message,
+      resolvedAt,
+    };
+  } finally {
+    if (!resolverWindow.isDestroyed()) resolverWindow.destroy();
+  }
 }
 
 function startLocalApi() {
@@ -52,6 +1130,10 @@ function createMainWindow() {
       sandbox: true,
     },
   });
+  mainWindow = window;
+  window.once("closed", () => {
+    if (mainWindow === window) mainWindow = null;
+  });
 
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (isExternalUrl(url)) shell.openExternal(url);
@@ -73,14 +1155,67 @@ function createMainWindow() {
     if (!SMOKE_MODE) return;
 
     try {
-      const state = await window.webContents.executeJavaScript(`({
-        title: document.title,
-        heading: document.querySelector('h1')?.textContent || '',
-        imageCount: document.images.length,
-        loadedImages: [...document.images].filter((image) => image.complete && image.naturalWidth > 0).length
-      })`);
+      const state = await window.webContents.executeJavaScript(`(async () => {
+        const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+        const deadline = Date.now() + 20000;
+        let authenticatedVia = "existing-session";
+        let loginSubmitted = false;
 
-      if (state.heading !== "视频模型调用" || state.loadedImages !== state.imageCount) {
+        while (Date.now() < deadline) {
+          const heading = document.querySelector("h1")?.textContent?.trim() || "";
+
+          if (heading === "选择你的身份" && !loginSubmitted) {
+            const identityButtons = [...document.querySelectorAll("button.identity-option")];
+            const adminButton = identityButtons.find((button) =>
+              button.querySelector("b")?.textContent?.trim().toLowerCase() === "admin"
+            );
+            if (!adminButton) throw new Error("Auth gate did not provide the Admin identity");
+
+            adminButton.click();
+            await delay(50);
+            const submitButton = document.querySelector("button.auth-submit");
+            if (!submitButton || submitButton.disabled) {
+              throw new Error("Auth gate Admin submit button is unavailable");
+            }
+            authenticatedVia = "admin-selection";
+            loginSubmitted = true;
+            submitButton.click();
+          } else if (heading !== "选择你的身份") {
+            const retryButton = document.querySelector(".auth-error-block button");
+            if (retryButton && !retryButton.disabled) retryButton.click();
+          }
+
+          if (document.querySelector(".app-shell")) break;
+          await delay(100);
+        }
+
+        while (Date.now() < deadline) {
+          const images = [...document.images];
+          const heading = document.querySelector(".page-header h1")?.textContent?.trim() || "";
+          const loadedImages = images.filter((image) => image.complete && image.naturalWidth > 0).length;
+          if (heading === "视频模型调用" && loadedImages === images.length) {
+            return {
+              title: document.title,
+              heading,
+              imageCount: images.length,
+              loadedImages,
+              authenticatedVia
+            };
+          }
+          await delay(100);
+        }
+
+        return {
+          title: document.title,
+          heading: document.querySelector("h1")?.textContent?.trim() || "",
+          imageCount: document.images.length,
+          loadedImages: [...document.images].filter((image) => image.complete && image.naturalWidth > 0).length,
+          authenticatedVia,
+          timedOut: true
+        };
+      })()`);
+
+      if (state.timedOut || state.heading !== "视频模型调用" || state.loadedImages !== state.imageCount) {
         throw new Error(`Unexpected renderer state: ${JSON.stringify(state)}`);
       }
 
@@ -112,13 +1247,30 @@ ipcMain.handle("app:getInfo", () => ({
   platform: process.platform,
 }));
 
+ipcMain.handle("collector:getPlatformLoginStatus", (_event, platform) => (
+  getPlatformLoginStatus(platform)
+));
+
+ipcMain.handle("collector:openPlatformLogin", (event, request) => (
+  openPlatformLogin(request, BrowserWindow.fromWebContents(event.sender))
+));
+
+ipcMain.handle("collector:resolveAuthenticatedPage", (_event, request) => (
+  resolveAuthenticatedPage(request)
+));
+
+ipcMain.handle("collector:saveMedia", (event, request) => (
+  saveCollectorMedia(event, request)
+));
+
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  registerCollectorMediaProtocol();
   startLocalApi();
   createMainWindow();
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
   });
 });
 

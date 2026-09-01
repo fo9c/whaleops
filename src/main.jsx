@@ -6,6 +6,9 @@ import "./video-generation.css";
 import "./text-tool.css";
 import "./image-tool.css";
 import "./asset-library.css";
+import "./collection-libraries.css";
+import "./auth.css";
+import "./data-collection.css";
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>

@@ -9,10 +9,16 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const dataDirectory = process.env.YINGYAN_DATA_DIR || path.join(projectRoot, ".data");
 const assetsDirectory = path.join(dataDirectory, "assets");
 const referencesDirectory = path.join(dataDirectory, "references");
+const videoInputsDirectory = path.join(dataDirectory, "video-inputs");
+const materialsDirectory = path.join(dataDirectory, "materials");
+const charactersDirectory = path.join(dataDirectory, "characters");
 
 fs.mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(assetsDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(referencesDirectory, { recursive: true, mode: 0o700 });
+fs.mkdirSync(videoInputsDirectory, { recursive: true, mode: 0o700 });
+fs.mkdirSync(materialsDirectory, { recursive: true, mode: 0o700 });
+fs.mkdirSync(charactersDirectory, { recursive: true, mode: 0o700 });
 
 const databasePath = path.join(dataDirectory, "yingyan.db");
 const database = new DatabaseSync(databasePath);
@@ -140,6 +146,130 @@ database.exec(`
     PRIMARY KEY (kind, source_run_id, source_index)
   );
 
+  CREATE TABLE IF NOT EXISTS app_users (
+    id TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member')),
+    avatar_color TEXT NOT NULL DEFAULT '#4D6BFE',
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_by_user_id TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS auth_sessions (
+    id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL REFERENCES app_users(id),
+    device_id TEXT,
+    client_instance_id TEXT,
+    ip_address TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_auth_sessions_device_created
+  ON auth_sessions(device_id, created_at DESC);
+
+  CREATE INDEX IF NOT EXISTS idx_auth_sessions_ip_created
+  ON auth_sessions(ip_address, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS device_bindings (
+    device_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES app_users(id),
+    source TEXT NOT NULL DEFAULT 'identity_create',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_device_bindings_user
+  ON device_bindings(user_id);
+
+  CREATE TABLE IF NOT EXISTS audit_events (
+    id TEXT PRIMARY KEY,
+    action TEXT NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('success', 'failure')),
+    actor_user_id TEXT,
+    actor_name TEXT,
+    actor_role TEXT,
+    session_id TEXT,
+    device_id TEXT,
+    client_instance_id TEXT,
+    ip_address TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    target_type TEXT,
+    target_id TEXT,
+    details_json TEXT NOT NULL DEFAULT '{}',
+    error_message TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_audit_events_created
+  ON audit_events(created_at DESC);
+
+  CREATE INDEX IF NOT EXISTS idx_audit_events_actor_created
+  ON audit_events(actor_user_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS materials (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL REFERENCES app_users(id),
+    source_asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+    source_type TEXT NOT NULL DEFAULT 'upload' CHECK (source_type IN ('upload', 'generated')),
+    kind TEXT NOT NULL DEFAULT 'image' CHECK (kind IN ('image', 'video')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'ready', 'failed')),
+    title TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    original_name TEXT NOT NULL DEFAULT '',
+    local_file TEXT UNIQUE,
+    mime_type TEXT,
+    byte_size INTEGER,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(owner_user_id, source_asset_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_materials_owner_kind_created
+  ON materials(owner_user_id, kind, created_at DESC);
+
+  CREATE INDEX IF NOT EXISTS idx_materials_source_asset
+  ON materials(source_asset_id);
+
+  CREATE TABLE IF NOT EXISTS characters (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT REFERENCES app_users(id),
+    is_system INTEGER NOT NULL DEFAULT 0 CHECK (is_system IN (0, 1)),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'ready', 'failed')),
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    builtin_key TEXT,
+    original_name TEXT NOT NULL DEFAULT '',
+    local_file TEXT UNIQUE,
+    mime_type TEXT,
+    byte_size INTEGER,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (is_system = 1 OR owner_user_id IS NOT NULL)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_characters_system_owner_created
+  ON characters(is_system, owner_user_id, created_at DESC);
+
+  CREATE TRIGGER IF NOT EXISTS audit_events_reject_update
+  BEFORE UPDATE ON audit_events BEGIN
+    SELECT RAISE(ABORT, 'audit_events is append-only');
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS audit_events_reject_delete
+  BEFORE DELETE ON audit_events BEGIN
+    SELECT RAISE(ABORT, 'audit_events is append-only');
+  END;
+
   PRAGMA optimize;
 `);
 
@@ -150,6 +280,54 @@ if (!modelRunColumns.some((column) => column.name === "request_json")) {
 const conversationColumns = database.prepare("PRAGMA table_info(conversations)").all();
 if (!conversationColumns.some((column) => column.name === "system_prompt")) {
   database.exec("ALTER TABLE conversations ADD COLUMN system_prompt TEXT NOT NULL DEFAULT ''");
+}
+
+function ensureColumn(table, name, declaration) {
+  const columns = database.prepare(`PRAGMA table_info(${table})`).all();
+  if (!columns.some((column) => column.name === name)) {
+    database.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${declaration}`);
+  }
+}
+
+ensureColumn("conversations", "owner_user_id", "TEXT");
+ensureColumn("model_runs", "owner_user_id", "TEXT");
+ensureColumn("image_runs", "owner_user_id", "TEXT");
+ensureColumn("video_runs", "owner_user_id", "TEXT");
+ensureColumn("assets", "owner_user_id", "TEXT");
+ensureColumn("auth_sessions", "client_instance_id", "TEXT");
+ensureColumn("audit_events", "client_instance_id", "TEXT");
+ensureColumn("materials", "source_type", "TEXT NOT NULL DEFAULT 'upload'");
+database.prepare("UPDATE materials SET source_type = 'generated' WHERE source_asset_id IS NOT NULL AND source_type != 'generated'").run();
+
+const DEFAULT_USERS = [
+  ["admin", "Admin", "admin", "#4D6BFE"],
+  ["xiao-chen", "小陈", "member", "#2F7DE1"],
+  ["operations", "运营同学", "member", "#159A8C"],
+];
+const insertDefaultUser = database.prepare(`
+  INSERT OR IGNORE INTO app_users (
+    id, display_name, role, avatar_color, is_active, created_by_user_id, created_at
+  ) VALUES (?, ?, ?, ?, 1, NULL, ?)
+`);
+for (const [id, name, role, avatarColor] of DEFAULT_USERS) {
+  insertDefaultUser.run(id, name, role, avatarColor, new Date().toISOString());
+}
+
+const DEFAULT_CHARACTERS = [
+  ["system-character-urban", "林澈", "真人模特", "都市通勤风格，适合服饰、美妆与生活方式内容。", ["通勤", "生活方式"], "urban-presenter"],
+  ["system-character-sport", "Mia", "真人模特", "活力运动风格，适合健身、户外与功能性商品。", ["运动", "户外"], "sport-presenter"],
+  ["system-character-digital", "Noa", "品牌数字人", "简洁中性的品牌数字人，适合科技、家电与产品讲解。", ["数字人", "科技"], "brand-digital-human"],
+];
+const insertDefaultCharacter = database.prepare(`
+  INSERT OR IGNORE INTO characters (
+    id, owner_user_id, is_system, status, name, category, description,
+    tags_json, builtin_key, original_name, local_file, mime_type,
+    byte_size, metadata_json, created_at, updated_at
+  ) VALUES (?, NULL, 1, 'ready', ?, ?, ?, ?, ?, '', NULL, NULL, NULL, '{}', ?, ?)
+`);
+for (const [id, name, category, description, tags, builtinKey] of DEFAULT_CHARACTERS) {
+  const now = new Date().toISOString();
+  insertDefaultCharacter.run(id, name, category, description, JSON.stringify(tags), builtinKey, now, now);
 }
 
 const secretPath = path.join(dataDirectory, "local-secret.key");
@@ -189,6 +367,419 @@ function decrypt(row) {
 
 function providerRow() {
   return database.prepare("SELECT * FROM provider_configs WHERE id = 1").get();
+}
+
+function mapUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.displayName,
+    role: row.role,
+    avatarColor: row.avatarColor,
+    isActive: Boolean(row.isActive),
+    createdByUserId: row.createdByUserId || null,
+    createdAt: row.createdAt,
+  };
+}
+
+const USER_COLUMNS = `
+  id, display_name AS displayName, role, avatar_color AS avatarColor,
+  is_active AS isActive, created_by_user_id AS createdByUserId,
+  created_at AS createdAt
+`;
+
+export function listAppUsers() {
+  return database.prepare(`
+    SELECT ${USER_COLUMNS}
+    FROM app_users
+    WHERE is_active = 1
+    ORDER BY CASE id WHEN 'admin' THEN 0 WHEN 'xiao-chen' THEN 1 WHEN 'operations' THEN 2 ELSE 3 END,
+             created_at ASC
+  `).all().map(mapUser);
+}
+
+export function getAppUser(id) {
+  return mapUser(database.prepare(`
+    SELECT ${USER_COLUMNS}
+    FROM app_users
+    WHERE id = ? AND is_active = 1
+  `).get(id));
+}
+
+function avatarColorFor(value) {
+  const colors = ["#4D6BFE", "#2F7DE1", "#159A8C", "#7A5AF8", "#D97706", "#DB3B67"];
+  const hash = [...value].reduce((total, character) => ((total * 31) + character.codePointAt(0)) >>> 0, 7);
+  return colors[hash % colors.length];
+}
+
+export function createAppUser({ name, role = "member", avatarColor = null, createdByUserId = null }) {
+  const displayName = typeof name === "string" ? name.trim().replace(/\s+/g, " ") : "";
+  if (!displayName) throw new Error("请输入用户名称");
+  if (displayName.length > 24) throw new Error("用户名称不能超过 24 个字符");
+  const normalizedRole = role === "admin" ? "admin" : "member";
+  const normalizedColor = /^#[0-9a-f]{6}$/i.test(avatarColor || "") ? avatarColor : avatarColorFor(displayName);
+  const id = crypto.randomUUID();
+  database.prepare(`
+    INSERT INTO app_users (
+      id, display_name, role, avatar_color, is_active, created_by_user_id, created_at
+    ) VALUES (?, ?, ?, ?, 1, ?, ?)
+  `).run(id, displayName, normalizedRole, normalizedColor, createdByUserId, new Date().toISOString());
+  return getAppUser(id);
+}
+
+function mapDeviceBinding(row) {
+  if (!row) return null;
+  return {
+    deviceId: row.deviceId,
+    userId: row.userId,
+    source: row.source,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    user: row.displayName ? mapUser({
+      id: row.userId,
+      displayName: row.displayName,
+      role: row.userRole,
+      avatarColor: row.avatarColor,
+      isActive: row.userIsActive,
+      createdByUserId: row.userCreatedByUserId,
+      createdAt: row.userCreatedAt,
+    }) : null,
+  };
+}
+
+const DEVICE_BINDING_COLUMNS = `
+  b.device_id AS deviceId, b.user_id AS userId, b.source,
+  b.created_at AS createdAt, b.updated_at AS updatedAt,
+  u.display_name AS displayName, u.role AS userRole, u.avatar_color AS avatarColor,
+  u.is_active AS userIsActive, u.created_by_user_id AS userCreatedByUserId,
+  u.created_at AS userCreatedAt
+`;
+
+export function getDeviceBinding(deviceId) {
+  if (typeof deviceId !== "string" || !deviceId.trim()) return null;
+  return mapDeviceBinding(database.prepare(`
+    SELECT ${DEVICE_BINDING_COLUMNS}
+    FROM device_bindings b
+    LEFT JOIN app_users u ON u.id = b.user_id
+    WHERE b.device_id = ?
+  `).get(deviceId.trim()));
+}
+
+export function hasBoundAdminIdentity() {
+  return Boolean(database.prepare(`
+    SELECT 1
+    FROM device_bindings b
+    JOIN app_users u ON u.id = b.user_id
+    WHERE u.is_active = 1 AND u.role = 'admin'
+    LIMIT 1
+  `).get());
+}
+
+function deviceBindingError(message, code, statusCode) {
+  const error = new Error(message);
+  error.code = code;
+  error.statusCode = statusCode;
+  return error;
+}
+
+export function bindDeviceIdentity({ deviceId, userId, source = "manual" }) {
+  const normalizedDeviceId = typeof deviceId === "string" ? deviceId.trim() : "";
+  if (!normalizedDeviceId) {
+    throw deviceBindingError("无法识别当前设备", "DEVICE_ID_REQUIRED", 400);
+  }
+  const user = getAppUser(userId);
+  if (!user) throw deviceBindingError("用户不存在或已停用", "USER_NOT_FOUND", 404);
+  const existing = getDeviceBinding(normalizedDeviceId);
+  if (existing) {
+    if (existing.userId === user.id) return existing;
+    throw deviceBindingError("当前设备已绑定其他身份", "DEVICE_ALREADY_BOUND", 409);
+  }
+  const now = new Date().toISOString();
+  try {
+    database.prepare(`
+      INSERT INTO device_bindings (device_id, user_id, source, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(normalizedDeviceId, user.id, String(source || "manual").slice(0, 80), now, now);
+  } catch (error) {
+    if (/UNIQUE constraint failed: device_bindings\.device_id/i.test(error.message)) {
+      throw deviceBindingError("当前设备已绑定身份", "DEVICE_ALREADY_BOUND", 409);
+    }
+    throw error;
+  }
+  return getDeviceBinding(normalizedDeviceId);
+}
+
+export function createDeviceBoundUser({ deviceId, name, role = "member", avatarColor = null }) {
+  const normalizedDeviceId = typeof deviceId === "string" ? deviceId.trim() : "";
+  if (!normalizedDeviceId) {
+    throw deviceBindingError("无法识别当前设备", "DEVICE_ID_REQUIRED", 400);
+  }
+
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    if (getDeviceBinding(normalizedDeviceId)) {
+      throw deviceBindingError("当前设备已有绑定身份，不能再创建", "DEVICE_ALREADY_BOUND", 409);
+    }
+    const user = createAppUser({
+      name,
+      role: role === "admin" ? "admin" : "member",
+      avatarColor,
+      createdByUserId: null,
+    });
+    const now = new Date().toISOString();
+    database.prepare(`
+      INSERT INTO device_bindings (device_id, user_id, source, created_at, updated_at)
+      VALUES (?, ?, 'identity_create', ?, ?)
+    `).run(normalizedDeviceId, user.id, now, now);
+    database.exec("COMMIT");
+    return { user, binding: getDeviceBinding(normalizedDeviceId) };
+  } catch (error) {
+    try { database.exec("ROLLBACK"); } catch {}
+    if (/UNIQUE constraint failed: app_users\.display_name/i.test(error.message)) {
+      throw deviceBindingError("该用户名称已存在", "USER_NAME_EXISTS", 409);
+    }
+    if (/UNIQUE constraint failed: device_bindings\.device_id/i.test(error.message)) {
+      throw deviceBindingError("当前设备已有绑定身份，不能再创建", "DEVICE_ALREADY_BOUND", 409);
+    }
+    throw error;
+  }
+}
+
+function tokenHash(token) {
+  return crypto.createHash("sha256").update(String(token || ""), "utf8").digest("hex");
+}
+
+function mapSession(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    userId: row.userId,
+    deviceId: row.deviceId || null,
+    clientInstanceId: row.clientInstanceId || null,
+    ipAddress: row.ipAddress || "",
+    userAgent: row.userAgent || "",
+    createdAt: row.createdAt,
+    expiresAt: row.expiresAt,
+    revokedAt: row.revokedAt || null,
+    user: row.displayName ? mapUser({
+      id: row.userId,
+      displayName: row.displayName,
+      role: row.userRole,
+      avatarColor: row.avatarColor,
+      isActive: row.userIsActive,
+      createdByUserId: row.userCreatedByUserId,
+      createdAt: row.userCreatedAt,
+    }) : null,
+  };
+}
+
+const SESSION_COLUMNS = `
+  s.id, s.user_id AS userId, s.device_id AS deviceId,
+  s.client_instance_id AS clientInstanceId,
+  s.ip_address AS ipAddress, s.user_agent AS userAgent,
+  s.created_at AS createdAt, s.expires_at AS expiresAt, s.revoked_at AS revokedAt,
+  u.display_name AS displayName, u.role AS userRole, u.avatar_color AS avatarColor,
+  u.is_active AS userIsActive, u.created_by_user_id AS userCreatedByUserId,
+  u.created_at AS userCreatedAt
+`;
+
+export function createAuthSession({ userId, deviceId = null, clientInstanceId = null, ipAddress = "", userAgent = "", maxAgeSeconds = 30 * 24 * 60 * 60 }) {
+  const user = getAppUser(userId);
+  if (!user) throw new Error("用户不存在或已停用");
+  const token = crypto.randomBytes(32).toString("base64url");
+  const id = crypto.randomUUID();
+  const createdAt = new Date();
+  const expiresAt = new Date(createdAt.getTime() + maxAgeSeconds * 1000);
+  database.prepare(`
+    INSERT INTO auth_sessions (
+      id, token_hash, user_id, device_id, client_instance_id, ip_address, user_agent,
+      created_at, expires_at, revoked_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+  `).run(
+    id,
+    tokenHash(token),
+    user.id,
+    deviceId || null,
+    clientInstanceId || null,
+    String(ipAddress || "").slice(0, 128),
+    String(userAgent || "").slice(0, 1024),
+    createdAt.toISOString(),
+    expiresAt.toISOString(),
+  );
+  return {
+    token,
+    session: mapSession(database.prepare(`
+      SELECT ${SESSION_COLUMNS}
+      FROM auth_sessions s
+      JOIN app_users u ON u.id = s.user_id
+      WHERE s.id = ?
+    `).get(id)),
+  };
+}
+
+export function getAuthSession(token) {
+  if (typeof token !== "string" || token.length < 32 || token.length > 256) return null;
+  return mapSession(database.prepare(`
+    SELECT ${SESSION_COLUMNS}
+    FROM auth_sessions s
+    JOIN app_users u ON u.id = s.user_id
+    WHERE s.token_hash = ?
+      AND s.revoked_at IS NULL
+      AND s.expires_at > ?
+      AND u.is_active = 1
+  `).get(tokenHash(token), new Date().toISOString()));
+}
+
+export function revokeAuthSession(token) {
+  const session = getAuthSession(token);
+  if (!session) return null;
+  database.prepare(`
+    UPDATE auth_sessions SET revoked_at = ?
+    WHERE id = ? AND revoked_at IS NULL
+  `).run(new Date().toISOString(), session.id);
+  return session;
+}
+
+export function getSuggestedUser({ deviceId = null, ipAddress = "" } = {}) {
+  void ipAddress;
+  return getDeviceBinding(deviceId)?.user || null;
+}
+
+const SENSITIVE_AUDIT_KEYS = new Set([
+  "apikey", "authorization", "cookie", "password", "secret", "clientsecret",
+  "token", "accesstoken", "refreshtoken", "sessiontoken", "idtoken", "authtoken",
+  "credential", "credentials", "b64json", "base64", "dataurl",
+]);
+const BASE64_DATA_URL = /^data:[^;,]*;base64,/i;
+const POSSIBLE_ENCODED_BLOB = /^[A-Za-z0-9+/_=-]+$/;
+
+function sensitiveAuditKey(key) {
+  return SENSITIVE_AUDIT_KEYS.has(String(key || "").replace(/[^a-z0-9]/gi, "").toLowerCase());
+}
+
+function redactAuditText(value) {
+  let text = String(value || "");
+  text = text
+    .replace(/data:[^;,\s]+;base64,[A-Za-z0-9+/=_-]+/gi, "<base64 omitted>")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer <redacted>")
+    .replace(/((?:api[-_]?key|authorization|cookie|password|secret|token|credential)[\"']?\s*[:=]\s*)[\"']?[^\"',}\s]+/gi, "$1<redacted>")
+    .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, "<api key redacted>");
+  try {
+    const url = new URL(text);
+    if ([...url.searchParams.keys()].some((key) => /(signature|credential|token|access[-_]?key|x-amz|security)/i.test(key))) {
+      text = `${url.origin}${url.pathname}?<signed query redacted>`;
+    }
+  } catch {}
+  return text;
+}
+
+function sanitizeAuditValue(value, key = "", depth = 0) {
+  if (sensitiveAuditKey(key)) return "<redacted>";
+  if (value === null || value === undefined || typeof value === "number" || typeof value === "boolean") return value ?? null;
+  if (typeof value === "string") {
+    if (BASE64_DATA_URL.test(value)) return "<base64 omitted>";
+    if (value.length > 1024 && POSSIBLE_ENCODED_BLOB.test(value)) return `<encoded data omitted · ${value.length} chars>`;
+    const trimmed = value.trim();
+    if (trimmed.length <= 200000 && ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]")))) {
+      try { return sanitizeAuditValue(JSON.parse(trimmed), key, depth + 1); } catch {}
+    }
+    return redactAuditText(value).slice(0, 20000);
+  }
+  if (depth >= 8) return "<nested data omitted>";
+  if (Array.isArray(value)) return value.slice(0, 100).map((item) => sanitizeAuditValue(item, key, depth + 1));
+  if (typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).slice(0, 200).map(([childKey, childValue]) => [
+      childKey,
+      sanitizeAuditValue(childValue, childKey, depth + 1),
+    ]));
+  }
+  return String(value).slice(0, 2000);
+}
+
+export function recordAuditEvent({
+  action,
+  outcome,
+  actorUserId = null,
+  actorName = null,
+  actorRole = null,
+  sessionId = null,
+  deviceId = null,
+  clientInstanceId = null,
+  ipAddress = "",
+  userAgent = "",
+  targetType = null,
+  targetId = null,
+  details = {},
+  errorMessage = null,
+}) {
+  const actor = actorUserId ? getAppUser(actorUserId) : null;
+  const safeDetails = sanitizeAuditValue(details);
+  const id = crypto.randomUUID();
+  database.prepare(`
+    INSERT INTO audit_events (
+      id, action, outcome, actor_user_id, actor_name, actor_role, session_id,
+      device_id, client_instance_id, ip_address, user_agent, target_type, target_id,
+      details_json, error_message, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    String(action || "unknown").slice(0, 120),
+    outcome === "success" ? "success" : "failure",
+    actorUserId || null,
+    actorName || actor?.name || null,
+    actorRole || actor?.role || null,
+    sessionId || null,
+    deviceId || null,
+    clientInstanceId || null,
+    String(ipAddress || "").slice(0, 128),
+    String(userAgent || "").slice(0, 1024),
+    targetType ? String(targetType).slice(0, 80) : null,
+    targetId ? String(targetId).slice(0, 160) : null,
+    JSON.stringify(safeDetails),
+    errorMessage ? redactAuditText(errorMessage).slice(0, 4000) : null,
+    new Date().toISOString(),
+  );
+  return id;
+}
+
+export function listAuditEvents({ userId = null, action = null, outcome = null, before = null, limit = 100 } = {}) {
+  const where = [];
+  const values = [];
+  if (userId) {
+    where.push("actor_user_id = ?");
+    values.push(userId);
+  }
+  if (action) {
+    where.push("action = ?");
+    values.push(action);
+  }
+  if (outcome === "success" || outcome === "failure") {
+    where.push("outcome = ?");
+    values.push(outcome);
+  }
+  if (before) {
+    where.push("created_at < ?");
+    values.push(before);
+  }
+  const normalizedLimit = Math.min(500, Math.max(1, Number(limit) || 100));
+  const rows = database.prepare(`
+    SELECT id, action, outcome, actor_user_id AS actorUserId,
+           actor_name AS actorName, actor_role AS actorRole,
+           session_id AS sessionId, device_id AS deviceId,
+           client_instance_id AS clientInstanceId,
+           ip_address AS ipAddress, user_agent AS userAgent,
+           target_type AS targetType, target_id AS targetId,
+           details_json AS detailsJson, error_message AS errorMessage,
+           created_at AS createdAt
+    FROM audit_events
+    ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+    ORDER BY created_at DESC, rowid DESC
+    LIMIT ?
+  `).all(...values, normalizedLimit);
+  return rows.map(({ detailsJson, ...event }) => ({
+    ...event,
+    details: parseJson(detailsJson, {}),
+  }));
 }
 
 export function getProvider({ includeSecret = false } = {}) {
@@ -252,21 +843,24 @@ export function saveProvider(input) {
   return getProvider();
 }
 
-export function listConversations() {
-  return database.prepare(`
-    SELECT c.id, c.title, c.model, c.created_at AS createdAt, c.updated_at AS updatedAt,
+export function listConversations(ownerUserId = null) {
+  const statement = database.prepare(`
+    SELECT c.id, c.title, c.model, c.owner_user_id AS ownerUserId,
+           c.created_at AS createdAt, c.updated_at AS updatedAt,
            COUNT(m.id) AS messageCount
     FROM conversations c
     LEFT JOIN messages m ON m.conversation_id = c.id
+    ${ownerUserId ? "WHERE c.owner_user_id = ?" : ""}
     GROUP BY c.id
     ORDER BY c.updated_at DESC
     LIMIT 50
-  `).all();
+  `);
+  return ownerUserId ? statement.all(ownerUserId) : statement.all();
 }
 
 export function getConversation(id) {
   const conversation = database.prepare(`
-    SELECT id, title, model, system_prompt AS systemPrompt,
+    SELECT id, title, model, system_prompt AS systemPrompt, owner_user_id AS ownerUserId,
            created_at AS createdAt, updated_at AS updatedAt
     FROM conversations WHERE id = ?
   `).get(id);
@@ -293,19 +887,19 @@ export function getConversation(id) {
   return { ...conversation, messages, runs };
 }
 
-export function saveExchange({ conversationId, title, model, systemPrompt = "", prompt, attachments, answer, request = null, parameters = {}, response = null, usage = null, latencyMs = null, requestId = null }) {
+export function saveExchange({ conversationId, title, model, systemPrompt = "", prompt, attachments, answer, request = null, parameters = {}, response = null, usage = null, latencyMs = null, requestId = null, ownerUserId = null }) {
   const id = conversationId || crypto.randomUUID();
   const now = new Date().toISOString();
   const exists = database.prepare("SELECT id FROM conversations WHERE id = ?").get(id);
 
   if (exists) {
-    database.prepare("UPDATE conversations SET model = ?, system_prompt = ?, updated_at = ? WHERE id = ?")
-      .run(model, systemPrompt, now, id);
+    database.prepare("UPDATE conversations SET model = ?, system_prompt = ?, owner_user_id = COALESCE(owner_user_id, ?), updated_at = ? WHERE id = ?")
+      .run(model, systemPrompt, ownerUserId, now, id);
   } else {
     database.prepare(`
-      INSERT INTO conversations (id, title, model, system_prompt, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(id, title, model, systemPrompt, now, now);
+      INSERT INTO conversations (id, title, model, system_prompt, owner_user_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(id, title, model, systemPrompt, ownerUserId, now, now);
   }
 
   const insertMessage = database.prepare(`
@@ -317,8 +911,8 @@ export function saveExchange({ conversationId, title, model, systemPrompt = "", 
   database.prepare(`
     INSERT INTO model_runs (
       id, conversation_id, model, request_json, parameters_json, response_json, usage_json,
-      latency_ms, request_id, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      latency_ms, request_id, created_at, owner_user_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     crypto.randomUUID(),
     id,
@@ -330,6 +924,7 @@ export function saveExchange({ conversationId, title, model, systemPrompt = "", 
     latencyMs,
     requestId,
     now,
+    ownerUserId,
   );
   return getConversation(id);
 }
@@ -365,18 +960,20 @@ function mapImageRun(row) {
   };
 }
 
-export function listImageRuns() {
-  return database.prepare(`
-    SELECT id, prompt, model, mode, protocol,
+export function listImageRuns(ownerUserId = null) {
+  const statement = database.prepare(`
+    SELECT id, prompt, model, mode, protocol, owner_user_id AS ownerUserId,
            result_images_json AS resultImagesJson,
            usage_json AS usageJson,
            latency_ms AS latencyMs,
            request_id AS requestId,
            created_at AS createdAt
     FROM image_runs
+    ${ownerUserId ? "WHERE owner_user_id = ?" : ""}
     ORDER BY created_at DESC
     LIMIT 50
-  `).all().map((row) => {
+  `);
+  return (ownerUserId ? statement.all(ownerUserId) : statement.all()).map((row) => {
     const resultImages = parseJson(row.resultImagesJson, []);
     return {
       id: row.id,
@@ -384,6 +981,7 @@ export function listImageRuns() {
       model: row.model,
       mode: row.mode,
       protocol: row.protocol,
+      ownerUserId: row.ownerUserId || null,
       previewImage: resultImages[0] || null,
       resultImages,
       imageCount: resultImages.length,
@@ -397,7 +995,7 @@ export function listImageRuns() {
 
 export function getImageRun(id) {
   return mapImageRun(database.prepare(`
-    SELECT id, prompt, model, mode, protocol,
+    SELECT id, prompt, model, mode, protocol, owner_user_id AS ownerUserId,
            input_images_json AS inputImagesJson,
            request_json AS requestJson,
            parameters_json AS parametersJson,
@@ -426,14 +1024,15 @@ export function saveImageRun({
   usage = null,
   latencyMs = null,
   requestId = null,
+  ownerUserId = null,
 }) {
   const createdAt = new Date().toISOString();
   database.prepare(`
     INSERT INTO image_runs (
       id, prompt, model, mode, protocol, input_images_json, request_json,
       parameters_json, response_json, result_images_json, usage_json,
-      latency_ms, request_id, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      latency_ms, request_id, created_at, owner_user_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     prompt,
@@ -449,6 +1048,7 @@ export function saveImageRun({
     latencyMs,
     requestId,
     createdAt,
+    ownerUserId,
   );
   const run = getImageRun(id);
   syncImageAssets(run);
@@ -493,7 +1093,7 @@ function mapVideoRun(row) {
 }
 
 const VIDEO_RUN_COLUMNS = `
-  id, prompt, model, mode, region,
+  id, prompt, model, mode, region, owner_user_id AS ownerUserId,
   task_id AS taskId, task_status AS taskStatus,
   input_media_json AS inputMediaJson,
   request_json AS requestJson,
@@ -511,13 +1111,15 @@ const VIDEO_RUN_COLUMNS = `
   updated_at AS updatedAt
 `;
 
-export function listVideoRuns() {
-  return database.prepare(`
+export function listVideoRuns(ownerUserId = null) {
+  const statement = database.prepare(`
     SELECT ${VIDEO_RUN_COLUMNS}
     FROM video_runs
+    ${ownerUserId ? "WHERE owner_user_id = ?" : ""}
     ORDER BY created_at DESC
     LIMIT 50
-  `).all().map(mapVideoRun);
+  `);
+  return (ownerUserId ? statement.all(ownerUserId) : statement.all()).map(mapVideoRun);
 }
 
 export function getVideoRun(id) {
@@ -529,6 +1131,7 @@ export function getVideoRun(id) {
 }
 
 export function saveVideoRun({
+  id = crypto.randomUUID(),
   prompt = "",
   model,
   mode,
@@ -547,8 +1150,8 @@ export function saveVideoRun({
   queryEndpoint,
   errorCode = null,
   errorMessage = null,
+  ownerUserId = null,
 }) {
-  const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
   database.prepare(`
     INSERT INTO video_runs (
@@ -556,8 +1159,8 @@ export function saveVideoRun({
       input_media_json, request_json, parameters_json, response_json,
       video_url, usage_json, latency_ms, request_id,
       create_endpoint, query_endpoint, error_code, error_message,
-      created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      created_at, updated_at, owner_user_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     prompt,
@@ -580,6 +1183,7 @@ export function saveVideoRun({
     errorMessage,
     createdAt,
     createdAt,
+    ownerUserId,
   );
   const run = getVideoRun(id);
   if (run?.videoUrl) syncVideoAsset(run);
@@ -620,7 +1224,17 @@ export function updateVideoRun(id, {
 }
 
 export function deleteVideoRun(id) {
-  return database.prepare("DELETE FROM video_runs WHERE id = ?").run(id).changes > 0;
+  const run = getVideoRun(id);
+  const deleted = database.prepare("DELETE FROM video_runs WHERE id = ?").run(id).changes > 0;
+  if (deleted) {
+    for (const input of run?.inputMedia || []) {
+      if (!input.localFile) continue;
+      try { fs.rmSync(path.join(videoInputsDirectory, path.basename(input.localFile)), { force: true }); } catch (error) {
+        console.warn(`[video-input] local file cleanup: ${error.message}`);
+      }
+    }
+  }
+  return deleted;
 }
 
 function mapAsset(row) {
@@ -634,12 +1248,12 @@ function assetColumns() {
     id, kind, source_run_id AS sourceRunId, source_index AS sourceIndex,
     title, prompt, model, media_url AS mediaUrl, local_file AS localFile,
     mime_type AS mimeType, byte_size AS byteSize,
-    metadata_json AS metadataJson,
+    metadata_json AS metadataJson, owner_user_id AS ownerUserId,
     created_at AS createdAt, updated_at AS updatedAt
   `;
 }
 
-function insertAsset({ kind, sourceRunId, sourceIndex = 0, title = "", prompt = "", model = "", mediaUrl, metadata = {}, createdAt }) {
+function insertAsset({ kind, sourceRunId, sourceIndex = 0, title = "", prompt = "", model = "", mediaUrl, metadata = {}, createdAt, ownerUserId = null }) {
   if (!mediaUrl) return null;
   const deleted = database.prepare(`
     SELECT 1 FROM deleted_assets
@@ -650,18 +1264,19 @@ function insertAsset({ kind, sourceRunId, sourceIndex = 0, title = "", prompt = 
   database.prepare(`
     INSERT INTO assets (
       id, kind, source_run_id, source_index, title, prompt, model,
-      media_url, metadata_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      media_url, metadata_json, created_at, updated_at, owner_user_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(kind, source_run_id, source_index) DO UPDATE SET
       title = excluded.title,
       prompt = excluded.prompt,
       model = excluded.model,
       media_url = excluded.media_url,
       metadata_json = excluded.metadata_json,
+      owner_user_id = COALESCE(assets.owner_user_id, excluded.owner_user_id),
       updated_at = excluded.updated_at
   `).run(
     crypto.randomUUID(), kind, sourceRunId, sourceIndex, title, prompt, model,
-    mediaUrl, JSON.stringify(metadata), createdAt || now, now,
+    mediaUrl, JSON.stringify(metadata), createdAt || now, now, ownerUserId,
   );
   return getAssetBySource(kind, sourceRunId, sourceIndex);
 }
@@ -676,6 +1291,7 @@ function syncImageAssets(run) {
     prompt: run.prompt,
     model: run.model,
     mediaUrl,
+    ownerUserId: run.ownerUserId,
     metadata: {
       mode: run.mode,
       protocol: run.protocol,
@@ -699,6 +1315,7 @@ function syncVideoAsset(run) {
     prompt: run.prompt,
     model: run.model,
     mediaUrl: run.videoUrl,
+    ownerUserId: run.ownerUserId,
     metadata: {
       mode: run.mode,
       region: run.region,
@@ -715,7 +1332,7 @@ function syncVideoAsset(run) {
 
 function syncStoredAssets() {
   database.prepare(`
-    SELECT id, prompt, model, mode, protocol,
+    SELECT id, prompt, model, mode, protocol, owner_user_id AS ownerUserId,
            parameters_json AS parametersJson,
            result_images_json AS resultImagesJson,
            usage_json AS usageJson,
@@ -736,16 +1353,46 @@ function syncStoredAssets() {
   `).all().map(mapVideoRun).forEach(syncVideoAsset);
 }
 
-export function listAssets(kind = "all") {
+export function listAssets(kind = "all", ownerUserId = null, {
+  q = "",
+  createdFrom = null,
+  createdTo = null,
+  limit = 300,
+} = {}) {
   const filtered = kind === "image" || kind === "video";
+  const filters = [];
+  const values = [];
+  if (filtered) {
+    filters.push("kind = ?");
+    values.push(kind);
+  }
+  if (ownerUserId) {
+    filters.push("owner_user_id = ?");
+    values.push(ownerUserId);
+  }
+  const keyword = typeof q === "string" ? q.trim().slice(0, 120) : "";
+  if (keyword) {
+    filters.push("(title LIKE ? OR prompt LIKE ? OR model LIKE ?)");
+    const pattern = `%${keyword}%`;
+    values.push(pattern, pattern, pattern);
+  }
+  if (createdFrom) {
+    filters.push("created_at >= ?");
+    values.push(createdFrom);
+  }
+  if (createdTo) {
+    filters.push("created_at <= ?");
+    values.push(createdTo);
+  }
+  const normalizedLimit = Math.min(500, Math.max(1, Number(limit) || 300));
   const statement = database.prepare(`
     SELECT ${assetColumns()}
     FROM assets
-    ${filtered ? "WHERE kind = ?" : ""}
-    ORDER BY created_at DESC, source_index ASC
-    LIMIT 300
+    ${filters.length ? `WHERE ${filters.join(" AND ")}` : ""}
+    ORDER BY created_at DESC, source_index ASC, id DESC
+    LIMIT ?
   `);
-  return (filtered ? statement.all(kind) : statement.all()).map(mapAsset);
+  return statement.all(...values, normalizedLimit).map(mapAsset);
 }
 
 export function listAssetsBySource(kind, sourceRunId) {
@@ -810,10 +1457,366 @@ export function deleteAsset(id) {
   return { ...asset, localFileRemoved };
 }
 
+function normalizeLibraryTags(value) {
+  const tags = Array.isArray(value) ? value : [];
+  return [...new Set(tags
+    .map((tag) => typeof tag === "string" ? tag.trim().replace(/\s+/g, " ") : "")
+    .filter(Boolean)
+    .map((tag) => tag.slice(0, 32)))]
+    .slice(0, 20);
+}
+
+function normalizeLibraryText(value, maxLength, fallback = "") {
+  const text = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  return (text || fallback).slice(0, maxLength);
+}
+
+function mapMaterial(row) {
+  if (!row) return null;
+  const { tagsJson, metadataJson, ...material } = row;
+  return {
+    ...material,
+    tags: parseJson(tagsJson, []),
+    metadata: parseJson(metadataJson, {}),
+    isLocal: Boolean(material.localFile),
+  };
+}
+
+const MATERIAL_COLUMNS = `
+  id, owner_user_id AS ownerUserId, source_asset_id AS sourceAssetId,
+  source_type AS sourceType,
+  kind, status, title, description, tags_json AS tagsJson,
+  original_name AS originalName, local_file AS localFile,
+  mime_type AS mimeType, byte_size AS byteSize,
+  metadata_json AS metadataJson,
+  created_at AS createdAt, updated_at AS updatedAt
+`;
+
+export function getMaterial(id) {
+  return mapMaterial(database.prepare(`SELECT ${MATERIAL_COLUMNS} FROM materials WHERE id = ?`).get(id));
+}
+
+export function getMaterialBySource(ownerUserId, sourceAssetId) {
+  if (!ownerUserId || !sourceAssetId) return null;
+  return mapMaterial(database.prepare(`
+    SELECT ${MATERIAL_COLUMNS}
+    FROM materials
+    WHERE owner_user_id = ? AND source_asset_id = ?
+  `).get(ownerUserId, sourceAssetId));
+}
+
+export function listMaterials({
+  kind = "all",
+  source = "all",
+  ownerUserId = null,
+  q = "",
+  createdFrom = null,
+  createdTo = null,
+  limit = 300,
+} = {}) {
+  const filters = [];
+  const values = [];
+  if (kind === "image" || kind === "video") {
+    filters.push("kind = ?");
+    values.push(kind);
+  }
+  if (source === "generated" || source === "asset" || source === "upload") {
+    filters.push("source_type = ?");
+    values.push(source === "asset" ? "generated" : source);
+  }
+  if (ownerUserId) {
+    filters.push("owner_user_id = ?");
+    values.push(ownerUserId);
+  }
+  const keyword = typeof q === "string" ? q.trim().slice(0, 120) : "";
+  if (keyword) {
+    filters.push("(title LIKE ? OR description LIKE ? OR tags_json LIKE ? OR original_name LIKE ?)");
+    const pattern = `%${keyword}%`;
+    values.push(pattern, pattern, pattern, pattern);
+  }
+  if (createdFrom) {
+    filters.push("created_at >= ?");
+    values.push(createdFrom);
+  }
+  if (createdTo) {
+    filters.push("created_at <= ?");
+    values.push(createdTo);
+  }
+  const normalizedLimit = Math.min(500, Math.max(1, Number(limit) || 300));
+  return database.prepare(`
+    SELECT ${MATERIAL_COLUMNS}
+    FROM materials
+    ${filters.length ? `WHERE ${filters.join(" AND ")}` : ""}
+    ORDER BY created_at DESC, id DESC
+    LIMIT ?
+  `).all(...values, normalizedLimit).map(mapMaterial);
+}
+
+export function createMaterial({
+  id = crypto.randomUUID(),
+  ownerUserId,
+  sourceAssetId = null,
+  sourceType = sourceAssetId ? "generated" : "upload",
+  kind = "image",
+  status = "pending",
+  title = "",
+  description = "",
+  tags = [],
+  originalName = "",
+  localFile = null,
+  mimeType = null,
+  byteSize = null,
+  metadata = {},
+}) {
+  const now = new Date().toISOString();
+  const normalizedKind = kind === "video" ? "video" : "image";
+  const normalizedStatus = ["pending", "ready", "failed"].includes(status) ? status : "pending";
+  const result = database.prepare(`
+    INSERT INTO materials (
+      id, owner_user_id, source_asset_id, source_type, kind, status, title, description,
+      tags_json, original_name, local_file, mime_type, byte_size,
+      metadata_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(owner_user_id, source_asset_id) DO NOTHING
+  `).run(
+    id,
+    ownerUserId,
+    sourceAssetId,
+    sourceType === "generated" ? "generated" : "upload",
+    normalizedKind,
+    normalizedStatus,
+    normalizeLibraryText(title, 120, originalName || "未命名素材"),
+    normalizeLibraryText(description, 2000),
+    JSON.stringify(normalizeLibraryTags(tags)),
+    normalizeLibraryText(originalName, 240),
+    localFile ? path.basename(localFile) : null,
+    mimeType || null,
+    Number.isFinite(Number(byteSize)) ? Number(byteSize) : null,
+    JSON.stringify(metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {}),
+    now,
+    now,
+  );
+  const material = result.changes
+    ? getMaterial(id)
+    : getMaterialBySource(ownerUserId, sourceAssetId);
+  return { material, created: Boolean(result.changes) };
+}
+
+export function updateMaterial(id, input = {}) {
+  const current = getMaterial(id);
+  if (!current) return null;
+  const title = input.title === undefined ? current.title : normalizeLibraryText(input.title, 120, current.originalName || "未命名素材");
+  const description = input.description === undefined ? current.description : normalizeLibraryText(input.description, 2000);
+  const tags = input.tags === undefined ? current.tags : normalizeLibraryTags(input.tags);
+  database.prepare(`
+    UPDATE materials
+    SET title = ?, description = ?, tags_json = ?, updated_at = ?
+    WHERE id = ?
+  `).run(title, description, JSON.stringify(tags), new Date().toISOString(), id);
+  return getMaterial(id);
+}
+
+export function setMaterialMedia(id, { kind, originalName = "", localFile, mimeType, byteSize, metadata = null }) {
+  const current = getMaterial(id);
+  if (!current) return null;
+  database.prepare(`
+    UPDATE materials
+    SET kind = ?, status = 'ready', original_name = COALESCE(NULLIF(original_name, ''), ?),
+        local_file = ?, mime_type = ?, byte_size = ?,
+        metadata_json = ?, updated_at = ?
+    WHERE id = ?
+  `).run(
+    kind === "video" ? "video" : "image",
+    normalizeLibraryText(originalName, 240, path.basename(localFile || "")),
+    path.basename(localFile || ""),
+    mimeType || null,
+    Number(byteSize) || null,
+    JSON.stringify(metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : current.metadata),
+    new Date().toISOString(),
+    id,
+  );
+  return getMaterial(id);
+}
+
+export function deleteMaterial(id) {
+  const material = getMaterial(id);
+  if (!material) return null;
+  database.prepare("DELETE FROM materials WHERE id = ?").run(id);
+  let localFileRemoved = false;
+  if (material.localFile) {
+    const filePath = path.join(materialsDirectory, path.basename(material.localFile));
+    try {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+        localFileRemoved = true;
+      }
+    } catch (error) {
+      console.warn(`[material] local file cleanup: ${error.message}`);
+    }
+  }
+  return { ...material, localFileRemoved };
+}
+
+function mapCharacter(row) {
+  if (!row) return null;
+  const { tagsJson, metadataJson, isSystem, ...character } = row;
+  return {
+    ...character,
+    isSystem: Boolean(isSystem),
+    tags: parseJson(tagsJson, []),
+    metadata: parseJson(metadataJson, {}),
+    isLocal: Boolean(character.localFile),
+  };
+}
+
+const CHARACTER_COLUMNS = `
+  id, owner_user_id AS ownerUserId, is_system AS isSystem, status,
+  name, category, description, tags_json AS tagsJson,
+  builtin_key AS builtinKey, original_name AS originalName,
+  local_file AS localFile, mime_type AS mimeType, byte_size AS byteSize,
+  metadata_json AS metadataJson,
+  created_at AS createdAt, updated_at AS updatedAt
+`;
+
+export function getCharacter(id) {
+  return mapCharacter(database.prepare(`SELECT ${CHARACTER_COLUMNS} FROM characters WHERE id = ?`).get(id));
+}
+
+export function listCharacters({ scope = "all", ownerUserId = null, q = "", category = "", limit = 300 } = {}) {
+  const filters = [];
+  const values = [];
+  if (scope === "system") filters.push("is_system = 1");
+  if (scope === "mine") {
+    filters.push("is_system = 0 AND owner_user_id = ?");
+    values.push(ownerUserId || "");
+  } else if (ownerUserId) {
+    filters.push("(is_system = 1 OR owner_user_id = ?)");
+    values.push(ownerUserId);
+  }
+  const keyword = typeof q === "string" ? q.trim().slice(0, 120) : "";
+  if (keyword) {
+    filters.push("(name LIKE ? OR category LIKE ? OR description LIKE ? OR tags_json LIKE ?)");
+    const pattern = `%${keyword}%`;
+    values.push(pattern, pattern, pattern, pattern);
+  }
+  const normalizedCategory = typeof category === "string" ? category.trim().slice(0, 80) : "";
+  if (normalizedCategory) {
+    filters.push("category = ?");
+    values.push(normalizedCategory);
+  }
+  const normalizedLimit = Math.min(500, Math.max(1, Number(limit) || 300));
+  return database.prepare(`
+    SELECT ${CHARACTER_COLUMNS}
+    FROM characters
+    ${filters.length ? `WHERE ${filters.join(" AND ")}` : ""}
+    ORDER BY is_system DESC, created_at DESC, id ASC
+    LIMIT ?
+  `).all(...values, normalizedLimit).map(mapCharacter);
+}
+
+export function createCharacter({
+  id = crypto.randomUUID(),
+  ownerUserId,
+  name,
+  category = "",
+  description = "",
+  tags = [],
+  status = "pending",
+  originalName = "",
+  localFile = null,
+  mimeType = null,
+  byteSize = null,
+  metadata = {},
+}) {
+  const now = new Date().toISOString();
+  const normalizedName = normalizeLibraryText(name, 80, originalName || "未命名角色");
+  database.prepare(`
+    INSERT INTO characters (
+      id, owner_user_id, is_system, status, name, category, description,
+      tags_json, builtin_key, original_name, local_file, mime_type,
+      byte_size, metadata_json, created_at, updated_at
+    ) VALUES (?, ?, 0, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    ownerUserId,
+    ["pending", "ready", "failed"].includes(status) ? status : "pending",
+    normalizedName,
+    normalizeLibraryText(category, 80),
+    normalizeLibraryText(description, 2000),
+    JSON.stringify(normalizeLibraryTags(tags)),
+    normalizeLibraryText(originalName, 240),
+    localFile ? path.basename(localFile) : null,
+    mimeType || null,
+    Number.isFinite(Number(byteSize)) ? Number(byteSize) : null,
+    JSON.stringify(metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {}),
+    now,
+    now,
+  );
+  return getCharacter(id);
+}
+
+export function updateCharacter(id, input = {}) {
+  const current = getCharacter(id);
+  if (!current) return null;
+  if (current.isSystem) return current;
+  const name = input.name === undefined ? current.name : normalizeLibraryText(input.name, 80, current.name);
+  const category = input.category === undefined ? current.category : normalizeLibraryText(input.category, 80);
+  const description = input.description === undefined ? current.description : normalizeLibraryText(input.description, 2000);
+  const tags = input.tags === undefined ? current.tags : normalizeLibraryTags(input.tags);
+  database.prepare(`
+    UPDATE characters
+    SET name = ?, category = ?, description = ?, tags_json = ?, updated_at = ?
+    WHERE id = ?
+  `).run(name, category, description, JSON.stringify(tags), new Date().toISOString(), id);
+  return getCharacter(id);
+}
+
+export function setCharacterMedia(id, { originalName = "", localFile, mimeType, byteSize, metadata = null }) {
+  const current = getCharacter(id);
+  if (!current || current.isSystem) return current;
+  database.prepare(`
+    UPDATE characters
+    SET status = 'ready', original_name = COALESCE(NULLIF(original_name, ''), ?),
+        local_file = ?, mime_type = ?, byte_size = ?, metadata_json = ?, updated_at = ?
+    WHERE id = ?
+  `).run(
+    normalizeLibraryText(originalName, 240, path.basename(localFile || "")),
+    path.basename(localFile || ""),
+    mimeType || null,
+    Number(byteSize) || null,
+    JSON.stringify(metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : current.metadata),
+    new Date().toISOString(),
+    id,
+  );
+  return getCharacter(id);
+}
+
+export function deleteCharacter(id) {
+  const character = getCharacter(id);
+  if (!character || character.isSystem) return null;
+  database.prepare("DELETE FROM characters WHERE id = ?").run(id);
+  let localFileRemoved = false;
+  if (character.localFile) {
+    const filePath = path.join(charactersDirectory, path.basename(character.localFile));
+    try {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+        localFileRemoved = true;
+      }
+    } catch (error) {
+      console.warn(`[character] local file cleanup: ${error.message}`);
+    }
+  }
+  return { ...character, localFileRemoved };
+}
+
 syncStoredAssets();
 
 export function getDatabaseStats() {
   return {
+    users: database.prepare("SELECT COUNT(*) AS count FROM app_users WHERE is_active = 1").get().count,
+    authSessions: database.prepare("SELECT COUNT(*) AS count FROM auth_sessions").get().count,
+    auditEvents: database.prepare("SELECT COUNT(*) AS count FROM audit_events").get().count,
     conversations: database.prepare("SELECT COUNT(*) AS count FROM conversations").get().count,
     messages: database.prepare("SELECT COUNT(*) AS count FROM messages").get().count,
     modelRuns: database.prepare("SELECT COUNT(*) AS count FROM model_runs").get().count,
@@ -821,6 +1824,8 @@ export function getDatabaseStats() {
     videoRuns: database.prepare("SELECT COUNT(*) AS count FROM video_runs").get().count,
     assets: database.prepare("SELECT COUNT(*) AS count FROM assets").get().count,
     localAssets: database.prepare("SELECT COUNT(*) AS count FROM assets WHERE local_file IS NOT NULL").get().count,
+    materials: database.prepare("SELECT COUNT(*) AS count FROM materials").get().count,
+    characters: database.prepare("SELECT COUNT(*) AS count FROM characters").get().count,
     databaseBytes: fs.statSync(databasePath).size,
   };
 }
@@ -830,5 +1835,8 @@ export const storageInfo = {
   dataDirectory,
   assetsDirectory,
   referencesDirectory,
+  videoInputsDirectory,
+  materialsDirectory,
+  charactersDirectory,
   host: os.hostname(),
 };

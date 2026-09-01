@@ -50,10 +50,37 @@ test("image edit references are archived, exposed, and removed with the run", as
     fs.rmSync(dataDirectory, { recursive: true, force: true });
   });
 
+  const deviceHeaders = {
+    origin: "null",
+    "user-agent": "Mozilla/5.0 Electron/44.0.0",
+    "x-auth-transport": "header",
+    "x-device-id": "reference-test-browser",
+  };
+  const identity = await fetch(`http://127.0.0.1:${apiPort}/api/auth/users`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...deviceHeaders },
+    body: JSON.stringify({ name: "Reference Tester" }),
+  });
+  assert.equal(identity.status, 201);
+  const createdUser = (await identity.json()).user;
+
+  const login = await fetch(`http://127.0.0.1:${apiPort}/api/auth/login`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...deviceHeaders,
+    },
+    body: JSON.stringify({ userId: createdUser.id }),
+  });
+  assert.equal(login.status, 200);
+  const { sessionToken } = await login.json();
+  assert.ok(sessionToken);
+  const authHeaders = { ...deviceHeaders, "x-session-token": sessionToken };
+
   const referenceBytes = Buffer.from([1, 2, 3, 4]);
   const generation = await fetch(`http://127.0.0.1:${apiPort}/api/images/generate`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...authHeaders },
     body: JSON.stringify({
       prompt: "Use the reference composition",
       model: "test-image-model",
@@ -76,15 +103,15 @@ test("image edit references are archived, exposed, and removed with the run", as
   assert.match(payload.run.inputImages[0].mediaPath, /\/references\/0$/);
   assert.equal(fs.readdirSync(storageInfo.referencesDirectory).length, 1);
 
-  const reference = await fetch(`http://127.0.0.1:${apiPort}${payload.run.inputImages[0].mediaPath}`);
+  const reference = await fetch(`http://127.0.0.1:${apiPort}${payload.run.inputImages[0].mediaPath}`, { headers: authHeaders });
   assert.equal(reference.status, 200);
   assert.deepEqual(Buffer.from(await reference.arrayBuffer()), referenceBytes);
 
-  const storedRun = await fetch(`http://127.0.0.1:${apiPort}/api/image-runs/${payload.run.id}`).then((response) => response.json());
+  const storedRun = await fetch(`http://127.0.0.1:${apiPort}/api/image-runs/${payload.run.id}`, { headers: authHeaders }).then((response) => response.json());
   assert.equal(storedRun.inputImages[0].archived, true);
   assert.equal("localFile" in storedRun.inputImages[0], false);
 
-  const deleted = await fetch(`http://127.0.0.1:${apiPort}/api/image-runs/${payload.run.id}`, { method: "DELETE" });
+  const deleted = await fetch(`http://127.0.0.1:${apiPort}/api/image-runs/${payload.run.id}`, { method: "DELETE", headers: authHeaders });
   assert.equal(deleted.status, 200);
   assert.equal(fs.readdirSync(storageInfo.referencesDirectory).length, 0);
 });
