@@ -8,6 +8,7 @@ import {
   WebDataCollector,
   findBrowserExecutable,
   isPublicNetworkAddress,
+  normalizeDouyinApiDetail,
   parseDouyinMediaUrl,
   textIndicatesChallenge,
   webCollectorInternals,
@@ -123,6 +124,39 @@ test("ordinary SMS login copy is not mistaken for a security challenge", () => {
   assert.equal(textIndicatesChallenge("手机号登录 获取验证码 验证码登录"), false);
   assert.equal(textIndicatesChallenge("请拖动下方滑块完成验证"), true);
   assert.equal(textIndicatesChallenge("访问过于频繁，请稍后再试"), true);
+});
+
+test("current Douyin detail responses normalize verified metadata and download permission", () => {
+  const normalized = normalizeDouyinApiDetail({
+    status_code: 0,
+    aweme_detail: {
+      aweme_id: TARGET.contentId,
+      desc: "PG小子是什么意思？",
+      author: { uid: "author-1", sec_uid: "secure-author-1", nickname: "门老师" },
+      video_control: { allow_download: true, prevent_download_type: 0 },
+      video: {
+        duration: 144684,
+        width: 3840,
+        height: 2160,
+        download_addr: { url_list: ["https://www.douyin.com/aweme/v1/play/?video_id=verified"] },
+        cover: { url_list: ["https://p3-sign.douyinpic.com/verified.webp"] },
+      },
+    },
+  });
+  assert.equal(normalized.metadata.id, TARGET.contentId);
+  assert.equal(normalized.metadata.author.nickname, "门老师");
+  assert.equal(normalized.metadata.downloadAllowed, true);
+  assert.equal(normalized.metadata.durationMs, 144684);
+  assert.deepEqual(normalized.mediaUrls, ["https://www.douyin.com/aweme/v1/play/?video_id=verified"]);
+
+  const prevented = normalizeDouyinApiDetail({
+    aweme_detail: {
+      aweme_id: TARGET.contentId,
+      video_control: { allow_download: true, prevent_download_type: 2 },
+      video: {},
+    },
+  });
+  assert.equal(prevented.metadata.downloadAllowed, false);
 });
 
 test("web login exposes only a QR state and resumes with backend cookie evidence", async (context) => {
