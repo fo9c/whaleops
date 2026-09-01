@@ -215,3 +215,14 @@ export function resolveCollectorVideo(url) {
     body: JSON.stringify({ url }),
   });
 }
+
+export function startCollectorWebLogin(url) {
+  return apiRequest("/api/collector/login/start", {
+    method: "POST",
+    body: JSON.stringify({ url }),
+  });
+}
+
+export function getCollectorWebLoginStatus(platform) {
+  return apiRequest(`/api/collector/login/status?platform=${encodeURIComponent(platform)}`);
+}

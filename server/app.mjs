@@ -9,10 +9,9 @@ import { pipeline } from "node:stream/promises";
 import {
   DataCollectionError,
   assertNoRawPlatformSecrets,
-  platformAccessState,
-  requirePlatformAccess,
   resolveDataCollectionUrl,
 } from "./data-collection.mjs";
+import { createWebDataCollector } from "./web-data-collector.mjs";
 
 import {
   createAuthSession,
@@ -63,6 +62,8 @@ import {
   updateVideoRun,
 } from "./store.mjs";
 import { assetDownloadName, attachmentDisposition } from "./download-name.mjs";
+
+const webDataCollector = createWebDataCollector({ dataDirectory: storageInfo.dataDirectory });
 
 const MAX_BODY_BYTES = 150 * 1024 * 1024;
 const SESSION_COOKIE = "yingyan_session";
@@ -799,7 +800,7 @@ function parseByteRange(value, totalBytes) {
   return { start, end: Math.min(end, totalBytes - 1) };
 }
 
-function sendLibraryMedia(request, response, record, directory, label) {
+function sendLibraryMedia(request, response, record, directory, label, attachmentName = "") {
   if (!record?.localFile) return json(response, 404, { error: `${label}尚未上传媒体文件` });
   const filePath = path.join(directory, path.basename(record.localFile));
   if (!fs.existsSync(filePath)) return json(response, 404, { error: `${label}媒体文件不存在` });
@@ -819,6 +820,7 @@ function sendLibraryMedia(request, response, record, directory, label) {
     "content-type": record.mimeType || "application/octet-stream",
     "accept-ranges": "bytes",
     "cache-control": "private, max-age=3600",
+    ...(attachmentName ? { "content-disposition": attachmentDisposition(attachmentName) } : {}),
   };
   if (range) {
     headers["content-range"] = `bytes ${range.start}-${range.end}/${totalBytes}`;
@@ -1710,7 +1712,10 @@ function fallbackSessionRequested(request) {
 
 function routeAction(request, url) {
   if (url.pathname === "/api/collector/parse") return "data_collection.url.parse";
+  if (url.pathname === "/api/collector/login/start") return "data_collection.platform.login.start";
+  if (url.pathname === "/api/collector/login/status") return "data_collection.platform.login.status";
   if (url.pathname === "/api/collector/resolve") return "data_collection.video.resolve";
+  if (url.pathname.startsWith("/api/collector/media/")) return "data_collection.video.media";
   if (url.pathname === "/api/images/generate") return "model.image.generate";
   if (url.pathname === "/api/videos/tasks") return "model.video.generate";
   if (url.pathname === "/api/chat" || url.pathname === "/api/chat/stream") return "model.text.generate";
@@ -1967,10 +1972,66 @@ export async function handleApi(request, response) {
         target = await resolveDataCollectionUrl(body.url);
         return {
           ...target,
-          access: platformAccessState(target.platform),
+          access: target.platform === "douyin"
+            ? await webDataCollector.status(context.session.user.id, { includeQr: false })
+            : {
+                state: "unsupported",
+                requiresLogin: true,
+                supported: false,
+                platform: target.platform,
+              },
         };
       });
       return json(response, 200, result);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/collector/login/start") {
+      let body = {};
+      let target = null;
+      const result = await audited(context, {
+        action: "data_collection.platform.login.start",
+        targetType: "platform_session",
+        targetId: () => target?.platform || null,
+        details: () => ({
+          platform: target?.platform || null,
+          contentId: target?.contentId || null,
+          transport: "web_managed_browser",
+          billableCall: false,
+        }),
+      }, async () => {
+        body = await readBody(request);
+        assertNoRawPlatformSecrets(body);
+        target = await resolveDataCollectionUrl(body.url);
+        return webDataCollector.startLogin(context.session.user.id, target);
+      });
+      return json(response, 200, result);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/collector/login/status") {
+      const platform = String(url.searchParams.get("platform") || "").trim().toLowerCase();
+      if (platform !== "douyin") {
+        throw new DataCollectionError("platform_login_unsupported", "该平台网页登录尚未接入", 501, { platform });
+      }
+      return json(response, 200, await webDataCollector.status(context.session.user.id));
+    }
+
+    if (request.method === "GET" && /^\/api\/collector\/media\/[a-f0-9]{64}$/.test(url.pathname)) {
+      const id = url.pathname.split("/").pop();
+      const media = webDataCollector.mediaForOwner(context.session.user.id, id);
+      if (!media) return json(response, 404, { error: "提取视频不存在", code: "COLLECTOR_MEDIA_NOT_FOUND" });
+      const requestedName = String(url.searchParams.get("filename") || "").trim().slice(0, 180);
+      const extension = path.extname(media.fileName);
+      const attachmentName = url.searchParams.get("download") === "1"
+        ? `${requestedName || "提取视频"}${requestedName.toLowerCase().endsWith(extension) ? "" : extension}`
+        : "";
+      return sendLibraryMedia(
+        request,
+        response,
+        { localFile: media.fileName, mimeType: media.mimeType },
+        path.dirname(media.filePath),
+        "提取视频",
+        attachmentName,
+      );
     }
 
     if (request.method === "POST" && url.pathname === "/api/collector/resolve") {
@@ -1990,8 +2051,7 @@ export async function handleApi(request, response) {
         body = await readBody(request);
         assertNoRawPlatformSecrets(body);
         target = await resolveDataCollectionUrl(body.url);
-        requirePlatformAccess(target.platform);
-        return target;
+        return webDataCollector.resolve(context.session.user.id, target);
       });
       return json(response, 200, result);
     }
@@ -2705,4 +2765,8 @@ export async function handleApi(request, response) {
       ...(collectionDetails?.action ? { action: collectionDetails.action } : {}),
     });
   }
+}
+
+export async function closeApiResources() {
+  await webDataCollector.close();
 }
