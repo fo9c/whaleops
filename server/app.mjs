@@ -2254,6 +2254,14 @@ export async function handleApi(request, response) {
         body = await readBody(request);
         assertNoRawPlatformSecrets(body);
         target = await resolveDataCollectionUrl(body.url);
+        if (target.requiresSelection) {
+          throw new DataCollectionError(
+            "content_selection_required",
+            "这个链接是本人喜欢列表，不能唯一确定一条视频；请先打开目标作品，再复制带 modal_id 的链接",
+            400,
+            { platform: target.platform, canonicalUrl: target.canonicalUrl },
+          );
+        }
         const resolved = await webDataCollector.resolve(context.session.user.id, target);
         const storedResult = sanitizeCollectorResult(resolved, target);
         const record = saveCollectorRecord({
