@@ -54,7 +54,7 @@ function loadMainPolicy({ lookup, fetchImpl } = {}) {
   };
   const module = { exports: {} };
   const appendedSource = `${mainSource}\nmodule.exports.__collectorSecurityTestHooks = {\n`
-    + "  COLLECTOR_PLATFORMS, fetchAuthenticatedMedia, getCollectorSession, isExternalUrl,\n"
+    + "  COLLECTOR_PLATFORMS, douyinVideoIdFromUrl, fetchAuthenticatedMedia, getCollectorSession, isExternalUrl,\n"
     + "  isPublicNetworkAddress, parseCollectorResolverUrl, parseDouyinMediaUrl,\n"
     + "  parsePlatformLoginNavigationUrl, sanitizeDouyinCoverUrl, selectCollectorMediaCandidates,\n"
     + "};\n";
@@ -77,6 +77,17 @@ test("collector resolver URLs use the same fixed-link boundary as the backend", 
     assert.equal(
       policy.parseCollectorResolverUrl("https://www.douyin.com/video/7679096768084069641", douyin)?.pathname,
       "/video/7679096768084069641",
+    );
+    const alternateId = "7664686382040069859";
+    const authorProfileUrl = `https://www.douyin.com/user/MS4wLjABAAAAld8ZBkxRCl1efsKNhGjTs65vAUDUnde6uJnPCLS2VJMXdvu7tyCIOGYt2OugGtKk?from_tab_name=main&modal_id=${alternateId}&relation=0&vid=${alternateId}`;
+    const selfLikesUrl = `https://www.douyin.com/user/self?from_tab_name=main&modal_id=${alternateId}&showTab=like`;
+    assert.ok(policy.parseCollectorResolverUrl(authorProfileUrl, douyin));
+    assert.ok(policy.parseCollectorResolverUrl(selfLikesUrl, douyin));
+    assert.equal(policy.douyinVideoIdFromUrl(new URL(authorProfileUrl)), alternateId);
+    assert.equal(policy.douyinVideoIdFromUrl(new URL(selfLikesUrl)), alternateId);
+    assert.equal(
+      policy.parseCollectorResolverUrl(`https://www.douyin.com/user/self?modal_id=${alternateId}&vid=7664686382040069000`, douyin),
+      null,
     );
 
     for (const rejected of [
