@@ -56,7 +56,7 @@ function loadMainPolicy({ lookup, fetchImpl } = {}) {
   const appendedSource = `${mainSource}\nmodule.exports.__collectorSecurityTestHooks = {\n`
     + "  COLLECTOR_PLATFORMS, fetchAuthenticatedMedia, getCollectorSession, isExternalUrl,\n"
     + "  isPublicNetworkAddress, parseCollectorResolverUrl, parseDouyinMediaUrl,\n"
-    + "  parsePlatformLoginNavigationUrl, sanitizeDouyinCoverUrl,\n"
+    + "  parsePlatformLoginNavigationUrl, sanitizeDouyinCoverUrl, selectCollectorMediaCandidates,\n"
     + "};\n";
   const wrapper = vm.runInThisContext(
     `(function (exports, require, module, __filename, __dirname) { ${appendedSource}\n})`,
@@ -147,6 +147,18 @@ test("Douyin media, cover, and public-network policies fail closed", () => {
   ]) assert.equal(policy.isPublicNetworkAddress(address), false, address);
   assert.equal(policy.isPublicNetworkAddress("1.1.1.1"), true);
   assert.equal(policy.isPublicNetworkAddress("2606:4700:4700::1111"), true);
+});
+
+test("desktop media selection separates highest download quality from compatible preview quality", () => {
+  const policy = loadMainPolicy();
+  const selected = policy.selectCollectorMediaCandidates([
+    { url: "https://v3-web.douyinvod.com/h264-1080.mp4", width: 1918, height: 1080, bitrate: 4300000, codec: "h264", container: "mp4" },
+    { url: "https://v3-web.douyinvod.com/h265-1440.mp4", width: 2556, height: 1440, bitrate: 3490000, codec: "h265", container: "mp4" },
+    { url: "https://www.douyin.com/aweme/v1/play/dash/?video_id=2160", width: 3840, height: 2160, codec: "h264", container: "dash", isDash: true },
+  ]);
+  assert.equal(selected.downloadCandidates[0].url, "https://v3-web.douyinvod.com/h265-1440.mp4");
+  assert.equal(selected.previewCandidates[0].url, "https://v3-web.douyinvod.com/h264-1080.mp4");
+  assert.equal(selected.previewCandidates.some((candidate) => candidate.codec === "h265"), false);
 });
 
 test("authenticated media fetch validates DNS and every redirect manually", async () => {

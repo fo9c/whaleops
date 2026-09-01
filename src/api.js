@@ -216,6 +216,17 @@ export function resolveCollectorVideo(url) {
   });
 }
 
+export function getCollectorRecords(limit = 50) {
+  return apiRequest(`/api/collector/records?limit=${encodeURIComponent(limit)}`);
+}
+
+export function saveCollectorRecord(url, result) {
+  return apiRequest("/api/collector/records", {
+    method: "POST",
+    body: JSON.stringify({ url, result }),
+  });
+}
+
 export function startCollectorWebLogin(url) {
   return apiRequest("/api/collector/login/start", {
     method: "POST",

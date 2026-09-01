@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
+  Bookmark,
+  CalendarDays,
   Check,
   CheckCircle2,
   Clipboard,
@@ -9,21 +11,31 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
   FileVideo2,
+  Gauge,
+  Heart,
+  History,
   Info,
   Link2,
   LoaderCircle,
   LockKeyhole,
+  MessageCircle,
   MonitorUp,
+  PlayCircle,
   RefreshCw,
   ScanSearch,
+  Share2,
   ShieldCheck,
+  UserRound,
   X,
 } from "lucide-react";
 import {
+  getCollectorRecords,
   getCollectorWebLoginStatus,
   parseCollectorUrl,
   resolveCollectorVideo,
+  saveCollectorRecord,
   startCollectorWebLogin,
 } from "./api.js";
 
@@ -124,6 +136,31 @@ function formatDuration(durationMs) {
   return `${minutes}:${seconds}`;
 }
 
+function formatCount(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return "—";
+  if (number >= 100_000_000) return `${(number / 100_000_000).toFixed(number >= 1_000_000_000 ? 0 : 1).replace(/\.0$/, "")}亿`;
+  if (number >= 10_000) return `${(number / 10_000).toFixed(number >= 100_000 ? 0 : 1).replace(/\.0$/, "")}万`;
+  return new Intl.NumberFormat("zh-CN").format(number);
+}
+
+function formatDate(value, includeTime = false) {
+  const date = new Date(String(value || ""));
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("zh-CN", includeTime
+    ? { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }
+    : { year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+}
+
+function formatQuality(asset) {
+  const quality = asset?.quality;
+  if (!quality) return "未返回";
+  const dimensions = quality.width && quality.height ? `${quality.width}×${quality.height}` : "未知尺寸";
+  const codec = quality.codec === "h265" ? "H.265" : quality.codec === "h264" ? "H.264" : "编码未知";
+  const fps = quality.fps ? ` · ${Math.round(quality.fps)}fps` : "";
+  return `${dimensions} · ${codec}${fps}`;
+}
+
 function safeMediaUrl(value, protocols) {
   try {
     const parsed = new URL(String(value || ""));
@@ -151,7 +188,15 @@ function safeLocalAssetUrl(value) {
 function normalizedResult(payload, parsedTarget, sourceUrl) {
   const metadata = payload?.metadata && typeof payload.metadata === "object" ? payload.metadata : {};
   const author = metadata.author && typeof metadata.author === "object" ? metadata.author : {};
-  const localAsset = payload?.localAsset && typeof payload.localAsset === "object" ? payload.localAsset : null;
+  const normalizeAsset = value => {
+    const asset = value && typeof value === "object" ? value : null;
+    const localUrl = safeLocalAssetUrl(asset?.localUrl);
+    return localUrl ? { ...asset, localUrl } : null;
+  };
+  const statistics = metadata.statistics && typeof metadata.statistics === "object" ? metadata.statistics : {};
+  const optionalNumber = value => value == null || value === "" || !Number.isFinite(Number(value)) ? null : Number(value);
+  const localAsset = normalizeAsset(payload?.localAsset);
+  const downloadAsset = normalizeAsset(payload?.downloadAsset || payload?.localAsset);
   return {
     code: payload?.code || "",
     state: payload?.state || "resolved",
@@ -159,16 +204,31 @@ function normalizedResult(payload, parsedTarget, sourceUrl) {
     platformLabel: parsedTarget?.platformLabel || "短视频平台",
     contentId: String(metadata.id || parsedTarget?.contentId || ""),
     title: String(metadata.title || metadata.pageDescription || metadata.pageTitle || "未命名视频").trim(),
-    author: String(author.nickname || metadata.authorName || "未知作者").trim(),
+    description: String(metadata.description || metadata.pageDescription || metadata.title || "").trim(),
+    createdAt: metadata.createdAt || null,
+    resolvedAt: payload?.resolvedAt || null,
+    author: {
+      id: String(author.id || ""),
+      uniqueId: String(author.uniqueId || ""),
+      nickname: String(author.nickname || metadata.authorName || "未知作者").trim(),
+      signature: String(author.signature || "").trim(),
+      followerCount: optionalNumber(author.followerCount),
+    },
+    statistics: {
+      playCount: optionalNumber(statistics.playCount),
+      likeCount: optionalNumber(statistics.likeCount),
+      commentCount: optionalNumber(statistics.commentCount),
+      collectCount: optionalNumber(statistics.collectCount),
+      shareCount: optionalNumber(statistics.shareCount),
+    },
     durationMs: Number(metadata.durationMs || 0) || null,
     width: Number(metadata.width || 0) || null,
     height: Number(metadata.height || 0) || null,
     coverUrl: safeMediaUrl(metadata.coverUrl, ["https:"]),
     canonicalUrl: safeMediaUrl(metadata.canonicalUrl || parsedTarget?.canonicalUrl || sourceUrl, ["https:"]),
     downloadAllowed: metadata.downloadAllowed === true,
-    localAsset: localAsset?.localUrl
-      ? { ...localAsset, localUrl: safeLocalAssetUrl(localAsset.localUrl) }
-      : null,
+    localAsset,
+    downloadAsset,
     message: String(payload?.message || ""),
   };
 }
@@ -246,10 +306,61 @@ function ErrorResult({ error, retry }) {
   </div>;
 }
 
+function RecordRail({ records, selectedRecordId, loading, onSelect }) {
+  return <section className="data-records" aria-label="解析记录">
+    <div className="data-records-label">
+      <span><History />解析记录</span>
+      <small>{loading ? "读取中" : `${records.length} 条`}</small>
+    </div>
+    <div className="data-records-rail">
+      {loading && records.length === 0
+        ? <div className="data-records-loading"><LoaderCircle className="data-spinner" />正在读取记录</div>
+        : records.length === 0
+          ? <div className="data-records-loading">完成首次解析后，记录会保留在这里</div>
+          : records.map((record) => {
+              const target = {
+                platform: record.platform,
+                platformLabel: record.platform === "douyin" ? "抖音" : "短视频平台",
+                contentId: record.contentId,
+                canonicalUrl: record.canonicalUrl,
+              };
+              const item = normalizedResult(record.result, target, record.sourceUrl);
+              return <button
+                key={record.id}
+                type="button"
+                className={record.id === selectedRecordId ? "selected" : ""}
+                aria-pressed={record.id === selectedRecordId}
+                onClick={() => onSelect(record)}
+              >
+                <span className="data-record-thumb">
+                  {item.coverUrl ? <img src={item.coverUrl} alt="" /> : <FileVideo2 />}
+                  {item.downloadAsset?.localUrl && <i><PlayCircle /></i>}
+                </span>
+                <span className="data-record-copy">
+                  <b title={item.title}>{item.title}</b>
+                  <small>{item.author.nickname} · {formatDate(record.updatedAt, true)}</small>
+                </span>
+              </button>;
+            })}
+    </div>
+  </section>;
+}
+
 function VideoResult({ result, onDownload, downloading, retry }) {
   const hasVideo = Boolean(result.localAsset?.localUrl);
   const dimensions = result.width && result.height ? `${result.width} × ${result.height}` : "—";
-  const downloadable = result.downloadAllowed && hasVideo;
+  const downloadable = result.downloadAllowed && Boolean(result.downloadAsset?.localUrl);
+  const author = result.author && typeof result.author === "object"
+    ? result.author
+    : { nickname: String(result.author || "未知作者"), uniqueId: "", signature: "" };
+  const statistics = result.statistics && typeof result.statistics === "object" ? result.statistics : {};
+  const socialMetrics = [
+    [Eye, "播放", statistics.playCount],
+    [Heart, "点赞", statistics.likeCount],
+    [MessageCircle, "评论", statistics.commentCount],
+    [Bookmark, "收藏", statistics.collectCount],
+    [Share2, "分享", statistics.shareCount],
+  ];
   return <div className="data-video-result">
     <div className="data-media-stage">
       {hasVideo
@@ -259,6 +370,7 @@ function VideoResult({ result, onDownload, downloading, retry }) {
           : <div className="data-media-unavailable"><FileVideo2 /><b>已读取作品信息</b><small>平台未提供可在本机播放的媒体文件</small></div>}
       <div className="data-media-badges">
         <span><CheckCircle2 />真实页面结果</span>
+        {hasVideo && <span className="muted">预览 {formatQuality(result.localAsset)}</span>}
         {!hasVideo && <span className="muted">{result.coverUrl ? "封面预览" : "无媒体预览"}</span>}
       </div>
     </div>
@@ -267,13 +379,24 @@ function VideoResult({ result, onDownload, downloading, retry }) {
         <div>
           <small>{result.platformLabel} · {result.contentId || "内容 ID 未返回"}</small>
           <h3 title={result.title}>{result.title}</h3>
-          <p>{result.author}</p>
+          <p><UserRound />{author.nickname}{author.uniqueId ? ` · ${author.uniqueId}` : ""}</p>
         </div>
         <button type="button" aria-label="重新解析" title="重新解析" onClick={retry}><RefreshCw /></button>
       </div>
+      <div className="data-result-description">
+        <span>作品简介</span>
+        <p>{result.description || "页面未返回作品简介。"}</p>
+        {author.signature && <small>作者签名：{author.signature}</small>}
+      </div>
+      <dl className="data-social-metrics">
+        {socialMetrics.map(([Icon, label, value]) => <div key={label}><dt><Icon />{label}</dt><dd>{formatCount(value)}</dd></div>)}
+      </dl>
       <dl className="data-result-metrics">
         <div><dt><Clock3 />视频时长</dt><dd>{formatDuration(result.durationMs)}</dd></div>
-        <div><dt><MonitorUp />画面尺寸</dt><dd>{dimensions}</dd></div>
+        <div><dt><MonitorUp />原始尺寸</dt><dd>{dimensions}</dd></div>
+        <div><dt><Gauge />预览画质</dt><dd title={formatQuality(result.localAsset)}>{formatQuality(result.localAsset)}</dd></div>
+        <div><dt><Download />下载画质</dt><dd title={formatQuality(result.downloadAsset)}>{formatQuality(result.downloadAsset)}</dd></div>
+        <div><dt><CalendarDays />发布时间</dt><dd>{formatDate(result.createdAt)}</dd></div>
         <div><dt><Link2 />内容 ID</dt><dd>{result.contentId || "—"}</dd></div>
       </dl>
       <div className={`data-permission-card ${downloadable ? "allowed" : "blocked"}`}>
@@ -281,7 +404,7 @@ function VideoResult({ result, onDownload, downloading, retry }) {
         <div>
           <b>{downloadable ? "允许下载" : "当前作品不可下载"}</b>
           <small>{downloadable
-            ? "媒体已通过已登录会话解析并归档到本机。"
+            ? `已归档可获取的最高分辨率版本：${formatQuality(result.downloadAsset)}。`
             : result.message || "发布者或平台未开放该视频下载。"}</small>
         </div>
       </div>
@@ -428,6 +551,9 @@ export function DataCollection({ notify }) {
   const [parsedTarget, setParsedTarget] = useState(null);
   const [status, setStatus] = useState("idle");
   const [result, setResult] = useState(null);
+  const [records, setRecords] = useState([]);
+  const [recordsLoading, setRecordsLoading] = useState(true);
+  const [selectedRecordId, setSelectedRecordId] = useState(null);
   const [error, setError] = useState(null);
   const [loginDialog, setLoginDialog] = useState(null);
   const [downloading, setDownloading] = useState(false);
@@ -436,6 +562,56 @@ export function DataCollection({ notify }) {
   const submitButtonRef = useRef(null);
   const recognition = useMemo(() => identifyUrl(url), [url]);
   const collector = typeof window !== "undefined" ? window.desktopApp?.collector : null;
+
+  const targetFromRecord = record => ({
+    platform: record.platform,
+    platformLabel: record.platform === "douyin" ? "抖音" : "短视频平台",
+    linkType: record.platform === "douyin" ? "作品视频" : "历史作品",
+    contentId: record.contentId,
+    canonicalUrl: record.canonicalUrl,
+  });
+
+  const upsertRecord = record => {
+    if (!record?.id) return;
+    setRecords(previous => [record, ...previous.filter(item => item.id !== record.id)]);
+    setSelectedRecordId(record.id);
+  };
+
+  const selectRecord = record => {
+    const target = targetFromRecord(record);
+    requestId.current += 1;
+    loginPollId.current += 1;
+    setUrl(record.sourceUrl || record.canonicalUrl || "");
+    setParsedTarget(target);
+    setResult(normalizedResult(record.result, target, record.sourceUrl));
+    setSelectedRecordId(record.id);
+    setError(null);
+    setLoginDialog(null);
+    setStatus("result");
+  };
+
+  useEffect(() => {
+    let active = true;
+    setRecordsLoading(true);
+    getCollectorRecords(50).then(payload => {
+      if (!active) return;
+      const loaded = Array.isArray(payload?.records) ? payload.records : [];
+      setRecords(loaded);
+      if (loaded[0]) {
+        const target = targetFromRecord(loaded[0]);
+        setUrl(loaded[0].sourceUrl || loaded[0].canonicalUrl || SAMPLE_URL);
+        setParsedTarget(target);
+        setResult(normalizedResult(loaded[0].result, target, loaded[0].sourceUrl));
+        setSelectedRecordId(loaded[0].id);
+        setStatus("result");
+      }
+    }).catch(() => {
+      if (active) setRecords([]);
+    }).finally(() => {
+      if (active) setRecordsLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
 
   const copyValue = async value => {
     try {
@@ -457,6 +633,7 @@ export function DataCollection({ notify }) {
       setStatus("idle");
       setError(null);
       setResult(null);
+      setSelectedRecordId(null);
       setLoginDialog(null);
     } catch {
       notify?.("无法读取剪贴板，请直接粘贴链接");
@@ -490,8 +667,15 @@ export function DataCollection({ notify }) {
 
     if (payload?.ok || payload?.code === "DOWNLOAD_NOT_ALLOWED") {
       setResult(normalizedResult(payload, target, submittedUrl));
+      setSelectedRecordId(null);
       setError(null);
       setStatus("result");
+      try {
+        const saved = await saveCollectorRecord(submittedUrl, payload);
+        if (currentRequest === requestId.current && saved?.record) upsertRecord(saved.record);
+      } catch {
+        if (currentRequest === requestId.current) notify?.("解析成功，但本次记录未能保存");
+      }
       return;
     }
     if (payload?.code === "LOGIN_REQUIRED" || payload?.state === "login_required") {
@@ -514,6 +698,8 @@ export function DataCollection({ notify }) {
       if (currentRequest !== requestId.current) return;
       if (payload?.ok || payload?.code === "DOWNLOAD_NOT_ALLOWED") {
         setResult(normalizedResult(payload, target, submittedUrl));
+        if (payload?.record) upsertRecord(payload.record);
+        else setSelectedRecordId(null);
         setError(null);
         setStatus("result");
         return;
@@ -590,6 +776,7 @@ export function DataCollection({ notify }) {
     requestId.current = currentRequest;
     setError(null);
     setResult(null);
+    setSelectedRecordId(null);
     setStatus("parsing");
 
     try {
@@ -705,11 +892,12 @@ export function DataCollection({ notify }) {
   };
 
   const downloadVideo = async () => {
-    if (!result?.localAsset?.localUrl || !result.downloadAllowed) return;
+    const asset = result?.downloadAsset || result?.localAsset;
+    if (!asset?.localUrl || !result.downloadAllowed) return;
     setDownloading(true);
     try {
       if (!collector?.saveMedia) {
-        const downloadUrl = new URL(result.localAsset.localUrl, window.location.href);
+        const downloadUrl = new URL(asset.localUrl, window.location.href);
         downloadUrl.searchParams.set("download", "1");
         downloadUrl.searchParams.set("filename", result.title || "提取视频");
         const anchor = document.createElement("a");
@@ -722,7 +910,7 @@ export function DataCollection({ notify }) {
         return;
       }
       const saved = await collector.saveMedia({
-        localUrl: result.localAsset.localUrl,
+        localUrl: asset.localUrl,
         suggestedName: result.title || "提取视频",
       });
       if (saved?.saved) notify?.("视频已保存到所选位置");
@@ -758,6 +946,7 @@ export function DataCollection({ notify }) {
                 setStatus("idle");
                 setError(null);
                 setResult(null);
+                setSelectedRecordId(null);
                 setLoginDialog(null);
               }}
             />
@@ -782,9 +971,15 @@ export function DataCollection({ notify }) {
 
     <section className="data-result-panel">
       <header className="data-result-head">
-        <div><h2>解析结果</h2><span>{status === "result" ? "已完成" : processing ? "处理中" : "等待任务"}</span></div>
+        <div><h2>视频详情</h2><span>{status === "result" ? "已完成" : processing ? "处理中" : "等待任务"}</span></div>
         <small>只展示真实页面数据</small>
       </header>
+      <RecordRail
+        records={records}
+        selectedRecordId={selectedRecordId}
+        loading={recordsLoading}
+        onSelect={selectRecord}
+      />
       <div className="data-result-surface">
         {status === "idle" && <EmptyResult />}
         {processing && <ProgressResult status={status} platformLabel={(parsedTarget || recognition).platformLabel} />}
