@@ -23,6 +23,7 @@ import {
   deleteConversation,
   deleteAsset,
   deleteCharacter,
+  deleteDigitalHumanRecord,
   deleteImageRun,
   deleteMaterial,
   deleteVideoRun,
@@ -3045,6 +3046,23 @@ export async function handleApi(request, response) {
       const updated = updateDigitalHumanRecord(id, sanitizeDigitalHumanRecord(body, id));
       return json(response, 200, { record: publicDigitalHumanRecord(updated) });
     }
+    if (request.method === "DELETE" && /^\/api\/digital-human-records\/[^/]+$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/").pop());
+      const before = requireOwnedRecord(context, getDigitalHumanRecord(id), "口播生产记录");
+      const deleted = await audited(context, {
+        action: "digital_human_record.delete",
+        targetType: "digital_human_record",
+        targetId: id,
+        details: () => ({
+          title: before.title || null,
+          status: before.status || null,
+          imageRunId: before.imageRunId || null,
+          videoRunId: before.videoRunId || null,
+          hadArchivedAvatar: Boolean(before.avatarLocalFile),
+        }),
+      }, async () => deleteDigitalHumanRecord(id));
+      return json(response, 200, { ok: true, id, avatarRemoved: deleted.avatarRemoved });
+    }
     if (request.method === "POST" && url.pathname === "/api/videos/upload") {
       const uploaded = await audited(context, {
         action: "video.material.upload",
@@ -3130,7 +3148,7 @@ export async function handleApi(request, response) {
     }
     if (request.method === "DELETE" && url.pathname.startsWith("/api/video-runs/")) {
       const id = decodeURIComponent(url.pathname.split("/").pop());
-      const run = getVideoRun(id);
+      const run = requireOwnedRecord(context, getVideoRun(id), "视频调用记录");
       await audited(context, {
         action: "video_run.delete",
         targetType: "video_run",
