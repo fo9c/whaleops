@@ -333,3 +333,20 @@
   .admin-new-code > div,.admin-new-code > em { grid-column: 1; }
   .admin-new-code > button { justify-content: center; }
 }
+
+.admin-modal footer button.admin-modal-cancel { min-width: 72px; padding: 0 14px 0 11px; justify-content: center; color: #5d687a; background: #f5f7fa; border-color: #d9dfe7; font-weight: 650; white-space: nowrap; transition: background .16s ease,border-color .16s ease,color .16s ease,transform .16s ease; }
+.admin-modal footer button.admin-modal-cancel:hover { color: #3e4a5d; background: #eef1f5; border-color: #cbd3de; }
+.admin-modal footer button.admin-modal-cancel:active { transform: translateY(1px); }
+.admin-role-field { margin: 13px 0 0; padding: 0; border: 0; }
+.admin-role-field legend { margin-bottom: 7px; color: #566174; font-size: 12px; font-weight: 650; }
+.admin-role-field > div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.admin-role-field button { min-width: 0; min-height: 62px; padding: 10px; display: flex; align-items: center; gap: 9px; color: #687386; background: #fafbfc; border: 1px solid #dfe4eb; border-radius: 9px; cursor: pointer; text-align: left; }
+.admin-role-field button:hover { border-color: #cbd4e2; background: #f7f9fc; }
+.admin-role-field button.active { color: #3158d9; background: #f2f6ff; border-color: #9db3ed; box-shadow: 0 0 0 3px rgba(63,101,220,.07); }
+.admin-role-field button > svg:first-child { width: 17px; flex: 0 0 auto; }
+.admin-role-field button > svg:last-child { width: 14px; margin-left: auto; flex: 0 0 auto; }
+.admin-role-field button span { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.admin-role-field button b { color: #445065; font-size: 12px; }
+.admin-role-field button.active b { color: #3158d9; }
+.admin-role-field button small { overflow: hidden; color: #929baa; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 430px) { .admin-role-field > div { grid-template-columns: 1fr; } }

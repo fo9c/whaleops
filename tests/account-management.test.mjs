@@ -110,6 +110,48 @@ test("admin is the only built-in account and can update or logically delete memb
   assert.equal(newLogin.response.status, 200);
   assert.equal(newLogin.payload.user.name, "新名称");
 
+  const promoted = await request(baseUrl, `/api/admin/users/${memberId}`, {
+    sessionToken: adminToken,
+    method: "PATCH",
+    body: { role: "admin" },
+  });
+  assert.equal(promoted.response.status, 200);
+  assert.equal(promoted.payload.user.role, "admin");
+  const promotedLogin = await request(baseUrl, "/api/auth/login", {
+    deviceId: "member-device",
+    method: "POST",
+    body: { username: "测试/账号@1", password: "!" },
+  });
+  assert.equal(promotedLogin.response.status, 200);
+  const promotedToken = promotedLogin.payload.sessionToken;
+  const promotedAccess = await request(baseUrl, "/api/admin/users", { deviceId: "member-device", sessionToken: promotedToken });
+  assert.equal(promotedAccess.response.status, 200);
+
+  const demoted = await request(baseUrl, `/api/admin/users/${memberId}`, {
+    sessionToken: adminToken,
+    method: "PATCH",
+    body: { role: "member" },
+  });
+  assert.equal(demoted.response.status, 200);
+  assert.equal(demoted.payload.user.role, "member");
+  const staleAdminAccess = await request(baseUrl, "/api/admin/users", { deviceId: "member-device", sessionToken: promotedToken });
+  assert.equal(staleAdminAccess.response.status, 403);
+  const demotedLogin = await request(baseUrl, "/api/auth/login", {
+    deviceId: "member-device",
+    method: "POST",
+    body: { username: "测试/账号@1", password: "!" },
+  });
+  assert.equal(demotedLogin.response.status, 200);
+  const demotedAccess = await request(baseUrl, "/api/admin/users", { deviceId: "member-device", sessionToken: demotedLogin.payload.sessionToken });
+  assert.equal(demotedAccess.response.status, 403);
+
+  const adminDemotion = await request(baseUrl, "/api/admin/users/admin", {
+    sessionToken: adminToken,
+    method: "PATCH",
+    body: { role: "member" },
+  });
+  assert.equal(adminDemotion.response.status, 400);
+
   const deleted = await request(baseUrl, "/api/admin/status", {
     sessionToken: adminToken,
     method: "POST",
