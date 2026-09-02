@@ -112,13 +112,20 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, curr
   const [dataOpen, setDataOpen] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef(null);
+  const navRef = useRef(null);
   const future = (name) => toast(`${name}会沿用当前产品框架继续接入`);
   const toggleSection = (setOpen) => {
     if (!expanded) {
       setExpanded(true);
       return;
     }
+    const preservedScrollTop = navRef.current?.scrollTop;
     setOpen(value => !value);
+    if (preservedScrollTop !== undefined) {
+      requestAnimationFrame(() => {
+        if (navRef.current) navRef.current.scrollTop = preservedScrollTop;
+      });
+    }
   };
   useEffect(() => {
     if (!profileOpen) return undefined;
@@ -145,7 +152,7 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, curr
       <div className="brand" aria-label="鲸鱼 AI">
         <span className="brand-logo-frame"><img className="brand-logo" src="./assets/whale-ai-logo.png" alt="鲸鱼 AI"/></span>
       </div>
-      <nav aria-label="全局功能导航">
+      <nav ref={navRef} aria-label="全局功能导航">
         <button className="nav-item" aria-label="首页" title="首页" onClick={() => future("首页")}><House/><span>首页</span></button>
         <button className={`nav-item ${activeTool === "assets" ? "active" : ""}`} aria-label="资产库" title="资产库" onClick={() => setActiveTool("assets")}><FolderOpen/><span>资产库</span></button>
         <button className={`nav-item ${activeTool === "materials" ? "active" : ""}`} aria-label="素材库" title="素材库" onClick={() => setActiveTool("materials")}><Layers3/><span>素材库</span></button>
