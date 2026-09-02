@@ -110,8 +110,14 @@ function activeCookie(cookie) {
 
 function authenticatedCookieEvidence(cookies) {
   const names = new Set((Array.isArray(cookies) ? cookies : []).filter(activeCookie).map((cookie) => cookie.name));
-  const authenticated = names.has("web_session");
-  return { authenticated, requiredGroups: 1, satisfiedGroups: authenticated ? 1 : 0 };
+  const sessionCookie = names.has("web_session");
+  const identityToken = names.has("id_token");
+  const authenticated = sessionCookie && identityToken;
+  return {
+    authenticated,
+    requiredGroups: 2,
+    satisfiedGroups: Number(sessionCookie) + Number(identityToken),
+  };
 }
 
 function sessionCookieFingerprint(cookies) {
@@ -279,29 +285,50 @@ async function inspectPage(page, expectedId) {
       return Boolean(bounds && bounds.width > 0 && bounds.height > 0 && style?.visibility !== "hidden" && style?.display !== "none");
     };
     const text = document.body?.innerText || "";
+    const ownProfile = [...document.querySelectorAll('a[href*="/user/profile/"]')].find((link) => (
+      visible(link)
+      && (link.textContent || "").trim() === "我"
+      && /^\/user\/profile\/[A-Za-z0-9_-]{5,80}\/?$/.test(new URL(link.href, location.href).pathname)
+    ));
     const qrImage = [...document.querySelectorAll([
-      'img.qrcode-img',
-      'img[class*="qrcode"]',
-      '[class*="qrcode"] img',
-      'img[class*="qr-code"]',
-      '[class*="qr-code"] img',
-      'img[alt*="二维码"]',
+      '[role="dialog"] img[class*="qr"]',
+      '[class*="login"] img[class*="qr"]',
+      '[class*="login"] [class*="qr"] img',
+      '[class*="modal"] img[class*="qr"]',
+      '[class*="modal"] [class*="qr"] img',
+      'img[alt*="登录二维码"]',
     ].join(','))].find((image) => {
       const width = image.naturalWidth || image.width;
       const height = image.naturalHeight || image.height;
-      return visible(image) && width >= 100 && height >= 100 && Math.abs(width - height) <= Math.max(width, height) * 0.12;
+      const context = image.closest('[role="dialog"], [class*="login"], [class*="modal"]') || image.parentElement?.parentElement;
+      const contextText = context?.textContent || "";
+      return visible(image)
+        && width >= 100
+        && height >= 100
+        && Math.abs(width - height) <= Math.max(width, height) * 0.12
+        && /(扫码登录|手机号登录|验证码登录|登录后)/.test(contextText)
+        && !/(打开小红书App扫码查看|扫码查看)/.test(contextText);
     });
     const map = window.__INITIAL_STATE__?.note?.noteDetailMap || {};
     const userInfo = window.__INITIAL_STATE__?.user?.userInfo || {};
     const mapped = map[noteId]?.note || map[noteId]?.noteDetail?.note || map[noteId]?.noteDetail || null;
     const video = document.querySelector("video");
+    const loginPageDetected = /^\/(?:login|website-login)(?:\/|$)/.test(location.pathname);
+    const noteUnavailableDetected = location.pathname === "/404"
+      || /(当前笔记暂时无法浏览|你访问的页面不见了)/.test(`${document.title}\n${text}`);
     return {
       note: mapped,
       currentVideoUrl: video?.currentSrc || video?.src || "",
       pageTitle: document.title || "",
       pageDescription: document.querySelector('meta[name="description"],meta[property="og:description"]')?.content || "",
-      loginPromptDetected: /(登录后查看|扫码登录|手机号登录)/.test(text) || [...document.querySelectorAll('input[type="password"]')].some(visible),
-      authenticatedUiDetected: Boolean(userInfo.userId || userInfo.user_id || userInfo.redId || userInfo.red_id),
+      loginPageDetected,
+      noteUnavailableDetected,
+      loginPromptDetected: loginPageDetected
+        || /(登录后查看|登录后推荐|扫码登录|手机号登录|获取验证码)/.test(text)
+        || [...document.querySelectorAll('input[type="password"]')].some(visible),
+      authenticatedUiDetected: Boolean(
+        userInfo.userId || userInfo.user_id || userInfo.redId || userInfo.red_id || ownProfile
+      ),
       challengeDetected: /(安全验证|安全限制|拖动滑块|访问过于频繁|操作过于频繁|完成验证|IP存在风险|可靠网络环境)/.test(text),
       qrCode: qrImage?.src || "",
       qrCodeVerified: Boolean(qrImage),
@@ -328,11 +355,12 @@ export async function qrCodeFromPage(page, inspected = {}) {
   }
   if (typeof page?.$ !== "function") return "";
   const selectors = [
-    'img.qrcode-img',
     '[role="dialog"] img[class*="qr"]',
     '[class*="login"] img[class*="qr"]',
-    '[class*="qrcode"] img',
-    '[class*="qr-code"] img',
+    '[class*="login"] [class*="qr"] img',
+    '[class*="modal"] img[class*="qr"]',
+    '[class*="modal"] [class*="qr"] img',
+    'img[alt*="登录二维码"]',
   ];
   for (const selector of selectors) {
     const element = await page.$(selector).catch(() => null);
@@ -485,7 +513,8 @@ export class XiaohongshuWebCollector {
     page.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
     const session = {
       browser, page, userAgent, state: "login_required", qrCode: null, qrExpiresAt: null,
-      loginCookieBaseline: null, lastActiveAt: Date.now(), operation: Promise.resolve(),
+      loginCookieBaseline: null, requiresReauthentication: false,
+      lastActiveAt: Date.now(), operation: Promise.resolve(),
     };
     browser.on("disconnected", () => { if (this.sessions.get(this.sessionKey(ownerUserId)) === session) this.sessions.delete(this.sessionKey(ownerUserId)); });
     return session;
@@ -534,13 +563,15 @@ export class XiaohongshuWebCollector {
     const fingerprint = sessionCookieFingerprint(cookies);
     const authenticated = cookieEvidence.authenticated && (
       session.state === "authenticated"
+      || state.authenticatedUiDetected === true
       || Boolean(session.loginCookieBaseline && fingerprint && fingerprint !== session.loginCookieBaseline)
     );
     const evidence = { ...cookieEvidence, authenticated };
     if (state.challengeDetected) {
       session.state = "challenge_required";
     } else if (authenticated) {
-      session.state = "authenticated"; session.qrCode = null; session.qrExpiresAt = null;
+      session.state = "authenticated"; session.requiresReauthentication = false;
+      session.qrCode = null; session.qrExpiresAt = null;
     } else if (session.page && !session.page.isClosed()) {
       if (state.scanned) session.state = "waiting_confirmation";
       else if (state.expired) session.state = "qr_expired";
@@ -558,16 +589,21 @@ export class XiaohongshuWebCollector {
     return this.runExclusive(session, async () => {
       const evidence = { ...authenticatedCookieEvidence(await pageCookies(session.page)), authenticated: false };
       session.state = "opening_login"; session.qrCode = null; session.qrExpiresAt = null;
-      await session.page.goto(target.canonicalUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
-      const initialState = await inspectPage(session.page, target.contentId);
-      if (initialState.challengeDetected) {
-        session.state = "challenge_required";
-        throw collectorError("challenge_required", "小红书拒绝了当前网络环境，请更换可靠网络后重试", 428, { platform: PLATFORM });
+      if (!session.requiresReauthentication) {
+        await session.page.goto("https://www.xiaohongshu.com/explore", { waitUntil: "domcontentloaded", timeout: 25_000 });
+        const initialState = await inspectPage(session.page, target.contentId);
+        if (initialState.challengeDetected) {
+          session.state = "challenge_required";
+          throw collectorError("challenge_required", "小红书拒绝了当前网络环境，请更换可靠网络后重试", 428, { platform: PLATFORM });
+        }
+        if (initialState.authenticatedUiDetected && authenticatedCookieEvidence(await pageCookies(session.page)).authenticated) {
+          session.state = "authenticated";
+          return this.publicStatus(session, { ...evidence, authenticated: true }, { includeQr: true });
+        }
       }
-      await session.page.evaluate(() => {
-        const visible = (element) => { const bounds = element?.getBoundingClientRect?.(); return Boolean(bounds && bounds.width > 0 && bounds.height > 0); };
-        [...document.querySelectorAll("button")].find((button) => visible(button) && /登录/.test(button.textContent || ""))?.click();
-      }).catch(() => {});
+      const loginUrl = new URL("https://www.xiaohongshu.com/login");
+      loginUrl.searchParams.set("redirectPath", target.canonicalUrl);
+      await session.page.goto(loginUrl.href, { waitUntil: "domcontentloaded", timeout: 25_000 });
       const deadline = Date.now() + 12_000;
       let state = {};
       do {
@@ -595,10 +631,27 @@ export class XiaohongshuWebCollector {
     return this.runExclusive(session, async () => {
       const detailPromise = waitForDetailResponse(session.page, target.contentId);
       await session.page.goto(transientAccessUrl(sourceUrl, target), { waitUntil: "domcontentloaded", timeout: 25_000 });
-      const [rendered, apiDetail] = await Promise.all([inspectPage(session.page, target.contentId), detailPromise]);
+      const [initialRendered, apiDetail] = await Promise.all([inspectPage(session.page, target.contentId), detailPromise]);
+      const rendered = !apiDetail?.detailFound && !initialRendered.detailFound
+        ? await inspectPage(session.page, target.contentId)
+        : initialRendered;
       const page = apiDetail?.detailFound ? { ...rendered, ...apiDetail } : rendered;
       if (page.challengeDetected) throw collectorError("challenge_required", "平台要求重新完成安全验证", 428, { platform: PLATFORM });
-      if (page.loginPromptDetected && !page.detailFound) throw collectorError("login_required", "当前小红书登录会话已过期，请重新扫码", 428, { platform: PLATFORM });
+      if ((page.loginPageDetected || page.loginPromptDetected) && !page.detailFound) {
+        session.state = "login_required";
+        session.requiresReauthentication = true;
+        session.qrCode = null;
+        session.qrExpiresAt = null;
+        throw collectorError("login_required", "当前小红书登录会话已过期，请重新扫码", 428, { platform: PLATFORM });
+      }
+      if (page.noteUnavailableDetected && !page.detailFound) {
+        throw collectorError(
+          "video_unavailable",
+          "小红书当前无法浏览该笔记；分享令牌可能已失效，或作品已删除、设为私密或限制访问",
+          422,
+          { platform: PLATFORM, contentId: target.contentId },
+        );
+      }
       if (!page.detailFound || !page.metadata) throw collectorError("video_metadata_not_found", "页面已加载，但未找到可验证的视频详情", 422, { platform: PLATFORM });
       if (page.metadata.id !== target.contentId) throw collectorError("video_id_mismatch", "页面返回的视频与请求链接不一致", 422, { platform: PLATFORM });
       const metadata = { ...page.metadata, coverUrl: parseXiaohongshuMediaUrl(page.metadata.coverUrl)?.href || "", canonicalUrl: target.canonicalUrl };
