@@ -51,6 +51,21 @@ test("parses supported direct video URLs into stable canonical targets", () => {
   assert.equal(parseDataCollectionUrl("https://www.xiaohongshu.com/explore/66abcdef1234567890abcdef").platform, "xiaohongshu");
 });
 
+test("cleans Xiaohongshu tracking and access parameters into one canonical note URL", () => {
+  const noteId = "6a9793f0000000002802f367";
+  for (const sourceUrl of [
+    `https://www.xiaohongshu.com/explore/${noteId}?xsec_token=ABeOjtjQmapkiwdpsrIyoDx2_Z2Lr5Z8sqE_jMlOyQmmU%3D&xsec_source=pc_search&source=web_explore_feed`,
+    `https://www.xiaohongshu.com/explore/${noteId}?xsec_token=ABNq5qzj1-SVoXpd1ecal3CqAQQzK0IIeu1jw25E2VLn0%3D&xsec_source=pc_user`,
+  ]) {
+    const target = parseDataCollectionUrl(sourceUrl);
+    assert.equal(target.platform, "xiaohongshu");
+    assert.equal(target.contentId, noteId);
+    assert.equal(target.canonicalUrl, `https://www.xiaohongshu.com/explore/${noteId}`);
+    assert.equal(target.source, "direct");
+    assert.equal(JSON.stringify(target).includes("xsec_token"), false);
+  }
+});
+
 test("normalizes Douyin profile modal URLs while retaining their entry context", () => {
   const contentId = "7664686382040069859";
   const authorProfile = parseDataCollectionUrl(
