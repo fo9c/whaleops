@@ -3906,6 +3906,9 @@ export async function handleApi(request, response) {
       return json(response, 200, getProvider());
     }
     if (request.method === "PUT" && url.pathname === "/api/settings/provider") {
+      if (context.session.user.role !== "admin") {
+        return json(response, 403, { error: "仅管理员可修改模型服务商", code: "ADMIN_REQUIRED" });
+      }
       let body = {};
       const provider = await audited(context, {
         action: "provider.update",
@@ -3926,6 +3929,9 @@ export async function handleApi(request, response) {
       return json(response, 200, provider);
     }
     if (request.method === "POST" && url.pathname === "/api/settings/provider/test") {
+      if (context.session.user.role !== "admin") {
+        return json(response, 403, { error: "仅管理员可测试模型服务商", code: "ADMIN_REQUIRED" });
+      }
       let candidate = {};
       const result = await audited(context, {
         action: "provider.test",

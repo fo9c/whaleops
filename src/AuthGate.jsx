@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronLeft, ChevronRight,
-  CircleAlert, Clock3, Coins, Copy, Eye, FileClock, KeyRound, LayoutDashboard,
+  CircleAlert, Clock3, Cloud, Coins, Copy, Eye, FileClock, KeyRound, LayoutDashboard,
   LoaderCircle, LockKeyhole, LogOut, Menu, Plus, RefreshCw, Search, ShieldCheck,
   Ticket, TrendingDown, UserCheck, UserRound, UsersRound, UserX, WalletCards, X,
 } from "lucide-react";
 import { apiRequest, getAuthSession, logoutAuthSession, loginWithPassword, AUTH_SESSION_INVALID_EVENT } from "./api.js";
+import { ProviderAdminPanel } from "./SettingsPage.jsx";
 
 const STATUS_META = {
   admin: ["管理员", "admin"],
@@ -164,6 +165,7 @@ function AdminView({ currentUser, exit, logout }) {
     <button className={section === "audit" ? "active" : ""} onClick={() => go("audit")}><FileClock/><span>审计记录</span></button>
     <button className={section === "credits" ? "active" : ""} onClick={() => go("credits")}><WalletCards/><span>积分使用</span></button>
     <button className={section === "activation" ? "active" : ""} onClick={() => go("activation")}><Ticket/><span>激活码管理</span></button>
+    <button className={section === "provider" ? "active" : ""} onClick={() => go("provider")}><Cloud/><span>模型服务商</span></button>
   </nav><footer><button onClick={exit}><ArrowLeft/><span>返回工作台</span></button><button onClick={logout}><LogOut/><span>退出登录</span></button><div><span className="admin-avatar">{authUserInitials(currentUser?.name)}</span><p><b>{currentUser?.name || "管理员"}</b><small>Administrator</small></p></div></footer></aside>
     {mobileNav && <button className="admin-sidebar-scrim" onClick={() => setMobileNav(false)} aria-label="关闭导航"/>}
     <main className="admin-main"><header className="admin-topbar"><button className="admin-menu" onClick={() => setMobileNav(true)}><Menu/></button><div><span>鲸鱼 AI</span><i/>管理后台</div><div><span className="admin-live"><i/>服务运行正常</span><button onClick={refresh} disabled={loading}><RefreshCw className={loading ? "auth-spin" : ""}/></button></div></header><div className="admin-content">
@@ -173,6 +175,7 @@ function AdminView({ currentUser, exit, logout }) {
       {section === "audit" && <Audit {...{ events: eventRows, allEvents: events, query, setQuery, outcome, setOutcome, category: auditCategory, setCategory: setAuditCategory, loading, setDetail }}/>}
       {section === "credits" && <AdminCredits data={credits} accounts={creditRows} query={query} setQuery={setQuery} loading={loading}/>}
       {section === "activation" && <ActivationCodes {...{ codes: activationCodes, form: activationForm, setForm: setActivationForm, creating: creatingActivation, createActivation, newCode: newActivationCode }}/>}
+      {section === "provider" && <><PageHeading eyebrow="PROVIDER CONNECTION" title="模型服务商" description="配置模型访问密钥、服务地址与默认模型"/><ProviderAdminPanel/></>}
     </div></main>
     {createOpen && <div className="admin-modal-layer" onMouseDown={(event) => event.target === event.currentTarget && setCreateOpen(false)}><form className="admin-modal" onSubmit={create}><header><div><span><UserCheck/></span><h2>添加并开通账号</h2><p>由管理员创建的账号将直接获得访问权限。</p></div><button type="button" onClick={() => setCreateOpen(false)}><X/></button></header><label>账号<input required autoFocus value={username} onChange={(event) => setUsername(event.target.value)} placeholder="请输入账号"/></label><label>初始密码<input required type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="请输入密码"/></label><footer><button type="button" className="admin-modal-cancel" onClick={() => setCreateOpen(false)}><X/>取消</button><button className="primary" disabled={creating}>{creating ? <LoaderCircle className="auth-spin"/> : <Plus/>}创建账号</button></footer></form></div>}
     {editUser && <div className="admin-modal-layer" onMouseDown={(event) => event.target === event.currentTarget && !updating && setEditUser(null)}><form className="admin-modal" onSubmit={updateUser}><header><div><span><KeyRound/></span><h2>编辑账号</h2><p>管理员工资料、登录密码与后台访问权限。</p></div><button type="button" disabled={updating} onClick={() => setEditUser(null)}><X/></button></header><label>登录账号<input readOnly value={editUser.username || ""}/></label><label>显示名称<input required autoFocus maxLength="24" value={editName} onChange={(event) => setEditName(event.target.value)} placeholder="1–24 个字符"/></label><fieldset className="admin-role-field"><legend>账号权限</legend><div><button type="button" className={editRole === "member" ? "active" : ""} onClick={() => setEditRole("member")}><UserRound/><span><b>普通成员</b><small>仅使用工作台功能</small></span>{editRole === "member" && <Check/>}</button><button type="button" className={editRole === "admin" ? "active" : ""} onClick={() => setEditRole("admin")}><ShieldCheck/><span><b>管理员</b><small>可进入管理后台</small></span>{editRole === "admin" && <Check/>}</button></div></fieldset><label>新密码<input type="password" value={editPassword} onChange={(event) => setEditPassword(event.target.value)} placeholder="留空表示不修改"/><small>密码或权限变化后，该账号已登录的会话将失效。</small></label><footer><button type="button" className="admin-modal-cancel" disabled={updating} onClick={() => setEditUser(null)}><X/>取消</button><button className="primary" disabled={updating || !editName.trim()}>{updating ? <LoaderCircle className="auth-spin"/> : <Check/>}{updating ? "正在保存" : "保存修改"}</button></footer></form></div>}

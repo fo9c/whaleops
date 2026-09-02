@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import {
   AudioLines, BadgeCheck, Check, CircleHelp, Cloud, Database, ExternalLink, FileText,
   Image as ImageIcon, KeyRound, LoaderCircle, LockKeyhole, MessageSquareText,
-  Plus, RefreshCw, Save, Server, ShieldCheck, Sparkles, Video, Coins, Ticket,
+  RefreshCw, Save, Server, ShieldCheck, Sparkles, Video, Coins, Ticket,
 } from "lucide-react";
 import {
   apiRequest, getProvider, getCredits, redeemCreditCode,
@@ -18,7 +18,6 @@ const EMPTY_PROVIDER = {
 };
 
 const SECTION_META = {
-  provider: { eyebrow: "PROVIDER CONNECTION", title: "模型服务商", description: "统一配置访问密钥；各工具按当前服务商加载专属接口、模型与参数模板。" },
   local: { eyebrow: "LOCAL STORAGE", title: "本地数据", description: "查看本机数据库位置，以及对话、消息和各类模型调用记录。" },
   security: { eyebrow: "SECURITY & PRIVACY", title: "安全与隐私", description: "了解密钥、本地记录和外部模型请求的存储边界。" },
   credits: { eyebrow: "CREDITS & BILLING", title: "积分与激活码", description: "查看当前余额、兑换激活码，并了解本地模型调用的计费规则。" },
@@ -50,12 +49,56 @@ function formatBytes(value) {
   return `${(value / 1024 ** 2).toFixed(1)} MB`;
 }
 
-export function SettingsPage({ notify }) {
+export function ProviderAdminPanel() {
   const [provider, setProvider] = useState(EMPTY_PROVIDER);
-  const [activeSection, setActiveSection] = useState("provider");
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
+
+  useEffect(() => {
+    getProvider().then((data) => setProvider({ ...EMPTY_PROVIDER, ...data, apiKey: "" }))
+      .catch((error) => setTestResult({ ok: false, error: error.message }));
+  }, []);
+
+  function update(field, value) {
+    setProvider((current) => ({ ...current, [field]: value }));
+  }
+
+  async function save() {
+    setSaving(true);
+    setTestResult(null);
+    try {
+      const result = await apiRequest("/api/settings/provider", { method: "PUT", body: JSON.stringify(provider) });
+      setProvider((current) => ({ ...current, ...result, apiKey: "" }));
+      setTestResult({ ok: true, kind: "saved" });
+    } catch (error) {
+      setTestResult({ ok: false, error: error.message });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function testConnection() {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const result = await apiRequest("/api/settings/provider/test", { method: "POST", body: JSON.stringify(provider) });
+      setTestResult(result);
+    } catch (error) {
+      setTestResult({ ok: false, error: error.message });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  return <div className="admin-provider-panel"><ProviderSettings
+    provider={provider} update={update} saving={saving} testing={testing}
+    testResult={testResult} save={save} testConnection={testConnection}
+  /></div>;
+}
+
+export function SettingsPage({ notify }) {
+  const [activeSection, setActiveSection] = useState("local");
   const [localData, setLocalData] = useState(null);
   const [localLoading, setLocalLoading] = useState(false);
   const [credits, setCredits] = useState(null);
@@ -64,15 +107,9 @@ export function SettingsPage({ notify }) {
   const [redeeming, setRedeeming] = useState(false);
 
   useEffect(() => {
-    getProvider().then((data) => setProvider({ ...EMPTY_PROVIDER, ...data, apiKey: "" }))
-      .catch((error) => notify(`设置服务暂不可用：${error.message}`));
     refreshLocalData(false);
     refreshCredits(false);
   }, []);
-
-  function update(field, value) {
-    setProvider((current) => ({ ...current, [field]: value }));
-  }
 
   async function refreshLocalData(showNotice = true) {
     setLocalLoading(true);
@@ -118,44 +155,14 @@ export function SettingsPage({ notify }) {
     }
   }
 
-  async function save() {
-    setSaving(true);
-    try {
-      const result = await apiRequest("/api/settings/provider", { method: "PUT", body: JSON.stringify(provider) });
-      setProvider({ ...provider, ...result, apiKey: "" });
-      setTestResult(null);
-      notify("服务商设置已保存，API Key 已加密存储");
-    } catch (error) {
-      notify(error.message);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function testConnection() {
-    setTesting(true);
-    setTestResult(null);
-    try {
-      const result = await apiRequest("/api/settings/provider/test", { method: "POST", body: JSON.stringify(provider) });
-      setTestResult(result);
-      notify(`连接成功，共读取 ${result.modelCount} 个可用模型`);
-    } catch (error) {
-      setTestResult({ ok: false, error: error.message });
-      notify(error.message);
-    } finally {
-      setTesting(false);
-    }
-  }
-
   const meta = SECTION_META[activeSection];
   const stats = localData?.stats || {};
 
   return <div className="settings-page-layout">
     <aside className="settings-nav-panel">
-      <div><span>SETTINGS</span><h2>应用设置</h2><p>管理本地应用与外部服务连接。</p></div>
+      <div><span>SETTINGS</span><h2>应用设置</h2><p>查看本地数据、安全边界与个人积分。</p></div>
       <nav>
         <button className="settings-admin-entry" onClick={() => window.dispatchEvent(new Event('yingyan:admin'))}><LockKeyhole/><span><b>管理员登录</b><small>账号审批与审计记录</small></span></button>
-        <button className={activeSection === "provider" ? "active" : ""} onClick={() => setActiveSection("provider")}><Cloud/><span><b>模型服务商</b><small>API Key 与默认模型</small></span></button>
         <button className={activeSection === "local" ? "active" : ""} onClick={() => setActiveSection("local")}><Database/><span><b>本地数据</b><small>对话与运行数据</small></span></button>
         <button className={activeSection === "security" ? "active" : ""} onClick={() => setActiveSection("security")}><ShieldCheck/><span><b>安全与隐私</b><small>本机加密存储</small></span></button>
         <button className={activeSection === "credits" ? "active" : ""} onClick={() => setActiveSection("credits")}><Coins/><span><b>积分与激活码</b><small>余额与兑换记录</small></span></button>
@@ -166,15 +173,9 @@ export function SettingsPage({ notify }) {
     <section className="settings-content-panel">
       <header>
         <div><span>{meta.eyebrow}</span><h2>{meta.title}</h2><p>{meta.description}</p></div>
-        {activeSection === "provider" && <button type="button" onClick={() => notify("当前版本支持一个激活服务商，后续可扩展多服务商路由")}><Plus/>添加服务商</button>}
         {activeSection === "local" && <button type="button" disabled={localLoading} onClick={() => refreshLocalData()}>{localLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}刷新统计</button>}
         {activeSection === "credits" && <button type="button" disabled={creditsLoading} onClick={() => refreshCredits()}>{creditsLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}刷新余额</button>}
       </header>
-
-      {activeSection === "provider" && <ProviderSettings
-        provider={provider} update={update} saving={saving} testing={testing}
-        testResult={testResult} save={save} testConnection={testConnection}
-      />}
 
       {activeSection === "local" && <div className="local-data-view">
         <article className="local-database-card">
@@ -254,7 +255,7 @@ function ProviderSettings({ provider, update, saving, testing, testResult, save,
       <div className="provider-security-note"><LockKeyhole/><p><b>Key 保存后不会回传到前端</b><small>保存时使用本机随机密钥和 AES-256-GCM 加密，只由本地 API 服务在请求模型时解密。</small></p></div>
       {testResult && <div className={`provider-test-result ${testResult.ok ? "success" : "error"}`}>
         {testResult.ok ? <Check/> : <CircleHelp/>}
-        <p><b>{testResult.ok ? "服务连接正常" : "连接测试失败"}</b><small>{testResult.ok ? `检测到 ${testResult.modelCount} 个模型；默认模型 ${testResult.defaultModelAvailable ? "可用" : "未在列表中"}。` : testResult.error}</small></p>
+        <p><b>{testResult.ok ? (testResult.kind === "saved" ? "服务商设置已保存" : "服务连接正常") : "连接测试失败"}</b><small>{testResult.ok ? (testResult.kind === "saved" ? "API Key 已加密存储，新的模型调用将使用当前配置。" : `检测到 ${testResult.modelCount} 个模型；默认模型 ${testResult.defaultModelAvailable ? "可用" : "未在列表中"}。`) : testResult.error}</small></p>
       </div>}
       <footer>
         <a href="https://bailian.console.aliyun.com/cn-beijing#/api-key" target="_blank" rel="noreferrer">百炼控制台<ExternalLink/></a>

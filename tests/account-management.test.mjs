@@ -109,6 +109,20 @@ test("admin is the only built-in account and can update or logically delete memb
   });
   assert.equal(newLogin.response.status, 200);
   assert.equal(newLogin.payload.user.name, "新名称");
+  const memberProviderUpdate = await request(baseUrl, "/api/settings/provider", {
+    deviceId: "member-device",
+    sessionToken: newLogin.payload.sessionToken,
+    method: "PUT",
+    body: {},
+  });
+  assert.equal(memberProviderUpdate.response.status, 403);
+  const memberProviderTest = await request(baseUrl, "/api/settings/provider/test", {
+    deviceId: "member-device",
+    sessionToken: newLogin.payload.sessionToken,
+    method: "POST",
+    body: {},
+  });
+  assert.equal(memberProviderTest.response.status, 403);
 
   const promoted = await request(baseUrl, `/api/admin/users/${memberId}`, {
     sessionToken: adminToken,
