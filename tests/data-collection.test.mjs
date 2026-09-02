@@ -66,6 +66,22 @@ test("cleans Xiaohongshu tracking and access parameters into one canonical note 
   }
 });
 
+test("normalizes Xiaohongshu discovery shares and extracts a URL from full share copy", () => {
+  const noteId = "6a940f6d000000000302aa5c";
+  const explore = parseDataCollectionUrl(
+    `https://www.xiaohongshu.com/explore/${noteId}?xsec_token=temporary&xsec_source=pc_feed`,
+  );
+  const shareCopy = `86 【16寸MacBook Pro 64+1T:M5Pro满血颠峰之作 - 浙外Apple瑶瑶 | 小红书】 😆 PmxDB7Uun46oLkZ 😆 https://www.xiaohongshu.com/discovery/item/${noteId}?source=webshare&xhsshare=pc_web&xsec_token=temporary&xsec_source=pc_share`;
+  const discovery = parseDataCollectionUrl(shareCopy);
+
+  assert.equal(explore.contentId, noteId);
+  assert.equal(discovery.contentId, noteId);
+  assert.equal(explore.canonicalUrl, `https://www.xiaohongshu.com/explore/${noteId}`);
+  assert.equal(discovery.canonicalUrl, explore.canonicalUrl);
+  assert.equal(discovery.source, "web_share_item");
+  assert.equal(JSON.stringify(discovery).includes("xsec_token"), false);
+});
+
 test("normalizes Douyin profile modal URLs while retaining their entry context", () => {
   const contentId = "7664686382040069859";
   const authorProfile = parseDataCollectionUrl(
