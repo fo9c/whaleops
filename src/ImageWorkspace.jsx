@@ -30,28 +30,35 @@ import { AssetDetail, assetDownloadProps, useAssetMediaUrl } from "./AssetLibrar
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 
 const GENERATED_IMAGE_DRAG_TYPE = "application/x-yingyan-generated-image";
-const IMAGE_PENDING_STORAGE_KEY = "yingyan.image.pending-generation";
+const IMAGE_PENDING_STORAGE_KEY = "yingyan.image.pending-generations";
+const LEGACY_IMAGE_PENDING_STORAGE_KEY = "yingyan.image.pending-generation";
 const IMAGE_PENDING_MAX_AGE = 30 * 60 * 1000;
 
-function readPendingGeneration() {
-  if (typeof window === "undefined") return null;
+function readPendingGenerations() {
+  if (typeof window === "undefined") return [];
   try {
-    const value = JSON.parse(window.sessionStorage.getItem(IMAGE_PENDING_STORAGE_KEY) || "null");
-    if (!value?.id || !["running", "failed"].includes(value.status) || !Number.isFinite(value.startedAt)) return null;
-    if (Date.now() - value.startedAt > IMAGE_PENDING_MAX_AGE) {
-      window.sessionStorage.removeItem(IMAGE_PENDING_STORAGE_KEY);
-      return null;
+    const stored = JSON.parse(window.sessionStorage.getItem(IMAGE_PENDING_STORAGE_KEY) || "null");
+    const legacy = JSON.parse(window.sessionStorage.getItem(LEGACY_IMAGE_PENDING_STORAGE_KEY) || "null");
+    const values = Array.isArray(stored) ? stored : stored?.id ? [stored] : legacy?.id ? [legacy] : [];
+    const current = values.filter((value) => value?.id
+      && ["running", "finishing", "failed"].includes(value.status)
+      && Number.isFinite(value.startedAt)
+      && Date.now() - value.startedAt <= IMAGE_PENDING_MAX_AGE);
+    window.sessionStorage.removeItem(LEGACY_IMAGE_PENDING_STORAGE_KEY);
+    if (current.length !== values.length) {
+      if (current.length) window.sessionStorage.setItem(IMAGE_PENDING_STORAGE_KEY, JSON.stringify(current));
+      else window.sessionStorage.removeItem(IMAGE_PENDING_STORAGE_KEY);
     }
-    return value;
+    return current;
   } catch {
-    return null;
+    return [];
   }
 }
 
-function storePendingGeneration(value) {
+function storePendingGenerations(values) {
   if (typeof window === "undefined") return;
-  if (!value) window.sessionStorage.removeItem(IMAGE_PENDING_STORAGE_KEY);
-  else window.sessionStorage.setItem(IMAGE_PENDING_STORAGE_KEY, JSON.stringify(value));
+  if (!values?.length) window.sessionStorage.removeItem(IMAGE_PENDING_STORAGE_KEY);
+  else window.sessionStorage.setItem(IMAGE_PENDING_STORAGE_KEY, JSON.stringify(values));
 }
 
 function ImageGalleryAsset({ asset, onOpen, onAddToMaterials, materialState = "idle" }) {
@@ -299,15 +306,16 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   const [detailAsset, setDetailAsset] = useState(null);
   const [detailRun, setDetailRun] = useState(null);
   const [materialStates, setMaterialStates] = useState({});
-  const [pendingGeneration, setPendingGeneration] = useState(readPendingGeneration);
-  const [generating, setGenerating] = useState(() => readPendingGeneration()?.status === "running");
+  const [pendingGenerations, setPendingGenerations] = useState(readPendingGenerations);
+  const [submitting, setSubmitting] = useState(false);
   const [dragging, setDragging] = useState(false);
   const referenceInput = useRef(null);
   const maskInput = useRef(null);
   const inputScroll = useRef(null);
   const presetMenuRoot = useRef(null);
   const modelMenuRoot = useRef(null);
-  const activeSubmissionId = useRef(null);
+  const activeSubmissionIds = useRef(new Set());
+  const submitUnlockTimer = useRef(null);
 
   const effectiveProtocol = resolveProtocol(protocol, provider?.baseUrl);
   const supportsAutoImageSize = protocol !== "openai-compatible" && /^qwen-image-3\.0(?:-pro)?$/.test(model);
@@ -371,25 +379,27 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     }).catch(() => setProvider({ hasApiKey: false, baseUrl: "", name: "服务商" }));
   }, []);
 
+  const runningGenerations = pendingGenerations.filter((item) => ["running", "finishing"].includes(item.status));
+
+  function replacePendingGeneration(id, update) {
+    const next = readPendingGenerations().map((item) => item.id === id
+      ? (typeof update === "function" ? update(item) : update)
+      : item).filter(Boolean);
+    storePendingGenerations(next);
+    setPendingGenerations(next);
+  }
+
+  function removePendingGeneration(id) {
+    const next = readPendingGenerations().filter((item) => item.id !== id);
+    storePendingGenerations(next);
+    setPendingGenerations(next);
+  }
+
   useEffect(() => {
-    if (!pendingGeneration || pendingGeneration.status !== "running" || activeSubmissionId.current === pendingGeneration.id) return undefined;
+    const restorable = pendingGenerations.filter((item) => item.status === "running" && !activeSubmissionIds.current.has(item.id));
+    if (!restorable.length) return undefined;
     let disposed = false;
-    async function reconcilePendingGeneration() {
-      const stored = readPendingGeneration();
-      if (disposed) return;
-      if (!stored) {
-        await refreshRuns().catch(() => {});
-        if (!disposed) {
-          setPendingGeneration(null);
-          setGenerating(false);
-        }
-        return;
-      }
-      if (stored.status === "failed") {
-        setPendingGeneration(stored);
-        setGenerating(false);
-        return;
-      }
+    async function reconcilePendingGenerations() {
       try {
         const [history, assetHistory] = await Promise.all([
           apiRequest("/api/image-runs"),
@@ -399,41 +409,50 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
         const historyRuns = history.runs || [];
         setRuns(historyRuns);
         setAssets(assetHistory.assets || []);
-        const completed = historyRuns.some((run) => run.model === stored.model
-          && run.prompt === stored.prompt
-          && new Date(run.createdAt).getTime() >= stored.startedAt - 2000);
-        if (completed) {
-          storePendingGeneration(null);
-          setPendingGeneration(null);
-          setGenerating(false);
+        const unusedRuns = [...historyRuns].sort((left, right) => new Date(left.createdAt) - new Date(right.createdAt));
+        const completedIds = new Set();
+        [...restorable].sort((left, right) => left.startedAt - right.startedAt).forEach((pending) => {
+          const matchIndex = unusedRuns.findIndex((run) => run.model === pending.model
+            && run.prompt === pending.prompt
+            && new Date(run.createdAt).getTime() >= pending.startedAt - 2000);
+          if (matchIndex >= 0) {
+            completedIds.add(pending.id);
+            unusedRuns.splice(matchIndex, 1);
+          }
+        });
+        if (completedIds.size) {
+          const next = readPendingGenerations().filter((item) => !completedIds.has(item.id));
+          storePendingGenerations(next);
+          setPendingGenerations(next);
         }
       } catch {}
     }
-    reconcilePendingGeneration();
-    const timer = window.setInterval(reconcilePendingGeneration, 2500);
+    reconcilePendingGenerations();
+    const timer = window.setInterval(reconcilePendingGenerations, 2500);
     return () => {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [pendingGeneration?.id, pendingGeneration?.status]);
+  }, [pendingGenerations.map((item) => `${item.id}:${item.status}`).join("|")]);
 
   useEffect(() => {
-    if (!pendingGeneration || pendingGeneration.status !== "running") return undefined;
+    if (!runningGenerations.length) return undefined;
     const timer = window.setInterval(() => {
-      setPendingGeneration((current) => {
-        if (!current || current.status !== "running") return current;
-        const elapsed = Date.now() - current.startedAt;
+      setPendingGenerations((current) => current.map((item) => {
+        if (item.status !== "running") return item;
+        const elapsed = Date.now() - item.startedAt;
         let phaseIndex = 0;
         for (let index = 1; index < GENERATION_PHASES.length; index += 1) {
           if (elapsed >= GENERATION_PHASES[index].afterMs) phaseIndex = index;
         }
         const phase = GENERATION_PHASES[phaseIndex];
-        if (current.phaseIndex === phaseIndex) return current;
-        return { ...current, phaseIndex, stage: phase.label, progress: phase.progress };
-      });
+        return item.phaseIndex === phaseIndex ? item : { ...item, phaseIndex, stage: phase.label, progress: phase.progress };
+      }));
     }, 500);
     return () => window.clearInterval(timer);
-  }, [pendingGeneration?.id, pendingGeneration?.status]);
+  }, [runningGenerations.map((item) => item.id).join("|")]);
+
+  useEffect(() => () => window.clearTimeout(submitUnlockTimer.current), []);
 
   useEffect(() => {
     inputScroll.current?.scrollTo({ top: 0, behavior: "auto" });
@@ -559,8 +578,8 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     setAssets(assetHistory.assets || []);
   }
 
-  async function submit() {
-    if (!prompt.trim() || !model.trim() || generating) return;
+  function submit() {
+    if (!prompt.trim() || !model.trim() || submitting) return;
     if (!provider?.hasApiKey) {
       notify("请先在设置中配置服务商 API Key");
       openSettings();
@@ -591,49 +610,55 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       size: requestSize,
       count: requestedCount,
     };
-    activeSubmissionId.current = pending.id;
-    storePendingGeneration(pending);
-    setPendingGeneration(pending);
-    setGenerating(true);
+    const requestBody = {
+      prompt,
+      negativePrompt,
+      images: references,
+      mask,
+      model,
+      size: requestSize,
+      n,
+      promptExtend,
+      watermark,
+      seed,
+      protocol,
+      quality,
+      background,
+      outputFormat,
+      responseFormat,
+      moderation,
+      inputFidelity,
+      outputCompression,
+      user,
+      extraParameters,
+    };
+    const queued = [pending, ...readPendingGenerations()];
+    storePendingGenerations(queued);
+    setPendingGenerations(queued);
+    activeSubmissionIds.current.add(pending.id);
+    setSubmitting(true);
+    window.clearTimeout(submitUnlockTimer.current);
+    submitUnlockTimer.current = window.setTimeout(() => setSubmitting(false), 500);
+    notify(runningGenerations.length ? `已加入第 ${runningGenerations.length + 1} 个并行图像任务` : "图像任务已提交，可以继续创建下一次调用");
+    void runGeneration(pending, requestBody);
+  }
+
+  async function runGeneration(pending, requestBody) {
     try {
       const result = await apiRequest("/api/images/generate", {
         method: "POST",
-        body: JSON.stringify({
-          prompt,
-          negativePrompt,
-          images: references,
-          mask,
-          model,
-          size: requestSize,
-          n,
-          promptExtend,
-          watermark,
-          seed,
-          protocol,
-          quality,
-          background,
-          outputFormat,
-          responseFormat,
-          moderation,
-          inputFidelity,
-          outputCompression,
-          user,
-          extraParameters,
-        }),
+        body: JSON.stringify(requestBody),
       });
-      setPendingGeneration((current) => current ? { ...current, status: "finishing", phaseIndex: 3, stage: "作品已生成，正在写入资产库", progress: 100 } : current);
+      replacePendingGeneration(pending.id, (current) => ({ ...current, status: "finishing", phaseIndex: 3, stage: "作品已生成，正在写入资产库", progress: 100 }));
       await refreshRuns();
-      storePendingGeneration(null);
-      setPendingGeneration(null);
+      removePendingGeneration(pending.id);
       notify(`图像调用完成，返回 ${result.run.resultImages.length} 张图并写入 SQLite`);
     } catch (requestError) {
       const failed = { ...pending, status: "failed", error: requestError.message };
-      storePendingGeneration(failed);
-      setPendingGeneration(failed);
+      replacePendingGeneration(pending.id, failed);
       notify(requestError.message);
     } finally {
-      if (activeSubmissionId.current === pending.id) activeSubmissionId.current = null;
-      setGenerating(false);
+      activeSubmissionIds.current.delete(pending.id);
     }
   }
 
@@ -845,20 +870,20 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
         </div>}
       </div>
       <footer className="text-submit-footer image-submit-footer">
-        <button type="button" disabled={!prompt.trim() || !model.trim() || generating} onClick={submit}>{generating ? <LoaderCircle className="rotating"/> : <Zap/>}<span>{generating ? "正在等待图像结果" : references.length ? "调用图像编辑模型" : "调用图像生成模型"}</span><ArrowUp/></button>
+        <button type="button" disabled={!prompt.trim() || !model.trim() || submitting} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : <Zap/>}<span>{submitting ? "正在提交" : runningGenerations.length ? `继续调用 · ${runningGenerations.length} 项制作中` : references.length ? "调用图像编辑模型" : "调用图像生成模型"}</span><ArrowUp/></button>
         <small><i className={provider?.hasApiKey ? "connected" : ""}/>{provider?.hasApiKey ? `${provider.name} · ${effectiveProtocol}` : "服务商尚未配置"}</small>
       </footer>
     </aside>
 
     <section className="text-conversation-panel image-result-panel">
       <header className="text-conversation-head developer-head image-history-head">
-        <div className="developer-head-main image-history-heading"><h2>历史生成作品</h2><small>{assets.length} 张图像 · {runs.length} 次调用{generating ? " · 制作中" : ""}</small></div>
+        <div className="developer-head-main image-history-heading"><h2>历史生成作品</h2><small>{assets.length} 张图像 · {runs.length} 次调用{runningGenerations.length ? ` · ${runningGenerations.length} 项制作中` : ""}</small></div>
         <div className="developer-head-actions image-history-actions"><div className="image-view-switcher" role="group" aria-label="作品查看方式"><button type="button" className={galleryView === "grid" ? "active" : ""} aria-pressed={galleryView === "grid"} onClick={() => setGalleryView("grid")}><Grid2X2/>四宫格</button><button type="button" className={galleryView === "list" ? "active" : ""} aria-pressed={galleryView === "list"} onClick={() => setGalleryView("list")}><List/>列表</button></div><button type="button" className="asset-library-link" onClick={openAssets}><FolderArchive/>资产库</button></div>
       </header>
 
       <div className="image-preview-surface">
-        {(pendingGeneration || assets.length) ? <div className={`image-gallery-grid ${galleryView === "list" ? "list-view" : "grid-view"}`}>
-          {pendingGeneration && Array.from({ length: pendingGeneration.count }, (_, index) => <GenerationPlaceholder generation={pendingGeneration} index={index} key={`${pendingGeneration.id}-${index}`}/>)}
+        {(pendingGenerations.length || assets.length) ? <div className={`image-gallery-grid ${galleryView === "list" ? "list-view" : "grid-view"}`}>
+          {pendingGenerations.flatMap((generation) => Array.from({ length: generation.count }, (_, index) => <GenerationPlaceholder generation={generation} index={index} key={`${generation.id}-${index}`}/>))}
           {assets.map((asset) => <ImageGalleryAsset asset={asset} onOpen={openAsset} onAddToMaterials={addToMaterials} materialState={materialStates[asset.id]} key={asset.id}/>)}</div> : <div className="image-empty-state"><div className="image-empty-heading"><span><ImageIcon/></span><div><h3>尚无图像作品</h3><p>完成文生图或上传参考图进行图像编辑后，真实结果会出现在这里。点击作品可查看大图与完整参数。</p></div></div></div>}
       </div>
       <footer className="text-workspace-footer developer-footer image-workspace-footer"><span><Database/>历史索引保存在 SQLite，原图会自动尝试本地归档</span><b>{localAssetCount}/{assets.length} 已本地保存</b></footer>
