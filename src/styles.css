@@ -81,7 +81,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .nav-children button svg { width: 16px; height: 16px; flex: 0 0 16px; }
 .nav-children button.active { color: var(--blue-dark); background: var(--blue-soft); font-weight: 680; }
 .nav-item.active { color: var(--blue-dark); background: var(--blue-soft); font-weight: 680; }
-.nav-rule { height: 1px; margin: 7px 10px; background: #edf0f3; }
+.nav-rule { height: 1px; flex: 0 0 1px; margin: 7px 10px; background: #edf0f3; }
 .nav-bottom-actions { width: 100%; padding-bottom: 16px; display: flex; flex-direction: column; gap: 4px; }
 .nav-bottom-actions .nav-rule { margin-top: 9px; margin-bottom: 9px; }
 .icon-button { width: 36px; height: 36px; padding: 0; display: inline-grid; place-items: center; border: 1px solid var(--border); border-radius: 9px; background: rgba(255,255,255,.82); cursor: pointer; transition: transform .14s ease, border-color .14s ease, background .14s ease; }
