@@ -742,6 +742,34 @@ function publicDigitalHumanRecord(record) {
   };
 }
 
+function digitalHumanStoryboardUrl(asset) {
+  if (!asset) return "";
+  return asset.localFile
+    ? `/api/assets/${encodeURIComponent(asset.id)}/media`
+    : asset.mediaUrl || "";
+}
+
+function reconcileDigitalHumanStoryboards(ownerUserId, records) {
+  const pending = records.filter((record) => record.status === "storyboarding" && record.storyboardPrompt);
+  if (!pending.length) return records;
+  const imageRuns = listImageRuns(ownerUserId);
+  return records.map((record) => {
+    if (!pending.includes(record)) return record;
+    const run = imageRuns.find((candidate) => candidate.prompt === record.storyboardPrompt);
+    const asset = run ? listAssetsBySource("image", run.id)[0] : null;
+    const storyboardUrl = digitalHumanStoryboardUrl(asset);
+    if (!run || !storyboardUrl) return record;
+    return updateDigitalHumanRecord(record.id, sanitizeDigitalHumanRecord({
+      ...record,
+      status: "storyboard-review",
+      imageRunId: run.id,
+      storyboardUrl,
+      error: "",
+      errorStage: "",
+    }, record.id));
+  });
+}
+
 function publicMaterial(material) {
   if (!material) return null;
   const { localFile, ...publicRecord } = material;
@@ -2630,8 +2658,12 @@ export async function handleApi(request, response) {
       return json(response, 200, { runs: listVideoRuns(ownerUserId || null).map(publicVideoRun) });
     }
     if (request.method === "GET" && url.pathname === "/api/digital-human-records") {
+      const records = reconcileDigitalHumanStoryboards(
+        context.session.user.id,
+        listDigitalHumanRecords(context.session.user.id),
+      );
       return json(response, 200, {
-        records: listDigitalHumanRecords(context.session.user.id).map(publicDigitalHumanRecord),
+        records: records.map(publicDigitalHumanRecord),
       });
     }
     if (request.method === "GET" && url.pathname === "/api/assets") {
@@ -3213,6 +3245,21 @@ export async function handleApi(request, response) {
           },
         });
       });
+      const workflowRecordId = String(body.digitalHumanRecordId || "").trim();
+      if (workflowRecordId && result.run?.id) {
+        const workflowRecord = requireOwnedRecord(context, getDigitalHumanRecord(workflowRecordId), "口播生产记录");
+        const storyboardUrl = digitalHumanStoryboardUrl(result.assets?.[0]);
+        if (storyboardUrl) {
+          updateDigitalHumanRecord(workflowRecordId, sanitizeDigitalHumanRecord({
+            ...workflowRecord,
+            status: "storyboard-review",
+            imageRunId: result.run.id,
+            storyboardUrl,
+            error: "",
+            errorStage: "",
+          }, workflowRecordId));
+        }
+      }
       return json(response, 200, result);
     }
     if (request.method === "DELETE" && url.pathname.startsWith("/api/image-runs/")) {
