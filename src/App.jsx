@@ -152,12 +152,15 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, curr
       <div className="brand" aria-label="鲸鱼 AI">
         <span className="brand-logo-frame"><img className="brand-logo" src="./assets/whale-ai-logo.png" alt="鲸鱼 AI"/></span>
       </div>
-      <nav ref={navRef} aria-label="全局功能导航">
-        <button className="nav-item" aria-label="首页" title="首页" onClick={() => future("首页")}><House/><span>首页</span></button>
-        <button className={`nav-item ${activeTool === "assets" ? "active" : ""}`} aria-label="资产库" title="资产库" onClick={() => setActiveTool("assets")}><FolderOpen/><span>资产库</span></button>
-        <button className={`nav-item ${activeTool === "materials" ? "active" : ""}`} aria-label="素材库" title="素材库" onClick={() => setActiveTool("materials")}><Layers3/><span>素材库</span></button>
-        <button className={`nav-item ${activeTool === "characters" ? "active" : ""}`} aria-label="角色库" title="角色库" onClick={() => setActiveTool("characters")}><Users/><span>角色库</span></button>
-        <div className="nav-rule" />
+      <nav aria-label="全局功能导航">
+        <div className="nav-primary">
+          <button className="nav-item" aria-label="首页" title="首页" onClick={() => future("首页")}><House/><span>首页</span></button>
+          <button className={`nav-item ${activeTool === "assets" ? "active" : ""}`} aria-label="资产库" title="资产库" onClick={() => setActiveTool("assets")}><FolderOpen/><span>资产库</span></button>
+          <button className={`nav-item ${activeTool === "materials" ? "active" : ""}`} aria-label="素材库" title="素材库" onClick={() => setActiveTool("materials")}><Layers3/><span>素材库</span></button>
+          <button className={`nav-item ${activeTool === "characters" ? "active" : ""}`} aria-label="角色库" title="角色库" onClick={() => setActiveTool("characters")}><Users/><span>角色库</span></button>
+          <div className="nav-rule" />
+        </div>
+        <div className="nav-scroll-region" ref={navRef}>
         <button className={`nav-item nav-section ${activeTool === "text-chat" || activeTool === "audio-transcription" ? "section-active" : ""}`} aria-label="文字工具" title="文字工具" aria-expanded={expanded && textOpen} onClick={() => toggleSection(setTextOpen)}><Type/><span>文字工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && textOpen && <div className="nav-children">
           <button className={activeTool === "text-chat" ? "active" : ""} aria-label="文本模型调用" title="文本模型调用" onClick={() => setActiveTool("text-chat")}><Code2/><span>文本模型调用</span></button>
@@ -188,6 +191,7 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, curr
         <div className="nav-bottom-actions">
           <div className="nav-rule" />
           <button className={`nav-item ${activeTool === "settings" ? "active" : ""}`} aria-label="设置" title="设置" onClick={() => setActiveTool("settings")}><Settings/><span>设置</span></button>
+        </div>
         </div>
       </nav>
       <div className="sidebar-footer">
