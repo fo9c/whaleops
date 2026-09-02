@@ -21,8 +21,10 @@ services:
     ports:
       - "${YINGYAN_PORT:-8234}:8234"
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      # The single container serves both the UI and API through Nginx on 8234.
+      # Keep the Compose override aligned with Dockerfile's API health probe.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8234/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 10s
-      timeout: 3s
-      start_period: 5s
-      retries: 6
+      timeout: 5s
+      start_period: 20s
+      retries: 12
