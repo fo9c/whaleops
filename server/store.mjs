@@ -10,6 +10,7 @@ const dataDirectory = process.env.YINGYAN_DATA_DIR || path.join(projectRoot, ".d
 const assetsDirectory = path.join(dataDirectory, "assets");
 const referencesDirectory = path.join(dataDirectory, "references");
 const videoInputsDirectory = path.join(dataDirectory, "video-inputs");
+const digitalHumanDirectory = path.join(dataDirectory, "digital-human-inputs");
 const materialsDirectory = path.join(dataDirectory, "materials");
 const charactersDirectory = path.join(dataDirectory, "characters");
 
@@ -17,6 +18,7 @@ fs.mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(assetsDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(referencesDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(videoInputsDirectory, { recursive: true, mode: 0o700 });
+fs.mkdirSync(digitalHumanDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(materialsDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(charactersDirectory, { recursive: true, mode: 0o700 });
 
@@ -116,6 +118,20 @@ database.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_video_runs_created_at
   ON video_runs(created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS digital_human_records (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL REFERENCES app_users(id),
+    record_json TEXT NOT NULL DEFAULT '{}',
+    avatar_local_file TEXT,
+    avatar_mime_type TEXT,
+    avatar_byte_size INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_digital_human_records_owner_updated
+  ON digital_human_records(owner_user_id, updated_at DESC);
 
   CREATE TABLE IF NOT EXISTS assets (
     id TEXT PRIMARY KEY,
@@ -1329,6 +1345,76 @@ export function deleteVideoRun(id) {
   return deleted;
 }
 
+function mapDigitalHumanRecord(row) {
+  if (!row) return null;
+  const { recordJson, avatarLocalFile, avatarMimeType, avatarByteSize, ...metadata } = row;
+  return {
+    ...parseJson(recordJson, {}),
+    ...metadata,
+    avatarLocalFile,
+    avatarMimeType,
+    avatarByteSize,
+  };
+}
+
+const DIGITAL_HUMAN_RECORD_COLUMNS = `
+  id, owner_user_id AS ownerUserId, record_json AS recordJson,
+  avatar_local_file AS avatarLocalFile,
+  avatar_mime_type AS avatarMimeType,
+  avatar_byte_size AS avatarByteSize,
+  created_at AS persistedCreatedAt, updated_at AS persistedUpdatedAt
+`;
+
+export function listDigitalHumanRecords(ownerUserId) {
+  return database.prepare(`
+    SELECT ${DIGITAL_HUMAN_RECORD_COLUMNS}
+    FROM digital_human_records
+    WHERE owner_user_id = ?
+    ORDER BY updated_at DESC
+  `).all(ownerUserId).map(mapDigitalHumanRecord);
+}
+
+export function getDigitalHumanRecord(id) {
+  return mapDigitalHumanRecord(database.prepare(`
+    SELECT ${DIGITAL_HUMAN_RECORD_COLUMNS}
+    FROM digital_human_records
+    WHERE id = ?
+  `).get(id));
+}
+
+export function createDigitalHumanRecord({ id, ownerUserId, record }) {
+  const now = new Date().toISOString();
+  database.prepare(`
+    INSERT INTO digital_human_records (
+      id, owner_user_id, record_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?)
+  `).run(id, ownerUserId, JSON.stringify(record || {}), now, now);
+  return getDigitalHumanRecord(id);
+}
+
+export function updateDigitalHumanRecord(id, record) {
+  database.prepare(`
+    UPDATE digital_human_records
+    SET record_json = ?, updated_at = ?
+    WHERE id = ?
+  `).run(JSON.stringify(record || {}), new Date().toISOString(), id);
+  return getDigitalHumanRecord(id);
+}
+
+export function setDigitalHumanAvatar(id, { localFile, mimeType, byteSize }) {
+  const current = getDigitalHumanRecord(id);
+  if (!current) return null;
+  if (current.avatarLocalFile && current.avatarLocalFile !== localFile) {
+    try { fs.rmSync(path.join(digitalHumanDirectory, path.basename(current.avatarLocalFile)), { force: true }); } catch {}
+  }
+  database.prepare(`
+    UPDATE digital_human_records
+    SET avatar_local_file = ?, avatar_mime_type = ?, avatar_byte_size = ?, updated_at = ?
+    WHERE id = ?
+  `).run(path.basename(localFile), mimeType || null, Number(byteSize) || null, new Date().toISOString(), id);
+  return getDigitalHumanRecord(id);
+}
+
 function mapAsset(row) {
   if (!row) return null;
   const { metadataJson, ...asset } = row;
@@ -1914,6 +2000,7 @@ export function getDatabaseStats() {
     modelRuns: database.prepare("SELECT COUNT(*) AS count FROM model_runs").get().count,
     imageRuns: database.prepare("SELECT COUNT(*) AS count FROM image_runs").get().count,
     videoRuns: database.prepare("SELECT COUNT(*) AS count FROM video_runs").get().count,
+    digitalHumanRecords: database.prepare("SELECT COUNT(*) AS count FROM digital_human_records").get().count,
     collectorRecords: database.prepare("SELECT COUNT(*) AS count FROM collector_records").get().count,
     assets: database.prepare("SELECT COUNT(*) AS count FROM assets").get().count,
     localAssets: database.prepare("SELECT COUNT(*) AS count FROM assets WHERE local_file IS NOT NULL").get().count,
@@ -1929,6 +2016,7 @@ export const storageInfo = {
   assetsDirectory,
   referencesDirectory,
   videoInputsDirectory,
+  digitalHumanDirectory,
   materialsDirectory,
   charactersDirectory,
   host: os.hostname(),
