@@ -11,6 +11,7 @@ release/
 !.env.example
 !.env.docker.example
 .data/
+.data-docker-lan/
 backups/
 .pnpm-store/
 
