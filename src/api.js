@@ -104,6 +104,24 @@ export async function apiRequest(path, options = {}) {
   return payload;
 }
 
+export async function uploadBinary(path, blob, headers = {}) {
+  const response = await fetch(requestUrl(path), {
+    method: "POST",
+    credentials: "include",
+    headers: requestHeaders({ headers, body: blob }),
+    body: blob,
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 401) handleUnauthorized(path);
+    const error = new Error(payload.error || `上传请求失败（${response.status}）`);
+    error.status = response.status;
+    error.payload = payload;
+    throw error;
+  }
+  return payload;
+}
+
 export async function fetchAuthenticatedMedia(path) {
   const response = await fetch(requestUrl(path), {
     credentials: "include",

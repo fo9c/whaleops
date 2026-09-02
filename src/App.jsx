@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  BadgeCheck, BarChart3, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
+  AudioLines, BadgeCheck, BarChart3, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
   CircleHelp, ClipboardList, Download, FolderOpen,
   Database,
   GripVertical, House, Image, Layers3, List, Maximize2, MoreHorizontal, Pause,
@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { VideoGeneration } from "./VideoGeneration.jsx";
 import { TextWorkspace } from "./TextWorkspace.jsx";
+import { AudioTranscriptionWorkspace } from "./AudioTranscriptionWorkspace.jsx";
 import { ImageWorkspace } from "./ImageWorkspace.jsx";
 import { ImageDecomposer } from "./ImageDecomposer.jsx";
 import { AssetLibrary } from "./AssetLibrary.jsx";
@@ -40,6 +41,14 @@ const TOOL_GUIDES = {
       ["01", "填写消息与参考材料", "基础参数中添加参考材料和 User Message；高级参数中的 System Message 始终可见、可编辑，也可以清空。"],
       ["02", "选择模型并按需调参", "在高级参数中选择模型。Thinking 默认明确关闭，其余可选字段只有填写后才会发送给服务商。"],
       ["03", "查看流式结果与历史", "提交后在右侧查看 SSE 流式回复；完整消息、Token、耗时和请求结果会保存到本地运行记录。"],
+    ],
+  },
+  "audio-transcription": {
+    title: "音频转文字使用指南",
+    steps: [
+      ["01", "选择模式并上传素材", "在基础参数中选择音频或音视频转写，直接上传需要识别的本地文件。"],
+      ["02", "选择模型和专属参数", "在高级参数中按能力分类选择千问语音识别模型；页面只显示并提交当前服务商模板支持的参数。"],
+      ["03", "查看结果与本地记录", "识别完成后在右侧查看文本、时间片段和运行指标；源文件与调用记录保存在本机。"],
     ],
   },
   "image-call": {
@@ -142,9 +151,10 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, curr
         <button className={`nav-item ${activeTool === "materials" ? "active" : ""}`} aria-label="素材库" title="素材库" onClick={() => setActiveTool("materials")}><Layers3/><span>素材库</span></button>
         <button className={`nav-item ${activeTool === "characters" ? "active" : ""}`} aria-label="角色库" title="角色库" onClick={() => setActiveTool("characters")}><Users/><span>角色库</span></button>
         <div className="nav-rule" />
-        <button className={`nav-item nav-section ${activeTool === "text-chat" ? "section-active" : ""}`} aria-label="文字工具" title="文字工具" aria-expanded={expanded && textOpen} onClick={() => toggleSection(setTextOpen)}><Type/><span>文字工具</span><ChevronDown className="nav-tail"/></button>
+        <button className={`nav-item nav-section ${activeTool === "text-chat" || activeTool === "audio-transcription" ? "section-active" : ""}`} aria-label="文字工具" title="文字工具" aria-expanded={expanded && textOpen} onClick={() => toggleSection(setTextOpen)}><Type/><span>文字工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && textOpen && <div className="nav-children">
           <button className={activeTool === "text-chat" ? "active" : ""} aria-label="文本模型调用" title="文本模型调用" onClick={() => setActiveTool("text-chat")}><Code2/><span>文本模型调用</span></button>
+          <button className={activeTool === "audio-transcription" ? "active" : ""} aria-label="音频转文字" title="音频转文字" onClick={() => setActiveTool("audio-transcription")}><AudioLines/><span>音频转文字</span></button>
           <button aria-label="商品标题" title="商品标题" onClick={() => future("商品标题生成")}><Type/><span>商品标题</span></button>
           <button aria-label="营销脚本" title="营销脚本" onClick={() => future("营销脚本")}><ClipboardList/><span>营销脚本</span></button>
         </div>}
@@ -341,6 +351,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
   const isGenerate = activeTool === "generate";
   const isDigitalHuman = activeTool === "digital-human";
   const isText = activeTool === "text-chat";
+  const isAudioTranscription = activeTool === "audio-transcription";
   const isImage = activeTool === "image-call";
   const isImageDecompose = activeTool === "image-decompose";
   const isAssets = activeTool === "assets";
@@ -351,6 +362,8 @@ function WorkspaceApp({ currentUser, onLogout }) {
   const activeGuide = TOOL_GUIDES[activeTool];
   const pageMeta = isText
     ? ["文字工具 · Developer Playground", "文本模型调用", "直接调用 OpenAI Compatible API，调试模型、原始参数、Thinking、SSE 流与 Token 指标。"]
+    : isAudioTranscription
+      ? ["文字工具 · Speech API", "音频转文字", "按当前服务商模板调用语音识别 API，支持音频与视频音轨转写、模型分类和本地运行记录。"]
     : isImage
       ? ["图像工具 · Developer Playground", "图像模型调用", "直接调用百炼原生图像 API，支持文生图、多参考图编辑、完整参数与请求审计。"]
     : isImageDecompose
@@ -375,7 +388,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={setActiveTool} currentUser={currentUser} onLogout={onLogout}/>
     <main className="main-shell">
       <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1><p>{pageMeta[2]}</p></div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>
-      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isImageDecompose ? <ImageDecomposer notify={notify}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials ? <MaterialLibrary notify={notify}/> : isCharacters ? <CharacterLibrary notify={notify}/> : isData ? <DataCollection notify={notify}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : isDigitalHuman ? <DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : <>
+      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isAudioTranscription ? <AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isImageDecompose ? <ImageDecomposer notify={notify}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials ? <MaterialLibrary notify={notify}/> : isCharacters ? <CharacterLibrary notify={notify}/> : isData ? <DataCollection notify={notify}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : isDigitalHuman ? <DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">
           <SettingsPanel ratio={ratio} setRatio={setRatio} advanced={advanced} setAdvanced={setAdvanced} status={status} generate={generate} toast={notify}/>

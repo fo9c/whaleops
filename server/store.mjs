@@ -10,6 +10,7 @@ const dataDirectory = process.env.YINGYAN_DATA_DIR || path.join(projectRoot, ".d
 const assetsDirectory = path.join(dataDirectory, "assets");
 const referencesDirectory = path.join(dataDirectory, "references");
 const videoInputsDirectory = path.join(dataDirectory, "video-inputs");
+const audioInputsDirectory = path.join(dataDirectory, "audio-inputs");
 const digitalHumanDirectory = path.join(dataDirectory, "digital-human-inputs");
 const materialsDirectory = path.join(dataDirectory, "materials");
 const charactersDirectory = path.join(dataDirectory, "characters");
@@ -18,6 +19,7 @@ fs.mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(assetsDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(referencesDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(videoInputsDirectory, { recursive: true, mode: 0o700 });
+fs.mkdirSync(audioInputsDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(digitalHumanDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(materialsDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(charactersDirectory, { recursive: true, mode: 0o700 });
@@ -118,6 +120,35 @@ database.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_video_runs_created_at
   ON video_runs(created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS audio_transcription_runs (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT REFERENCES app_users(id),
+    provider_key TEXT NOT NULL,
+    model TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    task_status TEXT NOT NULL CHECK (task_status IN ('completed', 'failed')),
+    source_name TEXT NOT NULL,
+    source_mime_type TEXT NOT NULL DEFAULT '',
+    source_byte_size INTEGER NOT NULL DEFAULT 0,
+    source_duration_ms INTEGER,
+    source_local_file TEXT,
+    request_json TEXT,
+    parameters_json TEXT NOT NULL DEFAULT '{}',
+    response_json TEXT,
+    transcript_text TEXT NOT NULL DEFAULT '',
+    segments_json TEXT NOT NULL DEFAULT '[]',
+    usage_json TEXT,
+    latency_ms INTEGER,
+    request_id TEXT,
+    error_code TEXT,
+    error_message TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_audio_transcription_runs_owner_created
+  ON audio_transcription_runs(owner_user_id, created_at DESC);
 
   CREATE TABLE IF NOT EXISTS digital_human_records (
     id TEXT PRIMARY KEY,
@@ -1200,6 +1231,113 @@ function mapVideoRun(row) {
   };
 }
 
+function mapAudioTranscriptionRun(row) {
+  if (!row) return null;
+  const { requestJson, parametersJson, responseJson, segmentsJson, usageJson, ...run } = row;
+  return {
+    ...run,
+    request: parseJson(requestJson, null),
+    parameters: parseJson(parametersJson, {}),
+    response: parseJson(responseJson, null),
+    segments: parseJson(segmentsJson, []),
+    usage: parseJson(usageJson, null),
+  };
+}
+
+const AUDIO_TRANSCRIPTION_RUN_COLUMNS = `
+  id, owner_user_id AS ownerUserId, provider_key AS providerKey,
+  model, mode, task_status AS taskStatus,
+  source_name AS sourceName, source_mime_type AS sourceMimeType,
+  source_byte_size AS sourceByteSize, source_duration_ms AS sourceDurationMs,
+  source_local_file AS sourceLocalFile, request_json AS requestJson,
+  parameters_json AS parametersJson, response_json AS responseJson,
+  transcript_text AS transcriptText, segments_json AS segmentsJson,
+  usage_json AS usageJson, latency_ms AS latencyMs, request_id AS requestId,
+  error_code AS errorCode, error_message AS errorMessage,
+  created_at AS createdAt, updated_at AS updatedAt
+`;
+
+export function listAudioTranscriptionRuns(ownerUserId = null) {
+  const statement = database.prepare(`
+    SELECT ${AUDIO_TRANSCRIPTION_RUN_COLUMNS}
+    FROM audio_transcription_runs
+    ${ownerUserId ? "WHERE owner_user_id = ?" : ""}
+    ORDER BY created_at DESC
+    LIMIT 50
+  `);
+  return (ownerUserId ? statement.all(ownerUserId) : statement.all()).map(mapAudioTranscriptionRun);
+}
+
+export function getAudioTranscriptionRun(id) {
+  return mapAudioTranscriptionRun(database.prepare(`
+    SELECT ${AUDIO_TRANSCRIPTION_RUN_COLUMNS}
+    FROM audio_transcription_runs
+    WHERE id = ?
+  `).get(id));
+}
+
+export function saveAudioTranscriptionRun({
+  id = crypto.randomUUID(),
+  ownerUserId = null,
+  providerKey,
+  model,
+  mode,
+  taskStatus,
+  sourceName,
+  sourceMimeType = "",
+  sourceByteSize = 0,
+  sourceDurationMs = null,
+  sourceLocalFile = null,
+  request = null,
+  parameters = {},
+  response = null,
+  transcriptText = "",
+  segments = [],
+  usage = null,
+  latencyMs = null,
+  requestId = null,
+  errorCode = null,
+  errorMessage = null,
+}) {
+  const now = new Date().toISOString();
+  database.prepare(`
+    INSERT INTO audio_transcription_runs (
+      id, owner_user_id, provider_key, model, mode, task_status,
+      source_name, source_mime_type, source_byte_size, source_duration_ms,
+      source_local_file, request_json, parameters_json, response_json,
+      transcript_text, segments_json, usage_json, latency_ms, request_id,
+      error_code, error_message, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id, ownerUserId, providerKey, model, mode, taskStatus,
+    sourceName, sourceMimeType, sourceByteSize, sourceDurationMs,
+    sourceLocalFile, request ? JSON.stringify(request) : null,
+    JSON.stringify(parameters || {}), response ? JSON.stringify(response) : null,
+    transcriptText, JSON.stringify(segments || []), usage ? JSON.stringify(usage) : null,
+    latencyMs, requestId, errorCode, errorMessage, now, now,
+  );
+  return getAudioTranscriptionRun(id);
+}
+
+export function deleteAudioTranscriptionRun(id) {
+  const run = getAudioTranscriptionRun(id);
+  if (!run) return null;
+  database.prepare("DELETE FROM audio_transcription_runs WHERE id = ?").run(id);
+  let sourceRemoved = false;
+  if (run.sourceLocalFile) {
+    const filePath = path.join(audioInputsDirectory, path.basename(run.sourceLocalFile));
+    try {
+      if (fs.existsSync(filePath)) {
+        fs.rmSync(filePath, { force: true });
+        sourceRemoved = true;
+      }
+    } catch (error) {
+      console.warn(`[audio-input] cleanup: ${error.message}`);
+    }
+  }
+  return { ...run, sourceRemoved };
+}
+
 const VIDEO_RUN_COLUMNS = `
   id, prompt, model, mode, region, owner_user_id AS ownerUserId,
   task_id AS taskId, task_status AS taskStatus,
@@ -2015,6 +2153,7 @@ export function getDatabaseStats() {
     modelRuns: database.prepare("SELECT COUNT(*) AS count FROM model_runs").get().count,
     imageRuns: database.prepare("SELECT COUNT(*) AS count FROM image_runs").get().count,
     videoRuns: database.prepare("SELECT COUNT(*) AS count FROM video_runs").get().count,
+    audioTranscriptionRuns: database.prepare("SELECT COUNT(*) AS count FROM audio_transcription_runs").get().count,
     digitalHumanRecords: database.prepare("SELECT COUNT(*) AS count FROM digital_human_records").get().count,
     collectorRecords: database.prepare("SELECT COUNT(*) AS count FROM collector_records").get().count,
     assets: database.prepare("SELECT COUNT(*) AS count FROM assets").get().count,
@@ -2031,6 +2170,7 @@ export const storageInfo = {
   assetsDirectory,
   referencesDirectory,
   videoInputsDirectory,
+  audioInputsDirectory,
   digitalHumanDirectory,
   materialsDirectory,
   charactersDirectory,
