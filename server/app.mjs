@@ -2520,7 +2520,9 @@ function estimateImageDecomposeCalls(input = {}) {
   const sliceCount = Math.max(0, Math.min(24, Number(input.sliceCount ?? input.slices?.length) || 0));
   if (!sliceCount) return 1;
   const batchSize = input.depth === "precise" ? 4 : 5;
-  return 1 + Math.ceil(sliceCount / batchSize);
+  // Long-image decomposition performs an overview call, one call per slice
+  // batch, and a final synthesis call.
+  return 2 + Math.ceil(sliceCount / batchSize);
 }
 
 function videoAuditDetails(input = {}) {
