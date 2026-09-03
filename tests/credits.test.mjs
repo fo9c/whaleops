@@ -87,6 +87,7 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
 test("模型计价按数量、画质和时长换算为微积分", async () => {
   const { calculateCreditCost } = await import("../server/credit-pricing.mjs");
   assert.equal(calculateCreditCost("model.image.generate", { n: 2, size: "2048x2048" }).points, 4);
+  assert.match(calculateCreditCost("model.image.generate", { n: 1, size: "1024x1024" }).explanation, /1K/);
   assert.equal(calculateCreditCost("model.image.decompose", { estimatedProviderCalls: 4 }).points, 2);
   assert.equal(calculateCreditCost("model.video.generate", { duration: 10, resolution: "1080P" }).points, 4);
   assert.equal(calculateCreditCost("model.audio.transcribe", { durationMs: 90_000 }).points, 0.15);
