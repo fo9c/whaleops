@@ -54,8 +54,20 @@ export function AuthGate({ children }) {
   const setMode = (next) => { resetShortcut(); setModeState(next); setMessage(""); setPassword(""); };
 
   useEffect(() => {
-    getAuthSession().then((payload) => setUser(payload.authenticated ? payload.user : null)).catch((error) => setMessage(error.message)).finally(() => setLoading(false));
-    const invalid = () => setUser(null);
+    getAuthSession()
+      .then((payload) => setUser(payload.authenticated ? payload.user : null))
+      .catch((error) => {
+        setUser(null);
+        if (error.status !== 401) setMessage(error.message);
+      })
+      .finally(() => setLoading(false));
+    const invalid = () => {
+      setUser(null);
+      setAdminView(false);
+      setModeState("login");
+      setPassword("");
+      setMessage("登录状态已失效，请重新登录");
+    };
     const admin = () => { setMode("admin"); setAdminView(true); };
     window.addEventListener(AUTH_SESSION_INVALID_EVENT, invalid);
     window.addEventListener("yingyan:admin", admin);
