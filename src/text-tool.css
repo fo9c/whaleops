@@ -129,6 +129,12 @@
 .markdown-content th { color: #343d49; background: #f4f6f8; font-weight: 720; }
 .markdown-content tbody tr:nth-child(even) { background: #fafbfc; }
 .markdown-content input[type="checkbox"] { margin-right: .35em; accent-color: var(--blue); }
+.structured-json-response { padding: 0 !important; overflow: hidden !important; }
+.structured-json-head { height: 34px; padding: 0 13px; display: flex; align-items: center; justify-content: space-between; color: #677180; background: #f7f8fa; border-bottom: 1px solid #e5e9ef; }
+.structured-json-head span { display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
+.structured-json-head svg { width: 13px; }
+.structured-json-response pre { max-height: 440px; margin: 0; padding: 14px 15px 16px; overflow: auto; color: #dce4ef; background: #171a20; line-height: 1.6; tab-size: 2; }
+.structured-json-response code { color: inherit; font-family: ui-monospace,SFMono-Regular,Consolas,monospace; font-size: .92em; white-space: pre; }
 .text-message-files { margin-bottom: 6px; display: flex; flex-wrap: wrap; gap: 5px; }
 .text-message-files span { padding: 4px 6px; display: flex; align-items: center; gap: 4px; color: #697283; background: #f4f6f8; border-radius: 5px; font-size: 7px; }
 .text-message-files svg { width: 9px; }
@@ -271,10 +277,10 @@
 @media (prefers-reduced-motion: reduce) {
   .text-messages, .text-stage-content { animation: none; }
 }
-.developer-playground .text-history-strip { min-height: 64px; padding: 8px 12px; display: grid; grid-template-columns: 92px minmax(0,1fr); gap: 9px; align-items: center; }
+.developer-playground .text-history-strip { min-height: 64px; padding: 8px 12px; display: grid; grid-template-columns: 92px minmax(0,1fr); gap: 9px; align-items: center; position: relative; z-index: 2; overflow: hidden; flex: 0 0 auto; }
 .developer-playground .text-history-strip > span { font-size: 10.5px; }
 .developer-playground .text-history-strip > span svg { width: 13px; }
-.developer-playground .text-history-strip > div { min-width: 0; }
+.developer-playground .text-history-strip > div { width: 100%; min-width: 0; max-width: 100%; overflow-x: auto; overflow-y: hidden; contain: inline-size; }
 .developer-playground .text-history-strip button { min-width: 156px; max-width: 205px; height: 44px; padding: 6px 9px; }
 .developer-playground .text-history-strip button b { font-size: 11px; }
 .developer-playground .text-history-strip button small { font-size: 9px; }
@@ -282,7 +288,7 @@
 .developer-playground .text-conversation-head,
 .developer-playground .text-history-strip,
 .developer-playground .text-workspace-footer { flex: 0 0 auto; }
-.developer-playground .text-messages { min-height: 0; overscroll-behavior: contain; }
+.developer-playground .text-messages { min-height: 0; position: relative; z-index: 1; overscroll-behavior: contain; }
 .developer-empty { max-width: 680px; }
 .developer-empty.text-empty-state { min-height: 0; margin: 0 auto; padding: 34px 30px 28px; justify-content: flex-start; }
 .developer-empty .text-empty-icon { width: 60px; height: 60px; }
