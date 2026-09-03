@@ -112,3 +112,15 @@ test("服务端可通过环境配置覆盖模型计价并保留基础倍率", as
     else process.env.YINGYAN_CREDIT_PRICING_VERSION = previousVersion;
   }
 });
+
+test("非法计价配置安全回退到默认规则", async () => {
+  const previous = process.env.YINGYAN_CREDIT_PRICING_JSON;
+  process.env.YINGYAN_CREDIT_PRICING_JSON = "{not-json";
+  try {
+    const pricing = await import(`../server/credit-pricing.mjs?invalid-config=${Date.now()}`);
+    assert.equal(pricing.calculateCreditCost("model.video.generate", { duration: 10, resolution: "720P" }).points, 2);
+  } finally {
+    if (previous === undefined) delete process.env.YINGYAN_CREDIT_PRICING_JSON;
+    else process.env.YINGYAN_CREDIT_PRICING_JSON = previous;
+  }
+});
