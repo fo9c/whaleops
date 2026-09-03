@@ -82,7 +82,7 @@ SQLite 数据库、加密密钥、设置、审计记录、生成素材和平台�
 
 如果还在 Docker 前面配置了另一层 HTTPS 反向代理，并且外部域名或端口与本机入口不同，请在 `.env` 中设置完整来源，例如 `YINGYAN_ALLOWED_ORIGINS=https://ai.example.internal`；多个来源用英文逗号分隔，不支持通配符。直接使用 `http://localhost:5174/` 或局域网 `http://<Windows IPv4>:5174/` 时无需填写。
 
-积分规则由 API 在启动时统一加载。默认新身份获得 100 积分（1 积分 = 1 元）；可在 `.env` 中用 `YINGYAN_INITIAL_CREDITS` 调整初始额度，用 `YINGYAN_CREDIT_PRICING_VERSION` 标记规则版本，并通过 `YINGYAN_CREDIT_PRICING_JSON` 按调用类型或具体模型覆盖价格。修改计价环境变量后需要重启 API 容器，历史扣费会保留原规则版本。
+积分规则由 API 在启动时统一加载。默认新身份获得 100 积分（1 积分 = 1 元）；可在 `.env` 中用 `YINGYAN_INITIAL_CREDITS` 调整初始额度，用 `YINGYAN_CREDIT_PRICING_VERSION` 标记规则版本，用 `YINGYAN_CREDIT_PRICING_SOURCE` 标记规则来源，并通过 `YINGYAN_CREDIT_PRICING_JSON` 按调用类型或具体模型覆盖价格。修改计价环境变量后需要重启 API 容器，历史扣费会保留原规则版本和来源。
 
 > 不要执行 `docker compose down -v`，也不要手动删除 `.data`。本项目只适合放在可信任的局域网，不要直接映射到公网。
 
