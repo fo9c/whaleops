@@ -243,7 +243,7 @@ export async function resolveDataCollectionUrl(value, options = {}) {
         headers: {
           accept: "text/html,application/xhtml+xml",
           range: "bytes=0-0",
-          "user-agent": "YingyanDataCollector/0.1 (+local-desktop-app)",
+          "user-agent": "JingyuDataCollector/0.1 (+local-desktop-app)",
         },
         signal: options.signal || AbortSignal.timeout(10_000),
       });

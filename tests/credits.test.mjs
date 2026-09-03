@@ -99,6 +99,7 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
   assert.equal(created.payload.amount, 12.5);
   assert.equal(created.payload.licenseVersion, 1);
   assert.match(created.payload.code, /^WHALE-L1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+  assert.equal(JSON.parse(Buffer.from(created.payload.code.split(".")[1], "base64url").toString("utf8")).iss, "jingyu-ai");
   assert.equal(created.payload.privateKey, undefined);
   const defaultLifetime = new Date(created.payload.expiresAt).getTime() - Date.now();
   assert.ok(defaultLifetime > 9.9 * 60 * 60 * 1000 && defaultLifetime <= 10 * 60 * 60 * 1000);

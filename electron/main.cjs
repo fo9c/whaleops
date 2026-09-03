@@ -120,7 +120,11 @@ protocol.registerSchemesAsPrivileged([
 
 if (SMOKE_MODE) app.disableHardwareAcceleration();
 
-app.setName("影研 AI");
+const legacyUserDataPath = path.join(app.getPath("appData"), "影研 AI");
+app.setName("鲸鱼 AI");
+// Existing packaged installations keep using their original data directory so
+// a branding-only update cannot hide the SQLite database or encrypted keys.
+if (fs.existsSync(legacyUserDataPath)) app.setPath("userData", legacyUserDataPath);
 app.setAppUserModelId(APP_ID);
 
 function isExternalUrl(url) {
@@ -1410,7 +1414,7 @@ function createMainWindow() {
     minHeight: 720,
     show: false,
     backgroundColor: "#f4f6f8",
-    title: "影研 AI",
+    title: "鲸鱼 AI",
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
