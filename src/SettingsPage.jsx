@@ -34,6 +34,14 @@ const CREDIT_LABELS = {
   "model.video.generate": "视频生成",
 };
 
+function creditRuleSummary(item) {
+  if (item.perSecondPoints != null) return `${item.perSecondPoints} 积分/秒，按分辨率倍率计算`;
+  if (item.perProviderCallPoints != null) return `${item.perProviderCallPoints} 积分/次视觉调用`;
+  if (item.perMinutePoints != null) return `最低 ${item.basePoints} 积分，${item.perMinutePoints} 积分/分钟`;
+  if (item.basePoints != null) return `${item.basePoints} 积分/次`;
+  return item.description || "按实际参数计费";
+}
+
 function formatBytes(value) {
   if (!Number.isFinite(value)) return "—";
   if (value < 1024) return `${value} B`;
@@ -245,7 +253,7 @@ function CreditsSettings({ credits, redeemCode, setRedeemCode, redeeming, redeem
     </section>
     <section className="credit-columns">
       <article className="credit-panel"><header><div><h3>最近积分流水</h3><p>模型调用、初始赠送和激活码兑换都会记录在这里。</p></div></header>{ledger.length ? <div className="credit-ledger-list">{ledger.map((entry) => <div className="credit-ledger-row" key={entry.id}><span className={`credit-ledger-sign ${entry.delta >= 0 ? "positive" : "negative"}`}>{entry.delta >= 0 ? "+" : "−"}{Math.abs(entry.delta).toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><div><b>{entry.description || "积分变动"}</b><small>{new Date(entry.createdAt).toLocaleString()} · 余额 {entry.balanceAfter}</small></div></div>)}</div> : <div className="credit-empty">暂无流水记录</div>}</article>
-      <article className="credit-panel"><header><div><h3>计费说明</h3><p>价格规则由后端统一执行，前端不会绕过余额检查。</p></div></header><div className="credit-pricing-list">{pricing.map((item) => <div key={item.action || item.ruleKey}><span>{item.label || CREDIT_LABELS[item.ruleKey] || item.ruleKey}</span><b>{item.description || item.explanation || "按实际参数计费"}</b></div>)}</div></article>
+      <article className="credit-panel"><header><div><h3>计费说明</h3><p>价格规则由后端统一执行，前端不会绕过余额检查。</p></div></header><div className="credit-pricing-list">{pricing.map((item) => <div key={item.action || item.ruleKey}><span>{item.label || CREDIT_LABELS[item.ruleKey] || item.ruleKey}</span><b>{creditRuleSummary(item)} · {item.description || "按实际参数计费"}</b></div>)}</div></article>
     </section>
     {isAdmin && <section className="credit-panel credit-admin-panel"><header><div><h3>管理员激活码</h3><p>生成后明文只展示一次，请及时复制保存。</p></div></header><div className="activation-form"><label>积分数量<input value={activationForm.amount} onChange={(event) => setActivationForm((current) => ({ ...current, amount: event.target.value }))}/></label><label>可兑换次数<input value={activationForm.maxRedemptions} onChange={(event) => setActivationForm((current) => ({ ...current, maxRedemptions: event.target.value }))}/></label><label>有效期（可选）<input type="datetime-local" value={activationForm.expiresAt} onChange={(event) => setActivationForm((current) => ({ ...current, expiresAt: event.target.value }))}/></label><button type="button" className="primary-action" disabled={creatingActivation} onClick={createActivation}>{creatingActivation ? <LoaderCircle className="rotating"/> : <Plus/>}生成激活码</button></div>{newActivationCode && <div className="activation-once"><b>新激活码</b><code>{newActivationCode.code}</code><span>{newActivationCode.amount} 积分 · 最多 {newActivationCode.maxRedemptions} 次</span></div>}<div className="activation-list">{activationCodes.map((code) => <div key={code.id}><code>••••{code.codeHint}</code><span>{code.amount} 积分 · {code.redeemedCount}/{code.maxRedemptions} 次</span><small>{code.expiresAt ? `截止 ${new Date(code.expiresAt).toLocaleDateString()}` : "长期有效"}</small></div>)}</div></section>}
   </div>;
