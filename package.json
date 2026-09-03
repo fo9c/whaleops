@@ -33,7 +33,8 @@
     "react-dom": "19.2.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "vite": "6.4.2"
+    "vite": "6.4.2",
+    "ws": "^8.21.3"
   },
   "devDependencies": {
     "electron": "^44.0.0",

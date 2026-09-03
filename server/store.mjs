@@ -127,7 +127,9 @@ database.exec(`
     provider_key TEXT NOT NULL,
     model TEXT NOT NULL,
     mode TEXT NOT NULL,
-    task_status TEXT NOT NULL CHECK (task_status IN ('completed', 'failed')),
+    task_status TEXT NOT NULL,
+    task_id TEXT,
+    query_endpoint TEXT,
     source_name TEXT NOT NULL,
     source_mime_type TEXT NOT NULL DEFAULT '',
     source_byte_size INTEGER NOT NULL DEFAULT 0,
@@ -361,6 +363,60 @@ ensureColumn("auth_sessions", "client_instance_id", "TEXT");
 ensureColumn("audit_events", "client_instance_id", "TEXT");
 ensureColumn("materials", "source_type", "TEXT NOT NULL DEFAULT 'upload'");
 database.prepare("UPDATE materials SET source_type = 'generated' WHERE source_asset_id IS NOT NULL AND source_type != 'generated'").run();
+
+const audioRunSql = database.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'audio_transcription_runs'").get()?.sql || "";
+if (/CHECK\s*\(task_status\s+IN/i.test(audioRunSql)) {
+  database.exec(`
+    BEGIN IMMEDIATE;
+    CREATE TABLE audio_transcription_runs_next (
+      id TEXT PRIMARY KEY,
+      owner_user_id TEXT REFERENCES app_users(id),
+      provider_key TEXT NOT NULL,
+      model TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      task_status TEXT NOT NULL,
+      task_id TEXT,
+      query_endpoint TEXT,
+      source_name TEXT NOT NULL,
+      source_mime_type TEXT NOT NULL DEFAULT '',
+      source_byte_size INTEGER NOT NULL DEFAULT 0,
+      source_duration_ms INTEGER,
+      source_local_file TEXT,
+      request_json TEXT,
+      parameters_json TEXT NOT NULL DEFAULT '{}',
+      response_json TEXT,
+      transcript_text TEXT NOT NULL DEFAULT '',
+      segments_json TEXT NOT NULL DEFAULT '[]',
+      usage_json TEXT,
+      latency_ms INTEGER,
+      request_id TEXT,
+      error_code TEXT,
+      error_message TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    INSERT INTO audio_transcription_runs_next (
+      id, owner_user_id, provider_key, model, mode, task_status,
+      source_name, source_mime_type, source_byte_size, source_duration_ms,
+      source_local_file, request_json, parameters_json, response_json,
+      transcript_text, segments_json, usage_json, latency_ms, request_id,
+      error_code, error_message, created_at, updated_at
+    ) SELECT
+      id, owner_user_id, provider_key, model, mode, task_status,
+      source_name, source_mime_type, source_byte_size, source_duration_ms,
+      source_local_file, request_json, parameters_json, response_json,
+      transcript_text, segments_json, usage_json, latency_ms, request_id,
+      error_code, error_message, created_at, updated_at
+    FROM audio_transcription_runs;
+    DROP TABLE audio_transcription_runs;
+    ALTER TABLE audio_transcription_runs_next RENAME TO audio_transcription_runs;
+    CREATE INDEX idx_audio_transcription_runs_owner_created
+    ON audio_transcription_runs(owner_user_id, created_at DESC);
+    COMMIT;
+  `);
+}
+ensureColumn("audio_transcription_runs", "task_id", "TEXT");
+ensureColumn("audio_transcription_runs", "query_endpoint", "TEXT");
 
 const DEFAULT_USERS = [
   ["admin", "Admin", "admin", "#4D6BFE"],
@@ -1246,7 +1302,8 @@ function mapAudioTranscriptionRun(row) {
 
 const AUDIO_TRANSCRIPTION_RUN_COLUMNS = `
   id, owner_user_id AS ownerUserId, provider_key AS providerKey,
-  model, mode, task_status AS taskStatus,
+  model, mode, task_status AS taskStatus, task_id AS taskId,
+  query_endpoint AS queryEndpoint,
   source_name AS sourceName, source_mime_type AS sourceMimeType,
   source_byte_size AS sourceByteSize, source_duration_ms AS sourceDurationMs,
   source_local_file AS sourceLocalFile, request_json AS requestJson,
@@ -1283,6 +1340,8 @@ export function saveAudioTranscriptionRun({
   model,
   mode,
   taskStatus,
+  taskId = null,
+  queryEndpoint = null,
   sourceName,
   sourceMimeType = "",
   sourceByteSize = 0,
@@ -1302,19 +1361,40 @@ export function saveAudioTranscriptionRun({
   const now = new Date().toISOString();
   database.prepare(`
     INSERT INTO audio_transcription_runs (
-      id, owner_user_id, provider_key, model, mode, task_status,
+      id, owner_user_id, provider_key, model, mode, task_status, task_id, query_endpoint,
       source_name, source_mime_type, source_byte_size, source_duration_ms,
       source_local_file, request_json, parameters_json, response_json,
       transcript_text, segments_json, usage_json, latency_ms, request_id,
       error_code, error_message, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    id, ownerUserId, providerKey, model, mode, taskStatus,
+    id, ownerUserId, providerKey, model, mode, taskStatus, taskId, queryEndpoint,
     sourceName, sourceMimeType, sourceByteSize, sourceDurationMs,
     sourceLocalFile, request ? JSON.stringify(request) : null,
     JSON.stringify(parameters || {}), response ? JSON.stringify(response) : null,
     transcriptText, JSON.stringify(segments || []), usage ? JSON.stringify(usage) : null,
     latencyMs, requestId, errorCode, errorMessage, now, now,
+  );
+  return getAudioTranscriptionRun(id);
+}
+
+export function updateAudioTranscriptionRun(id, updates = {}) {
+  const current = getAudioTranscriptionRun(id);
+  if (!current) return null;
+  const next = { ...current, ...updates, updatedAt: new Date().toISOString() };
+  database.prepare(`
+    UPDATE audio_transcription_runs SET
+      task_status = ?, task_id = ?, query_endpoint = ?, response_json = ?,
+      transcript_text = ?, segments_json = ?, usage_json = ?, latency_ms = ?,
+      request_id = ?, error_code = ?, error_message = ?, updated_at = ?
+    WHERE id = ?
+  `).run(
+    next.taskStatus, next.taskId || null, next.queryEndpoint || null,
+    next.response ? JSON.stringify(next.response) : null,
+    next.transcriptText || "", JSON.stringify(next.segments || []),
+    next.usage ? JSON.stringify(next.usage) : null, next.latencyMs || null,
+    next.requestId || null, next.errorCode || null, next.errorMessage || null,
+    next.updatedAt, id,
   );
   return getAudioTranscriptionRun(id);
 }
@@ -2094,11 +2174,14 @@ export function updateCharacter(id, input = {}) {
   const category = input.category === undefined ? current.category : normalizeLibraryText(input.category, 80);
   const description = input.description === undefined ? current.description : normalizeLibraryText(input.description, 2000);
   const tags = input.tags === undefined ? current.tags : normalizeLibraryTags(input.tags);
+  const status = input.status === undefined
+    ? current.status
+    : (["pending", "ready", "failed"].includes(input.status) ? input.status : current.status);
   database.prepare(`
     UPDATE characters
-    SET name = ?, category = ?, description = ?, tags_json = ?, updated_at = ?
+    SET name = ?, category = ?, description = ?, tags_json = ?, status = ?, updated_at = ?
     WHERE id = ?
-  `).run(name, category, description, JSON.stringify(tags), new Date().toISOString(), id);
+  `).run(name, category, description, JSON.stringify(tags), status, new Date().toISOString(), id);
   return getCharacter(id);
 }
 

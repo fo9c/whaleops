@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { WebSocket } from "ws";
 
 import {
   DataCollectionError,
@@ -15,6 +16,7 @@ import { createWebDataCollector } from "./web-data-collector.mjs";
 import { createXiaohongshuWebCollector } from "./xiaohongshu-web-collector.mjs";
 import {
   audioTranscriptionEndpoint,
+  audioModelProfile,
   normalizeAudioParameters,
   publicAudioToolTemplate,
   resolveProviderTemplate,
@@ -77,6 +79,7 @@ import {
   revokeAuthSession,
   updateCharacter,
   updateDigitalHumanRecord,
+  updateAudioTranscriptionRun,
   updateMaterial,
   updateVideoRun,
 } from "./store.mjs";
@@ -1426,6 +1429,351 @@ function audioExtension(name, mimeType) {
   return subtype || "bin";
 }
 
+function bailianWorkspaceInfo(provider) {
+  const workspaceId = provider.workspaceId?.trim();
+  if (!workspaceId) throw apiError("请先在设置中配置 Workspace ID", 400, "WORKSPACE_ID_REQUIRED");
+  let region = "cn-beijing";
+  try {
+    const match = new URL(provider.baseUrl).hostname.match(/\.([a-z]{2}-[a-z]+-\d+)\.maas\.aliyuncs\.com$/i);
+    if (match) region = match[1];
+  } catch {}
+  const host = `https://${workspaceId}.${region}.maas.aliyuncs.com`;
+  return { workspaceId, region, host, websocketHost: host.replace(/^https:/, "wss:") };
+}
+
+async function uploadBailianTemporaryFile({ provider, model, region, filePath, name, mimeType, byteSize }) {
+  const policyUrl = new URL("/api/v1/uploads", uploadPolicyBase(region));
+  policyUrl.searchParams.set("action", "getPolicy");
+  policyUrl.searchParams.set("model", model);
+  const policyResponse = await fetch(policyUrl, {
+    headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json" },
+  });
+  const policyPayload = await policyResponse.json().catch(() => ({}));
+  if (!policyResponse.ok) throw upstreamError(policyPayload, policyResponse.status);
+  const policy = policyPayload.data;
+  if (!policy?.upload_host || !policy?.upload_dir) throw new Error("百炼未返回有效的文件上传凭证");
+  if (Number(policy.max_file_size_mb) > 0 && byteSize > Number(policy.max_file_size_mb) * 1024 * 1024) {
+    throw new Error(`当前模型的临时上传上限为 ${policy.max_file_size_mb}MB`);
+  }
+  const safeName = name.replace(/[^\p{L}\p{N}._-]+/gu, "_") || "upload.bin";
+  const key = `${policy.upload_dir}/${crypto.randomUUID()}-${safeName}`;
+  const form = new FormData();
+  form.append("OSSAccessKeyId", policy.oss_access_key_id);
+  form.append("Signature", policy.signature);
+  form.append("policy", policy.policy);
+  form.append("x-oss-object-acl", policy.x_oss_object_acl);
+  form.append("x-oss-forbid-overwrite", policy.x_oss_forbid_overwrite);
+  form.append("key", key);
+  form.append("success_action_status", "200");
+  form.append("file", await fs.openAsBlob(filePath, { type: mimeType }), safeName);
+  const uploadResponse = await fetch(policy.upload_host, { method: "POST", body: form });
+  if (!uploadResponse.ok) {
+    const message = await uploadResponse.text().catch(() => "");
+    throw new Error(message || `临时文件上传失败（${uploadResponse.status}）`);
+  }
+  return { url: `oss://${key}`, expiresAt: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString() };
+}
+
+function audioTaskStatus(value) {
+  const status = String(value || "").toUpperCase();
+  if (["SUCCEEDED", "SUCCESS", "COMPLETED"].includes(status)) return "completed";
+  if (["FAILED", "CANCELED", "CANCELLED", "UNKNOWN"].includes(status)) return "failed";
+  if (["RUNNING", "PROCESSING"].includes(status)) return "running";
+  return "queued";
+}
+
+function stripTemporaryUrls(value) {
+  if (Array.isArray(value)) return value.map(stripTemporaryUrls);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => /(?:^|_)url$/i.test(key)
+    ? [[key, item ? "<temporary URL omitted>" : item]]
+    : [[key, stripTemporaryUrls(item)]]));
+}
+
+function parseFileTranscription(payload) {
+  const transcripts = Array.isArray(payload?.transcripts) ? payload.transcripts : [];
+  const sentences = transcripts.flatMap((transcript) => Array.isArray(transcript?.sentences) ? transcript.sentences : []);
+  const text = transcripts.map((transcript) => transcript?.text || "").filter(Boolean).join("\n")
+    || sentences.map((sentence) => sentence?.text || "").filter(Boolean).join("")
+    || String(payload?.text || payload?.output?.text || "");
+  return {
+    transcriptText: text.trim(),
+    segments: sentences.map((sentence) => ({
+      start: Number.isFinite(Number(sentence.begin_time)) ? Number(sentence.begin_time) : null,
+      end: Number.isFinite(Number(sentence.end_time)) ? Number(sentence.end_time) : null,
+      text: sentence.text || "",
+      ...(sentence.speaker_id !== undefined ? { speakerId: sentence.speaker_id } : {}),
+    })),
+  };
+}
+
+async function refreshAudioTranscriptionTask(id) {
+  const provider = getProvider({ includeSecret: true });
+  if (!provider.apiKey) throw apiError("请先在设置中配置服务商 API Key", 400, "PROVIDER_KEY_REQUIRED");
+  const run = getAudioTranscriptionRun(id);
+  if (!run) throw apiError("音频转写记录不存在", 404, "AUDIO_RUN_NOT_FOUND");
+  if (!run.taskId || !run.queryEndpoint || ["completed", "failed"].includes(run.taskStatus)) return run;
+  const upstream = await fetch(run.queryEndpoint, {
+    headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json", "X-DashScope-Async": "enable" },
+  });
+  const payload = await upstream.json().catch(() => ({}));
+  if (!upstream.ok) throw upstreamError(payload, upstream.status);
+  const status = audioTaskStatus(payload?.output?.task_status);
+  const common = {
+    taskStatus: status,
+    response: { creation: run.response?.creation || null, latest: stripTemporaryUrls(payload) },
+    usage: payload?.usage || run.usage,
+    requestId: payload?.request_id || requestIdFrom(upstream) || run.requestId,
+    latencyMs: ["completed", "failed"].includes(status) ? Math.max(0, Date.now() - new Date(run.createdAt).getTime()) : run.latencyMs,
+  };
+  if (status !== "completed") {
+    return updateAudioTranscriptionRun(id, {
+      ...common,
+      errorCode: status === "failed" ? payload?.output?.code || payload?.code || "AUDIO_TRANSCRIPTION_FAILED" : null,
+      errorMessage: status === "failed" ? payload?.output?.message || payload?.message || "长音频转写失败" : null,
+    });
+  }
+  const resultUrl = payload?.output?.result?.transcription_url
+    || payload?.output?.results?.find((item) => item?.transcription_url)?.transcription_url;
+  if (!resultUrl) return updateAudioTranscriptionRun(id, { ...common, taskStatus: "failed", errorCode: "TRANSCRIPTION_URL_MISSING", errorMessage: "任务已完成，但没有返回转写结果地址" });
+  const resultResponse = await fetch(resultUrl);
+  const resultPayload = await resultResponse.json().catch(() => ({}));
+  if (!resultResponse.ok) throw upstreamError(resultPayload, resultResponse.status);
+  const parsed = parseFileTranscription(resultPayload);
+  return updateAudioTranscriptionRun(id, {
+    ...common,
+    response: { ...common.response, result: resultPayload },
+    transcriptText: parsed.transcriptText,
+    segments: parsed.segments,
+    errorCode: null,
+    errorMessage: null,
+  });
+}
+
+const audioRealtimeSessions = new Map();
+
+function realtimeEvent(session, type, payload = {}) {
+  session.sequence += 1;
+  session.events.push({ sequence: session.sequence, type, ...payload });
+  if (session.events.length > 200) session.events.splice(0, session.events.length - 200);
+}
+
+function realtimeTranscript(session) {
+  return [...session.finalParts, session.partialText].filter(Boolean).join("\n").trim();
+}
+
+function realtimeMessage(session, raw) {
+  let message;
+  try { message = JSON.parse(raw.toString()); } catch { return; }
+  if (session.transport === "bailian-qwen3-realtime") {
+    const type = message.type || "";
+    if (type === "conversation.item.input_audio_transcription.text") {
+      session.partialText = String(message.transcript || message.text || "").trim();
+      realtimeEvent(session, "partial", { text: session.partialText, emotion: message.emotion || null });
+    } else if (type === "conversation.item.input_audio_transcription.completed") {
+      const text = String(message.transcript || message.text || session.partialText || "").trim();
+      if (text && session.finalParts.at(-1) !== text) session.finalParts.push(text);
+      session.partialText = "";
+      realtimeEvent(session, "final", { text, emotion: message.emotion || null });
+    } else if (type === "session.finished") {
+      session.finished = true;
+      realtimeEvent(session, "finished");
+      session.resolveFinished?.();
+    } else if (type === "error") {
+      session.error = message.error?.message || message.message || "实时识别会话失败";
+      realtimeEvent(session, "error", { message: session.error });
+      session.resolveFinished?.();
+    }
+    return;
+  }
+  const event = message.header?.event || "";
+  if (event === "task-started") {
+    session.started = true;
+    realtimeEvent(session, "started");
+    session.resolveStarted?.();
+  } else if (event === "result-generated") {
+    const sentence = message.payload?.output?.sentence || {};
+    const text = String(sentence.text || "").trim();
+    if (sentence.sentence_end) {
+      if (text && session.finalParts.at(-1) !== text) session.finalParts.push(text);
+      session.partialText = "";
+      realtimeEvent(session, "final", { text, start: sentence.begin_time ?? null, end: sentence.end_time ?? null });
+    } else {
+      session.partialText = text;
+      realtimeEvent(session, "partial", { text });
+    }
+  } else if (event === "task-finished") {
+    session.finished = true;
+    realtimeEvent(session, "finished");
+    session.resolveFinished?.();
+  } else if (event === "task-failed") {
+    session.error = message.header?.error_message || message.payload?.message || "实时识别任务失败";
+    realtimeEvent(session, "error", { message: session.error });
+    session.resolveFinished?.();
+  }
+}
+
+function pcmWavHeader(dataBytes, sampleRate = 16000) {
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + dataBytes, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(dataBytes, 40);
+  return header;
+}
+
+async function readBinaryChunk(request, maxBytes = 128 * 1024) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > maxBytes) throw apiError("实时音频分片过大", 413, "REALTIME_CHUNK_TOO_LARGE");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+function requireRealtimeSession(context, id) {
+  const session = audioRealtimeSessions.get(id);
+  if (!session || session.ownerUserId !== context.session.user.id) throw apiError("实时识别会话不存在或已结束", 404, "REALTIME_SESSION_NOT_FOUND");
+  return session;
+}
+
+async function startAudioRealtimeSession(ownerUserId, input = {}) {
+  const provider = getProvider({ includeSecret: true });
+  if (!provider.apiKey) throw apiError("请先在设置中配置服务商 API Key", 400, "PROVIDER_KEY_REQUIRED");
+  const providerTemplate = resolveProviderTemplate(provider);
+  const model = String(input.model || "").trim();
+  const profile = audioModelProfile(model, providerTemplate);
+  if (providerTemplate.id !== "bailian" || !profile.acceptsRealtime) throw apiError("当前服务商或模型不支持这个实时会话模板", 400, "REALTIME_MODEL_UNSUPPORTED");
+  const parameters = normalizeAudioParameters(input.parameters || {}, providerTemplate);
+  const workspace = bailianWorkspaceInfo(provider);
+  const id = crypto.randomUUID();
+  const localFile = `${id}.wav`;
+  const filePath = path.join(storageInfo.audioInputsDirectory, localFile);
+  const fileDescriptor = fs.openSync(filePath, "wx", 0o600);
+  fs.writeSync(fileDescriptor, Buffer.alloc(44));
+  const endpoint = profile.transport === "bailian-qwen3-realtime"
+    ? `${workspace.websocketHost}/api-ws/v1/realtime?model=${encodeURIComponent(model)}`
+    : `${workspace.websocketHost}/api-ws/v1/inference`;
+  const session = {
+    id, ownerUserId, providerKey: providerTemplate.id, model, transport: profile.transport,
+    parameters, endpoint, localFile, fileDescriptor, dataBytes: 0, sequence: 0,
+    events: [], finalParts: [], partialText: "", createdAt: new Date().toISOString(),
+    started: profile.transport === "bailian-qwen3-realtime", finished: false, error: null,
+  };
+  const headers = { Authorization: `Bearer ${provider.apiKey}` };
+  if (profile.transport === "bailian-qwen3-realtime") headers["OpenAI-Beta"] = "realtime=v1";
+  const websocket = new WebSocket(endpoint, { headers });
+  session.websocket = websocket;
+  websocket.on("message", (data) => realtimeMessage(session, data));
+  websocket.on("error", (error) => {
+    session.error = error.message || "实时识别连接失败";
+    realtimeEvent(session, "error", { message: session.error });
+    session.resolveStarted?.();
+    session.resolveFinished?.();
+  });
+  websocket.on("close", () => {
+    if (!session.finished && !session.error) session.error = "实时识别连接已关闭";
+    session.resolveStarted?.();
+    session.resolveFinished?.();
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("连接实时识别服务超时")), 12000);
+      websocket.once("open", () => { clearTimeout(timer); resolve(); });
+      websocket.once("error", (error) => { clearTimeout(timer); reject(error); });
+    });
+    if (profile.transport === "bailian-qwen3-realtime") {
+      websocket.send(JSON.stringify({
+        event_id: `event_${Date.now()}`,
+        type: "session.update",
+        session: {
+          modalities: ["text"], input_audio_format: "pcm", sample_rate: 16000,
+          input_audio_transcription: parameters.language ? { language: parameters.language } : undefined,
+          turn_detection: { type: "server_vad", threshold: 0.2, silence_duration_ms: 400 },
+        },
+      }));
+    } else {
+      session.taskId = crypto.randomUUID().replaceAll("-", "");
+      session.startedPromise = new Promise((resolve) => { session.resolveStarted = resolve; });
+      websocket.send(JSON.stringify({
+        header: { action: "run-task", task_id: session.taskId, streaming: "duplex" },
+        payload: { task_group: "audio", task: "asr", function: "recognition", model, parameters: { sample_rate: 16000, format: "pcm", ...(parameters.language ? { language_hints: [parameters.language] } : {}) }, input: {} },
+      }));
+      await Promise.race([session.startedPromise, new Promise((_, reject) => setTimeout(() => reject(new Error("实时识别任务启动超时")), 12000))]);
+      if (session.error) throw new Error(session.error);
+    }
+    audioRealtimeSessions.set(id, session);
+    return { id, model, status: "recording", createdAt: session.createdAt };
+  } catch (error) {
+    try { websocket.close(); } catch {}
+    try { fs.closeSync(fileDescriptor); } catch {}
+    try { fs.rmSync(filePath, { force: true }); } catch {}
+    throw error;
+  }
+}
+
+function appendAudioRealtimeChunk(session, chunk) {
+  if (!chunk.length) return;
+  if (session.dataBytes + chunk.length > 230_400_000) throw apiError("实时录音已达到本地 2 小时安全上限", 413, "REALTIME_AUDIO_TOO_LONG");
+  if (session.websocket.readyState !== WebSocket.OPEN) throw apiError("实时识别连接不可用", 409, "REALTIME_CONNECTION_CLOSED");
+  fs.writeSync(session.fileDescriptor, chunk);
+  session.dataBytes += chunk.length;
+  if (session.transport === "bailian-qwen3-realtime") {
+    session.websocket.send(JSON.stringify({ event_id: `event_${Date.now()}`, type: "input_audio_buffer.append", audio: chunk.toString("base64") }));
+  } else {
+    session.websocket.send(chunk, { binary: true });
+  }
+}
+
+async function finishAudioRealtimeSession(session) {
+  if (session.finishing) return session.finishing;
+  session.finishing = (async () => {
+    session.finishedPromise = new Promise((resolve) => { session.resolveFinished = resolve; });
+    if (session.websocket.readyState === WebSocket.OPEN) {
+      if (session.transport === "bailian-qwen3-realtime") {
+        session.websocket.send(JSON.stringify({ event_id: `event_${Date.now()}`, type: "session.finish" }));
+      } else {
+        session.websocket.send(JSON.stringify({ header: { action: "finish-task", task_id: session.taskId, streaming: "duplex" }, payload: { input: {} } }));
+      }
+      await Promise.race([session.finishedPromise, new Promise((resolve) => setTimeout(resolve, 12000))]);
+    }
+    try { session.websocket.close(); } catch {}
+    fs.writeSync(session.fileDescriptor, pcmWavHeader(session.dataBytes), 0, 44, 0);
+    fs.closeSync(session.fileDescriptor);
+    const transcriptText = realtimeTranscript(session);
+    const durationMs = Math.round(session.dataBytes / (16000 * 2) * 1000);
+    const taskStatus = session.error ? "failed" : "completed";
+    const run = saveAudioTranscriptionRun({
+      id: session.id, ownerUserId: session.ownerUserId, providerKey: session.providerKey,
+      model: session.model, mode: "realtime", taskStatus,
+      sourceName: `实时录音 ${new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" }).format(new Date())}.wav`,
+      sourceMimeType: "audio/wav", sourceByteSize: session.dataBytes + 44,
+      sourceDurationMs: durationMs, sourceLocalFile: session.localFile,
+      request: { transport: session.transport, endpoint: session.endpoint.replace(/^wss:/, "https:"), audio: { format: "pcm16", sampleRate: 16000, channels: 1 } },
+      parameters: session.parameters,
+      response: { events: session.events, finished: session.finished },
+      transcriptText,
+      latencyMs: Date.now() - new Date(session.createdAt).getTime(),
+      errorCode: session.error ? "REALTIME_TRANSCRIPTION_FAILED" : null,
+      errorMessage: session.error,
+    });
+    audioRealtimeSessions.delete(session.id);
+    return publicAudioTranscriptionRun(run);
+  })();
+  return session.finishing;
+}
+
 async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null } = {}) {
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw apiError("请先在设置中配置服务商 API Key", 400, "PROVIDER_KEY_REQUIRED");
@@ -1439,17 +1787,19 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
   const declaredSize = Number(request.headers["x-audio-size"]) || Number(request.headers["content-length"]) || 0;
   const inputParameters = decodeAudioParameters(request.headers["x-audio-parameters"]);
   if (!model) throw apiError("请选择语音识别模型", 400, "AUDIO_MODEL_REQUIRED");
-  if (/realtime/i.test(model)) throw apiError("实时流式型号使用独立会话协议，不能提交普通文件；请选择文件识别型号", 400, "REALTIME_MODEL_REQUIRES_SESSION");
-  if (providerTemplate.id === "bailian" && !/^qwen3-asr-flash(?:-20\d{2}(?:-\d{2}){0,2})?$/i.test(model)) {
-    throw apiError("该千问型号使用独立的 DashScope 或异步任务协议；当前文件调用请选择 qwen3-asr-flash", 400, "AUDIO_MODEL_REQUIRES_DEDICATED_ADAPTER");
-  }
+  const profile = audioModelProfile(model, providerTemplate);
+  if (!profile.acceptsFile) throw apiError("该实时型号使用麦克风会话，请切换到基础参数开始实时听写", 400, "REALTIME_MODEL_REQUIRES_SESSION");
   if (!toolTemplate.modes.some((item) => item.id === mode)) throw apiError("当前服务商模板不支持这个识别模式", 400, "AUDIO_MODE_UNSUPPORTED");
+  if (mode === "media" && profile.supportsVideo === false) throw apiError("当前模型只接受音频；请选择支持视频音轨的模型", 400, "AUDIO_MODEL_VIDEO_UNSUPPORTED");
   const extension = audioExtension(sourceName, sourceMimeType);
   if (!toolTemplate.acceptedExtensions.includes(extension)) throw apiError(`当前模板不支持 .${extension} 文件`, 400, "AUDIO_FORMAT_UNSUPPORTED");
-  if (declaredSize > toolTemplate.maxBytes) throw apiError(`当前音频不能超过 ${Math.round(toolTemplate.maxBytes / 1024 / 1024)}MB`, 400, "AUDIO_TOO_LARGE");
+  const maxBytes = profile.maxBytes || toolTemplate.maxBytes;
+  const maxDurationSeconds = profile.maxDurationSeconds || toolTemplate.maxDurationSeconds || null;
+  if (declaredSize > maxBytes) throw apiError(`当前模型的文件上限为 ${Math.round(maxBytes / 1024 / 1024)}MB`, 400, "AUDIO_TOO_LARGE");
+  if (maxDurationSeconds && sourceDurationMs > maxDurationSeconds * 1000) throw apiError(`当前模型的时长上限为 ${maxDurationSeconds >= 3600 ? `${maxDurationSeconds / 3600} 小时` : `${maxDurationSeconds / 60} 分钟`}`, 400, "AUDIO_TOO_LONG");
   const parameters = normalizeAudioParameters(inputParameters, providerTemplate);
   const runId = crypto.randomUUID();
-  const { temporaryPath, receivedBytes } = await writeUploadToTemporaryFile(request, toolTemplate.maxBytes, {
+  const { temporaryPath, receivedBytes } = await writeUploadToTemporaryFile(request, maxBytes, {
     directory: storageInfo.audioInputsDirectory,
     prefix: `${runId}-audio`,
   });
@@ -1457,7 +1807,12 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
   const finalPath = path.join(storageInfo.audioInputsDirectory, localFile);
   fs.renameSync(temporaryPath, finalPath);
   fs.chmodSync(finalPath, 0o600);
-  const endpoint = audioTranscriptionEndpoint(provider);
+  const workspace = providerTemplate.id === "bailian" ? bailianWorkspaceInfo(provider) : null;
+  const endpoint = profile.transport === "bailian-filetrans"
+    ? `${workspace.host}/api/v1/services/audio/asr/transcription`
+    : profile.transport === "bailian-multimodal-sync"
+      ? `${workspace.host}/api/v1/services/aigc/multimodal-generation/generation`
+      : audioTranscriptionEndpoint(provider);
   const requestSummary = {
     endpoint,
     provider: providerTemplate.id,
@@ -1465,12 +1820,41 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
     mode,
     file: { name: sourceName, type: sourceMimeType, size: receivedBytes, archived: true },
     parameters,
+    transport: profile.transport,
+    limits: { maxBytes, maxDurationSeconds },
   };
   const startedAt = Date.now();
   try {
-    onCallStart?.({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters, providerKey: providerTemplate.id });
+    if (profile.transport === "bailian-filetrans") {
+      const uploaded = await uploadBailianTemporaryFile({ provider, model, region: workspace.region, filePath: finalPath, name: sourceName, mimeType: sourceMimeType, byteSize: receivedBytes });
+      const qwen3Filetrans = /^qwen3-asr/i.test(model);
+      const fileParameters = qwen3Filetrans
+        ? { enable_itn: parameters.enable_itn === true || parameters.enable_itn === "true", enable_words: true, ...(parameters.language ? { language: parameters.language } : {}) }
+        : { channel_id: [0], ...(parameters.language ? { language_hints: [parameters.language] } : {}) };
+      onCallStart?.({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters: fileParameters, providerKey: providerTemplate.id });
+      const upstream = await fetch(endpoint, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json", "X-DashScope-Async": "enable", "X-DashScope-OssResourceResolve": "enable" },
+        body: JSON.stringify({ model, input: qwen3Filetrans ? { file_url: uploaded.url } : { file_urls: [uploaded.url] }, parameters: fileParameters }),
+      });
+      const payload = await upstream.json().catch(() => ({}));
+      if (!upstream.ok) throw upstreamError(payload, upstream.status);
+      const taskId = payload?.output?.task_id;
+      if (!taskId) throw new Error("长音频任务已提交，但响应中没有 task_id");
+      return publicAudioTranscriptionRun(saveAudioTranscriptionRun({
+        id: runId, ownerUserId, providerKey: providerTemplate.id, model, mode,
+        taskStatus: audioTaskStatus(payload?.output?.task_status), taskId,
+        queryEndpoint: `${workspace.host}/api/v1/tasks/${encodeURIComponent(taskId)}`,
+        sourceName, sourceMimeType, sourceByteSize: receivedBytes,
+        sourceDurationMs: Number.isFinite(sourceDurationMs) && sourceDurationMs > 0 ? Math.round(sourceDurationMs) : null,
+        sourceLocalFile: localFile,
+        request: { ...requestSummary, file: { ...requestSummary.file, temporaryProviderUpload: true }, inputShape: qwen3Filetrans ? "file_url" : "file_urls" },
+        parameters: fileParameters, response: { creation: stripTemporaryUrls(payload) },
+        requestId: payload?.request_id || requestIdFrom(upstream), latencyMs: Date.now() - startedAt,
+      }));
+    }
     let upstream;
-    if (providerTemplate.id === "bailian") {
+    if (profile.transport === "bailian-qwen3-sync") {
       const audioData = fs.readFileSync(finalPath).toString("base64");
       const asrOptions = {
         enable_itn: parameters.enable_itn === true || parameters.enable_itn === "true",
@@ -1486,16 +1870,33 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
           }],
         },
       ];
+      onCallStart?.({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters, providerKey: providerTemplate.id });
       upstream = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({ model, messages, stream: false, asr_options: asrOptions }),
+      });
+    } else if (profile.transport === "bailian-multimodal-sync") {
+      const audioData = fs.readFileSync(finalPath).toString("base64");
+      onCallStart?.({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters, providerKey: providerTemplate.id });
+      upstream = await fetch(endpoint, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json", "X-DashScope-SSE": "disable" },
+        body: JSON.stringify({
+          model,
+          input: { messages: [{ role: "user", content: [
+            ...(parameters.context_prompt ? [{ text: parameters.context_prompt }] : []),
+            { type: "input_audio", input_audio: { data: `data:${sourceMimeType};base64,${audioData}` } },
+          ] }] },
+          parameters: { format: extension, ...(parameters.language ? { language_hints: [parameters.language] } : {}) },
+        }),
       });
     } else {
       const form = new FormData();
       form.append("model", model);
       form.append("file", await fs.openAsBlob(finalPath, { type: sourceMimeType }), sourceName);
       for (const [key, value] of Object.entries(parameters)) form.append(key, String(value));
+      onCallStart?.({ model, mode, sourceName, sourceMimeType, sourceByteSize: receivedBytes, parameters, providerKey: providerTemplate.id });
       upstream = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${provider.apiKey}` },
@@ -1516,6 +1917,7 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
       payload?.text
       ?? payload?.choices?.[0]?.message?.content
       ?? payload?.output?.choices?.[0]?.message?.content?.[0]?.text
+      ?? payload?.output?.output?.sentence?.text
       ?? payload?.output?.text
       ?? payload?.output?.transcription
       ?? "",
@@ -2847,6 +3249,14 @@ export async function handleApi(request, response) {
     if (request.method === "GET" && url.pathname === "/api/audio-transcription-runs") {
       return json(response, 200, { runs: listAudioTranscriptionRuns(context.session.user.id).map(publicAudioTranscriptionRun) });
     }
+    if (request.method === "GET" && /^\/api\/audio-transcription-runs\/[^/]+\/media$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/")[3]);
+      const run = requireOwnedRecord(context, getAudioTranscriptionRun(id), "音频转写记录");
+      return sendLibraryMedia(request, response, run.sourceLocalFile ? {
+        localFile: run.sourceLocalFile,
+        mimeType: run.sourceMimeType,
+      } : null, storageInfo.audioInputsDirectory, "转写源文件");
+    }
     if (request.method === "GET" && /^\/api\/audio-transcription-runs\/[^/]+$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").pop());
       const run = requireOwnedRecord(context, getAudioTranscriptionRun(id), "音频转写记录");
@@ -3106,6 +3516,7 @@ export async function handleApi(request, response) {
           tags: body.tags,
           status: "pending",
           originalName: body.originalName,
+          metadata: body.metadata,
         });
       });
       return json(response, 201, { character: publicCharacter(character) });
@@ -3291,6 +3702,47 @@ export async function handleApi(request, response) {
           });
         },
       }));
+      return json(response, 200, { run });
+    }
+    if (request.method === "POST" && /^\/api\/audio-transcription-runs\/[^/]+\/refresh$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/")[3]);
+      requireOwnedRecord(context, getAudioTranscriptionRun(id), "音频转写记录");
+      const run = await refreshAudioTranscriptionTask(id);
+      return json(response, 200, { run: publicAudioTranscriptionRun(run) });
+    }
+    if (request.method === "POST" && url.pathname === "/api/audio/realtime/sessions") {
+      const input = await readBody(request);
+      const session = await audited(context, {
+        action: "model.audio.realtime.start",
+        targetType: "audio_realtime_session",
+        targetId: (created) => created?.id || null,
+        details: (created) => ({ model: created?.model || input.model || null, billableCall: true, providerCallAttempted: true }),
+      }, () => startAudioRealtimeSession(context.session.user.id, input));
+      return json(response, 200, { session });
+    }
+    if (request.method === "POST" && /^\/api\/audio\/realtime\/sessions\/[^/]+\/chunks$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/")[5]);
+      const session = requireRealtimeSession(context, id);
+      const chunk = await readBinaryChunk(request);
+      appendAudioRealtimeChunk(session, chunk);
+      return json(response, 200, { ok: true, receivedBytes: chunk.length });
+    }
+    if (request.method === "GET" && /^\/api\/audio\/realtime\/sessions\/[^/]+\/events$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/")[5]);
+      const session = requireRealtimeSession(context, id);
+      const after = Math.max(0, Number(url.searchParams.get("after")) || 0);
+      return json(response, 200, {
+        status: session.error ? "failed" : session.finished ? "finished" : "recording",
+        sequence: session.sequence,
+        transcriptText: realtimeTranscript(session),
+        events: session.events.filter((event) => event.sequence > after),
+        error: session.error,
+      });
+    }
+    if (request.method === "POST" && /^\/api\/audio\/realtime\/sessions\/[^/]+\/finish$/.test(url.pathname)) {
+      const id = decodeURIComponent(url.pathname.split("/")[5]);
+      const session = requireRealtimeSession(context, id);
+      const run = await finishAudioRealtimeSession(session);
       return json(response, 200, { run });
     }
     if (request.method === "DELETE" && /^\/api\/audio-transcription-runs\/[^/]+$/.test(url.pathname)) {
