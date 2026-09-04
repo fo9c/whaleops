@@ -85,6 +85,7 @@ function normalizeProject(value) {
   const project = value && typeof value === "object" ? value : {};
   return {
     id: String(project.id || createClientId()),
+    workflowType: String(project.workflowType || "long-video-imitation"),
     title: String(project.title || ""),
     status: String(project.status || "draft"),
     stage: String(project.stage || "draft"),
@@ -232,8 +233,8 @@ export function LongVideoImitationWorkspace({ notify }) {
     let active = true;
     getLongVideoProjects(50).then((payload) => {
       if (!active) return;
-      const server = Array.isArray(payload?.projects) ? payload.projects.map(normalizeProject) : [];
-      const local = safeReadLocal().map(normalizeProject);
+      const server = Array.isArray(payload?.projects) ? payload.projects.filter((item) => item.workflowType !== "one-click-remake").map(normalizeProject) : [];
+      const local = safeReadLocal().filter((item) => item.workflowType !== "one-click-remake").map(normalizeProject);
       const byId = new Map([...local, ...server].map((item) => [item.id, item]));
       const merged = [...byId.values()].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
       setProjects(merged);
@@ -241,7 +242,7 @@ export function LongVideoImitationWorkspace({ notify }) {
       if (merged[0]) { setSelectedId(merged[0].id); setProject(merged[0]); }
     }).catch(() => {
       if (!active) return;
-      const local = safeReadLocal().map(normalizeProject);
+      const local = safeReadLocal().filter((item) => item.workflowType !== "one-click-remake").map(normalizeProject);
       setProjects(local);
       if (local[0]) { setSelectedId(local[0].id); setProject(local[0]); }
     }).finally(() => active && setLoading(false));
@@ -286,7 +287,7 @@ export function LongVideoImitationWorkspace({ notify }) {
   }
 
   async function createDraft() {
-    const next = normalizeProject({ id: createClientId(), title: "", status: "draft", stage: "draft", settings: { ratio: "9:16", quality: "720P", targetDuration: "source", audio: true, strategy: "story" } });
+    const next = normalizeProject({ id: createClientId(), workflowType: "long-video-imitation", title: "", status: "draft", stage: "draft", settings: { ratio: "9:16", quality: "720P", targetDuration: "source", audio: true, strategy: "story" } });
     setSelectedId(next.id);
     setProject(next);
     setProjects((current) => [next, ...current.filter((item) => item.id !== next.id)]);
