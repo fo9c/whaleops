@@ -221,6 +221,57 @@ function CollectionPlaceholder({ kind, openAssets }) {
   </section>;
 }
 
+const REPLACEMENT_TERMINAL_STATUSES = new Set(["SUCCEEDED", "FAILED", "CANCELED", "UNKNOWN"]);
+
+function replacementVisualStatus(run) {
+  if (!run) return "ready";
+  if (run.taskStatus === "SUCCEEDED" && run.videoUrl) return "completed";
+  if (REPLACEMENT_TERMINAL_STATUSES.has(run.taskStatus)) return "failed";
+  return "queued";
+}
+
+function replacementStatusLabel(run) {
+  if (!run) return "未提交";
+  if (run.taskStatus === "SUCCEEDED" && run.videoUrl) return "已完成";
+  if (run.taskStatus === "FAILED" || run.taskStatus === "SUBMIT_FAILED") return "未完成";
+  if (run.taskStatus === "CANCELED") return "已取消";
+  if (run.taskStatus === "UNKNOWN") return "状态未知";
+  if (run.taskStatus === "PENDING") return "排队中";
+  return "生成中";
+}
+
+function replacementFormatTime(value) {
+  if (!value) return "刚刚";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "刚刚";
+  return date.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function replacementRunTitle(run) {
+  const prompt = String(run?.prompt || "").trim();
+  if (prompt) return prompt.length > 34 ? `${prompt.slice(0, 34)}…` : prompt;
+  return "视频内容替换";
+}
+
+function isReplacementRun(run) {
+  if (run?.mode === "replacement") return true;
+  // Older replacement calls were stored as `reference`/`edit`. Recognize the distinctive
+  // video + image pair (and legacy prompt) so existing work is not hidden after
+  // upgrading the page.
+  if (/视频内容替换|内容替换|替换素材/.test(String(run?.prompt || ""))) return true;
+  if (run?.mode !== "edit") return false;
+  const media = Array.isArray(run.inputMedia) ? run.inputMedia : [];
+  const hasVideo = media.some((item) => item?.type === "reference_video");
+  const hasImage = media.some((item) => item?.type === "reference_image");
+  return (hasVideo && hasImage) || /视频内容替换|替换素材/.test(String(run.prompt || ""));
+}
+
 function VideoReplacementWorkspace({ notify }) {
   const [sourceFile, setSourceFile] = useState(null);
   const [sourceUrl, setSourceUrl] = useState("");
@@ -235,9 +286,13 @@ function VideoReplacementWorkspace({ notify }) {
   const [audio, setAudio] = useState(true);
   const [status, setStatus] = useState("ready");
   const [run, setRun] = useState(null);
+  const [historyRuns, setHistoryRuns] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const sourceInputRef = useRef(null);
   const replacementInputRef = useRef(null);
+  const selectedRunIdRef = useRef(null);
+  const historyRefreshActive = useRef(false);
 
   useEffect(() => () => {
     if (sourceUrl) URL.revokeObjectURL(sourceUrl);
@@ -245,29 +300,112 @@ function VideoReplacementWorkspace({ notify }) {
   useEffect(() => () => {
     if (replacementUrl) URL.revokeObjectURL(replacementUrl);
   }, [replacementUrl]);
-  useEffect(() => {
-    if (!run?.id || ["SUCCEEDED", "FAILED", "CANCELED", "UNKNOWN"].includes(run.taskStatus)) return undefined;
-    let disposed = false;
-    const refresh = async () => {
-      try {
-        const latest = await apiRequest(`/api/video-runs/${encodeURIComponent(run.id)}/refresh`, { method: "POST" });
-        if (disposed) return;
-        setRun(latest);
-        if (latest.taskStatus === "SUCCEEDED" && latest.videoUrl) { setStatus("completed"); notify("视频内容替换已完成"); }
-        else if (["FAILED", "CANCELED", "UNKNOWN"].includes(latest.taskStatus)) { setStatus("failed"); notify(latest.errorMessage || "视频内容替换未完成"); }
-      } catch (error) {
-        if (!disposed) { setStatus("failed"); notify(error.message); }
+
+  function adoptRun(nextRun, syncOutput = true) {
+    if (!nextRun) return;
+    selectedRunIdRef.current = nextRun.id || null;
+    setRun(nextRun);
+    setStatus(replacementVisualStatus(nextRun));
+    if (!syncOutput) return;
+    const parameters = nextRun.parameters || {};
+    if (parameters.ratio) setRatio(parameters.ratio);
+    if (parameters.resolution) setQuality(parameters.resolution === "1080P" ? "高清 · 1080P" : "标准 · 720P");
+    if (parameters.duration != null) {
+      setDuration(parameters.duration === -1 ? "跟随原片（≤15s）" : `${parameters.duration} 秒`);
+    }
+    if (typeof parameters.audio === "boolean") setAudio(parameters.audio);
+  }
+
+  function mergeHistoryRun(nextRun) {
+    if (!nextRun?.id) return;
+    setHistoryRuns((items) => [nextRun, ...items.filter((item) => item.id !== nextRun.id)]
+      .sort((left, right) => new Date(right.createdAt || 0) - new Date(left.createdAt || 0)));
+  }
+
+  async function refreshReplacementRun(id, { silent = false } = {}) {
+    if (!id) return null;
+    try {
+      const latest = await apiRequest(`/api/video-runs/${encodeURIComponent(id)}/refresh`, { method: "POST" });
+      mergeHistoryRun(latest);
+      if (selectedRunIdRef.current === latest.id) {
+        const previousStatus = replacementVisualStatus(run);
+        adoptRun(latest, false);
+        if (!silent && previousStatus !== replacementVisualStatus(latest)) {
+          notify(replacementVisualStatus(latest) === "completed" ? "视频内容替换已完成" : "视频内容替换未完成");
+        }
       }
-    };
-    refresh();
-    const timer = window.setInterval(refresh, 15000);
+      return latest;
+    } catch (error) {
+      if (!silent && selectedRunIdRef.current === id) notify(error.message);
+      return null;
+    }
+  }
+
+  useEffect(() => {
+    let disposed = false;
+    async function loadHistory() {
+      setHistoryLoading(true);
+      try {
+        const result = await apiRequest("/api/video-runs");
+        if (disposed) return;
+        const replacementRuns = (result.runs || [])
+          .filter(isReplacementRun)
+          .sort((left, right) => new Date(right.createdAt || 0) - new Date(left.createdAt || 0));
+        setHistoryRuns(replacementRuns);
+        if (!selectedRunIdRef.current && replacementRuns[0]) adoptRun(replacementRuns[0]);
+      } catch {
+        if (!disposed) setHistoryRuns([]);
+      } finally {
+        if (!disposed) setHistoryLoading(false);
+      }
+    }
+    loadHistory();
+    return () => { disposed = true; };
+  }, []);
+
+  const runningHistoryIds = historyRuns
+    .filter((item) => item?.id && !REPLACEMENT_TERMINAL_STATUSES.has(item.taskStatus))
+    .map((item) => item.id)
+    .join("|");
+
+  useEffect(() => {
+    const ids = runningHistoryIds ? runningHistoryIds.split("|") : [];
+    if (!ids.length) return undefined;
+    let disposed = false;
+    async function refreshRunningHistory() {
+      if (historyRefreshActive.current) return;
+      historyRefreshActive.current = true;
+      try {
+        const responses = await Promise.all(ids.map((id) => refreshReplacementRun(id, { silent: true })));
+        if (disposed) return;
+        const updates = responses.filter(Boolean);
+        if (updates.length) {
+          setHistoryRuns((items) => items.map((item) => updates.find((update) => update.id === item.id) || item));
+        }
+      } finally {
+        historyRefreshActive.current = false;
+      }
+    }
+    refreshRunningHistory();
+    const timer = window.setInterval(refreshRunningHistory, 15000);
     return () => { disposed = true; window.clearInterval(timer); };
-  }, [run?.id, run?.taskStatus, notify]);
+  }, [runningHistoryIds]);
+  function isVideoFile(file) {
+    if (!file) return false;
+    if (file.type.startsWith("video/")) return true;
+    return /\.(?:mp4|mov|m4v|webm)$/i.test(file.name || "");
+  }
+  function isImageFile(file) {
+    if (!file) return false;
+    if (file.type.startsWith("image/")) return true;
+    return /\.(?:jpe?g|png|webp|bmp)$/i.test(file.name || "");
+  }
   function chooseSourceFile(file) {
     if (!file) return;
-    if (!file.type.startsWith("video/")) { setSourceError("请上传视频文件"); notify("请上传视频文件"); return; }
+    if (!isVideoFile(file)) { setSourceError("请上传视频文件"); notify("请上传视频文件"); return; }
+    if (file.size > 100 * 1024 * 1024) { setSourceError("原视频不能超过 100MB"); notify("原视频不能超过 100MB"); return; }
     if (sourceUrl) URL.revokeObjectURL(sourceUrl);
-    setSourceFile(file); setSourceUrl(URL.createObjectURL(file)); setSourceDuration(0); setSourceError(""); setStatus("ready"); setRun(null);
+    setSourceFile(file); setSourceUrl(URL.createObjectURL(file)); setSourceDuration(0); setSourceError(""); setStatus("ready"); selectedRunIdRef.current = null; setRun(null);
   }
   function updateSourceDuration(rawDuration) {
     const value = Number(rawDuration);
@@ -281,12 +419,21 @@ function VideoReplacementWorkspace({ notify }) {
     else if (value > 15) setSourceError(`原视频 ${value.toFixed(1)} 秒，超过 15 秒上限，请更换短视频`);
     else setSourceError("");
   }
+  useEffect(() => {
+    if (!sourceDuration || sourceError || duration.startsWith("跟随")) return;
+    const maxAllowed = Math.floor(30 - sourceDuration);
+    const current = Number(duration);
+    if (!Number.isFinite(current) || current <= maxAllowed) return;
+    const fallback = [30, 25, 20, 15, 10, 5].find((value) => value <= maxAllowed) || 5;
+    setDuration(`${fallback} 秒`);
+    notify(`参考视频约 ${sourceDuration.toFixed(1)} 秒，输出时长已调整为 ${fallback} 秒`);
+  }, [sourceDuration, sourceError]);
   function chooseReplacementFile(file) {
     if (!file) return;
-    if (!file.type.startsWith("image/")) { setReplacementError("替换素材请上传人物、商品或场景图片"); notify("替换素材请上传图片"); return; }
+    if (!isImageFile(file)) { setReplacementError("替换素材请上传人物、商品或场景图片"); notify("替换素材请上传图片"); return; }
     if (file.size > 20 * 1024 * 1024) { setReplacementError("替换图片不能超过 20MB"); notify("替换图片不能超过 20MB"); return; }
     if (replacementUrl) URL.revokeObjectURL(replacementUrl);
-    setReplacementFile(file); setReplacementUrl(URL.createObjectURL(file)); setReplacementError(""); setStatus("ready"); setRun(null);
+    setReplacementFile(file); setReplacementUrl(URL.createObjectURL(file)); setReplacementError(""); setStatus("ready"); selectedRunIdRef.current = null; setRun(null);
   }
   function fileToDataUrl(file) {
     return new Promise((resolve, reject) => {
@@ -307,34 +454,76 @@ function VideoReplacementWorkspace({ notify }) {
     if (!sourceFile) { notify("请先上传原视频"); return; }
     if (!replacementFile) { notify("请上传替换素材"); return; }
     if (sourceError || !sourceDuration || sourceDuration < 1 || sourceDuration > 15) { notify(sourceError || "原视频时长必须在 1–15 秒以内"); return; }
+    const outputDuration = duration.startsWith("跟随") ? Math.max(2, Math.min(15, Math.round(sourceDuration))) : Number(duration.replace(/[^0-9]/g, ""));
+    if (outputDuration < 2 || outputDuration > 30 || sourceDuration + outputDuration > 30) {
+      notify(`参考视频 ${sourceDuration.toFixed(1)} 秒与输出视频 ${outputDuration || "—"} 秒合计不能超过 30 秒`);
+      return;
+    }
     setBusy(true); setStatus("queued");
     try {
-      const [source, replacementDataUrl] = await Promise.all([uploadSource(), fileToDataUrl(replacementFile)]);
-      const outputDuration = duration.startsWith("跟随") ? Math.max(2, Math.min(15, Math.round(sourceDuration))) : Number(duration.replace(/[^0-9]/g, ""));
-      if (outputDuration < 2 || outputDuration > 30 || sourceDuration + outputDuration > 30) {
-        throw new Error(`参考视频 ${sourceDuration.toFixed(1)} 秒与输出视频 ${outputDuration} 秒合计不能超过 30 秒`);
-      }
-      const prompt = `执行视频内容替换：以原视频作为动作、镜头运动、构图和节奏参考，以替换素材作为视觉主体参考，生成一段自然连贯的替换视频。保持原视频的场景逻辑和表演节奏，替换区域边缘稳定，避免身份漂移、闪烁、肢体变形和额外字幕。输出固定为${ratio}，${audio ? "保留原视频的声音与音频氛围" : "不使用原视频音频"}。`;
+      const replacementDataUrl = await fileToDataUrl(replacementFile);
+      const source = await uploadSource();
+      const prompt = `请基于已上传的参考素材生成一段自然连贯、画面稳定的视频，避免闪烁、变形和多余字幕。输出画面比例为 ${ratio}，${audio ? "保留原视频音频" : "不生成音频"}。`;
       const result = await apiRequest("/api/videos/tasks", {
         method: "POST",
-        body: JSON.stringify({ mode: "reference", model: "wan3.0-video", region: "cn-beijing", prompt, media: [{ type: "reference_video", url: source.url, name: source.name || sourceFile.name, size: source.size || sourceFile.size, mimeType: source.mimeType || sourceFile.type, uploadedModel: source.uploadedModel || "wan3.0-video", expiresAt: source.expiresAt, archiveKey: source.archiveKey, durationSeconds: sourceDuration }, { type: "reference_image", url: replacementDataUrl, name: replacementFile.name, size: replacementFile.size, mimeType: replacementFile.type }], resolution: quality.includes("1080") ? "1080P" : "720P", ratio, duration: String(outputDuration), smartDuration: false, audio, promptExtend: false, watermark: false, seed: "", extraParameters: "" }),
+        body: JSON.stringify({ mode: "replacement", model: "wan3.0-video", region: "cn-beijing", prompt, media: [{ type: "reference_video", url: source.url, name: source.name || sourceFile.name, size: source.size || sourceFile.size, mimeType: source.mimeType || sourceFile.type, uploadedModel: source.uploadedModel || "wan3.0-video", expiresAt: source.expiresAt, archiveKey: source.archiveKey, durationSeconds: sourceDuration }, { type: "reference_image", url: replacementDataUrl, name: replacementFile.name, size: replacementFile.size, mimeType: replacementFile.type }], resolution: quality.includes("1080") ? "1080P" : "720P", ratio, duration: String(outputDuration), smartDuration: false, audio, promptExtend: false, watermark: false, seed: "", extraParameters: "" }),
       });
-      setRun(result.run || null); setStatus("queued"); notify(`替换任务已创建 · ${result.run?.taskId || "等待任务状态"}`);
+      if (!result.run) throw new Error("视频任务创建成功但未返回任务记录");
+      adoptRun(result.run, false);
+      mergeHistoryRun(result.run);
+      notify(`替换任务已创建 · ${result.run.taskId || "等待任务状态"}`);
     } catch (error) {
       setStatus("failed"); notify(error.message);
     } finally { setBusy(false); }
   }
+
+  async function selectHistoryRun(historyRun) {
+    if (!historyRun?.id) return;
+    try {
+      const detail = await apiRequest(`/api/video-runs/${encodeURIComponent(historyRun.id)}`);
+      adoptRun(detail);
+      mergeHistoryRun(detail);
+    } catch {
+      adoptRun(historyRun);
+      notify("历史记录详情读取失败，已显示列表中的任务状态");
+    }
+  }
+
+  const selectedInputDuration = Number(run?.inputMedia?.find((item) => item.type === "reference_video")?.durationSeconds);
+  const displaySourceDuration = Number.isFinite(selectedInputDuration) && selectedInputDuration > 0 ? selectedInputDuration : sourceDuration;
+  const runRatio = run?.parameters?.ratio || ratio;
+  const runQuality = run?.parameters?.resolution === "1080P" ? "高清 · 1080P" : run?.parameters?.resolution === "720P" ? "标准 · 720P" : quality;
+  const runDuration = run?.parameters?.duration;
   return <section className="video-replacement-workspace">
     <aside className="video-replacement-input">
       <header className="replacement-panel-head"><div><span><RefreshCw/></span><div><h2>视频内容替换</h2><p>上传原视频和替换素材，保持原片节奏</p></div></div><small>原视频最多 15 秒</small></header>
       <div className="replacement-scroll">
-        <section className="replacement-card"><div className="replacement-card-title"><Video/><b>原视频</b><small>动作与镜头基准</small></div><button type="button" className={`replacement-dropzone ${sourceFile ? "has-file" : ""} ${sourceError ? "has-error" : ""}`} onClick={() => sourceInputRef.current?.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseSourceFile(event.dataTransfer.files?.[0]); }}>{sourceFile ? <><Play/><b title={sourceFile.name}>{sourceFile.name}</b><small>{sourceDuration ? `${sourceDuration.toFixed(1)}s` : "正在读取时长"} · 点击更换</small></> : <><Upload/><b>拖入原视频或点击上传</b><small>支持 MP4、MOV · 文件不超过 100MB</small></>}</button><input ref={sourceInputRef} className="sr-only" type="file" accept="video/mp4,video/quicktime" onChange={(event) => { chooseSourceFile(event.target.files?.[0]); event.target.value = ""; }}/>{sourceError && <p className="replacement-upload-error">{sourceError}</p>}{sourceUrl && <video className="replacement-source-preview" src={sourceUrl} controls muted preload="metadata" onLoadedMetadata={(event) => updateSourceDuration(event.currentTarget.duration)}/>}</section>
-        <section className="replacement-card"><div className="replacement-card-title"><Image/><b>替换素材</b><small>视觉主体参考图</small></div><button type="button" className={`replacement-dropzone replacement-image-dropzone ${replacementFile ? "has-file" : ""} ${replacementError ? "has-error" : ""}`} onClick={() => replacementInputRef.current?.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseReplacementFile(event.dataTransfer.files?.[0]); }}>{replacementFile ? <><img src={replacementUrl} alt="替换素材预览"/><span><b title={replacementFile.name}>{replacementFile.name}</b><small>图片已就绪 · 点击更换</small></span></> : <><Upload/><b>拖入替换素材或点击上传</b><small>支持 JPG、PNG、WEBP · 不超过 20MB</small></>}</button><input ref={replacementInputRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" onChange={(event) => { chooseReplacementFile(event.target.files?.[0]); event.target.value = ""; }}/>{replacementError && <p className="replacement-upload-error">{replacementError}</p>}</section>
+        <section className="replacement-card"><div className="replacement-card-title"><Video/><b>原视频</b><small>动作与镜头基准</small></div><button type="button" className={`replacement-dropzone ${sourceFile ? "has-file" : ""} ${sourceError ? "has-error" : ""}`} onClick={() => sourceInputRef.current?.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseSourceFile(event.dataTransfer.files?.[0]); }}>{sourceFile ? <><Play/><b title={sourceFile.name}>{sourceFile.name}</b><small>{sourceDuration ? `${sourceDuration.toFixed(1)}s` : "正在读取时长"} · 点击更换</small></> : <><Upload/><b>拖入原视频或点击上传</b><small>支持 MP4、MOV · 文件不超过 100MB</small></>}</button><input ref={sourceInputRef} className="sr-only" type="file" accept="video/mp4,video/quicktime,video/webm,.m4v" onChange={(event) => { chooseSourceFile(event.target.files?.[0]); event.target.value = ""; }}/>{sourceError && <p className="replacement-upload-error">{sourceError}</p>}{sourceUrl && <video className="replacement-source-preview" src={sourceUrl} controls muted preload="metadata" onLoadedMetadata={(event) => updateSourceDuration(event.currentTarget.duration)} onError={() => updateSourceDuration(0)}/>}</section>
+        <section className="replacement-card"><div className="replacement-card-title"><Image/><b>替换素材</b><small>视觉主体参考图</small></div><button type="button" className={`replacement-dropzone replacement-image-dropzone ${replacementFile ? "has-file" : ""} ${replacementError ? "has-error" : ""}`} onClick={() => replacementInputRef.current?.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseReplacementFile(event.dataTransfer.files?.[0]); }}>{replacementFile ? <><img src={replacementUrl} alt="替换素材预览"/><span><b title={replacementFile.name}>{replacementFile.name}</b><small>图片已就绪 · 点击更换</small></span></> : <><Upload/><b>拖入替换素材或点击上传</b><small>支持 JPG、PNG、WEBP · 不超过 20MB</small></>}</button><input ref={replacementInputRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.png,.webp,.bmp" onChange={(event) => { chooseReplacementFile(event.target.files?.[0]); event.target.value = ""; }}/>{replacementError && <p className="replacement-upload-error">{replacementError}</p>}</section>
         <section className="replacement-card"><div className="replacement-card-title"><Settings2/><b>常用输出</b><small>{sourceDuration > 0 && !sourceError ? `最长 ${Math.max(2, Math.floor(30 - sourceDuration))} 秒` : "Wan 3.0 · 2–30 秒"}</small></div><div className="replacement-options"><label><span>画面比例</span><select value={ratio} onChange={(event) => setRatio(event.target.value)}><option>9:16</option><option>16:9</option><option>1:1</option></select></label><label><span>画质</span><select value={quality} onChange={(event) => setQuality(event.target.value)}><option>标准 · 720P</option><option>高清 · 1080P</option></select></label><label><span>输出时长</span><select value={duration} onChange={(event) => setDuration(event.target.value)}><option>跟随原片（≤15s）</option>{[5, 10, 15, 20, 25, 30].map((seconds) => <option key={seconds} disabled={sourceDuration > 0 && !sourceError && seconds > Math.floor(30 - sourceDuration)}>{seconds} 秒</option>)}</select></label><label className="replacement-audio"><span>保留原音频</span><button type="button" role="switch" aria-checked={audio} className={audio ? "active" : ""} onClick={() => setAudio((value) => !value)}><i/></button></label></div></section>
       </div>
       <footer className="replacement-submit"><button type="button" className="primary" disabled={!sourceFile || !replacementFile || !sourceDuration || Boolean(sourceError) || busy || status === "queued"} onClick={submit}>{busy ? <><i className="spinner"/>正在上传素材</> : status === "queued" ? <><i className="spinner"/>替换任务处理中</> : <><Sparkles/>开始替换</>}</button><small>{status === "completed" ? "真实视频已生成，可在右侧播放" : status === "failed" ? "任务未完成，请查看右侧错误并重试" : sourceError ? "请更换符合时长限制的原视频" : "提交后会创建真实异步视频任务"}</small></footer>
     </aside>
-    <main className="video-replacement-result"><header><div><span><Video/></span><div><h2>替换预览</h2><p>{status === "completed" ? "真实视频已生成" : status === "failed" ? "任务未完成，可查看错误并重试" : run ? "异步任务已提交，正在查询状态" : "提交后在这里查看替换结果"}</p></div></div><b>原视频 + 替换素材</b></header>{status === "completed" && run?.videoUrl ? <div className="replacement-video-result"><video src={run.videoUrl} controls autoPlay muted playsInline/><div><CheckCircle2/><span><b>视频替换已完成</b><small>{ratio} · {quality} · {run.parameters?.duration || "—"}s</small></span></div></div> : status === "failed" ? <div className="replacement-success replacement-failed"><TriangleAlert/><h3>视频替换未完成</h3><p>{run?.errorMessage || "上传或模型调用失败，请检查素材和参数后重试。"}</p><div><span>原视频 {sourceDuration ? `${sourceDuration.toFixed(1)}s` : "未读取"}</span><span>替换素材 {replacementFile ? "已上传" : "未上传"}</span></div></div> : run ? <div className="replacement-empty replacement-running"><RefreshCw className="rotating"/><h3>视频替换生成中</h3><p>{run.taskStatus === "PENDING" ? "任务已进入队列，系统会自动查询结果。" : "模型正在处理替换画面，请稍候。"}</p><div><span>任务 {run.taskId || "创建中"}</span><span>{ratio} · {quality}</span></div></div> : <div className="replacement-empty"><Video/><h3>等待替换结果</h3><p>上传原视频和替换素材后开始生成。</p><div><span><CheckCircle2/>原视频动作作为参考</span><span><CheckCircle2/>替换素材保持视觉主体</span><span><CheckCircle2/>真实异步任务</span></div></div>}</main>
+    <main className="video-replacement-result">
+      <header><div><span><Video/></span><div><h2>替换预览</h2><p>{status === "completed" ? "真实视频已生成" : status === "failed" ? "任务未完成，可查看错误并重试" : run ? "异步任务已提交，正在查询状态" : "提交后在这里查看替换结果"}</p></div></div><b>原视频 + 替换素材</b></header>
+      {(historyRuns.length > 0 || historyLoading) && <section className="replacement-history" aria-label="视频内容替换历史记录">
+        <div className="replacement-history-head"><div><b>替换记录</b><span>{historyRuns.length}</span></div><small>{historyLoading ? "正在恢复历史任务…" : "离开页面后仍会保留"}</small></div>
+        <div className="replacement-history-list">
+          {historyRuns.map((historyRun) => {
+            const historyStatus = replacementVisualStatus(historyRun);
+            const historyParameters = historyRun.parameters || {};
+            const historyDuration = historyParameters.duration === -1 ? "智能时长" : `${historyParameters.duration || "—"}s`;
+            const historyResolution = historyParameters.resolution || "720P";
+            return <button type="button" key={historyRun.id} className={`replacement-history-item ${run?.id === historyRun.id ? "active" : ""}`} onClick={() => selectHistoryRun(historyRun)}>
+              <span className={`replacement-history-status ${historyStatus}`} aria-hidden="true">{historyStatus === "completed" ? <CheckCircle2/> : historyStatus === "failed" ? <TriangleAlert/> : <RefreshCw className="rotating"/>}</span>
+              <span className="replacement-history-copy"><b title={historyRun.prompt || "视频内容替换"}>{replacementRunTitle(historyRun)}</b><small>{replacementFormatTime(historyRun.createdAt)} · {historyParameters.ratio || "9:16"} · {historyResolution} · {historyDuration}</small></span>
+              <em className={historyStatus}>{replacementStatusLabel(historyRun)}</em>
+            </button>;
+          })}
+        </div>
+      </section>}
+      {status === "completed" && run?.videoUrl ? <div className="replacement-video-result"><video src={run.videoUrl} controls autoPlay muted playsInline/><div><CheckCircle2/><span><b>视频替换已完成</b><small>{runRatio} · {runQuality} · {runDuration || "—"}s</small></span></div></div> : status === "failed" ? <div className="replacement-success replacement-failed"><TriangleAlert/><h3>视频替换未完成</h3><p>{run?.errorMessage || "上传或模型调用失败，请检查素材和参数后重试。"}</p><div><span>原视频 {displaySourceDuration ? `${displaySourceDuration.toFixed(1)}s` : "未读取"}</span><span>替换素材 {replacementFile ? "已上传" : "历史记录"}</span></div></div> : run ? <div className="replacement-empty replacement-running"><RefreshCw className="rotating"/><h3>视频替换生成中</h3><p>{run.taskStatus === "PENDING" ? "任务已进入队列，系统会自动查询结果。" : "模型正在处理替换画面，请稍候。"}</p><div><span>任务 {run.taskId || "创建中"}</span><span>{runRatio} · {runQuality}</span></div></div> : <div className="replacement-empty"><Video/><h3>等待替换结果</h3><p>上传原视频和替换素材后开始生成。</p><div><span><CheckCircle2/>原视频动作作为参考</span><span><CheckCircle2/>替换素材保持视觉主体</span><span><CheckCircle2/>真实异步任务</span></div></div>}
+    </main>
   </section>;
 }
 
