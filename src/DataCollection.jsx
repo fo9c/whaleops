@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  AudioLines,
   ArrowRight,
   Bookmark,
+  BookmarkPlus,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -12,6 +14,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FileImage,
   FileVideo2,
   Heart,
   History,
@@ -23,19 +26,31 @@ import {
   PlayCircle,
   RefreshCw,
   ScanSearch,
+  Scissors,
   Share2,
   ShieldCheck,
+  Sparkles,
   UserRound,
   X,
 } from "lucide-react";
 import {
+  apiRequest,
   getCollectorRecords,
   getCollectorWebLoginStatus,
+  getKnowledgeEntries,
+  getVideoBreakdownRecords,
+  getProvider,
   parseCollectorUrl,
   resolveCollectorVideo,
   saveCollectorRecord,
+  saveKnowledgeEntry,
+  saveVideoBreakdownRecord,
   startCollectorWebLogin,
+  streamApiRequest,
+  updateKnowledgeEntryStatus,
+  uploadBinary,
 } from "./api.js";
+import { CreditCostGroup } from "./credit-preview.jsx";
 
 const SAMPLE_URL = "https://www.douyin.com/jingxuan?modal_id=7679096768084069641";
 
@@ -646,7 +661,1152 @@ function LoginDialog({ dialog, onClose, onLogin, onRetry }) {
   </div>;
 }
 
+const BREAKDOWN_BEATS = [
+  ["开场钩子", "用一句结果导向的表达抓住注意力", "钩子"],
+  ["问题与场景", "先还原用户正在面对的具体场景", "场景"],
+  ["产品证据", "用界面、数据或近景证明卖点", "证据"],
+  ["功能拆解", "把核心功能拆成容易理解的动作", "卖点"],
+  ["对比强化", "通过前后对比放大价值感", "对比"],
+  ["案例结果", "展示实际结果与可复用的方法", "案例"],
+  ["信任补充", "补充规则、细节或专业背书", "信任"],
+  ["行动收口", "给出下一步行动与记忆点", "CTA"],
+];
+
+function localBreakdownSegments(durationSeconds) {
+  const safeDuration = Math.max(8, Number(durationSeconds) || 8);
+  const count = Math.min(BREAKDOWN_BEATS.length, Math.max(4, Math.ceil(safeDuration / 9)));
+  const slice = safeDuration / count;
+  return BREAKDOWN_BEATS.slice(0, count).map(([title, summary, tag], index) => ({
+    id: `beat-${index + 1}`,
+    start: Math.round(index * slice * 10) / 10,
+    end: Math.round(Math.min(safeDuration, (index + 1) * slice) * 10) / 10,
+    title,
+    summary,
+    purpose: index === 0 ? "建立观看理由" : index === count - 1 ? "引导继续行动" : "推进信息与说服",
+    tag,
+  }));
+}
+
+function waitForVideoSeek(video, time) {
+  const safeTime = Math.max(0, Math.min(Math.max(0, video.duration - 0.08), Number(time) || 0));
+  if (video.readyState >= 2 && Math.abs(video.currentTime - safeTime) < 0.04) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => finish(new Error("读取视频关键帧超时")), 8000);
+    const finish = (error) => {
+      window.clearTimeout(timeout);
+      video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("error", onError);
+      if (error) reject(error); else resolve();
+    };
+    const onSeeked = () => finish();
+    const onError = () => finish(new Error("视频解码失败"));
+    video.addEventListener("seeked", onSeeked, { once: true });
+    video.addEventListener("error", onError, { once: true });
+    video.currentTime = safeTime;
+  });
+}
+
+function frameSignature(context, width, height) {
+  const pixels = context.getImageData(0, 0, width, height).data;
+  const values = [];
+  const stride = Math.max(1, Math.floor(Math.min(width, height) / 18));
+  for (let y = 0; y < height; y += stride) {
+    for (let x = 0; x < width; x += stride) {
+      const offset = (y * width + x) * 4;
+      values.push((pixels[offset] * .299 + pixels[offset + 1] * .587 + pixels[offset + 2] * .114) / 255);
+    }
+  }
+  return values;
+}
+
+function frameDifference(previous = [], current = []) {
+  if (!previous.length || previous.length !== current.length) return 1;
+  return current.reduce((sum, value, index) => sum + Math.abs(value - previous[index]), 0) / current.length;
+}
+
+function nearestFrame(frames, time) {
+  return frames.reduce((nearest, frame) => Math.abs(frame.time - time) < Math.abs(nearest.time - time) ? frame : nearest, frames[0]);
+}
+
+async function scanLocalVideo(video, durationSeconds, onProgress) {
+  const duration = Math.max(1, Number(durationSeconds) || 1);
+  const sampleCount = Math.min(44, Math.max(12, Math.ceil(duration / 12)));
+  const frameWidth = 240;
+  const frameHeight = Math.max(90, Math.round(frameWidth * (video.videoHeight || 9) / Math.max(1, video.videoWidth || 16)));
+  const canvas = document.createElement("canvas");
+  canvas.width = frameWidth;
+  canvas.height = frameHeight;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("当前环境无法读取视频画面");
+  const wasPaused = video.paused;
+  const originalTime = video.currentTime;
+  video.pause();
+  const frames = [];
+
+  try {
+    for (let index = 0; index < sampleCount; index += 1) {
+      const time = sampleCount === 1 ? 0 : (duration - .1) * index / (sampleCount - 1);
+      await waitForVideoSeek(video, time);
+      context.drawImage(video, 0, 0, frameWidth, frameHeight);
+      const signature = frameSignature(context, frameWidth, frameHeight);
+      frames.push({
+        time,
+        difference: frameDifference(frames.at(-1)?.signature, signature),
+        signature,
+        thumbnail: canvas.toDataURL("image/jpeg", .66),
+      });
+      onProgress?.(Math.round((index + 1) / sampleCount * 100));
+    }
+  } finally {
+    await waitForVideoSeek(video, originalTime).catch(() => {});
+    if (!wasPaused) video.play().catch(() => {});
+  }
+
+  const segmentCount = Math.min(BREAKDOWN_BEATS.length, Math.max(4, Math.ceil(duration / 45)));
+  const minimumGap = Math.max(2, duration / segmentCount * .42);
+  const selectedCuts = [];
+  const candidates = frames.slice(1, -1).sort((a, b) => b.difference - a.difference);
+  for (const candidate of candidates) {
+    if (selectedCuts.length >= segmentCount - 1) break;
+    if (selectedCuts.every((time) => Math.abs(time - candidate.time) >= minimumGap)) selectedCuts.push(candidate.time);
+  }
+  for (let index = 1; selectedCuts.length < segmentCount - 1 && index < segmentCount; index += 1) {
+    const time = duration * index / segmentCount;
+    if (selectedCuts.every((value) => Math.abs(value - time) >= minimumGap * .65)) selectedCuts.push(time);
+  }
+  const boundaries = [0, ...selectedCuts.sort((a, b) => a - b), duration];
+  return boundaries.slice(0, -1).map((start, index) => {
+    const end = boundaries[index + 1];
+    const [title, summary, tag] = BREAKDOWN_BEATS[index] || [`镜头段 ${index + 1}`, "根据关键帧补充画面与文案摘要", "镜头"];
+    const frame = nearestFrame(frames, start + (end - start) * .35);
+    return {
+      id: `beat-${index + 1}-${Math.round(start * 10)}`,
+      start: Math.round(start * 10) / 10,
+      end: Math.round(end * 10) / 10,
+      title,
+      summary,
+      purpose: index === 0 ? "建立观看理由" : index === boundaries.length - 2 ? "引导继续行动" : "推进信息与说服",
+      tag,
+      thumbnail: frame?.thumbnail || "",
+      visualDifference: frame?.difference || 0,
+    };
+  });
+}
+
+function segmentTranscript(transcriptText, speechSegments, visualSegments) {
+  const speech = Array.isArray(speechSegments) ? speechSegments : [];
+  if (speech.length) return visualSegments.map((segment) => {
+    const text = speech.filter((item) => {
+      const start = Number(item.start) / 1000;
+      const end = Number(item.end) / 1000;
+      return Number.isFinite(start) && Number.isFinite(end) && end >= segment.start && start <= segment.end;
+    }).map((item) => String(item.text || "").trim()).filter(Boolean).join("");
+    return { ...segment, summary: text || segment.summary };
+  });
+  const sentences = String(transcriptText || "").split(/(?<=[。！？!?])|\n+/u).map((item) => item.trim()).filter(Boolean);
+  if (!sentences.length) return visualSegments;
+  return visualSegments.map((segment, index) => {
+    const start = Math.floor(index * sentences.length / visualSegments.length);
+    const end = Math.max(start + 1, Math.floor((index + 1) * sentences.length / visualSegments.length));
+    return { ...segment, summary: sentences.slice(start, end).join("") || segment.summary };
+  });
+}
+
+function parseBreakdownJson(value) {
+  const source = String(value || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
+  try { return JSON.parse(source); } catch {
+    const match = source.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    try { return JSON.parse(match[0]); } catch { return null; }
+  }
+}
+
+function breakdownClock(seconds) {
+  const value = Math.max(0, Number(seconds) || 0);
+  const minutes = Math.floor(value / 60);
+  const rest = String(Math.floor(value % 60)).padStart(2, "0");
+  return `${minutes}:${rest}`;
+}
+
+const BREAKDOWN_RECORDS_STORAGE_KEY = "yingyan.video-breakdown.records";
+const BREAKDOWN_KNOWLEDGE_STORAGE_KEY = "yingyan.video-breakdown.knowledge";
+const BREAKDOWN_MEDIA_DB_NAME = "yingyan-video-breakdown-media";
+const BREAKDOWN_MEDIA_STORE_NAME = "videos";
+
+function readBreakdownStorage(key, fallback = []) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || "null");
+    return Array.isArray(value) ? value : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeBreakdownStorage(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+
+function openBreakdownMediaDb() {
+  if (typeof indexedDB === "undefined") return Promise.reject(new Error("当前环境不支持本地视频缓存"));
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(BREAKDOWN_MEDIA_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(BREAKDOWN_MEDIA_STORE_NAME)) request.result.createObjectStore(BREAKDOWN_MEDIA_STORE_NAME);
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("无法打开本地视频缓存"));
+  });
+}
+
+async function cacheBreakdownVideo(stableKey, file) {
+  if (!stableKey || !file) return false;
+  let database;
+  try {
+    database = await openBreakdownMediaDb();
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(BREAKDOWN_MEDIA_STORE_NAME, "readwrite");
+      transaction.objectStore(BREAKDOWN_MEDIA_STORE_NAME).put({
+        blob: file,
+        name: file.name,
+        type: file.type || "video/mp4",
+        size: file.size,
+        lastModified: file.lastModified,
+        cachedAt: new Date().toISOString(),
+      }, stableKey);
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error("视频缓存失败"));
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    database?.close();
+  }
+}
+
+async function readCachedBreakdownVideo(stableKey) {
+  if (!stableKey) return null;
+  let database;
+  try {
+    database = await openBreakdownMediaDb();
+    const cached = await new Promise((resolve, reject) => {
+      const transaction = database.transaction(BREAKDOWN_MEDIA_STORE_NAME, "readonly");
+      const request = transaction.objectStore(BREAKDOWN_MEDIA_STORE_NAME).get(stableKey);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error || new Error("读取视频缓存失败"));
+    });
+    if (!cached?.blob) return null;
+    return new File([cached.blob], cached.name || "拆解视频.mp4", {
+      type: cached.type || cached.blob.type || "video/mp4",
+      lastModified: Number(cached.lastModified) || Date.now(),
+    });
+  } catch {
+    return null;
+  } finally {
+    database?.close();
+  }
+}
+
+// The backend intentionally rejects data URLs and raw media bytes. Keep the
+// renderer-only thumbnail out of the payload while preserving all editable
+// analysis fields and enough metadata to restore the record later.
+function breakdownRecordPayload(record) {
+  const segments = Array.isArray(record?.segments)
+    ? record.segments.map(({ thumbnail: _thumbnail, ...segment }) => segment)
+    : [];
+  return {
+    id: record?.id,
+    stableKey: String(record?.stableKey || `${record?.sourceName || "video"}:${record?.sourceByteSize || record?.facts?.size || 0}`),
+    sourceName: record?.sourceName || "本地视频",
+    sourceMimeType: record?.sourceMimeType || "video/*",
+    sourceByteSize: Number(record?.sourceByteSize || record?.facts?.size || 0) || 0,
+    facts: record?.facts && typeof record.facts === "object" ? record.facts : {},
+    transcript: String(record?.transcript || ""),
+    segments,
+    analysisStatus: ["draft", "ready", "failed"].includes(record?.analysisStatus)
+      ? record.analysisStatus
+      : "ready",
+  };
+}
+
+function isRateLimitedError(error) {
+  return Number(error?.status || error?.payload?.status || 0) === 429
+    || /429|too many requests|请求过于频繁|rate.?limit/i.test(String(error?.message || ""));
+}
+
+async function migrateBreakdownItems(items, save, limit) {
+  const migrated = [];
+  let rateLimited = false;
+  // Keep migration deliberately sequential. A previous local prototype could
+  // contain dozens of records; firing every POST at once made a rate-limited
+  // backend return 429s even though no model call was involved.
+  for (const item of (Array.isArray(items) ? items : []).slice(0, limit)) {
+    try {
+      const saved = await save(item);
+      if (saved) migrated.push(saved);
+    } catch (error) {
+      // A 429 is a signal to stop this background migration, not to keep
+      // hammering the endpoint. The caller merges the untouched local
+      // snapshot back into the view, so no history disappears.
+      if (isRateLimitedError(error)) {
+        rateLimited = true;
+        break;
+      }
+    }
+  }
+  return { items: migrated, rateLimited };
+}
+
+function mergeBreakdownThumbnails(records, localRecords) {
+  const serverRecords = Array.isArray(records) ? records : [];
+  const localItems = Array.isArray(localRecords) ? localRecords.filter((item) => item?.stableKey) : [];
+  const byKey = new Map(localItems.map((item) => [item.stableKey, item]));
+  const serverKeys = new Set(serverRecords.map((item) => item?.stableKey).filter(Boolean));
+  const combined = [...serverRecords, ...localItems.filter((item) => !serverKeys.has(item.stableKey))];
+  return combined.map((record) => {
+    const local = byKey.get(record.stableKey);
+    if (!local) return record;
+    const localSegments = new Map((local.segments || []).map((segment) => [segment.id, segment.thumbnail || ""]));
+    return {
+      ...record,
+      segments: (record.segments || []).map((segment) => ({
+        ...segment,
+        ...(localSegments.get(segment.id) ? { thumbnail: localSegments.get(segment.id) } : {}),
+      })),
+    };
+  });
+}
+
+function normalizeKnowledgeEntry(entry) {
+  const metadata = entry?.metadata && typeof entry.metadata === "object" && !Array.isArray(entry.metadata)
+    ? entry.metadata
+    : {};
+  return {
+    status: "review",
+    domain: "短视频运营",
+    ...entry,
+    metadata,
+    targetSubject: String(entry?.targetSubject || metadata.targetSubject || "").trim(),
+    reuseMethod: String(entry?.reuseMethod || metadata.reuseMethod || entry?.purpose || "").trim(),
+    reviewNote: String(entry?.reviewNote || metadata.reviewNote || "").trim(),
+    title: String(entry?.title || "").trim(),
+    summary: String(entry?.summary || "").trim(),
+    purpose: String(entry?.purpose || "").trim(),
+    tag: String(entry?.tag || "").trim(),
+  };
+}
+
+function mergeKnowledgeEntries(serverEntries, localEntries) {
+  const server = Array.isArray(serverEntries) ? serverEntries : [];
+  const local = Array.isArray(localEntries) ? localEntries : [];
+  const ids = new Set(server.map((entry) => entry?.id).filter(Boolean));
+  return [...server, ...local.filter((entry) => entry?.id && !ids.has(entry.id))];
+}
+
+function transcriptSourceLabel(source) {
+  if (source === "asr") return "真实语音识别结果";
+  if (source === "local") return "本地结构骨架（未转写）";
+  if (source === "unknown") return "历史记录 · 来源未标记";
+  return "等待口播识别";
+}
+
+function breakdownErrorMessage(error, fallback = "拆解失败，请稍后重试") {
+  const status = Number(error?.status || error?.payload?.status || 0);
+  const message = String(error?.message || "");
+  if (status === 429 || /429|too many requests|请求过于频繁|rate.?limit/i.test(message)) {
+    return "服务暂时繁忙（429），本次没有自动重复提交；可以稍后手动重试，或继续使用本地结构（免费）。";
+  }
+  return message || fallback;
+}
+
+function VideoBreakdown({ notify }) {
+  const [file, setFile] = useState(null);
+  const [source, setSource] = useState("");
+  const [facts, setFacts] = useState(null);
+  const [segments, setSegments] = useState([]);
+  const [transcript, setTranscript] = useState("");
+  const [transcriptSource, setTranscriptSource] = useState("none");
+  const [scanning, setScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState(0);
+  const [analysisStage, setAnalysisStage] = useState("idle");
+  const [analysisError, setAnalysisError] = useState("");
+  const [provider, setProvider] = useState(null);
+  const [asrModels, setAsrModels] = useState([]);
+  const [asrRun, setAsrRun] = useState(null);
+  // Keep the free, local pass as the default so an employee never spends
+  // credits accidentally. Real ASR remains an explicit second choice.
+  const [analysisMode, setAnalysisMode] = useState("local");
+  const [history, setHistory] = useState(() => readBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY));
+  const [selectedHistoryId, setSelectedHistoryId] = useState(null);
+  const [knowledge, setKnowledge] = useState(() => readBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY).map(normalizeKnowledgeEntry));
+  const [persistenceState, setPersistenceState] = useState("loading");
+  const [dragging, setDragging] = useState(false);
+  const inputRef = useRef(null);
+  const videoRef = useRef(null);
+  const appliedRunRef = useRef("");
+  const fileRef = useRef(file);
+  const fileKeyRef = useRef("");
+  const sourceRef = useRef(source);
+  const metadataKeyRef = useRef("");
+  const scanTokenRef = useRef(0);
+  const restoreTokenRef = useRef(0);
+  const persistTimerRef = useRef(null);
+  const pendingPersistRef = useRef(null);
+  const asrPollStateRef = useRef({ id: "", failures: 0 });
+  const historyRef = useRef(history);
+  const knowledgeRef = useRef(knowledge);
+
+  useEffect(() => { historyRef.current = history; }, [history]);
+  useEffect(() => { knowledgeRef.current = knowledge; }, [knowledge]);
+  useEffect(() => { sourceRef.current = source; }, [source]);
+
+  async function restoreCachedVideo(record) {
+    const desiredKey = String(record?.stableKey || "");
+    if (!desiredKey) return false;
+    if (fileRef.current && fileKeyRef.current === desiredKey) return true;
+    const restoreToken = restoreTokenRef.current + 1;
+    restoreTokenRef.current = restoreToken;
+    scanTokenRef.current += 1;
+    if (sourceRef.current) URL.revokeObjectURL(sourceRef.current);
+    sourceRef.current = "";
+    fileRef.current = null;
+    fileKeyRef.current = "";
+    setFile(null);
+    setSource("");
+    const cached = await readCachedBreakdownVideo(record.stableKey);
+    if (!cached || restoreToken !== restoreTokenRef.current) return false;
+    const nextSource = URL.createObjectURL(cached);
+    fileRef.current = cached;
+    fileKeyRef.current = desiredKey;
+    metadataKeyRef.current = desiredKey;
+    setFile(cached);
+    sourceRef.current = nextSource;
+    setSource(nextSource);
+    return true;
+  }
+
+  useEffect(() => () => { if (source) URL.revokeObjectURL(source); }, [source]);
+  useEffect(() => () => {
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    const pending = pendingPersistRef.current;
+    pendingPersistRef.current = null;
+    if (pending) void persistRecord(pending, { quiet: true, select: false });
+  }, []);
+
+  useEffect(() => {
+    Promise.all([
+      getProvider().catch(() => null),
+      apiRequest("/api/tool-templates/audio-transcription").catch(() => null),
+    ]).then(([providerData, template]) => {
+      setProvider(providerData);
+      const models = (template?.tool?.modelGroups || []).flatMap((group) => group.models || [])
+        .filter((item) => item.acceptsFile !== false && item.supportsVideo !== false)
+        .sort((a, b) => Number(/filetrans|paraformer-v2/.test(b.id)) - Number(/filetrans|paraformer-v2/.test(a.id)));
+      setAsrModels(models);
+    });
+  }, []);
+
+  // Load durable records after auth bootstrap. Older prototypes wrote these
+  // collections to localStorage, so migrate any records that are not present
+  // on the server and keep a local fallback when the API is unavailable.
+  useEffect(() => {
+    let active = true;
+    const localRecords = readBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY);
+    const localKnowledge = readBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY).map(normalizeKnowledgeEntry);
+    (async () => {
+      try {
+        const [recordPayload, knowledgePayload] = await Promise.all([
+          getVideoBreakdownRecords(100),
+          getKnowledgeEntries({ limit: 200 }),
+        ]);
+        if (!active) return;
+        let serverRecords = Array.isArray(recordPayload?.records) ? recordPayload.records : [];
+        let serverKnowledge = Array.isArray(knowledgePayload?.entries)
+          ? knowledgePayload.entries.map(normalizeKnowledgeEntry)
+          : [];
+        let migrationRateLimited = false;
+
+        // Migrate device-local records once. The stable key makes retries
+        // idempotent and the backend remains the source of truth afterwards.
+        const recordKeys = new Set(serverRecords.map((item) => item.stableKey));
+        const missingRecords = localRecords.filter((item) => item?.stableKey && !recordKeys.has(item.stableKey));
+        if (missingRecords.length) {
+          const migration = await migrateBreakdownItems(
+            missingRecords,
+            async (item) => (await saveVideoBreakdownRecord(breakdownRecordPayload(item)))?.record || null,
+            50,
+          );
+          migrationRateLimited ||= migration.rateLimited;
+          serverRecords = [...migration.items, ...serverRecords];
+        }
+
+        const knowledgeIds = new Set(serverKnowledge.map((item) => item.id));
+        const missingKnowledge = localKnowledge.filter((item) => item?.id && !knowledgeIds.has(item.id));
+        if (missingKnowledge.length) {
+          const migration = await migrateBreakdownItems(
+            missingKnowledge,
+            async (item) => (await saveKnowledgeEntry({
+              ...item,
+              sourceRecordId: item.sourceRecordId || serverRecords.find((record) => record.stableKey === item.stableKey)?.id || null,
+            }))?.entry || null,
+            100,
+          );
+          migrationRateLimited ||= migration.rateLimited;
+          serverKnowledge = [...migration.items, ...serverKnowledge];
+        }
+
+        const mergedRecords = mergeBreakdownThumbnails(serverRecords, localRecords)
+          .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
+          .slice(0, 100);
+        setHistory(mergedRecords);
+        setKnowledge(serverKnowledge.slice(0, 200));
+        if (!fileRef.current && mergedRecords[0]) {
+          const latest = mergedRecords[0];
+          setFacts(latest.facts || null);
+          setSegments(latest.segments || []);
+          setTranscript(latest.transcript || "");
+          setTranscriptSource(latest.facts?.transcriptSource || (latest.transcript ? "unknown" : "none"));
+          setSelectedHistoryId(latest.id);
+          setAnalysisStage(latest.analysisStatus === "failed" ? "failed" : latest.analysisStatus === "ready" ? "ready" : "idle");
+          metadataKeyRef.current = latest.stableKey || "";
+          void restoreCachedVideo(latest);
+        }
+        writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, mergeBreakdownThumbnails(mergedRecords, localRecords));
+        writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, serverKnowledge.slice(0, 200));
+        setPersistenceState(migrationRateLimited ? "degraded" : "server");
+      } catch {
+        if (!active) return;
+        setPersistenceState("local");
+        // Keep the already-loaded local snapshot visible. This is a fallback,
+        // not the authoritative path when the backend is available.
+        setHistory(localRecords);
+        setKnowledge(localKnowledge);
+        if (!fileRef.current && localRecords[0]) {
+          const latest = localRecords[0];
+          setFacts(latest.facts || null);
+          setSegments(latest.segments || []);
+          setTranscript(latest.transcript || "");
+          setTranscriptSource(latest.facts?.transcriptSource || (latest.transcript ? "unknown" : "none"));
+          setSelectedHistoryId(latest.id);
+          setAnalysisStage(latest.analysisStatus === "failed" ? "failed" : latest.analysisStatus === "ready" ? "ready" : "idle");
+          metadataKeyRef.current = latest.stableKey || "";
+          void restoreCachedVideo(latest);
+        }
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!["queued", "running"].includes(asrRun?.taskStatus)) return undefined;
+    let active = true;
+    let timer = null;
+    const pollState = asrPollStateRef.current;
+    if (pollState.id !== asrRun.id) {
+      pollState.id = asrRun.id;
+      pollState.failures = 0;
+    }
+    const refresh = async () => {
+      try {
+        const result = await apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(asrRun.id)}/refresh`, { method: "POST" });
+        if (!active) return;
+        pollState.failures = 0;
+        setAsrRun(result.run);
+        if (["queued", "running"].includes(result.run?.taskStatus)) timer = window.setTimeout(refresh, 4_000);
+      } catch (error) {
+        if (!active) return;
+        pollState.failures += 1;
+        const isRateLimited = error?.status === 429 || /429|too many requests|请求过于频繁/i.test(String(error?.message || ""));
+        if (isRateLimited && pollState.failures <= 5) {
+          const delay = Math.min(30_000, error.retryAfterMs || 4_000 * (2 ** (pollState.failures - 1)));
+          setAnalysisError(`服务暂时繁忙（429），不会重新提交任务；${Math.ceil(delay / 1000)} 秒后再检查一次。`);
+          timer = window.setTimeout(refresh, delay);
+          return;
+        }
+        setAnalysisStage("failed");
+        setAnalysisError(isRateLimited ? "登录或识别服务持续繁忙（429），已停止自动重试；可稍后手动重试，或使用本地结构（免费）。" : error.message);
+      }
+    };
+    timer = window.setTimeout(refresh, 4_000);
+    return () => { active = false; if (timer) window.clearTimeout(timer); };
+  }, [asrRun?.id, asrRun?.taskStatus]);
+
+  function chooseFile(nextFile) {
+    if (!nextFile) return;
+    if (!nextFile.type.startsWith("video/")) { notify?.("请上传 MP4、MOV 或其他视频文件"); return; }
+    if (nextFile.size > 500 * 1024 * 1024) { notify?.("拆解视频不能超过 500MB"); return; }
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = null;
+    pendingPersistRef.current = null;
+    scanTokenRef.current += 1;
+    restoreTokenRef.current += 1;
+    if (sourceRef.current) URL.revokeObjectURL(sourceRef.current);
+    const nextSource = URL.createObjectURL(nextFile);
+    const stableKey = `${nextFile.name}:${nextFile.size}:${nextFile.lastModified}`;
+    setFile(nextFile);
+    fileRef.current = nextFile;
+    fileKeyRef.current = stableKey;
+    metadataKeyRef.current = "";
+    sourceRef.current = nextSource;
+    setSource(nextSource);
+    setFacts(null);
+    setSegments([]);
+    setTranscript("");
+    setTranscriptSource("none");
+    setAsrRun(null);
+    setAnalysisStage("idle");
+    setAnalysisError("");
+    setScanProgress(0);
+    setSelectedHistoryId(null);
+    void cacheBreakdownVideo(stableKey, nextFile);
+  }
+
+  async function readMetadata() {
+    const video = videoRef.current;
+    const currentFile = fileRef.current;
+    if (!video || !currentFile || !Number.isFinite(video.duration)) return;
+    const stableKey = `${currentFile.name}:${currentFile.size}:${currentFile.lastModified}`;
+    if (metadataKeyRef.current === stableKey || scanning) return;
+    metadataKeyRef.current = stableKey;
+    const scanToken = scanTokenRef.current + 1;
+    scanTokenRef.current = scanToken;
+    const duration = Math.max(1, video.duration);
+    const nextFacts = { duration, width: video.videoWidth, height: video.videoHeight, size: currentFile.size, analysis: "本地关键帧扫描" };
+    setFacts(nextFacts);
+    setScanning(true);
+    setScanProgress(0);
+    try {
+      const scanned = await scanLocalVideo(video, duration, (progress) => {
+        if (scanToken === scanTokenRef.current) setScanProgress(progress);
+      });
+      if (scanToken !== scanTokenRef.current || fileRef.current !== currentFile) return;
+      const nextSegments = scanned.length ? scanned : localBreakdownSegments(duration);
+      setSegments(nextSegments);
+      void persistAnalysisRecord(nextSegments, "", null, "none", nextFacts);
+      notify?.(`已完成 ${nextSegments.length} 段真实关键帧扫描，可继续识别口播文案`);
+    } catch (error) {
+      if (scanToken !== scanTokenRef.current || fileRef.current !== currentFile) return;
+      const nextSegments = localBreakdownSegments(duration);
+      setSegments(nextSegments);
+      void persistAnalysisRecord(nextSegments, "", null, "none", nextFacts);
+      setAnalysisError(error.message);
+      notify?.(`关键帧扫描未完成，已保留时间骨架：${error.message}`);
+    } finally {
+      if (scanToken === scanTokenRef.current) {
+        setScanning(false);
+        setScanProgress(100);
+      }
+    }
+  }
+
+  async function persistRecord(record, { quiet = false, select = true } = {}) {
+    if (!record) return null;
+    const localRecord = { ...record, updatedAt: record.updatedAt || new Date().toISOString() };
+    const payload = breakdownRecordPayload(localRecord);
+    try {
+      const response = await saveVideoBreakdownRecord(payload);
+      const persisted = response?.record ? {
+        ...localRecord,
+        ...response.record,
+        // Keep session-only thumbnails when the server intentionally omits
+        // them from its durable payload.
+        segments: mergeBreakdownThumbnails([response.record], [localRecord])[0]?.segments
+          || localRecord.segments
+          || [],
+      } : localRecord;
+      const next = [persisted, ...historyRef.current.filter((item) => item.id !== persisted.id && item.stableKey !== persisted.stableKey)].slice(0, 100);
+      historyRef.current = next;
+      setHistory(next);
+      writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, next);
+      if (select) setSelectedHistoryId(persisted.id);
+      setPersistenceState("server");
+      return persisted;
+    } catch (error) {
+      setPersistenceState((current) => current === "server" ? "degraded" : current);
+      if (!quiet) notify?.(`拆解结果已保存在本机，但云端记录暂时不可用：${breakdownErrorMessage(error, "请求失败")}`);
+      return null;
+    }
+  }
+
+  function queuePersistRecord(record) {
+    if (!record) return;
+    pendingPersistRef.current = record;
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = window.setTimeout(() => {
+      persistTimerRef.current = null;
+      const pending = pendingPersistRef.current;
+      pendingPersistRef.current = null;
+      if (pending) void persistRecord(pending, { quiet: true, select: false });
+    }, 450);
+  }
+
+  function flushQueuedPersistence() {
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = null;
+    const pending = pendingPersistRef.current;
+    pendingPersistRef.current = null;
+    if (pending) void persistRecord(pending, { quiet: true, select: false });
+  }
+
+  function updateSegment(id, key, value) {
+    const nextSegments = segments.map((item) => item.id === id ? { ...item, [key]: value } : item);
+    setSegments(nextSegments);
+    // Keep the local snapshot immediate, but debounce the server write so a
+    // curator typing a sentence does not produce one request per character.
+    if (selectedHistoryId) {
+      const nextRecords = historyRef.current.map((record) => record.id === selectedHistoryId
+        ? { ...record, segments: nextSegments, updatedAt: new Date().toISOString() }
+        : record);
+      historyRef.current = nextRecords;
+      setHistory(nextRecords);
+      writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, nextRecords);
+      const changed = nextRecords.find((record) => record.id === selectedHistoryId);
+      if (changed) queuePersistRecord(changed);
+    }
+  }
+
+  async function saveKnowledge(segment) {
+    const currentFile = fileRef.current;
+    const sourceRecord = historyRef.current.find((record) => record.id === selectedHistoryId)
+      || historyRef.current.find((record) => record.stableKey === `${currentFile?.name}:${currentFile?.size}:${currentFile?.lastModified}`);
+    const entry = normalizeKnowledgeEntry({
+      id: crypto.randomUUID(),
+      sourceRecordId: sourceRecord?.id || null,
+      sourceName: currentFile?.name || sourceRecord?.sourceName || "本地视频",
+      createdAt: new Date().toISOString(),
+      title: segment.title,
+      summary: segment.summary,
+      purpose: segment.purpose,
+      reuseMethod: segment.purpose,
+      targetSubject: "短视频用户",
+      tag: segment.tag,
+      domain: "短视频运营",
+      status: "review",
+      metadata: {
+        targetSubject: "短视频用户",
+        reuseMethod: segment.purpose,
+        sourceStart: segment.start,
+        sourceEnd: segment.end,
+        sourceSegmentId: segment.id,
+      },
+    });
+    const next = [entry, ...knowledgeRef.current].slice(0, 200);
+    setKnowledge(next);
+    knowledgeRef.current = next;
+    writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, next);
+    try {
+      const response = await saveKnowledgeEntry(entry);
+      const persisted = normalizeKnowledgeEntry(response?.entry || entry);
+      const updated = [persisted, ...knowledgeRef.current.filter((item) => item.id !== entry.id && item.id !== persisted.id)].slice(0, 200);
+      knowledgeRef.current = updated;
+      setKnowledge(updated);
+      writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, updated);
+      setPersistenceState("server");
+    } catch (error) {
+      setPersistenceState((current) => current === "server" ? "degraded" : current);
+      notify?.(`知识已保存在本机，云端同步失败：${breakdownErrorMessage(error, "请求失败")}`);
+    }
+    notify?.("已保存到知识复用记录");
+  }
+
+  async function upsertKnowledge(entry, sourceRecordId = null) {
+    const normalized = normalizeKnowledgeEntry({ ...entry, sourceRecordId: entry?.sourceRecordId || sourceRecordId || null });
+    const next = [normalized, ...knowledgeRef.current.filter((item) => item.id !== normalized.id)].slice(0, 200);
+    knowledgeRef.current = next;
+    setKnowledge(next);
+    writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, next);
+    try {
+      const response = await saveKnowledgeEntry(normalized);
+      const persisted = normalizeKnowledgeEntry(response?.entry || normalized);
+      const synced = [persisted, ...knowledgeRef.current.filter((item) => item.id !== normalized.id && item.id !== persisted.id)].slice(0, 200);
+      knowledgeRef.current = synced;
+      setKnowledge(synced);
+      writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, synced);
+      setPersistenceState("server");
+      return persisted;
+    } catch (error) {
+      setPersistenceState((current) => current === "server" ? "degraded" : current);
+      notify?.(`知识条目已保存在本机，云端同步失败：${breakdownErrorMessage(error, "请求失败")}`);
+      return normalized;
+    }
+  }
+
+  async function updateKnowledgeStatus(id, status) {
+    const next = knowledgeRef.current.map((item) => item.id === id ? { ...item, status, reviewedAt: new Date().toISOString() } : item);
+    knowledgeRef.current = next;
+    setKnowledge(next);
+    writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, next);
+    try {
+      const response = await updateKnowledgeEntryStatus(id, status);
+      if (response?.entry) {
+        const persisted = normalizeKnowledgeEntry(response.entry);
+        const synced = knowledgeRef.current.map((item) => item.id === id ? persisted : item);
+        knowledgeRef.current = synced;
+        setKnowledge(synced);
+        writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, synced);
+      }
+      setPersistenceState("server");
+    } catch (error) {
+      setPersistenceState((current) => current === "server" ? "degraded" : current);
+      notify?.(`状态已在本机更新，云端同步失败：${breakdownErrorMessage(error, "请求失败")}`);
+    }
+    notify?.(status === "approved" ? "已标记为通过" : status === "reconsider" ? "已标记为复议" : "已标记为不符合");
+  }
+
+  async function persistAnalysisRecord(nextSegments, nextTranscript, nextKnowledge, nextTranscriptSource = "none", factsOverride = null) {
+    const recordFacts = factsOverride || facts;
+    const currentFile = fileRef.current;
+    if (!currentFile || !recordFacts) return;
+    const stableKey = `${currentFile.name}:${currentFile.size}:${currentFile.lastModified}`;
+    const existing = historyRef.current.find((item) => item.stableKey === stableKey);
+    const record = {
+      id: existing?.id || crypto.randomUUID(),
+      stableKey,
+      sourceName: currentFile.name,
+      sourceMimeType: currentFile.type || "video/*",
+      sourceByteSize: currentFile.size,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      facts: { ...recordFacts, transcriptSource: nextTranscriptSource },
+      transcript: nextTranscript,
+      segments: nextSegments,
+      analysisStatus: nextTranscriptSource === "none" && !String(nextTranscript || "").trim() ? "draft" : "ready",
+      knowledgeId: nextKnowledge?.id || existing?.knowledgeId || null,
+    };
+    const next = [record, ...historyRef.current.filter((item) => item.id !== record.id && item.stableKey !== stableKey)].slice(0, 100);
+    historyRef.current = next;
+    setHistory(next);
+    writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, next);
+    setSelectedHistoryId(record.id);
+    const persisted = await persistRecord(record, { quiet: true });
+    if (persisted && nextKnowledge?.id) {
+      // Link the generated knowledge entry to the durable record ID once the
+      // stable-key upsert has resolved a possible local/server ID difference.
+      await upsertKnowledge({
+        ...nextKnowledge,
+        sourceRecordId: persisted.id,
+        metadata: {
+          ...(nextKnowledge.metadata || {}),
+          sourceStart: Number.isFinite(Number(nextKnowledge.metadata?.sourceStart)) ? nextKnowledge.metadata.sourceStart : 0,
+          sourceEnd: Number.isFinite(Number(nextKnowledge.metadata?.sourceEnd)) ? nextKnowledge.metadata.sourceEnd : recordFacts.duration,
+          targetSubject: nextKnowledge.targetSubject || nextKnowledge.metadata?.targetSubject || "短视频用户",
+          reuseMethod: nextKnowledge.reuseMethod || nextKnowledge.purpose || nextKnowledge.metadata?.reuseMethod || "复用信息推进与行动收口节奏",
+        },
+      }, persisted.id);
+    }
+    return persisted || record;
+  }
+
+  function openHistory(record) {
+    if (!record) return;
+    flushQueuedPersistence();
+    scanTokenRef.current += 1;
+    restoreTokenRef.current += 1;
+    metadataKeyRef.current = "";
+    setFacts(record.facts || null);
+    setSegments(record.segments || []);
+    setTranscript(record.transcript || "");
+    setTranscriptSource(record.facts?.transcriptSource || (record.transcript ? "unknown" : "none"));
+    setSelectedHistoryId(record.id);
+    setAnalysisStage(record.analysisStatus === "failed" ? "failed" : record.analysisStatus === "ready" ? "ready" : "idle");
+    setAnalysisError("");
+    void restoreCachedVideo(record);
+    notify?.("已打开历史拆解结果；如本机有缓存，原视频会自动恢复");
+  }
+
+  async function summarizeBreakdown(mappedSegments, transcriptText) {
+    const currentFile = fileRef.current;
+    const fallbackKnowledge = {
+      id: `video-${currentFile?.name || "record"}-${currentFile?.size || 0}`,
+      sourceName: currentFile?.name || "本地视频",
+      createdAt: new Date().toISOString(),
+      title: `可复用视频结构 · ${mappedSegments.length} 段`,
+      summary: mappedSegments.map((item) => `${item.title}：${item.summary}`).join("\n").slice(0, 1600),
+      purpose: "复用这条视频的钩子、证据、卖点与收口节奏",
+      tag: "整片结构",
+    };
+    if (!provider?.hasApiKey || !provider?.defaultModel) return { segments: mappedSegments, knowledge: fallbackKnowledge };
+
+    let responseText = "";
+    const compactSegments = mappedSegments.map((item, index) => ({
+      index: index + 1,
+      start: item.start,
+      end: item.end,
+      transcript: String(item.summary || "").slice(0, 900),
+    }));
+    await streamApiRequest("/api/chat/stream", {
+      conversationId: null,
+      systemPrompt: "你是短视频内容结构分析器。仅根据输入的真实时间段与转写结果分析，不编造界面、数据、产品效果或案例。",
+      prompt: `请将下列视频转写整理为可复用的爆款视频拆解。\n输出严格 JSON：{"segments":[{"index":1,"title":"","tag":"钩子|场景|证据|卖点|对比|案例|信任|CTA","summary":"","purpose":""}],"knowledge":{"title":"","summary":"","purpose":"","tag":""}}。\nsummary 必须保留具体文案与产品信息，knowledge.summary 概括可复用的结构方法。\n视频信息：${facts?.width || 0}×${facts?.height || 0}，${Math.round(facts?.duration || 0)}秒。\n分段：${JSON.stringify(compactSegments)}\n完整转写：${String(transcriptText || "").slice(0, 12000)}`,
+      attachments: [],
+      model: provider.defaultModel,
+      temperature: "0.2",
+      topP: "",
+      maxTokens: "2400",
+      thinking: "off",
+      thinkingBudget: "",
+      presencePenalty: "",
+      frequencyPenalty: "",
+      seed: "",
+      responseFormat: "json_object",
+      stop: [],
+      history: [],
+    }, (event, data) => {
+      if (event === "delta") responseText += data.content || "";
+      if (event === "done") responseText = data.message?.content || responseText;
+    });
+    const parsed = parseBreakdownJson(responseText);
+    if (!parsed?.segments?.length) return { segments: mappedSegments, knowledge: fallbackKnowledge };
+    const nextSegments = mappedSegments.map((item, index) => {
+      const next = parsed.segments.find((entry) => Number(entry.index) === index + 1) || parsed.segments[index];
+      return next ? {
+        ...item,
+        title: String(next.title || item.title).slice(0, 80),
+        tag: String(next.tag || item.tag).slice(0, 16),
+        summary: String(next.summary || item.summary).slice(0, 1600),
+        purpose: String(next.purpose || item.purpose).slice(0, 240),
+      } : item;
+    });
+    const knowledgeEntry = parsed.knowledge ? {
+      ...fallbackKnowledge,
+      title: String(parsed.knowledge.title || fallbackKnowledge.title).slice(0, 120),
+      summary: String(parsed.knowledge.summary || fallbackKnowledge.summary).slice(0, 2000),
+      purpose: String(parsed.knowledge.purpose || fallbackKnowledge.purpose).slice(0, 400),
+      tag: String(parsed.knowledge.tag || fallbackKnowledge.tag).slice(0, 32),
+    } : fallbackKnowledge;
+    return { segments: nextSegments, knowledge: knowledgeEntry };
+  }
+
+  async function startAiBreakdown() {
+    const currentFile = fileRef.current;
+    if (!currentFile || !facts || !segments.length || scanning || ["uploading", "transcribing", "summarizing"].includes(analysisStage)) return;
+    // Keep the primary workflow useful in a fresh local prototype. The local
+    // pass is explicitly selectable and never spends credits; a provider key
+    // alone must not turn a free click into a billable call.
+    if (analysisMode === "local" || !provider?.hasApiKey) {
+      const transcriptText = segments.map((item) => `${item.title}：${item.summary}`).join("\n");
+      const localKnowledge = {
+        id: `local-${currentFile.name}-${currentFile.size}`,
+        sourceName: currentFile.name,
+        createdAt: new Date().toISOString(),
+        title: `可复用视频结构 · ${segments.length} 段`,
+        summary: transcriptText.slice(0, 1600),
+        purpose: "本地镜头扫描生成的结构骨架，可在审核后用于脚本复用",
+        tag: "本地结构",
+        domain: "短视频运营",
+        status: "review",
+      };
+      setTranscript(transcriptText);
+      setTranscriptSource("local");
+      void persistAnalysisRecord(segments, transcriptText, localKnowledge, "local");
+      setAnalysisStage("ready");
+      notify?.("已完成本地结构拆解（未调用模型、不消耗额度）");
+      return;
+    }
+    const model = asrModels.find((item) => (!item.maxBytes || item.maxBytes >= currentFile.size) && (!item.maxDurationSeconds || item.maxDurationSeconds * 1000 >= facts.duration * 1000));
+    if (!model) { notify?.("当前语音识别模型无法处理这个文件的时长或大小"); return; }
+    setAnalysisStage("uploading");
+    setAnalysisError("");
+    try {
+      const result = await uploadBinary("/api/audio/transcriptions", currentFile, {
+        "Content-Type": currentFile.type || "application/octet-stream",
+        "X-Audio-Model": encodeURIComponent(model.id),
+        "X-Audio-Mode": encodeURIComponent("media"),
+        "X-Audio-Name": encodeURIComponent(currentFile.name),
+        "X-Audio-Size": String(currentFile.size),
+        "X-Audio-Duration-Ms": String(Math.round(facts.duration * 1000)),
+        "X-Audio-Parameters": encodeURIComponent(JSON.stringify({ language: "zh" })),
+      });
+      setAsrRun(result.run);
+      setAnalysisStage(["queued", "running"].includes(result.run.taskStatus) ? "transcribing" : result.run.taskStatus === "completed" ? "summarizing" : "failed");
+      if (result.run.taskStatus === "failed") setAnalysisError(result.run.errorMessage || "语音识别未完成");
+    } catch (error) {
+      setAnalysisStage("failed");
+      const message = breakdownErrorMessage(error, "口播识别失败");
+      setAnalysisError(message);
+      notify?.(message);
+    }
+  }
+
+  useEffect(() => {
+    if (!asrRun?.id || appliedRunRef.current === asrRun.id) return;
+    if (asrRun.taskStatus === "failed") {
+      setAnalysisStage("failed");
+      setAnalysisError(asrRun.errorMessage || "语音识别未完成");
+      return;
+    }
+    if (asrRun.taskStatus !== "completed") return;
+    appliedRunRef.current = asrRun.id;
+    let active = true;
+    setAnalysisStage("summarizing");
+    const transcriptText = String(asrRun.transcriptText || "").trim();
+    const mappedSegments = segmentTranscript(transcriptText, asrRun.segments, segments);
+    setTranscript(transcriptText);
+    setTranscriptSource("asr");
+    setSegments(mappedSegments);
+    summarizeBreakdown(mappedSegments, transcriptText).then(({ segments: analyzedSegments, knowledge: knowledgeEntry }) => {
+      if (!active) return;
+      setSegments(analyzedSegments);
+      void persistAnalysisRecord(analyzedSegments, transcriptText, knowledgeEntry, "asr");
+      setAnalysisStage("ready");
+      notify?.("真实口播转写与结构拆解已完成，已自动生成知识复用记录");
+    }).catch((error) => {
+      if (!active) return;
+      const fallback = {
+        id: `video-${fileRef.current?.name || "record"}-${fileRef.current?.size || 0}`,
+        sourceName: fileRef.current?.name || "本地视频",
+        createdAt: new Date().toISOString(),
+        title: `可复用视频结构 · ${mappedSegments.length} 段`,
+        summary: mappedSegments.map((item) => `${item.title}：${item.summary}`).join("\n").slice(0, 1600),
+        purpose: "基于真实转写复用口播节奏与信息结构",
+        tag: "转写结构",
+      };
+      void persistAnalysisRecord(mappedSegments, transcriptText, fallback, "asr");
+      setAnalysisStage("ready");
+      setAnalysisError(`口播已识别，文本结构分析未完成：${breakdownErrorMessage(error)}`);
+      notify?.("口播转写已保存，文本结构可继续手动编辑");
+    });
+    return () => { active = false; };
+  }, [asrRun?.id, asrRun?.taskStatus]);
+
+  async function copySegment(segment) {
+    const text = `${segment.title}\n${segment.summary}\n用途：${segment.purpose}\n标签：${segment.tag}`;
+    try { await navigator.clipboard.writeText(text); notify?.("拆解段落已复制，可粘贴到文本工具"); } catch { notify?.("复制失败，请手动选择文本"); }
+  }
+
+  const analysisBusy = scanning || ["uploading", "transcribing", "summarizing"].includes(analysisStage);
+  const analysisButtonLabel = analysisStage === "uploading" ? "正在上传音轨"
+    : analysisStage === "transcribing" ? "正在识别口播"
+      : analysisStage === "summarizing" ? "正在拆解内容"
+        : analysisMode === "local"
+          ? analysisStage === "ready" ? "重新生成结构骨架" : "生成结构骨架（免费）"
+          : analysisStage === "ready" ? "重新识别与深度拆解" : "识别口播并生成拆解";
+  const estimatedAsrPoints = facts ? Math.round((.1 + Math.max(1, facts.duration / 60) * .1) * 10) / 10 : null;
+  const estimatedAsrModel = asrModels.find((item) => item.id) || { id: "qwen3-asr-flash" };
+
+  return <section className="video-breakdown-workspace">
+    <aside className="video-breakdown-input">
+      <section className="breakdown-card">
+        <header><div><span><Scissors/></span><div><h2>爆款视频拆解</h2><p>先扫描真实镜头，再按需识别口播与内容结构</p></div></div><em>两阶段</em></header>
+        <button type="button" disabled={analysisBusy} className={`breakdown-dropzone ${dragging ? "dragging" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
+          {file ? <><FileVideo2/><b title={file.name}>{file.name}</b><small>点击更换视频 · {Math.round(file.size / 1024 / 1024 * 10) / 10} MB</small></> : selectedHistoryId && segments.length ? <><History/><b>已恢复历史拆解记录</b><small>重新上传原视频可再次识别口播 · 支持 MP4、MOV</small></> : <><FileVideo2/><b>拖入视频或点击上传</b><small>支持 MP4、MOV · 最大 500MB</small></>}
+        </button>
+        <input ref={inputRef} className="sr-only" type="file" accept="video/*" onChange={(event) => { chooseFile(event.target.files?.[0]); event.target.value = ""; }}/>
+        {source && (
+          <video ref={videoRef} className="breakdown-source-video" src={source} controls preload="metadata" onLoadedMetadata={() => { void readMetadata(); }}/>
+        )}
+        {facts && <dl className="breakdown-facts"><div><dt>时长</dt><dd>{breakdownClock(facts.duration)}</dd></div><div><dt>原始尺寸</dt><dd>{facts.width} × {facts.height}</dd></div><div><dt>关键帧</dt><dd>{scanning ? `${scanProgress}%` : `${segments.filter((item) => item.thumbnail).length} 张`}</dd></div></dl>}
+        <div className="breakdown-local-note"><span><ShieldCheck/></span><p><b>第 1 阶段 · 本地镜头扫描免费</b><small>在当前设备上读取真实画面变化、关键帧和时长，不上传文件，不消耗模型额度。</small></p></div>
+        <div className={`breakdown-ai-action ${analysisStage}`}>
+          <div className="breakdown-analysis-mode-switch" role="group" aria-label="拆解方式">
+            <button type="button" className={analysisMode === "local" ? "active" : ""} aria-pressed={analysisMode === "local"} onClick={() => setAnalysisMode("local")} disabled={analysisBusy}>本地结构（免费）</button>
+            <button type="button" className={analysisMode === "ai" ? "active" : ""} aria-pressed={analysisMode === "ai"} onClick={() => setAnalysisMode("ai")} disabled={analysisBusy || !provider?.hasApiKey} title={!provider?.hasApiKey ? "请先在设置中配置模型" : "会调用语音识别与文本模型并消耗积分"}>口播 + AI 深度</button>
+          </div>
+          <div><span><AudioLines/></span><p><b>第 2 阶段 · 真实口播与内容拆解</b><small>{analysisMode === "local" ? "只读取本地画面并生成结构骨架，不上传视频、不消耗额度" : estimatedAsrPoints == null ? "上传后显示估算" : provider?.hasApiKey ? `语音识别约 ${estimatedAsrPoints} 积分 + 1 次轻量文本分析；只有点击后才调用` : "当前未配置模型，将使用本地结构分析（免费）"}</small></p></div>
+          <button type="button" className="data-ai-breakdown-button" disabled={!file || !facts || !segments.length || analysisBusy} onClick={startAiBreakdown}>{analysisBusy && !scanning ? <LoaderCircle className="data-spinner"/> : <Sparkles/>}<span className="submit-credit-label"><b>{scanning ? `正在扫描 ${scanProgress}%` : analysisButtonLabel}</b>{analysisMode === "ai" && provider?.hasApiKey && <CreditCostGroup items={[{ action: "model.audio.transcribe", details: { model: estimatedAsrModel.id, durationMs: facts ? facts.duration * 1000 : 0 } }, { action: "model.text.generate", details: { model: provider?.defaultModel || "qwen3.8-flash" } }]}/>}</span></button>
+          {analysisError && <p className="breakdown-analysis-error"><AlertCircle/>{analysisError}</p>}
+        </div>
+        {transcript && <section className={`breakdown-transcript ${transcriptSource}`}><header><b>{transcriptSource === "asr" ? "完整口播文案" : "脚本结构骨架"}</b><span>{transcriptSourceLabel(transcriptSource)} · {transcript.length} 字</span></header><p>{transcript}</p>{transcriptSource !== "asr" && <small>这是根据真实画面段落生成的结构占位，不代表视频原声；选择“口播 + AI 深度”后才会进行语音转写。</small>}</section>}
+      </section>
+    </aside>
+    <main className="video-breakdown-result">
+      <header className="breakdown-result-head"><div><span><FileImage/></span><div><h2>镜头时间轴</h2><p>{segments.length ? `${segments.length} 个真实画面段 · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : "上传视频后扫描关键帧与镜头变化"}</p></div></div><div className="breakdown-result-head-meta">{segments.length > 0 && <b>{analysisStage === "ready" ? "拆解已完成" : analysisStage === "failed" ? "分析失败，可重试" : "已扫描，可继续"}</b>}<small className={`breakdown-sync-state ${persistenceState}`}>{persistenceState === "server" ? "已同步" : persistenceState === "local" || persistenceState === "degraded" ? "本机暂存" : "同步中"}</small></div></header>
+      {history.length > 0 && <nav className="breakdown-history" aria-label="爆款视频拆解记录"><span><History/>拆解记录</span><div>{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={() => openHistory(record)}><b title={record.sourceName}>{record.sourceName}</b><small>{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</div></nav>}
+      {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>等待视频素材</h3><p>上传一个本地视频，系统会读取时长与画面尺寸，生成可编辑的镜头时间轴。</p><div><span><Clock3/>按时间切段</span><span><Bookmark/>保存知识</span><span><Copy/>复制到文本工具</span></div></div> : <div className="breakdown-result-scroll">
+        <section className="breakdown-overview" aria-label="视频内容分析摘要">
+          <header><div><Sparkles/><b>内容结构分析</b></div><small>{transcriptSource === "asr" ? "已含真实口播文案" : transcriptSource === "local" ? "基于真实画面段落 · 未转写" : "基于真实画面段落"}</small></header>
+          <div className="breakdown-overview-grid">
+            <article><span>脚本钩子</span><b>{segments[0]?.summary || "等待识别口播"}</b><small>{segments[0] ? `${breakdownClock(segments[0].start)}–${breakdownClock(segments[0].end)} · ${segments[0].tag}` : "—"}</small></article>
+            <article><span>剧情走向</span><b>{segments.map((item) => item.title).join(" → ")}</b><small>按镜头顺序还原信息推进与说服节奏</small></article>
+            <article className="wide"><span>{transcriptSource === "asr" ? "完整脚本 / 文案" : "脚本结构骨架（未转写）"}</span><p>{transcript || segments.map((item) => `${breakdownClock(item.start)}–${breakdownClock(item.end)} ${item.summary}`).join("\n")}</p>{transcriptSource !== "asr" && <small className="breakdown-grounding-note">当前内容来自真实画面分段与规则推断，未读取原声；不会冒充视频口播。</small>}</article>
+          </div>
+        </section>
+        <div className="breakdown-timeline-bar">{segments.map((segment) => <span key={segment.id} style={{ flex: Math.max(.5, segment.end - segment.start) }} title={`${breakdownClock(segment.start)} – ${breakdownClock(segment.end)}`}><i>{segment.title}</i></span>)}</div>
+        <div className="breakdown-segment-list">{segments.map((segment, index) => <article className="breakdown-segment-card" key={segment.id}><div className="breakdown-segment-visual">{segment.thumbnail ? <img src={segment.thumbnail} alt={`第 ${index + 1} 段关键帧`}/> : <span><Eye/></span>}<b>{String(index + 1).padStart(2, "0")}</b><small>{breakdownClock(segment.start)}–{breakdownClock(segment.end)}</small></div><div className="breakdown-segment-main"><header><input value={segment.title} aria-label={`第 ${index + 1} 段标题`} onChange={(event) => updateSegment(segment.id, "title", event.target.value)}/><span>{segment.tag}</span></header><label><span>画面 / 口播摘要</span><textarea value={segment.summary} onChange={(event) => updateSegment(segment.id, "summary", event.target.value)}/></label><label><span>讲解目的</span><input value={segment.purpose} onChange={(event) => updateSegment(segment.id, "purpose", event.target.value)}/></label></div><footer><button type="button" onClick={() => saveKnowledge(segment)}><BookmarkPlus/>保存知识</button><button type="button" onClick={() => copySegment(segment)}><Copy/>复制</button></footer></article>)}</div>
+      </div>}
+    </main>
+    <aside className="breakdown-knowledge-panel"><header><div><Bookmark/><div><h2>知识复用</h2><p>从拆解中沉淀可复制的方法</p></div></div><span>{knowledge.length}</span></header>{knowledge.length ? <div className="breakdown-knowledge-list">{knowledge.map((entry) => <article key={entry.id}><small>{entry.tag} · {entry.sourceName}</small>{(entry.metadata?.sourceStart != null || entry.metadata?.sourceEnd != null) && <small className="knowledge-source-range">来源 {breakdownClock(entry.metadata?.sourceStart)}–{breakdownClock(entry.metadata?.sourceEnd)}</small>}<b>{entry.title}</b><div className="knowledge-attributes"><span>领域：{entry.domain || "短视频运营"}</span><span>目标主体：{entry.targetSubject || "待补充"}</span></div><p>{entry.summary}</p><small className="knowledge-reuse-line">复用方式：{entry.reuseMethod || entry.purpose || "待补充"}</small><div className={`knowledge-status ${entry.status || "review"}`}><span>{entry.status === "approved" ? "通过" : entry.status === "reconsider" ? "复议" : entry.status === "rejected" ? "不符合" : "待审核"}</span><div><button type="button" aria-label="标记通过" onClick={() => updateKnowledgeStatus(entry.id, "approved")}><Check/></button><button type="button" aria-label="标记复议" onClick={() => updateKnowledgeStatus(entry.id, "reconsider")}>复议</button><button type="button" aria-label="标记不符合" onClick={() => updateKnowledgeStatus(entry.id, "rejected")}><X/></button></div></div><button type="button" onClick={() => copySegment(entry)}><Copy/>复制到文本工具</button></article>)}</div> : <div className="breakdown-knowledge-empty"><Bookmark/><p>保存一个段落后，钩子、卖点和 CTA 会出现在这里。</p></div>}</aside>
+  </section>;
+}
+
+function KnowledgeLibrary({ notify }) {
+  const [entries, setEntries] = useState(() => readBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY).map(normalizeKnowledgeEntry));
+  const [persistenceState, setPersistenceState] = useState("loading");
+  const [filter, setFilter] = useState("all");
+  const statuses = [{ key: "all", label: "全部" }, { key: "approved", label: "通过" }, { key: "review", label: "待审核" }, { key: "reconsider", label: "复议" }, { key: "rejected", label: "不符合" }];
+  const visible = entries.filter((entry) => filter === "all" || (entry.status || "review") === filter);
+  useEffect(() => {
+    let active = true;
+    const localEntries = readBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY).map(normalizeKnowledgeEntry);
+    (async () => {
+      try {
+        const payload = await getKnowledgeEntries({ limit: 200 });
+        if (!active) return;
+        let serverEntries = Array.isArray(payload?.entries) ? payload.entries.map(normalizeKnowledgeEntry) : [];
+        let migrationRateLimited = false;
+        const ids = new Set(serverEntries.map((entry) => entry.id));
+        const missing = localEntries.filter((entry) => entry.id && !ids.has(entry.id));
+        if (missing.length) {
+          // Migrate one record at a time.  Local snapshots can contain many
+          // entries from older prototypes; firing all writes concurrently can
+          // trip the API's rate limiter even though this path never calls a
+          // model.  Keep failed items in the local fallback instead of
+          // retrying them in a tight loop.
+          const migration = await migrateBreakdownItems(
+            missing,
+            async (entry) => {
+              const saved = await saveKnowledgeEntry(entry);
+              return saved?.entry ? normalizeKnowledgeEntry(saved.entry) : null;
+            },
+            100,
+          );
+          serverEntries = mergeKnowledgeEntries([...migration.items, ...serverEntries], localEntries);
+          migrationRateLimited = migration.rateLimited;
+        }
+        serverEntries = mergeKnowledgeEntries(serverEntries, localEntries).slice(0, 200);
+        setEntries(serverEntries);
+        writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, serverEntries);
+        setPersistenceState(migrationRateLimited ? "degraded" : "server");
+      } catch {
+        if (!active) return;
+        setPersistenceState("local");
+        setEntries(localEntries);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  const setStatus = async (id, status) => {
+    const next = entries.map((entry) => entry.id === id ? { ...entry, status, reviewedAt: new Date().toISOString() } : entry);
+    setEntries(next);
+    writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, next);
+    try {
+      const payload = await updateKnowledgeEntryStatus(id, status);
+      if (payload?.entry) {
+        const persisted = normalizeKnowledgeEntry(payload.entry);
+        const synced = next.map((entry) => entry.id === id ? persisted : entry);
+        setEntries(synced);
+        writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, synced);
+      }
+      setPersistenceState("server");
+    } catch (error) {
+      setPersistenceState((current) => current === "server" ? "degraded" : current);
+      notify?.(`状态已在本机更新，云端同步失败：${breakdownErrorMessage(error, "请求失败")}`);
+    }
+    notify?.("知识条目状态已更新");
+  };
+  const copy = async (entry) => {
+    try { await navigator.clipboard.writeText(`${entry.title}\n${entry.summary}\n用途：${entry.purpose || ""}`); notify?.("知识条目已复制"); } catch { notify?.("复制失败，请手动选择文本"); }
+  };
+  return <section className="knowledge-library">
+    <header className="knowledge-library-head"><div><span><Bookmark/></span><div><h2>知识沉淀</h2><p>把爆款视频拆解为可审核、可复用的内容方法资产</p></div></div><div className="knowledge-library-head-meta"><b>{entries.length} 条</b><small className={`breakdown-sync-state ${persistenceState}`}>{persistenceState === "server" ? "已同步" : persistenceState === "local" || persistenceState === "degraded" ? "本机暂存" : "同步中"}</small></div></header>
+    <nav className="knowledge-filter" aria-label="知识审核状态">{statuses.map((item) => <button type="button" className={filter === item.key ? "active" : ""} key={item.key} onClick={() => setFilter(item.key)}>{item.label}<small>{item.key === "all" ? entries.length : entries.filter((entry) => (entry.status || "review") === item.key).length}</small></button>)}</nav>
+    {!visible.length ? <div className="knowledge-library-empty"><Bookmark/><h3>还没有知识条目</h3><p>在爆款视频拆解中保存段落后，会自动出现在这里。</p></div> : <div className="knowledge-library-grid">{visible.map((entry) => <article key={entry.id}><header><span>{entry.domain || "短视频运营"}</span><time>{formatDate(entry.createdAt, true)}</time></header><h3>{entry.title}</h3><div className="knowledge-attributes"><span>目标主体：{entry.targetSubject || "待补充"}</span>{(entry.metadata?.sourceStart != null || entry.metadata?.sourceEnd != null) && <span>来源 {breakdownClock(entry.metadata?.sourceStart)}–{breakdownClock(entry.metadata?.sourceEnd)}</span>}</div><p>{entry.summary}</p><small className="knowledge-purpose">复用方式：{entry.reuseMethod || entry.purpose || "待补充"}</small><footer><span className={`knowledge-status-pill ${entry.status || "review"}`}>{entry.status === "approved" ? "通过" : entry.status === "reconsider" ? "复议" : entry.status === "rejected" ? "不符合" : "待审核"}</span><div><button type="button" onClick={() => setStatus(entry.id, "approved")}>通过</button><button type="button" onClick={() => setStatus(entry.id, "reconsider")}>复议</button><button type="button" onClick={() => setStatus(entry.id, "rejected")}>不符合</button><button type="button" onClick={() => copy(entry)}><Copy/>复制</button></div></footer></article>)}</div>}
+  </section>;
+}
+
 export function DataCollection({ notify }) {
+  const [mode, setMode] = useState("resolver");
   const [url, setUrl] = useState(SAMPLE_URL);
   const [parsedTarget, setParsedTarget] = useState(null);
   const [status, setStatus] = useState("idle");
@@ -1044,7 +2204,13 @@ export function DataCollection({ notify }) {
   };
 
   const processing = ["parsing", "checking", "resolving"].includes(status);
-  return <section className="data-collection-layout">
+  return <section className="data-collection-shell">
+    <nav className="data-tool-switcher" aria-label="数据工具类型">
+      <button type="button" className={mode === "resolver" ? "active" : ""} onClick={() => setMode("resolver")}><Link2/>视频链接解析<span>固定链接 · 登录后读取真实页面</span></button>
+      <button type="button" className={mode === "breakdown" ? "active" : ""} onClick={() => setMode("breakdown")}><Scissors/>爆款视频拆解<span>镜头扫描免费 · AI 识别按需</span></button>
+      <button type="button" className={mode === "knowledge" ? "active" : ""} onClick={() => setMode("knowledge")}><Bookmark/>知识沉淀<span>审核标签 · 可复用方法库</span></button>
+    </nav>
+    {mode === "breakdown" ? <VideoBreakdown notify={notify}/> : mode === "knowledge" ? <KnowledgeLibrary notify={notify}/> : <section className="data-collection-layout">
     <section className="data-input-panel">
       <header className="data-panel-head">
         <div><span><Link2 /></span><div><h2>链接解析</h2><p>按固定 URL 规则识别作品</p></div></div>
@@ -1115,5 +2281,6 @@ export function DataCollection({ notify }) {
       onLogin={startLogin}
       onRetry={openVerification}
     />
+    </section>}
   </section>;
 }

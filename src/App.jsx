@@ -93,11 +93,11 @@ const TOOL_GUIDES = {
     ],
   },
   "data-collect": {
-    title: "视频链接解析指南",
+    title: "数据采集使用指南",
     steps: [
-      ["01", "粘贴固定作品链接", "粘贴受支持短视频平台的完整作品链接；系统按 URL 规则自动识别平台、链接类型和内容 ID。"],
-      ["02", "完成平台登录校验", "解析前会检查对应平台的独立登录会话。若登录缺失、过期或遇到登录墙，请在打开的平台窗口中手动完成登录或验证。"],
-      ["03", "核对真实解析结果", "页面只展示实际读取到的作品信息；仅在发布者与平台允许下载时，提供本机下载操作。"],
+      ["01", "选择采集方式", "链接解析用于读取平台真实作品；爆款视频拆解用于处理本地视频、镜头和口播文案。"],
+      ["02", "完成必要校验", "链接解析会检查平台登录会话；本地拆解先免费扫描关键帧，只有明确点击后才调用语音与文本模型。"],
+      ["03", "核对并沉淀结果", "链接任务保留真实作品记录；爆款拆解保留时间轴、口播文案和关键帧，并自动生成知识复用记录。"],
     ],
   },
 };
@@ -567,7 +567,7 @@ function SettingsPanel({ ratio, setRatio, advanced, setAdvanced, status, generat
         {advanced ? <div className="advanced-body"><label><span>镜头节奏</span><input type="range" min="1" max="5" defaultValue="3"/></label><label><span>保留原片背景音乐</span><input type="checkbox" defaultChecked/></label></div> : <p>转场方式、镜头时长微调、背景音乐等</p>}
       </div>
     </div>
-    <footer><button className="primary" disabled={status === "loading"} onClick={generate}>{status === "loading" ? <><i className="spinner"/>正在生成片段</> : <><WandSparkles/>生成复刻视频</>}</button><span>{status === "success" ? "本次任务已完成" : "预计消耗 6 积分"}</span></footer>
+    <footer><button className="primary" disabled={status === "loading"} onClick={generate}>{status === "loading" ? <><i className="spinner"/>正在生成片段</> : <><WandSparkles/>生成复刻视频</>}</button><span>{status === "success" ? "本次任务已完成" : "本地演示 · 不调用模型 · 不扣积分"}</span></footer>
   </section>;
 }
 
@@ -687,7 +687,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
     : isCharacters
       ? ["角色资产管理", "角色库", "统一管理模特、数字人与品牌角色。"]
     : isData
-      ? ["数据工具 · 数据采集", "视频链接解析", "粘贴固定作品链接，按 URL 规则自动识别平台与内容 ID；登录校验通过后读取真实视频信息。"]
+      ? ["数据工具 · 数据采集", "数据采集", "解析平台真实视频链接，或拆解本地爆款视频的镜头、口播文案与可复用知识。"]
     : isSettings
       ? ["应用设置 · 本地模式", "设置", "统一管理模型服务商、API Key、默认模型和本地数据。"]
       : isGenerate
