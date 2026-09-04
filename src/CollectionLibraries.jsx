@@ -26,7 +26,6 @@ import {
 } from "lucide-react";
 import { apiRequest, apiUrl, fetchAuthenticatedMedia } from "./api.js";
 import { useMediaUrl } from "./AssetLibrary.jsx";
-import { CreditCost } from "./credit-preview.jsx";
 
 const MATERIAL_ACCEPT = "image/*,video/*";
 const CHARACTER_ACCEPT = "image/*";
@@ -474,8 +473,8 @@ function CharacterCreateDialog({ onClose, onCreated, notify }) {
       <div className="character-create-body">
         <div className="character-media-column">
           <button type="button" data-dialog-initial className={`character-upload-preview ${preview ? "has-preview" : ""}`} onClick={() => input.current?.click()} disabled={busy}>{preview ? <img src={preview} alt="待上传角色参考"/> : <><Upload/><b>上传角色主参考图</b><small>JPG、PNG 或 WebP · 最大 20MB</small></>}<i><PencilLine/>{preview ? "更换图像" : "选择图像"}</i></button>
-          <button type="button" className="character-generate-button" onClick={generateReference} disabled={busy || !name.trim() || !description.trim()}>{generating ? <LoaderCircle className="rotating"/> : <Sparkles/>}<span className="submit-credit-label"><b>{generating ? "正在生成参考图" : "自动生成灰底参考图"}</b><CreditCost action="model.image.generate" details={{ model: "qwen-image-3.0", n: 1, size: "" }}/></span></button>
-          <small className="character-source-hint">点击生成会先建立角色条目，完成后自动补齐头像。</small>
+          <button type="button" className="character-generate-button" onClick={generateReference} disabled={busy || !name.trim() || !description.trim()}>{generating ? <LoaderCircle className="rotating"/> : <Sparkles/>}{generating ? "正在生成参考图" : "调用图像生成"}</button>
+          <small className="character-source-hint">先填写名称和角色设定即可生成，也可以直接上传本地参考图。</small>
         </div>
         <input ref={input} className="sr-only" type="file" accept={CHARACTER_ACCEPT} aria-label="选择角色主参考图" tabIndex="-1" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; chooseFile(file); }}/>
         <div className="character-create-fields"><label><span>角色名称</span><input value={name} maxLength="80" placeholder="例如：健身场景女模特" disabled={busy} onChange={(event) => setName(event.target.value)}/></label><label><span>角色类型</span><TypeSelect value={category} onChange={setCategory} options={CHARACTER_TYPES} disabled={busy} ariaLabel="角色类型"/></label><label className="wide"><span>角色设定</span><textarea value={description} maxLength="1200" placeholder="外观、气质、服装、镜头风格与适用场景" disabled={busy} onChange={(event) => setDescription(event.target.value)}/></label><label className="wide"><span>特征标签</span><input value={tags} placeholder="运动，亲和，棚拍" disabled={busy} onChange={(event) => setTags(event.target.value)}/></label></div>
