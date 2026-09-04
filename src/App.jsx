@@ -274,6 +274,33 @@ function isReplacementRun(run) {
   return (hasVideo && hasImage) || /视频内容替换|替换素材/.test(String(run.prompt || ""));
 }
 
+function ReplacementInspiration({ runs, onOpenRun }) {
+  const examples = runs
+    .filter((item) => replacementVisualStatus(item) === "completed" && item.videoUrl)
+    .slice(0, 6);
+
+  return <div className="replacement-inspiration">
+    <div className="replacement-inspiration-intro">
+      <span><Sparkles/></span>
+      <div><h3>视频内容替换灵感</h3><p>用真实完成记录查看“原视频 + 目标素材 → 替换效果”，点击案例可回到对应记录。</p></div>
+    </div>
+    {examples.length ? <div className="replacement-inspiration-list">{examples.map((example, index) => {
+      const source = (example.inputMedia || []).find((item) => item.type === "reference_video");
+      const target = (example.inputMedia || []).find((item) => item.type === "reference_image");
+      const parameters = example.parameters || {};
+      return <article className="replacement-inspiration-card" key={example.id}>
+        <header><span>效果案例 {String(index + 1).padStart(2, "0")}</span><b title={example.prompt || "视频内容替换"}>{replacementRunTitle(example)}</b><button type="button" onClick={() => onOpenRun(example)}>查看记录<ChevronRight/></button></header>
+        <div className="replacement-inspiration-inputs">
+          <figure>{source?.mediaPath ? <video src={source.mediaPath} controls muted playsInline preload="metadata"/> : <div className="replacement-inspiration-missing"><Video/><span>原视频未保留</span></div>}<figcaption>原视频</figcaption></figure>
+          <figure>{target?.mediaPath ? <img src={target.mediaPath} alt="目标替换素材"/> : <div className="replacement-inspiration-missing"><Image/><span>目标素材未保留</span></div>}<figcaption>目标素材</figcaption></figure>
+        </div>
+        <div className="replacement-inspiration-arrow"><ChevronDown/></div>
+        <figure className="replacement-inspiration-output"><video src={example.videoUrl} controls muted playsInline preload="metadata"/><figcaption>替换效果 · {parameters.ratio || "自适应"} · {parameters.resolution || "720P"}</figcaption></figure>
+      </article>;
+    })}</div> : <div className="replacement-inspiration-empty"><Sparkles/><h3>还没有可展示的替换效果</h3><p>首个视频替换完成后，真实的原视频、目标素材与输出效果会自动成为灵感案例。</p></div>}
+  </div>;
+}
+
 function VideoReplacementWorkspace({ notify }) {
   const [sourceFile, setSourceFile] = useState(null);
   const [sourceUrl, setSourceUrl] = useState("");
@@ -291,6 +318,8 @@ function VideoReplacementWorkspace({ notify }) {
   const [historyRuns, setHistoryRuns] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [resultView, setResultView] = useState("result");
   const sourceInputRef = useRef(null);
   const replacementInputRef = useRef(null);
   const selectedRunIdRef = useRef(null);
@@ -308,6 +337,7 @@ function VideoReplacementWorkspace({ notify }) {
     selectedRunIdRef.current = nextRun.id || null;
     setRun(nextRun);
     setStatus(replacementVisualStatus(nextRun));
+    setResultView("result");
     if (!syncOutput) return;
     const parameters = nextRun.parameters || {};
     if (parameters.ratio) setRatio(parameters.ratio);
@@ -354,7 +384,6 @@ function VideoReplacementWorkspace({ notify }) {
           .filter(isReplacementRun)
           .sort((left, right) => new Date(right.createdAt || 0) - new Date(left.createdAt || 0));
         setHistoryRuns(replacementRuns);
-        if (!selectedRunIdRef.current && replacementRuns[0]) adoptRun(replacementRuns[0]);
       } catch {
         if (!disposed) setHistoryRuns([]);
       } finally {
@@ -407,7 +436,7 @@ function VideoReplacementWorkspace({ notify }) {
     if (!isVideoFile(file)) { setSourceError("请上传视频文件"); notify("请上传视频文件"); return; }
     if (file.size > 100 * 1024 * 1024) { setSourceError("原视频不能超过 100MB"); notify("原视频不能超过 100MB"); return; }
     if (sourceUrl) URL.revokeObjectURL(sourceUrl);
-    setSourceFile(file); setSourceUrl(URL.createObjectURL(file)); setSourceDuration(0); setSourceError(""); setStatus("ready"); selectedRunIdRef.current = null; setRun(null);
+    setSourceFile(file); setSourceUrl(URL.createObjectURL(file)); setSourceDuration(0); setSourceError(""); setStatus("ready"); setResultView("result"); selectedRunIdRef.current = null; setRun(null);
   }
   function updateSourceDuration(rawDuration) {
     const value = Number(rawDuration);
@@ -435,7 +464,7 @@ function VideoReplacementWorkspace({ notify }) {
     if (!isImageFile(file)) { setReplacementError("替换素材请上传人物、商品或场景图片"); notify("替换素材请上传图片"); return; }
     if (file.size > 20 * 1024 * 1024) { setReplacementError("替换图片不能超过 20MB"); notify("替换图片不能超过 20MB"); return; }
     if (replacementUrl) URL.revokeObjectURL(replacementUrl);
-    setReplacementFile(file); setReplacementUrl(URL.createObjectURL(file)); setReplacementError(""); setStatus("ready"); selectedRunIdRef.current = null; setRun(null);
+    setReplacementFile(file); setReplacementUrl(URL.createObjectURL(file)); setReplacementError(""); setStatus("ready"); setResultView("result"); selectedRunIdRef.current = null; setRun(null);
   }
   function fileToDataUrl(file) {
     return new Promise((resolve, reject) => {
@@ -461,7 +490,7 @@ function VideoReplacementWorkspace({ notify }) {
       notify(`参考视频 ${sourceDuration.toFixed(1)} 秒与输出视频 ${outputDuration || "—"} 秒合计不能超过 30 秒`);
       return;
     }
-    setBusy(true); setStatus("queued");
+    setBusy(true); setStatus("queued"); setResultView("result");
     try {
       const replacementDataUrl = await fileToDataUrl(replacementFile);
       const source = await uploadSource();
@@ -491,6 +520,33 @@ function VideoReplacementWorkspace({ notify }) {
     }
   }
 
+  function openInspiration() {
+    selectedRunIdRef.current = null;
+    setRun(null);
+    setStatus("ready");
+    setResultView("inspiration");
+  }
+
+  async function deleteSelectedRun() {
+    if (!run?.id || deleting) return;
+    const title = replacementRunTitle(run);
+    if (!window.confirm(`确定删除“${title}”这条替换记录吗？\n本地归档的输入素材会一并移除；已生成作品和审计记录仍会保留。`)) return;
+    setDeleting(true);
+    try {
+      await apiRequest(`/api/video-runs/${encodeURIComponent(run.id)}`, { method: "DELETE" });
+      setHistoryRuns((items) => items.filter((item) => item.id !== run.id));
+      selectedRunIdRef.current = null;
+      setRun(null);
+      setStatus("ready");
+      setResultView("result");
+      notify("视频内容替换记录已删除");
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   const selectedInputDuration = Number(run?.inputMedia?.find((item) => item.type === "reference_video")?.durationSeconds);
   const displaySourceDuration = Number.isFinite(selectedInputDuration) && selectedInputDuration > 0 ? selectedInputDuration : sourceDuration;
   const runRatio = run?.parameters?.ratio || ratio;
@@ -507,9 +563,9 @@ function VideoReplacementWorkspace({ notify }) {
       <footer className="replacement-submit"><button type="button" className="primary" disabled={!sourceFile || !replacementFile || !sourceDuration || Boolean(sourceError) || busy || status === "queued"} onClick={submit}>{busy ? <><i className="spinner"/>正在上传素材</> : status === "queued" ? <><i className="spinner"/>替换任务处理中</> : <><Sparkles/>开始替换</>}</button><small>{status === "completed" ? "真实视频已生成，可在右侧播放" : status === "failed" ? "任务未完成，请查看右侧错误并重试" : sourceError ? "请更换符合时长限制的原视频" : "提交后会创建真实异步视频任务"}</small></footer>
     </aside>
     <main className="video-replacement-result">
-      <header><div><span><Video/></span><div><h2>替换预览</h2><p>{status === "completed" ? "真实视频已生成" : status === "failed" ? "任务未完成，可查看错误并重试" : run ? "异步任务已提交，正在查询状态" : "提交后在这里查看替换结果"}</p></div></div><b>原视频 + 替换素材</b></header>
+      <header><div><span>{resultView === "inspiration" ? <Sparkles/> : <Video/>}</span><div><h2>{resultView === "inspiration" ? "灵感" : "替换预览"}</h2><p>{resultView === "inspiration" ? "查看真实视频内容替换效果" : status === "completed" ? "真实视频已生成" : status === "failed" ? "任务未完成，可查看错误并重试" : run ? "异步任务已提交，正在查询状态" : "选择历史记录，或直接上传素材开始新的替换"}</p></div></div><div className="replacement-result-actions"><button type="button" className={resultView === "inspiration" ? "active" : ""} onClick={openInspiration}><Sparkles/>灵感</button><button type="button" className="danger" disabled={!run?.id || deleting} onClick={deleteSelectedRun}>{deleting ? <i className="spinner"/> : <Trash2/>}{deleting ? "正在删除" : "删除记录"}</button></div></header>
       {(historyRuns.length > 0 || historyLoading) && <section className="replacement-history" aria-label="视频内容替换历史记录">
-        <div className="replacement-history-head"><div><b>替换记录</b><span>{historyRuns.length}</span></div><small>{historyLoading ? "正在恢复历史任务…" : "离开页面后仍会保留"}</small></div>
+        <div className="replacement-history-head"><div><b>替换记录</b><span>{historyRuns.length}</span></div><small>{historyLoading ? "正在恢复历史任务…" : "选择记录后查看详情或删除"}</small></div>
         <div className="replacement-history-list">
           {historyRuns.map((historyRun) => {
             const historyStatus = replacementVisualStatus(historyRun);
@@ -524,7 +580,7 @@ function VideoReplacementWorkspace({ notify }) {
           })}
         </div>
       </section>}
-      {status === "completed" && run?.videoUrl ? <div className="replacement-video-result"><video src={run.videoUrl} controls autoPlay muted playsInline/><div><CheckCircle2/><span><b>视频替换已完成</b><small>{runRatio} · {runQuality} · {runDuration || "—"}s</small></span></div></div> : status === "failed" ? <div className="replacement-success replacement-failed"><TriangleAlert/><h3>视频替换未完成</h3><p>{run?.errorMessage || "上传或模型调用失败，请检查素材和参数后重试。"}</p><div><span>原视频 {displaySourceDuration ? `${displaySourceDuration.toFixed(1)}s` : "未读取"}</span><span>替换素材 {replacementFile ? "已上传" : "历史记录"}</span></div></div> : run ? <div className="replacement-empty replacement-running"><RefreshCw className="rotating"/><h3>视频替换生成中</h3><p>{run.taskStatus === "PENDING" ? "任务已进入队列，系统会自动查询结果。" : "模型正在处理替换画面，请稍候。"}</p><div><span>任务 {run.taskId || "创建中"}</span><span>{runRatio} · {runQuality}</span></div></div> : <div className="replacement-empty"><Video/><h3>等待替换结果</h3><p>上传原视频和替换素材后开始生成。</p><div><span><CheckCircle2/>原视频动作作为参考</span><span><CheckCircle2/>替换素材保持视觉主体</span><span><CheckCircle2/>真实异步任务</span></div></div>}
+      {resultView === "inspiration" ? <ReplacementInspiration runs={historyRuns} onOpenRun={selectHistoryRun}/> : status === "completed" && run?.videoUrl ? <div className="replacement-video-result"><video src={run.videoUrl} controls autoPlay muted playsInline/><div><CheckCircle2/><span><b>视频替换已完成</b><small>{runRatio} · {runQuality} · {runDuration || "—"}s</small></span></div></div> : status === "failed" ? <div className="replacement-success replacement-failed"><TriangleAlert/><h3>视频替换未完成</h3><p>{run?.errorMessage || "上传或模型调用失败，请检查素材和参数后重试。"}</p><div><span>原视频 {displaySourceDuration ? `${displaySourceDuration.toFixed(1)}s` : "未读取"}</span><span>替换素材 {replacementFile ? "已上传" : "历史记录"}</span></div></div> : run ? <div className="replacement-empty replacement-running"><RefreshCw className="rotating"/><h3>视频替换生成中</h3><p>{run.taskStatus === "PENDING" ? "任务已进入队列，系统会自动查询结果。" : "模型正在处理替换画面，请稍候。"}</p><div><span>任务 {run.taskId || "创建中"}</span><span>{runRatio} · {runQuality}</span></div></div> : <div className="replacement-empty"><Video/><h3>等待替换结果</h3><p>上传原视频和替换素材后开始生成；每次提交都会自动建立一条独立记录。</p><div><span><CheckCircle2/>原视频动作作为参考</span><span><CheckCircle2/>替换素材保持视觉主体</span><span><CheckCircle2/>真实异步任务</span></div></div>}
     </main>
   </section>;
 }
