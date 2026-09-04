@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  AudioLines, BadgeCheck, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
+  AudioLines, BadgeCheck, Bookmark, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
   CircleHelp, Download, FolderOpen,
   Database,
-  GripVertical, House, Image, Layers3, List, Maximize2, MoreHorizontal, Pause,
+  GripVertical, House, Image, Layers3, List, Maximize2, MoreHorizontal, Pause, Scissors,
   LogOut, Mic2, Pencil, Play, Plus, RefreshCw, ScanSearch, Settings, Settings2, Sparkles, Trash2,
   TriangleAlert, Type, Upload, Users, Video, Volume2, WandSparkles, X,
 } from "lucide-react";
@@ -106,7 +106,7 @@ function IconButton({ label, children, className = "", onClick }) {
   return <button className={`icon-button ${className}`} type="button" aria-label={label} title={label} onClick={onClick}>{children}</button>;
 }
 
-function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, currentUser, onLogout }) {
+function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, dataMode, setDataMode, currentUser, onLogout }) {
   const [textOpen, setTextOpen] = useState(true);
   const [imageOpen, setImageOpen] = useState(true);
   const [videoOpen, setVideoOpen] = useState(true);
@@ -180,7 +180,9 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, curr
         </div>}
         <button className={`nav-item nav-section ${activeTool === "data-collect" ? "section-active" : ""}`} aria-label="数据工具" title="数据工具" aria-expanded={expanded && dataOpen} onClick={() => toggleSection(setDataOpen)}><Database/><span>数据工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && dataOpen && <div className="nav-children">
-          <button className={activeTool === "data-collect" ? "active" : ""} aria-label="数据采集" title="数据采集" onClick={() => setActiveTool("data-collect")}><Download/><span>数据采集</span></button>
+          <button className={activeTool === "data-collect" && dataMode === "resolver" ? "active" : ""} aria-label="数据采集" title="数据采集" onClick={() => { setDataMode("resolver"); setActiveTool("data-collect"); }}><Download/><span>数据采集</span></button>
+          <button className={activeTool === "data-collect" && dataMode === "breakdown" ? "active" : ""} aria-label="爆款视频拆解" title="爆款视频拆解" onClick={() => { setDataMode("breakdown"); setActiveTool("data-collect"); }}><Scissors/><span>爆款视频拆解</span></button>
+          <button className={activeTool === "data-collect" && dataMode === "knowledge" ? "active" : ""} aria-label="知识沉淀" title="知识沉淀" onClick={() => { setDataMode("knowledge"); setActiveTool("data-collect"); }}><Bookmark/><span>知识沉淀</span></button>
         </div>}
         <div className="nav-bottom-actions">
           <div className="nav-rule" />
@@ -635,6 +637,7 @@ function GuideModal({ guide, close }) {
 function WorkspaceApp({ currentUser, onLogout }) {
   const [expanded, setExpanded] = useState(true);
   const [activeTool, setActiveTool] = useState("generate");
+  const [dataMode, setDataMode] = useState("resolver");
   const [ratio, setRatio] = useState("9:16");
   const [advanced, setAdvanced] = useState(false);
   const [selected, setSelected] = useState(0);
@@ -687,7 +690,11 @@ function WorkspaceApp({ currentUser, onLogout }) {
     : isCharacters
       ? ["角色资产管理", "角色库", "统一管理模特、数字人与品牌角色。"]
     : isData
-      ? ["数据工具 · 数据采集", "数据采集", "解析平台真实视频链接，或拆解本地爆款视频的镜头、口播文案与可复用知识。"]
+      ? dataMode === "breakdown"
+        ? ["数据工具 · 爆款拆解", "爆款视频拆解", "扫描本地视频的真实镜头、口播文案与可复用结构。"]
+        : dataMode === "knowledge"
+          ? ["数据工具 · 知识沉淀", "知识沉淀", "审核并沉淀爆款视频拆解中的可复用内容方法。"]
+          : ["数据工具 · 数据采集", "数据采集", "解析平台真实视频链接，或拆解本地爆款视频的镜头、口播文案与可复用知识。"]
     : isSettings
       ? ["应用设置 · 本地模式", "设置", "统一管理模型服务商、API Key、默认模型和本地数据。"]
       : isGenerate
@@ -699,10 +706,10 @@ function WorkspaceApp({ currentUser, onLogout }) {
         : ["视频工具 · 复刻工作台", "爆款视频复刻", "上传参考视频，智能拆解镜头并替换素材，一键生成同款视频。"];
 
   return <div className="app-shell">
-    <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={setActiveTool} currentUser={currentUser} onLogout={onLogout}/>
+    <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={setActiveTool} dataMode={dataMode} setDataMode={setDataMode} currentUser={currentUser} onLogout={onLogout}/>
     <main className="main-shell">
       <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1><p>{pageMeta[2]}</p></div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>
-      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isAudioTranscription ? <AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isImageDecompose ? <ImageDecomposer notify={notify}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials ? <MaterialLibrary notify={notify}/> : isCharacters ? <CharacterLibrary notify={notify}/> : isData ? <DataCollection notify={notify}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : isDigitalHuman ? <DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isReplicate ? <VideoReplacementWorkspace notify={notify}/> : <>
+      {isText ? <TextWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isAudioTranscription ? <AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isImage ? <ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/> : isImageDecompose ? <ImageDecomposer notify={notify}/> : isAssets ? <AssetLibrary notify={notify}/> : isMaterials ? <MaterialLibrary notify={notify}/> : isCharacters ? <CharacterLibrary notify={notify}/> : isData ? <DataCollection notify={notify} mode={dataMode} setMode={setDataMode}/> : isSettings ? <SettingsPage notify={notify}/> : isGenerate ? <VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/> : isDigitalHuman ? <DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/> : isReplicate ? <VideoReplacementWorkspace notify={notify}/> : <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">
           <SettingsPanel ratio={ratio} setRatio={setRatio} advanced={advanced} setAdvanced={setAdvanced} status={status} generate={generate} toast={notify}/>
