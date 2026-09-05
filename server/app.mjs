@@ -231,6 +231,11 @@ function appendSetCookie(response, value) {
   response.setHeader("set-cookie", existing ? [...(Array.isArray(existing) ? existing : [existing]), value] : value);
 }
 
+function clearInvalidSessionCookie(request, response, context) {
+  if (context.session || context.sessionTransport !== "cookie" || !context.sessionToken) return;
+  appendSetCookie(response, cookieValue(SESSION_COOKIE, "", request, 0));
+}
+
 function matchesAuthPassword(value) {
   const provided = Buffer.from(String(value ?? ""), "utf8");
   const expected = Buffer.from(AUTH_PASSWORD, "utf8");
@@ -3330,6 +3335,7 @@ export async function handleApi(request, response) {
           device: { id: context.deviceId, source: context.deviceSource, clientInstanceId: context.clientInstanceId },
         }));
       }
+      clearInvalidSessionCookie(request, response, context);
       if (context.sessionRejection) {
         const presented = context.presentedSession;
         audit(context, {
@@ -3463,6 +3469,7 @@ export async function handleApi(request, response) {
     }
 
     if (!context.session) {
+      clearInvalidSessionCookie(request, response, context);
       audit(context, {
         action: "auth.denied",
         outcome: "failure",
