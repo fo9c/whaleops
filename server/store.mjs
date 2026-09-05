@@ -884,7 +884,8 @@ function hashActivationCode(value) {
 }
 
 const LICENSE_PREFIX = "WHALE-L1";
-const LICENSE_ISSUER = "yingyan-ai";
+const LICENSE_ISSUER = "jingyu-ai";
+const ACCEPTED_LICENSE_ISSUERS = new Set([LICENSE_ISSUER, "yingyan-ai"]);
 const DEFAULT_LICENSE_HOURS = 10;
 const licensePrivateKeyPath = path.join(dataDirectory, "license-signing-private.pem");
 const licensePublicKeyPath = path.join(dataDirectory, "license-signing-public.pem");
@@ -933,7 +934,7 @@ function decodeSignedLicense(code) {
   } catch {
     throw creditError("许可证签名无效或内容已被修改", "CREDIT_LICENSE_SIGNATURE_INVALID", 400);
   }
-  if (payload?.v !== 1 || payload?.iss !== LICENSE_ISSUER || typeof payload?.jti !== "string"
+  if (payload?.v !== 1 || !ACCEPTED_LICENSE_ISSUERS.has(payload?.iss) || typeof payload?.jti !== "string"
     || !Number.isSafeInteger(payload?.amt) || payload.amt <= 0 || !Number.isSafeInteger(payload?.iat)
     || !Number.isSafeInteger(payload?.exp) || !Number.isSafeInteger(payload?.max) || payload.max < 1) {
     throw creditError("许可证载荷无效", "CREDIT_LICENSE_PAYLOAD_INVALID", 400);
