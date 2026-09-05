@@ -26,6 +26,7 @@ import {
   createAuthSession,
   createCharacter,
   createDigitalHumanRecord,
+  createLongVideoProject,
   createDeviceBoundUser,
   bindDeviceIdentity,
   createMaterial,
@@ -34,6 +35,7 @@ import {
   deleteAsset,
   deleteCharacter,
   deleteDigitalHumanRecord,
+  deleteLongVideoProject,
   deleteImageRun,
   deleteMaterial,
   deleteVideoRun,
@@ -46,6 +48,7 @@ import {
   getDatabaseStats,
   getDeviceBinding,
   getDigitalHumanRecord,
+  getLongVideoProject,
   hasBoundAdminIdentity,
   getImageRun,
   getMaterial,
@@ -68,6 +71,7 @@ import {
   saveKnowledgeEntry,
   updateKnowledgeEntryStatus,
   listDigitalHumanRecords,
+  listLongVideoProjects,
   listImageRuns,
   listConversations,
   listMaterials,
@@ -87,6 +91,7 @@ import {
   revokeAuthSession,
   updateCharacter,
   updateDigitalHumanRecord,
+  updateLongVideoProject,
   updateAudioTranscriptionRun,
   updateMaterial,
   updateVideoRun,
@@ -1200,10 +1205,30 @@ function summarizeVideoMedia(media) {
     ...(item.name ? { name: item.name } : {}),
     ...(item.size ? { size: item.size } : {}),
     ...(Number.isFinite(item.durationSeconds) ? { durationSeconds: item.durationSeconds } : {}),
+    ...(Number.isFinite(item.width) ? { width: item.width } : {}),
+    ...(Number.isFinite(item.height) ? { height: item.height } : {}),
     ...(item.mimeType ? { mimeType: item.mimeType } : {}),
     ...(item.uploadedModel ? { uploadedModel: item.uploadedModel } : {}),
     ...(item.expiresAt ? { expiresAt: item.expiresAt } : {}),
   }));
+}
+
+function normalizeVideoMedia(input) {
+  return (Array.isArray(input.media) ? input.media : [])
+    .filter((item) => item?.url?.trim())
+    .map((item) => ({
+      type: item.type,
+      url: item.url.trim(),
+      name: typeof item.name === "string" ? item.name : "",
+      size: Number(item.size) || 0,
+      durationSeconds: item.durationSeconds != null && Number.isFinite(Number(item.durationSeconds)) ? Number(item.durationSeconds) : null,
+      width: item.width != null && Number.isFinite(Number(item.width)) ? Number(item.width) : null,
+      height: item.height != null && Number.isFinite(Number(item.height)) ? Number(item.height) : null,
+      uploadedModel: typeof item.uploadedModel === "string" ? item.uploadedModel : "",
+      mimeType: typeof item.mimeType === "string" ? item.mimeType : "",
+      expiresAt: typeof item.expiresAt === "string" ? item.expiresAt : "",
+      archiveKey: typeof item.archiveKey === "string" ? path.basename(item.archiveKey) : "",
+    }));
 }
 
 function videoInputExtension(item, mimeType) {
@@ -1273,6 +1298,75 @@ function videoModelLimits(model) {
   return { maxDuration: 30, maxReferenceDuration: 15 };
 }
 
+const VIDEO_REPLACEMENT_ANALYSIS_SYSTEM_PROMPT = `你是视频内容替换方案分析器。根据用户填写的替换要求和素材元数据，整理出可审核、可执行的替换计划。不要编造无法从输入确认的事实，不要输出 Markdown，只返回有效 JSON。你的职责是明确原视频与目标素材的分工：原视频默认只提供动作、镜头、构图、光线和节奏；目标素材默认提供需要替换的主体外观。场景来源必须根据用户要求判断，用户没有说明时标记为“待确认”，不要擅自决定。`;
+
+function videoReplacementAnalysisPrompt(input = {}) {
+  const instruction = String(input.instruction || "").trim();
+  const source = input.source || {};
+  const target = input.target || {};
+  return `请整理以下视频内容替换要求：
+
+用户要求：${instruction || "未填写。请给出一份最小安全替换计划，并将场景来源标记为待确认。"}
+原视频：${source.name || "未命名"}，${source.durationSeconds ? `${source.durationSeconds} 秒，` : ""}${source.width && source.height ? `${source.width}×${source.height}，` : ""}${source.mimeType || "视频"}
+目标素材：${target.name || "未命名"}，${target.width && target.height ? `${target.width}×${target.height}，` : ""}${target.mimeType || "图片"}
+
+返回严格 JSON：
+{
+  "summary": "一句话说明本次替换目标",
+  "target": "需要替换的主体或区域",
+  "sceneSource": "以目标素材为准 / 以原视频为准 / 待确认",
+  "preserve": ["必须保持的内容"],
+  "change": ["允许或要求修改的内容"],
+  "forbid": ["禁止出现的内容"],
+  "tracking": "主体跟踪建议",
+  "confidence": "高 / 中 / 低",
+  "prompt": "一段可直接交给视频模型的完整中文提示词"
+}
+要求：prompt 必须明确图1是目标素材、视频1是动作与镜头参考；不要写逐秒时间表；除非用户明确要求，否则不要添加具体道具动作。`;
+}
+
+async function analyzeVideoReplacement(input, { onCallStart = null } = {}) {
+  const provider = getProvider({ includeSecret: true });
+  if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
+  const model = typeof input.model === "string" && input.model.trim() ? input.model.trim() : "qwen3.8-flash";
+  const startedAt = Date.now();
+  const payload = {
+    model,
+    messages: [
+      { role: "system", content: VIDEO_REPLACEMENT_ANALYSIS_SYSTEM_PROMPT },
+      { role: "user", content: videoReplacementAnalysisPrompt(input) },
+    ],
+    temperature: 0.15,
+    top_p: 0.8,
+    max_tokens: 1800,
+    response_format: { type: "json_object" },
+  };
+  onCallStart?.();
+  const upstream = await openCompletion(provider, payload);
+  const responsePayload = await upstream.json().catch(() => ({}));
+  if (!upstream.ok) throw upstreamError(responsePayload, upstream.status);
+  const parsed = parseModelJson(responsePayload.choices?.[0]?.message?.content, "替换要求分析");
+  const arrayOrFallback = (value, fallback) => Array.isArray(value) ? value.filter(Boolean).map(String).slice(0, 12) : fallback;
+  const result = {
+    summary: String(parsed.summary || "").trim(),
+    target: String(parsed.target || "").trim(),
+    sceneSource: String(parsed.sceneSource || "待确认").trim(),
+    preserve: arrayOrFallback(parsed.preserve, []),
+    change: arrayOrFallback(parsed.change, []),
+    forbid: arrayOrFallback(parsed.forbid, []),
+    tracking: String(parsed.tracking || "保持主体在镜头中的位置、比例和遮挡关系").trim(),
+    confidence: ["高", "中", "低"].includes(parsed.confidence) ? parsed.confidence : "中",
+    prompt: String(parsed.prompt || "").trim(),
+  };
+  return {
+    result,
+    model,
+    usage: responsePayload.usage || null,
+    latencyMs: Date.now() - startedAt,
+    requestId: requestIdFrom(upstream),
+  };
+}
+
 function buildVideoRequest(input, provider) {
   const model = typeof input.model === "string" ? input.model.trim() : "";
   if (!model) throw new Error("请输入视频模型 ID");
@@ -1282,19 +1376,7 @@ function buildVideoRequest(input, provider) {
   const mode = typeof input.mode === "string" ? input.mode : "text";
   const region = typeof input.region === "string" ? input.region : "cn-beijing";
   const endpoints = videoEndpoints(provider, region);
-  const media = (Array.isArray(input.media) ? input.media : [])
-    .filter((item) => item?.url?.trim())
-    .map((item) => ({
-      type: item.type,
-      url: item.url.trim(),
-      name: typeof item.name === "string" ? item.name : "",
-      size: Number(item.size) || 0,
-      durationSeconds: item.durationSeconds != null && Number.isFinite(Number(item.durationSeconds)) ? Number(item.durationSeconds) : null,
-      uploadedModel: typeof item.uploadedModel === "string" ? item.uploadedModel : "",
-      mimeType: typeof item.mimeType === "string" ? item.mimeType : "",
-      expiresAt: typeof item.expiresAt === "string" ? item.expiresAt : "",
-      archiveKey: typeof item.archiveKey === "string" ? path.basename(item.archiveKey) : "",
-    }));
+  const media = normalizeVideoMedia(input);
   if (!prompt && !media.length) throw new Error("prompt 与 media 至少填写一项");
   for (const item of media) {
     if (!VIDEO_MEDIA_TYPES.has(item.type)) throw new Error(`不支持的 media.type：${item.type}`);
@@ -1429,8 +1511,20 @@ async function writeUploadToTemporaryFile(request, maxBytes, { directory = os.tm
 
 function publicAudioTranscriptionRun(run) {
   if (!run) return null;
-  const { sourceLocalFile, ...publicRun } = run;
-  return { ...publicRun, sourceArchived: Boolean(sourceLocalFile) };
+  // The backend keeps the task endpoint so it can resume polling after a
+  // restart, but the renderer has no reason to receive it. Returning it
+  // would expose an internal/provider URL alongside the otherwise redacted
+  // result payload. Polling always goes through the authenticated run-id
+  // route instead.
+  const { sourceLocalFile, queryEndpoint, ...publicRun } = run;
+  // Older rows may contain a signed transcription URL from before the
+  // redaction guard was added.  Sanitize on every read as well as on write so
+  // a restart cannot leak that URL back to the renderer.
+  return {
+    ...publicRun,
+    response: stripTemporaryUrls(publicRun.response),
+    sourceArchived: Boolean(sourceLocalFile),
+  };
 }
 
 function decodeAudioParameters(value) {
@@ -1504,28 +1598,73 @@ function audioTaskStatus(value) {
   return "queued";
 }
 
+function audioTaskStatusFromPayload(payload) {
+  const candidate = [
+    payload?.output?.task_status,
+    payload?.output?.taskStatus,
+    payload?.task_status,
+    payload?.taskStatus,
+    payload?.output?.status,
+    payload?.data?.task_status,
+    payload?.data?.taskStatus,
+    payload?.data?.status,
+    payload?.status,
+  ].find((value) => value != null && String(value).trim());
+  return audioTaskStatus(candidate);
+}
+
 function stripTemporaryUrls(value) {
   if (Array.isArray(value)) return value.map(stripTemporaryUrls);
   if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => /(?:^|_)url$/i.test(key)
+  return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => /(?:url|uri)$/i.test(key)
     ? [[key, item ? "<temporary URL omitted>" : item]]
     : [[key, stripTemporaryUrls(item)]]));
 }
 
 function parseFileTranscription(payload) {
-  const transcripts = Array.isArray(payload?.transcripts) ? payload.transcripts : [];
-  const sentences = transcripts.flatMap((transcript) => Array.isArray(transcript?.sentences) ? transcript.sentences : []);
-  const text = transcripts.map((transcript) => transcript?.text || "").filter(Boolean).join("\n")
-    || sentences.map((sentence) => sentence?.text || "").filter(Boolean).join("")
-    || String(payload?.text || payload?.output?.text || "");
+  const candidates = [
+    payload,
+    payload?.output,
+    payload?.output?.result,
+    payload?.result,
+    payload?.data,
+  ].filter((item) => item && typeof item === "object");
+  const transcripts = candidates.flatMap((item) => Array.isArray(item.transcripts) ? item.transcripts : []);
+  const directSentences = candidates.flatMap((item) => Array.isArray(item.sentences) ? item.sentences : []);
+  const sentences = [
+    ...transcripts.flatMap((transcript) => Array.isArray(transcript?.sentences) ? transcript.sentences : []),
+    ...directSentences,
+  ].filter((sentence, index, values) => values.indexOf(sentence) === index);
+  const textFrom = (value) => {
+    if (typeof value === "string" || typeof value === "number") return String(value);
+    if (value && typeof value === "object") return textFrom(value.text ?? value.sentence ?? value.content);
+    return "";
+  };
+  const text = transcripts.map((transcript) => textFrom(transcript?.text ?? transcript?.transcript)).filter(Boolean).join("\n")
+    || sentences.map((sentence) => textFrom(sentence)).filter(Boolean).join("")
+    || String(payload?.text || payload?.output?.text || payload?.output?.result?.text || payload?.result?.text || "");
   return {
     transcriptText: text.trim(),
-    segments: sentences.map((sentence) => ({
-      start: Number.isFinite(Number(sentence.begin_time)) ? Number(sentence.begin_time) : null,
-      end: Number.isFinite(Number(sentence.end_time)) ? Number(sentence.end_time) : null,
-      text: sentence.text || "",
-      ...(sentence.speaker_id !== undefined ? { speakerId: sentence.speaker_id } : {}),
-    })),
+    segments: sentences.map((sentence) => {
+      const hasMillisecondFields = sentence?.begin_time != null || sentence?.end_time != null
+        || sentence?.start_ms != null || sentence?.end_ms != null;
+      const start = sentence?.begin_time ?? sentence?.start_ms ?? sentence?.beginTime ?? sentence?.start ?? null;
+      const end = sentence?.end_time ?? sentence?.end_ms ?? sentence?.endTime ?? sentence?.end ?? null;
+      return {
+        start: Number.isFinite(Number(start)) ? Number(start) : null,
+        end: Number.isFinite(Number(end)) ? Number(end) : null,
+        text: textFrom(sentence),
+        // Filetrans's begin/end values are milliseconds.  Preserve an
+        // explicit provider marker for aliases, while leaving generic
+        // start/end values conservative for adapters that use seconds.
+        ...(hasMillisecondFields ? { timeUnit: "ms" } : sentence?.timeUnit || sentence?.time_unit
+          ? { timeUnit: sentence.timeUnit || sentence.time_unit }
+          : {}),
+        ...(sentence?.speaker_id !== undefined || sentence?.speakerId !== undefined
+          ? { speakerId: sentence.speaker_id ?? sentence.speakerId }
+          : {}),
+      };
+    }),
   };
 }
 
@@ -1536,11 +1675,14 @@ async function refreshAudioTranscriptionTask(id) {
   if (!run) throw apiError("音频转写记录不存在", 404, "AUDIO_RUN_NOT_FOUND");
   if (!run.taskId || !run.queryEndpoint || ["completed", "failed"].includes(run.taskStatus)) return run;
   const upstream = await fetch(run.queryEndpoint, {
-    headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json", "X-DashScope-Async": "enable" },
+    // The async header belongs only on task submission. Sending it while
+    // querying a task makes Bailian reject the request as an unsupported
+    // asynchronous call for some API users.
+    headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json" },
   });
   const payload = await upstream.json().catch(() => ({}));
   if (!upstream.ok) throw upstreamError(payload, upstream.status);
-  const status = audioTaskStatus(payload?.output?.task_status);
+  const status = audioTaskStatusFromPayload(payload);
   const common = {
     taskStatus: status,
     response: { creation: run.response?.creation || null, latest: stripTemporaryUrls(payload) },
@@ -1555,16 +1697,30 @@ async function refreshAudioTranscriptionTask(id) {
       errorMessage: status === "failed" ? payload?.output?.message || payload?.message || "长音频转写失败" : null,
     });
   }
+  const inlineResult = payload?.output?.result && typeof payload.output.result === "object"
+    && !Array.isArray(payload.output.result) && (payload.output.result.transcripts || payload.output.result.sentences || payload.output.result.text)
+    ? payload.output.result
+    : payload?.result && typeof payload.result === "object"
+      && !Array.isArray(payload.result) && (payload.result.transcripts || payload.result.sentences || payload.result.text)
+      ? payload.result
+      : null;
   const resultUrl = payload?.output?.result?.transcription_url
-    || payload?.output?.results?.find((item) => item?.transcription_url)?.transcription_url;
-  if (!resultUrl) return updateAudioTranscriptionRun(id, { ...common, taskStatus: "failed", errorCode: "TRANSCRIPTION_URL_MISSING", errorMessage: "任务已完成，但没有返回转写结果地址" });
-  const resultResponse = await fetch(resultUrl);
-  const resultPayload = await resultResponse.json().catch(() => ({}));
-  if (!resultResponse.ok) throw upstreamError(resultPayload, resultResponse.status);
+    || payload?.output?.result?.transcriptionUrl
+    || payload?.output?.result?.result_url
+    || payload?.output?.result?.resultUrl
+    || payload?.output?.results?.find((item) => item?.transcription_url || item?.transcriptionUrl)?.transcription_url
+    || payload?.output?.results?.find((item) => item?.transcription_url || item?.transcriptionUrl)?.transcriptionUrl;
+  if (!resultUrl && !inlineResult) return updateAudioTranscriptionRun(id, { ...common, taskStatus: "failed", errorCode: "TRANSCRIPTION_URL_MISSING", errorMessage: "任务已完成，但没有返回转写结果地址" });
+  let resultPayload = inlineResult;
+  if (resultUrl) {
+    const resultResponse = await fetch(resultUrl);
+    resultPayload = await resultResponse.json().catch(() => ({}));
+    if (!resultResponse.ok) throw upstreamError(resultPayload, resultResponse.status);
+  }
   const parsed = parseFileTranscription(resultPayload);
   return updateAudioTranscriptionRun(id, {
     ...common,
-    response: { ...common.response, result: resultPayload },
+    response: { ...common.response, result: stripTemporaryUrls(resultPayload) },
     transcriptText: parsed.transcriptText,
     segments: parsed.segments,
     errorCode: null,
@@ -1788,7 +1944,7 @@ async function finishAudioRealtimeSession(session) {
       sourceDurationMs: durationMs, sourceLocalFile: session.localFile,
       request: { transport: session.transport, endpoint: session.endpoint.replace(/^wss:/, "https:"), audio: { format: "pcm16", sampleRate: 16000, channels: 1 } },
       parameters: session.parameters,
-      response: { events: session.events, finished: session.finished },
+      response: stripTemporaryUrls({ events: session.events, finished: session.finished }),
       transcriptText,
       latencyMs: Date.now() - new Date(session.createdAt).getTime(),
       errorCode: session.error ? "REALTIME_TRANSCRIPTION_FAILED" : null,
@@ -1881,7 +2037,7 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
       if (!taskId) throw new Error("长音频任务已提交，但响应中没有 task_id");
       return publicAudioTranscriptionRun(saveAudioTranscriptionRun({
         id: runId, ownerUserId, providerKey: providerTemplate.id, model, mode,
-        taskStatus: audioTaskStatus(payload?.output?.task_status), taskId,
+        taskStatus: audioTaskStatusFromPayload(payload), taskId,
         queryEndpoint: `${workspace.host}/api/v1/tasks/${encodeURIComponent(taskId)}`,
         sourceName, sourceMimeType, sourceByteSize: receivedBytes,
         sourceDurationMs: Number.isFinite(sourceDurationMs) && sourceDurationMs > 0 ? Math.round(sourceDurationMs) : null,
@@ -1976,7 +2132,7 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
       sourceLocalFile: localFile,
       request: requestSummary,
       parameters,
-      response: payload,
+      response: stripTemporaryUrls(payload),
       transcriptText,
       segments: Array.isArray(payload?.segments) ? payload.segments : [],
       usage: payload?.usage || null,
@@ -2000,7 +2156,7 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
       sourceLocalFile: localFileAvailable ? localFile : null,
       request: requestSummary,
       parameters,
-      response: error.upstreamPayload || null,
+      response: stripTemporaryUrls(error.upstreamPayload || null),
       latencyMs,
       errorCode: error.code || "AUDIO_TRANSCRIPTION_FAILED",
       errorMessage: error.message,
@@ -2016,7 +2172,7 @@ async function uploadVideoAsset(request) {
   const model = decodeUploadHeader(request.headers["x-upload-model"]).trim();
   if (!model) throw new Error("上传前请填写视频模型 ID");
   const region = decodeUploadHeader(request.headers["x-upload-region"], "cn-beijing");
-  if (!VIDEO_REGIONS.has(region)) throw new Error("region 不是 Wan 3.0 支持的地域");
+  if (!VIDEO_REGIONS.has(region)) throw new Error("region 不是当前视频服务支持的地域");
   const name = decodeUploadHeader(request.headers["x-upload-name"], "upload.bin").slice(-180);
   const mediaType = decodeUploadHeader(request.headers["x-upload-media-type"], "file");
   if (!VIDEO_MEDIA_TYPES.has(mediaType) || mediaType === "link") throw new Error("不支持的本地上传类型");
@@ -2073,6 +2229,56 @@ async function uploadVideoAsset(request) {
     try { fs.rmSync(temporaryPath, { force: true }); } catch (error) {
       console.warn(`[video-upload] temporary cleanup: ${error.message}`);
     }
+  }
+}
+
+async function uploadLongVideoProjectMedia(request, project, ownerUserId) {
+  const role = decodeUploadHeader(request.headers["x-long-video-role"], "source").trim().toLowerCase();
+  if (!["source", "material"].includes(role)) throw apiError("长视频素材类型不受支持", 400, "LONG_VIDEO_MEDIA_ROLE_INVALID");
+  const name = decodeUploadHeader(request.headers["x-upload-name"], "upload.bin").slice(-240);
+  const mimeType = String(request.headers["content-type"] || "application/octet-stream").split(";")[0].trim();
+  const maxBytes = role === "source" ? 500 * 1024 * 1024 : 100 * 1024 * 1024;
+  const declaredSize = Number(request.headers["x-upload-size"]) || Number(request.headers["content-length"]) || 0;
+  if (declaredSize > maxBytes) throw apiError(`长视频${role === "source" ? "参考视频" : "目标素材"}不能超过 ${Math.round(maxBytes / 1024 / 1024)}MB`, 400, "LONG_VIDEO_MEDIA_TOO_LARGE");
+  if (role === "source" && !/^video\//i.test(mimeType)) throw apiError("参考视频必须是视频文件", 400, "LONG_VIDEO_SOURCE_TYPE_INVALID");
+  const { temporaryPath, receivedBytes } = await writeUploadToTemporaryFile(request, maxBytes, {
+    directory: storageInfo.longVideoDirectory,
+    prefix: `${project.id}-${role}`,
+  });
+  const localFile = `${project.id}-${crypto.randomUUID()}.${videoInputExtension({ name }, mimeType)}`;
+  const finalPath = path.join(storageInfo.longVideoDirectory, localFile);
+  try {
+    fs.renameSync(temporaryPath, finalPath);
+    fs.chmodSync(finalPath, 0o600);
+    const current = getLongVideoProject(project.id, ownerUserId);
+    if (!current) throw apiError("长视频仿创项目不存在", 404, "LONG_VIDEO_PROJECT_NOT_FOUND");
+    const { id, ownerUserId: _owner, createdAt: _created, updatedAt: _updated, ...record } = current;
+    const media = {
+      id: decodeUploadHeader(request.headers["x-long-video-media-id"], crypto.randomUUID()).slice(0, 120),
+      role,
+      name,
+      mimeType,
+      size: receivedBytes,
+      localFile,
+      uploadedAt: new Date().toISOString(),
+    };
+    if (role === "source") {
+      if (record.source?.localFile) {
+        try { fs.rmSync(path.join(storageInfo.longVideoDirectory, path.basename(record.source.localFile)), { force: true }); } catch {}
+      }
+      record.source = { ...(record.source || {}), ...media };
+    } else {
+      const materials = Array.isArray(record.materials) ? record.materials.filter((item) => item?.id !== media.id) : [];
+      materials.push(media);
+      record.materials = materials.slice(-20);
+    }
+    const updated = updateLongVideoProject(project.id, ownerUserId, record);
+    return { project: updated, media: role === "source" ? updated?.source : updated?.materials?.find((item) => item.id === media.id) };
+  } catch (error) {
+    try { fs.rmSync(finalPath, { force: true }); } catch {}
+    throw error;
+  } finally {
+    try { fs.rmSync(temporaryPath, { force: true }); } catch {}
   }
 }
 
@@ -2151,7 +2357,7 @@ async function refreshVideoTask(id) {
   const updated = updateVideoRun(id, {
     taskStatus,
     response: { creation: run.response?.creation || run.response?.latest || null, latest: payload },
-    videoUrl: output.video_url || run.videoUrl,
+    videoUrl: output.video_url || output.results?.video_url || output.result?.video_url || run.videoUrl,
     usage: payload.usage || run.usage,
     latencyMs,
     requestId: payload.request_id || requestIdFrom(upstream) || run.requestId,
@@ -2649,6 +2855,7 @@ function routeAction(request, url) {
   if (url.pathname === "/api/images/generate") return "model.image.generate";
   if (url.pathname === "/api/images/decompose") return "model.image.decompose";
   if (url.pathname === "/api/videos/tasks") return "model.video.generate";
+  if (url.pathname === "/api/video-replacement/analyze") return "model.text.video_replacement_analyze";
   if (url.pathname === "/api/chat" || url.pathname === "/api/chat/stream") return "model.text.generate";
   if (url.pathname === "/api/audio/transcriptions") return "model.audio.transcribe";
   if (request.method === "DELETE" && url.pathname.startsWith("/api/assets/")) return "asset.delete";
@@ -2735,10 +2942,18 @@ function sanitizeCollectorQuality(value) {
 
 function sanitizeCollectorAsset(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const localUrl = collectorRecordLocalUrl(value.localUrl);
-  if (!localUrl) return null;
+  const rawLocalUrl = collectorRecordLocalUrl(value.localUrl);
+  if (!rawLocalUrl) return null;
+  const protocolMatch = /^yingyan-media:\/\/asset\/([a-f0-9]{64})\.(?:mp4|webm|mov)$/.exec(rawLocalUrl);
+  const apiMatch = /^\/api\/collector\/media\/([a-f0-9]{64})$/.exec(rawLocalUrl);
+  const assetId = protocolMatch?.[1] || apiMatch?.[1] || "";
+  if (!assetId) return null;
+  // Persist one renderer-safe URL for both Electron and web deployments. The
+  // API route resolves Electron's app-local file only after checking the
+  // authenticated owner's saved collection record.
+  const localUrl = `/api/collector/media/${assetId}`;
   return {
-    id: /^[a-f0-9]{64}$/.test(String(value.id || "")) ? String(value.id) : "",
+    id: assetId,
     localUrl,
     fileName: collectorRecordText(value.fileName, 180),
     mimeType: ["video/mp4", "video/webm", "video/quicktime"].includes(value.mimeType) ? value.mimeType : "video/mp4",
@@ -2860,6 +3075,24 @@ function assertBreakdownPayload(body, kind) {
   inspect(body);
   if (kind === "record" && !String(body.stableKey || body.sourceName || "").trim()) throw new Error("拆解记录缺少视频标识");
   if (kind === "knowledge" && !String(body.title || body.summary || "").trim()) throw new Error("知识条目缺少内容");
+}
+
+function assertLongVideoProjectPayload(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("长视频仿创项目数据格式不正确");
+  const inspect = (value, depth = 0) => {
+    if (depth > 8 || value == null) return;
+    if (typeof value === "string") {
+      if (value.length > 120_000 || /^data:/i.test(value)) throw new Error("长视频项目不能包含内联文件数据");
+      return;
+    }
+    if (Array.isArray(value)) return value.slice(0, 200).forEach((item) => inspect(item, depth + 1));
+    if (typeof value === "object") return Object.entries(value).slice(0, 240).forEach(([key, item]) => {
+      if (/token|cookie|authorization|api.?key|secret/i.test(key)) throw new Error("长视频项目包含受限字段");
+      inspect(item, depth + 1);
+    });
+  };
+  inspect(body);
+  if (body.prompt && String(body.prompt).length > 20_000) throw new Error("仿创提示词不能超过 20000 个字符");
 }
 
 function recordModelCallStart(context, action, operationId, targetType, details) {
@@ -3255,6 +3488,91 @@ export async function handleApi(request, response) {
       return json(response, 200, { records: listVideoBreakdownRecords(context.session.user.id, url.searchParams.get("limit") || 50) });
     }
 
+    if (request.method === "GET" && url.pathname === "/api/long-video/projects") {
+      return json(response, 200, { projects: listLongVideoProjects(context.session.user.id, url.searchParams.get("limit") || 50) });
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/long-video/projects") {
+      let body = {};
+      const project = await audited(context, {
+        action: "long_video.project.create",
+        targetType: "long_video_project",
+        targetId: () => body.id || null,
+        details: () => ({ billableCall: false }),
+      }, async () => {
+        body = await readBody(request);
+        assertLongVideoProjectPayload(body);
+        return createLongVideoProject({ id: body.id, ownerUserId: context.session.user.id, record: body });
+      });
+      return json(response, 201, { project });
+    }
+
+    const longVideoProjectMatch = url.pathname.match(/^\/api\/long-video\/projects\/([^/]+)$/);
+    if (request.method === "PUT" && longVideoProjectMatch) {
+      const id = decodeURIComponent(longVideoProjectMatch[1]);
+      let body = {};
+      const current = getLongVideoProject(id, context.session.user.id);
+      if (!current) return json(response, 404, { error: "长视频仿创项目不存在" });
+      const project = await audited(context, {
+        action: "long_video.project.update",
+        targetType: "long_video_project",
+        targetId: id,
+        details: () => ({ billableCall: false, stage: body.stage || null }),
+      }, async () => {
+        body = await readBody(request);
+        assertLongVideoProjectPayload(body);
+        const { id: _id, ownerUserId: _owner, createdAt: _created, updatedAt: _updated, ...record } = body;
+        return updateLongVideoProject(id, context.session.user.id, record);
+      });
+      return json(response, 200, { project });
+    }
+
+    const longVideoUploadMatch = url.pathname.match(/^\/api\/long-video\/projects\/([^/]+)\/upload$/);
+    if (request.method === "POST" && longVideoUploadMatch) {
+      const id = decodeURIComponent(longVideoUploadMatch[1]);
+      const project = requireOwnedRecord(context, getLongVideoProject(id, context.session.user.id), "长视频仿创项目");
+      const result = await audited(context, {
+        action: "long_video.project.media.upload",
+        targetType: "long_video_project",
+        targetId: id,
+        details: () => ({
+          role: decodeUploadHeader(request.headers["x-long-video-role"], "source"),
+          name: decodeUploadHeader(request.headers["x-upload-name"], "upload.bin"),
+          size: Number(request.headers["x-upload-size"]) || null,
+          billableCall: false,
+        }),
+      }, () => uploadLongVideoProjectMedia(request, project, context.session.user.id));
+      return json(response, 200, result);
+    }
+
+    const longVideoMediaMatch = url.pathname.match(/^\/api\/long-video\/projects\/([^/]+)\/media\/([^/]+)$/);
+    if (request.method === "GET" && longVideoMediaMatch) {
+      const project = requireOwnedRecord(context, getLongVideoProject(decodeURIComponent(longVideoMediaMatch[1]), context.session.user.id), "长视频仿创项目");
+      const mediaId = decodeURIComponent(longVideoMediaMatch[2]);
+      const media = mediaId === "source"
+        ? project.source
+        : (project.materials || []).find((item) => item?.id === mediaId);
+      return sendLibraryMedia(request, response, media, storageInfo.longVideoDirectory, "长视频素材");
+    }
+
+    if (request.method === "DELETE" && longVideoProjectMatch) {
+      const id = decodeURIComponent(longVideoProjectMatch[1]);
+      const current = requireOwnedRecord(context, getLongVideoProject(id, context.session.user.id), "长视频仿创项目");
+      await audited(context, {
+        action: "long_video.project.delete",
+        targetType: "long_video_project",
+        targetId: id,
+        details: () => ({ title: current.title || "", billableCall: false }),
+      }, async () => {
+        if (!deleteLongVideoProject(id, context.session.user.id)?.deleted) {
+          const error = new Error("长视频仿创项目不存在");
+          error.statusCode = 404;
+          throw error;
+        }
+      });
+      return json(response, 200, { ok: true, id });
+    }
+
     if (request.method === "POST" && url.pathname === "/api/video-breakdown/records") {
       let body = {};
       const record = await audited(context, {
@@ -3366,17 +3684,41 @@ export async function handleApi(request, response) {
       const id = url.pathname.split("/").pop();
       const media = webDataCollector.mediaForOwner(context.session.user.id, id)
         || xiaohongshuWebCollector.mediaForOwner(context.session.user.id, id);
-      if (!media) return json(response, 404, { error: "提取视频不存在", code: "COLLECTOR_MEDIA_NOT_FOUND" });
+      // Electron archives the same verified bytes in its app-local collector
+      // directory and historically returned a `yingyan-media://` URL. Map
+      // that asset to the authenticated API only when the current user's
+      // persisted record owns the exact asset id; never expose the bare media
+      // directory or accept a caller-supplied path.
+      const desktopRecord = !media
+        ? listCollectorRecords(context.session.user.id, 100).find((record) => (
+          [record.result?.localAsset, record.result?.downloadAsset].some((asset) => (
+            new RegExp(`^(?:yingyan-media://asset/${id}\\.(?:mp4|webm|mov)|/api/collector/media/${id})$`).test(String(asset?.localUrl || ""))
+          ))
+        ))
+        : null;
+      const desktopAsset = desktopRecord
+        ? [desktopRecord.result?.localAsset, desktopRecord.result?.downloadAsset]
+          .find((asset) => new RegExp(`^(?:yingyan-media://asset/${id}\\.(?:mp4|webm|mov)|/api/collector/media/${id})$`).test(String(asset?.localUrl || "")))
+        : null;
+      const desktopExtension = desktopAsset?.fileName?.match(/\.(mp4|webm|mov)$/i)?.[1]
+        || (String(desktopAsset?.localUrl || "").match(/\.(mp4|webm|mov)$/i)?.[1])
+        || (desktopAsset?.mimeType === "video/webm" ? "webm" : desktopAsset?.mimeType === "video/quicktime" ? "mov" : "mp4");
+      const desktopFileName = desktopAsset ? `${id}.${desktopExtension}` : "";
+      const desktopFilePath = desktopFileName ? path.join(storageInfo.dataDirectory, "collector-media", desktopFileName) : "";
+      const resolvedMedia = media || (desktopAsset && fs.existsSync(desktopFilePath)
+        ? { id, fileName: desktopFileName, filePath: desktopFilePath, mimeType: desktopAsset.mimeType || "video/mp4" }
+        : null);
+      if (!resolvedMedia) return json(response, 404, { error: "提取视频不存在", code: "COLLECTOR_MEDIA_NOT_FOUND" });
       const requestedName = String(url.searchParams.get("filename") || "").trim().slice(0, 180);
-      const extension = path.extname(media.fileName);
+      const extension = path.extname(resolvedMedia.fileName);
       const attachmentName = url.searchParams.get("download") === "1"
         ? `${requestedName || "提取视频"}${requestedName.toLowerCase().endsWith(extension) ? "" : extension}`
         : "";
       return sendLibraryMedia(
         request,
         response,
-        { localFile: media.fileName, mimeType: media.mimeType },
-        path.dirname(media.filePath),
+        { localFile: resolvedMedia.fileName, mimeType: resolvedMedia.mimeType },
+        path.dirname(resolvedMedia.filePath),
         "提取视频",
         attachmentName,
       );
@@ -4072,6 +4414,50 @@ export async function handleApi(request, response) {
         return createVideoTask(body, context.session.user.id, {
           onCallStart: () => {
             recordModelCallStart(context, "model.video.generate", operationId, "video_run", videoAuditDetails(body));
+            providerCallAttempted = true;
+          },
+        });
+      });
+      return json(response, 200, result);
+    }
+    if (request.method === "POST" && url.pathname === "/api/video-replacement/analyze") {
+      let body = {};
+      const operationId = crypto.randomUUID();
+      let providerCallAttempted = false;
+      const result = await audited(context, {
+        action: "model.text.video_replacement_analyze",
+        targetType: "video_replacement_analysis",
+        targetId: operationId,
+        details: (created) => ({
+          phase: "finished",
+          operationId,
+          providerCallAttempted,
+          billableCall: providerCallAttempted,
+          model: created?.model || body.model || "qwen3.8-flash",
+          source: {
+            name: body.source?.name || null,
+            durationSeconds: Number(body.source?.durationSeconds) || null,
+            mimeType: body.source?.mimeType || null,
+          },
+          target: {
+            name: body.target?.name || null,
+            mimeType: body.target?.mimeType || null,
+          },
+          instructionLength: String(body.instruction || "").length,
+          usage: created?.usage || null,
+          latencyMs: created?.latencyMs || null,
+          requestId: created?.requestId || null,
+        }),
+      }, async () => {
+        body = await readBody(request);
+        return analyzeVideoReplacement(body, {
+          onCallStart: () => {
+            recordModelCallStart(context, "model.text.video_replacement_analyze", operationId, "video_replacement_analysis", {
+              model: body.model || "qwen3.8-flash",
+              source: { name: body.source?.name || null, durationSeconds: Number(body.source?.durationSeconds) || null, mimeType: body.source?.mimeType || null },
+              target: { name: body.target?.name || null, mimeType: body.target?.mimeType || null },
+              instructionLength: String(body.instruction || "").length,
+            });
             providerCallAttempted = true;
           },
         });

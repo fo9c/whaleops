@@ -5,7 +5,7 @@ import {
   Play, RefreshCw, Settings2, Sparkles, UploadCloud, Video,
   Trash2, TriangleAlert, WandSparkles, X, Zap,
 } from "lucide-react";
-import { apiRequest, fetchAuthenticatedMedia, getProvider } from "./api.js";
+import { apiRequest, createClientId, fetchAuthenticatedMedia, getProvider } from "./api.js";
 import { newestFirst, visibleVideoTasks } from "./video-gallery-order.js";
 import { AssetDetail, useAssetMediaUrl } from "./AssetLibrary.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
@@ -74,7 +74,7 @@ function modelLimits(modelId) {
 }
 
 function makeMedia(type) {
-  return { id: crypto.randomUUID(), type, url: "", name: "", size: 0, durationSeconds: null, uploadedModel: "", uploadError: "", validationError: "" };
+  return { id: createClientId(), type, url: "", name: "", size: 0, durationSeconds: null, uploadedModel: "", uploadError: "", validationError: "" };
 }
 
 function initialMedia(mode) {
@@ -169,12 +169,12 @@ function DirectMediaTile({ item, index, canRemove, uploading, onRemove, onSelect
   const durationLabel = Number.isFinite(item.durationSeconds) ? `${item.durationSeconds.toFixed(1)}s` : "";
   return <article className={`video-direct-media-tile ${hasValue ? "has-value" : "empty"} ${itemError ? "has-error" : ""}`}>
     <button type="button" disabled={uploading} onClick={() => onSelectFile()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onSelectFile(event.dataTransfer.files?.[0]); }} aria-label={item.url ? `更换${config.label} ${index + 1}` : `上传${config.label} ${index + 1}`}>
-      {showImage ? <img src={item.url} alt={`${config.label} ${index + 1}`}/> : <span>{uploading ? <LoaderCircle className="rotating"/> : <Icon/>}<b>{uploading ? "正在读取并上传" : item.validationError || boundModelError ? "素材不符合当前模型" : item.uploadError ? "上传失败，点击重试" : config.label}</b><small>{itemError || item.name || "拖入文件或点击选择"}</small></span>}
+      {showImage ? <img src={item.url} alt={`${config.label} ${index + 1}`}/> : <span>{uploading ? <LoaderCircle className="rotating"/> : <Icon/>}<b>{uploading ? "正在读取并上传" : item.validationError || boundModelError ? "素材不符合当前模型" : item.uploadError ? "上传失败，点击重试" : config.label}</b><small title={itemError || item.name || "拖入文件或点击选择"}>{itemError || item.name || "拖入文件或点击选择"}</small></span>}
       {hasValue && <i><UploadCloud/>更换</i>}
     </button>
     <em>{referenceName || index + 1}</em>
     {canRemove && <button type="button" className="video-direct-media-remove" aria-label={`移除${config.label} ${index + 1}`} onClick={onRemove}><X/></button>}
-    {item.name && <footer><b>{item.name}</b><small>{[durationLabel, formatBytes(item.size)].filter(Boolean).join(" · ")}</small></footer>}
+    {item.name && <footer><b title={item.name}>{item.name}</b><small>{[durationLabel, formatBytes(item.size)].filter(Boolean).join(" · ")}</small></footer>}
     <input ref={inputRef} className="sr-only" type="file" accept={config.accept} onChange={(event) => { onSelectFile(event.target.files?.[0]); event.target.value = ""; }}/>
   </article>;
 }
@@ -551,7 +551,7 @@ export function VideoGeneration({ notify, openAssets }) {
       }
     }
     const draftRun = {
-      id: `local-${crypto.randomUUID()}`,
+      id: createClientId("local-"),
       local: true,
       taskStatus: "SUBMITTING",
       createdAt: new Date().toISOString(),

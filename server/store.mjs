@@ -12,6 +12,7 @@ const referencesDirectory = path.join(dataDirectory, "references");
 const videoInputsDirectory = path.join(dataDirectory, "video-inputs");
 const audioInputsDirectory = path.join(dataDirectory, "audio-inputs");
 const digitalHumanDirectory = path.join(dataDirectory, "digital-human-inputs");
+const longVideoDirectory = path.join(dataDirectory, "long-video-inputs");
 const materialsDirectory = path.join(dataDirectory, "materials");
 const charactersDirectory = path.join(dataDirectory, "characters");
 
@@ -21,6 +22,7 @@ fs.mkdirSync(referencesDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(videoInputsDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(audioInputsDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(digitalHumanDirectory, { recursive: true, mode: 0o700 });
+fs.mkdirSync(longVideoDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(materialsDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(charactersDirectory, { recursive: true, mode: 0o700 });
 
@@ -307,7 +309,12 @@ database.exec(`
     facts_json TEXT NOT NULL DEFAULT '{}',
     transcript_text TEXT NOT NULL DEFAULT '',
     segments_json TEXT NOT NULL DEFAULT '[]',
+    transcript_segments_json TEXT NOT NULL DEFAULT '[]',
     analysis_status TEXT NOT NULL DEFAULT 'draft' CHECK (analysis_status IN ('draft', 'ready', 'failed')),
+    analysis_stage TEXT NOT NULL DEFAULT 'idle',
+    analysis_error_code TEXT,
+    analysis_error_message TEXT,
+    asr_run_id TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(owner_user_id, stable_key)
@@ -315,6 +322,17 @@ database.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_video_breakdown_owner_updated
   ON video_breakdown_records(owner_user_id, updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS long_video_projects (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+    record_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_long_video_projects_owner_updated
+  ON long_video_projects(owner_user_id, updated_at DESC);
 
   CREATE TABLE IF NOT EXISTS knowledge_entries (
     id TEXT PRIMARY KEY,
@@ -460,6 +478,20 @@ ensureColumn("assets", "owner_user_id", "TEXT");
 ensureColumn("auth_sessions", "client_instance_id", "TEXT");
 ensureColumn("audit_events", "client_instance_id", "TEXT");
 ensureColumn("materials", "source_type", "TEXT NOT NULL DEFAULT 'upload'");
+// Breakdown records were introduced before the asynchronous ASR workflow.
+// Keep these additions idempotent so an existing local database can be opened
+// without a destructive migration while still restoring the richer analysis
+// state on the next save.
+ensureColumn("video_breakdown_records", "transcript_segments_json", "TEXT NOT NULL DEFAULT '[]'");
+ensureColumn("video_breakdown_records", "analysis_stage", "TEXT NOT NULL DEFAULT 'idle'");
+ensureColumn("video_breakdown_records", "analysis_error_code", "TEXT");
+ensureColumn("video_breakdown_records", "analysis_error_message", "TEXT");
+ensureColumn("video_breakdown_records", "asr_run_id", "TEXT");
+// Knowledge review metadata was added after the first persistent schema. Keep
+// opening older local databases safe before the status/update paths reference
+// these columns.
+ensureColumn("knowledge_entries", "reviewed_by_user_id", "TEXT");
+ensureColumn("knowledge_entries", "reviewed_at", "TEXT");
 database.prepare("UPDATE materials SET source_type = 'generated' WHERE source_asset_id IS NOT NULL AND source_type != 'generated'").run();
 
 const audioRunSql = database.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'audio_transcription_runs'").get()?.sql || "";
@@ -1287,6 +1319,22 @@ export function saveProvider(input) {
   return getProvider();
 }
 
+// Packaged desktop builds may provide a one-time provider seed. It is copied
+// into the writable user-data database on first launch; subsequent launches
+// continue using the locally encrypted configuration.
+const providerSeedPath = process.env.YINGYAN_PROVIDER_SEED || "";
+if (!providerRow() && providerSeedPath && fs.existsSync(providerSeedPath)) {
+  try {
+    const seed = JSON.parse(fs.readFileSync(providerSeedPath, "utf8"));
+    if (seed && typeof seed === "object" && typeof seed.apiKey === "string" && seed.apiKey.trim()) {
+      saveProvider(seed);
+    }
+  } catch {
+    // A missing or invalid seed should leave the app usable; Settings can
+    // still configure the provider interactively.
+  }
+}
+
 export function listConversations(ownerUserId = null) {
   const statement = database.prepare(`
     SELECT c.id, c.title, c.model, c.owner_user_id AS ownerUserId,
@@ -1472,31 +1520,178 @@ const BREAKDOWN_COLUMNS = `
   facts_json AS factsJson,
   transcript_text AS transcript,
   segments_json AS segmentsJson,
+  transcript_segments_json AS transcriptSegmentsJson,
   analysis_status AS analysisStatus,
+  analysis_stage AS analysisStage,
+  analysis_error_code AS analysisErrorCode,
+  analysis_error_message AS analysisErrorMessage,
+  asr_run_id AS asrRunId,
   created_at AS createdAt,
   updated_at AS updatedAt
 `;
 
-function sanitizeBreakdownSegments(value) {
-  if (!Array.isArray(value)) return [];
-  return value.slice(0, 200).map((item) => ({
-    id: String(item?.id || crypto.randomUUID()).slice(0, 120),
-    start: Number.isFinite(Number(item?.start)) ? Number(item.start) : 0,
-    end: Number.isFinite(Number(item?.end)) ? Number(item.end) : 0,
-    title: String(item?.title || "").slice(0, 160),
-    tag: String(item?.tag || "").slice(0, 64),
-    summary: String(item?.summary || "").slice(0, 3000),
-    purpose: String(item?.purpose || "").slice(0, 600),
+const BREAKDOWN_ANALYSIS_STAGES = new Set([
+  "idle",
+  "scanning",
+  "queued",
+  "transcribing",
+  "analyzing",
+  "ready",
+  "failed",
+]);
+
+function sanitizeBreakdownValue(value, depth = 0) {
+  if (depth > 10 || value == null) return value == null ? value : null;
+  if (typeof value === "string") {
+    // Data URLs can contain the complete source video/frame and signed URLs
+    // can leak access tokens. They are never useful in a durable breakdown
+    // record, so replace them with a small explicit marker.
+    if (/^data:/i.test(value)) return "<inline media omitted>";
+    return value.slice(0, 120_000);
+  }
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (Array.isArray(value)) return value.slice(0, 500).map((item) => sanitizeBreakdownValue(item, depth + 1));
+  if (typeof value !== "object") return null;
+  return Object.fromEntries(Object.entries(value).slice(0, 300).flatMap(([key, item]) => {
+    if (/(?:token|cookie|authorization|api.?key|password|secret|session)/i.test(key)) return [];
+    if (/(?:url|uri)$/i.test(key) && typeof item === "string") return [[key, "<url omitted>"]];
+    return [[key, sanitizeBreakdownValue(item, depth + 1)]];
   }));
+}
+
+function safeJson(value, fallback) {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return JSON.stringify(fallback);
+  }
+}
+
+function sanitizeBreakdownSegments(value, durationSeconds = null) {
+  if (!Array.isArray(value)) return [];
+  const parsedDuration = Number(durationSeconds);
+  const duration = Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : null;
+  return value.slice(0, 200).map((item, index) => {
+    const rawStart = Number(item?.start);
+    const rawEnd = Number(item?.end);
+    const start = Number.isFinite(rawStart)
+      ? Math.min(duration ?? Number.MAX_SAFE_INTEGER, Math.max(0, rawStart))
+      : 0;
+    const end = Number.isFinite(rawEnd)
+      ? Math.min(duration ?? Number.MAX_SAFE_INTEGER, Math.max(start, rawEnd))
+      : start;
+    const labels = item?.labels && typeof item.labels === "object" && !Array.isArray(item.labels)
+      ? Object.fromEntries(Object.entries(item.labels).slice(0, 30).map(([key, value]) => [String(key).slice(0, 60), String(value ?? "").slice(0, 400)]))
+      : {};
+    const reviewStatus = ["review", "approved", "reconsider", "rejected"].includes(item?.reviewStatus)
+      ? item.reviewStatus
+      : "review";
+    const keepLevel = ["必须保留", "可替换", "加分", "不适合", "待校准"].includes(item?.keepLevel)
+      ? item.keepLevel
+      : "待校准";
+    return {
+      id: String(item?.id || `segment-${index + 1}`).slice(0, 120),
+      start,
+      end,
+      title: String(item?.title || "").slice(0, 160),
+      tag: String(item?.tag || "").slice(0, 64),
+      summary: String(item?.summary || "").slice(0, 3000),
+      purpose: String(item?.purpose || "").slice(0, 600),
+      reviewStatus,
+      keepLevel,
+      ...(item?.reviewNote ? { reviewNote: String(item.reviewNote).slice(0, 1200) } : {}),
+      ...(Object.keys(labels).length ? { labels } : {}),
+      ...(item?.evidence && typeof item.evidence === "object" && !Array.isArray(item.evidence)
+        ? { evidence: sanitizeBreakdownValue(item.evidence) }
+        : {}),
+    };
+  });
+}
+
+function sanitizeTranscriptSegments(value, durationSeconds = null) {
+  if (!Array.isArray(value)) return [];
+  const parsedDuration = Number(durationSeconds);
+  const duration = Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : null;
+  const normalizeUnit = (candidate) => {
+    const unit = String(candidate || "").trim().toLowerCase();
+    if (["ms", "msec", "msecs", "millisecond", "milliseconds"].includes(unit)) return "ms";
+    if (["s", "sec", "secs", "second", "seconds"].includes(unit)) return "s";
+    return "";
+  };
+  const readUnit = (item) => {
+    for (const key of ["timeUnit", "time_unit", "timestampUnit", "timestamp_unit", "unit"]) {
+      const unit = normalizeUnit(item?.[key]);
+      if (unit) return unit;
+    }
+    // Filetrans and several DashScope adapters use these names exclusively
+    // for millisecond timestamps.  Do not leave them in the persisted record
+    // as if they were seconds.
+    if (["begin_time", "end_time", "begin_ms", "end_ms", "start_ms", "end_ms", "startMs", "endMs", "beginMs", "endMs"].some((key) => item?.[key] != null)) return "ms";
+    if (["start_seconds", "end_seconds", "startSeconds", "endSeconds"].some((key) => item?.[key] != null)) return "s";
+    return "s";
+  };
+  const readTimestamp = (item, side) => {
+    const explicitKeys = side === "start"
+      ? ["start_ms", "begin_ms", "startMs", "beginMs", "begin_time", "start_time_ms"]
+      : ["end_ms", "finish_ms", "endMs", "finishMs", "end_time", "end_time_ms"];
+    const explicitSecondsKeys = side === "start" ? ["start_seconds", "startSeconds"] : ["end_seconds", "endSeconds"];
+    for (const key of explicitKeys) {
+      const number = Number(item?.[key]);
+      if (Number.isFinite(number)) return number * 0.001;
+    }
+    for (const key of explicitSecondsKeys) {
+      const number = Number(item?.[key]);
+      if (Number.isFinite(number)) return number;
+    }
+    const keys = side === "start"
+      ? ["start", "begin", "from", "startTime", "beginTime", "start_time"]
+      : ["end", "finish", "to", "endTime", "finishTime", "end_time"];
+    const unit = readUnit(item);
+    for (const key of keys) {
+      const number = Number(item?.[key]);
+      if (Number.isFinite(number)) return number * (unit === "ms" ? 0.001 : 1);
+    }
+    return null;
+  };
+  return value.slice(0, 500).map((item, index) => {
+    const rawStart = readTimestamp(item, "start");
+    const rawEnd = readTimestamp(item, "end");
+    const start = Number.isFinite(rawStart)
+      ? Math.min(duration ?? Number.MAX_SAFE_INTEGER, Math.max(0, rawStart))
+      : 0;
+    const end = Number.isFinite(rawEnd)
+      ? Math.min(duration ?? Number.MAX_SAFE_INTEGER, Math.max(start, rawEnd))
+      : start;
+    const textValue = [item?.text, item?.sentence, item?.content]
+      .map((candidate) => candidate && typeof candidate === "object"
+        ? (candidate.text ?? candidate.content ?? candidate.sentence)
+        : candidate)
+      .find((candidate) => typeof candidate === "string" || typeof candidate === "number");
+    return {
+      id: String(item?.id || `transcript-${index + 1}`).slice(0, 120),
+      start: Math.round(start * 1000) / 1000,
+      end: Math.round(end * 1000) / 1000,
+      text: String(textValue ?? "").slice(0, 6000),
+      // Values are normalized before persistence; retaining an explicit unit
+      // makes the storage contract unambiguous for older clients that read
+      // the JSON column directly.
+      timeUnit: "s",
+      ...(item?.speakerId != null || item?.speaker_id != null
+        ? { speakerId: String(item.speakerId ?? item.speaker_id).slice(0, 80) }
+        : {}),
+      ...(item?.estimated != null ? { estimated: Boolean(item.estimated) } : {}),
+    };
+  }).filter((item) => item.text && item.end > item.start);
 }
 
 function mapBreakdownRecord(row) {
   if (!row) return null;
-  const { factsJson, segmentsJson, ...record } = row;
+  const { factsJson, segmentsJson, transcriptSegmentsJson, ...record } = row;
   return {
     ...record,
     facts: parseJson(factsJson, {}),
     segments: parseJson(segmentsJson, []),
+    transcriptSegments: parseJson(transcriptSegmentsJson, []),
   };
 }
 
@@ -1519,26 +1714,68 @@ export function getVideoBreakdownRecord(id, ownerUserId) {
   `).get(id, ownerUserId));
 }
 
-export function saveVideoBreakdownRecord({
-  id = crypto.randomUUID(),
-  ownerUserId,
-  stableKey,
-  sourceName = "",
-  sourceMimeType = "",
-  sourceByteSize = 0,
-  facts = {},
-  transcript = "",
-  segments = [],
-  analysisStatus = "ready",
-}) {
-  const normalizedKey = String(stableKey || `${sourceName}:${sourceByteSize}`).slice(0, 512);
-  const safeStatus = ["draft", "ready", "failed"].includes(analysisStatus) ? analysisStatus : "draft";
+export function saveVideoBreakdownRecord(input = {}) {
+  // Keep a distinction between an omitted field and an explicit null.  The
+  // renderer sends null when a completed/clean run should clear an old ASR
+  // error or run id; destructuring defaults would otherwise make null look
+  // like "preserve the existing value" during an upsert.
+  const has = (key) => Object.prototype.hasOwnProperty.call(input, key)
+    && input[key] !== undefined;
+  const {
+    id = crypto.randomUUID(),
+    ownerUserId,
+    stableKey,
+    sourceName = "",
+    sourceMimeType = "",
+    sourceByteSize = 0,
+    facts,
+    transcript,
+    segments,
+    transcriptSegments,
+    analysisStatus = "ready",
+    analysisStage,
+    analysisErrorCode,
+    analysisErrorMessage,
+    asrRunId,
+  } = input;
+  let normalizedKey = String(stableKey || `${sourceName}:${sourceByteSize}`).slice(0, 512);
   const now = new Date().toISOString();
-  const existing = database.prepare(`
-    SELECT id, created_at AS createdAt
+  const selectExisting = () => database.prepare(`
+    SELECT id, stable_key AS existingStableKey, created_at AS createdAt,
+           source_name AS existingSourceName,
+           source_mime_type AS existingSourceMimeType,
+           source_byte_size AS existingSourceByteSize,
+           facts_json AS factsJson,
+           transcript_text AS transcript,
+           segments_json AS segmentsJson,
+           transcript_segments_json AS transcriptSegmentsJson,
+           analysis_status AS existingAnalysisStatus,
+           analysis_stage AS existingAnalysisStage,
+           analysis_error_code AS existingAnalysisErrorCode,
+           analysis_error_message AS existingAnalysisErrorMessage,
+           asr_run_id AS existingAsrRunId
     FROM video_breakdown_records
     WHERE owner_user_id = ? AND stable_key = ?
   `).get(ownerUserId, normalizedKey);
+  let existing = selectExisting();
+  // A partial update from an older client may carry only the durable id.  Use
+  // that id to recover the stable key before upserting; otherwise the omitted
+  // source metadata would accidentally create a new `:0` record.
+  if (!existing && has("id") && id) {
+    const byId = database.prepare(`
+      SELECT stable_key AS existingStableKey
+      FROM video_breakdown_records
+      WHERE id = ? AND owner_user_id = ?
+    `).get(id, ownerUserId);
+    if (byId?.existingStableKey) {
+      normalizedKey = String(byId.existingStableKey).slice(0, 512);
+      existing = selectExisting();
+    }
+  }
+  const requestedStatus = has("analysisStatus")
+    ? analysisStatus
+    : (existing?.existingAnalysisStatus || "ready");
+  const safeStatus = ["draft", "ready", "failed"].includes(requestedStatus) ? requestedStatus : "draft";
   // IDs are globally unique while records are owner-scoped. If a client
   // retries a legacy local ID that belongs to another owner, allocate a new
   // ID instead of allowing a primary-key collision to leak ownership details.
@@ -1546,12 +1783,57 @@ export function saveVideoBreakdownRecord({
     ? existing
     : database.prepare("SELECT owner_user_id AS ownerUserId FROM video_breakdown_records WHERE id = ?").get(id);
   const recordId = existing?.id || (idOwner && idOwner.ownerUserId !== ownerUserId ? crypto.randomUUID() : id);
+  const fallbackStage = has("analysisStatus")
+    ? (safeStatus === "ready" ? "ready" : safeStatus === "failed" ? "failed" : (existing?.existingAnalysisStage || "idle"))
+    : (existing?.existingAnalysisStage
+      || (safeStatus === "ready" ? "ready" : safeStatus === "failed" ? "failed" : "idle"));
+  const requestedStage = has("analysisStage") ? String(analysisStage || "") : "";
+  const safeStage = requestedStage && BREAKDOWN_ANALYSIS_STAGES.has(requestedStage)
+    ? requestedStage
+    : fallbackStage;
+  const safeErrorCode = has("analysisErrorCode")
+    ? (analysisErrorCode == null ? null : String(analysisErrorCode).slice(0, 160))
+    : (existing?.existingAnalysisErrorCode || null);
+  const safeErrorMessage = has("analysisErrorMessage")
+    ? (analysisErrorMessage == null ? null : String(analysisErrorMessage).slice(0, 2000))
+    : (existing?.existingAnalysisErrorMessage || null);
+  const safeAsrRunId = has("asrRunId")
+    ? (asrRunId == null ? null : String(asrRunId).slice(0, 160))
+    : (existing?.existingAsrRunId || null);
+  const factsValue = has("facts")
+    ? (facts && typeof facts === "object" && !Array.isArray(facts) ? facts : {})
+    : parseJson(existing?.factsJson, {});
+  const segmentsValue = has("segments") ? segments : parseJson(existing?.segmentsJson, []);
+  const existingTranscriptSegments = parseJson(existing?.transcriptSegmentsJson, []);
+  const transcriptSegmentsValue = has("transcriptSegments")
+    ? transcriptSegments
+    : existingTranscriptSegments.length
+      ? existingTranscriptSegments
+      // Records created before the dedicated timestamp column kept their
+      // timeline under facts_json. Preserve that legacy data during any
+      // partial update instead of silently replacing it with an empty array.
+      : Array.isArray(factsValue?.transcriptSegments) ? factsValue.transcriptSegments : [];
+  const factsJson = safeJson(sanitizeBreakdownValue(factsValue), {});
+  const durationForBounds = factsValue && typeof factsValue === "object" ? factsValue.duration : null;
+  const segmentsJson = safeJson(sanitizeBreakdownSegments(segmentsValue, durationForBounds), []);
+  const transcriptSegmentsJson = safeJson(sanitizeTranscriptSegments(transcriptSegmentsValue, durationForBounds), []);
+  const sourceNameValue = has("sourceName")
+    ? String(sourceName || "").slice(0, 240)
+    : String(existing?.existingSourceName || "").slice(0, 240);
+  const sourceMimeTypeValue = has("sourceMimeType")
+    ? String(sourceMimeType || "").slice(0, 120)
+    : String(existing?.existingSourceMimeType || "").slice(0, 120);
+  const sourceByteSizeValue = has("sourceByteSize")
+    ? Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Number(sourceByteSize) || 0))
+    : Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Number(existing?.existingSourceByteSize) || 0));
   database.prepare(`
     INSERT INTO video_breakdown_records (
       id, owner_user_id, stable_key, source_name, source_mime_type,
       source_byte_size, facts_json, transcript_text, segments_json,
-      analysis_status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      transcript_segments_json, analysis_status, analysis_stage,
+      analysis_error_code, analysis_error_message, asr_run_id,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(owner_user_id, stable_key) DO UPDATE SET
       source_name = excluded.source_name,
       source_mime_type = excluded.source_mime_type,
@@ -1559,23 +1841,130 @@ export function saveVideoBreakdownRecord({
       facts_json = excluded.facts_json,
       transcript_text = excluded.transcript_text,
       segments_json = excluded.segments_json,
+      transcript_segments_json = excluded.transcript_segments_json,
       analysis_status = excluded.analysis_status,
+      analysis_stage = excluded.analysis_stage,
+      analysis_error_code = excluded.analysis_error_code,
+      analysis_error_message = excluded.analysis_error_message,
+      asr_run_id = excluded.asr_run_id,
       updated_at = excluded.updated_at
   `).run(
     recordId,
     ownerUserId,
     normalizedKey,
-    String(sourceName || "").slice(0, 240),
-    String(sourceMimeType || "").slice(0, 120),
-    Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Number(sourceByteSize) || 0)),
-    JSON.stringify(facts && typeof facts === "object" && !Array.isArray(facts) ? facts : {}),
-    String(transcript || "").slice(0, 100_000),
-    JSON.stringify(sanitizeBreakdownSegments(segments)),
+    sourceNameValue,
+    sourceMimeTypeValue,
+    sourceByteSizeValue,
+    factsJson,
+    String(has("transcript") ? (transcript || "") : (existing?.transcript || "")).slice(0, 100_000),
+    segmentsJson,
+    transcriptSegmentsJson,
     safeStatus,
+    safeStage,
+    safeErrorCode,
+    safeErrorMessage,
+    safeAsrRunId,
     existing?.createdAt || now,
     now,
   );
   return getVideoBreakdownRecord(recordId, ownerUserId);
+}
+
+function sanitizeLongVideoValue(value, depth = 0) {
+  if (depth > 8 || value == null) return value == null ? value : null;
+  if (typeof value === "string") {
+    if (/^data:/i.test(value)) return "";
+    return value.slice(0, 120_000);
+  }
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (Array.isArray(value)) return value.slice(0, 200).map((item) => sanitizeLongVideoValue(item, depth + 1));
+  if (typeof value !== "object") return null;
+  return Object.fromEntries(Object.entries(value).slice(0, 200).flatMap(([key, item]) => {
+    if (/(?:api.?key|authorization|cookie|password|secret|access[_-]?token|refresh[_-]?token|session[_-]?token)/i.test(key)) return [];
+    if (/(?:^|_)(?:url|uri)$/i.test(key) && typeof item === "string" && !item.startsWith("/api/")) return [];
+    return [[key, sanitizeLongVideoValue(item, depth + 1)]];
+  }));
+}
+
+const LONG_VIDEO_COLUMNS = `
+  id, owner_user_id AS ownerUserId, record_json AS recordJson,
+  created_at AS createdAt, updated_at AS updatedAt
+`;
+
+function publicLongVideoProject(row) {
+  if (!row) return null;
+  const { recordJson, ...metadata } = row;
+  const record = sanitizeLongVideoValue(parseJson(recordJson, {}));
+  const withPath = (item, pathPart) => item && typeof item === "object"
+    ? {
+        ...item,
+        archived: Boolean(item.localFile),
+        mediaPath: item.localFile ? `/api/long-video/projects/${encodeURIComponent(row.id)}/media/${pathPart}` : null,
+      }
+    : item;
+  return {
+    ...record,
+    ...metadata,
+    source: withPath(record.source, "source"),
+    materials: Array.isArray(record.materials)
+      ? record.materials.map((item) => withPath(item, encodeURIComponent(String(item.id || "material"))))
+      : [],
+  };
+}
+
+export function listLongVideoProjects(ownerUserId, limit = 50) {
+  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
+  return database.prepare(`
+    SELECT ${LONG_VIDEO_COLUMNS}
+    FROM long_video_projects
+    WHERE owner_user_id = ?
+    ORDER BY updated_at DESC
+    LIMIT ?
+  `).all(ownerUserId, safeLimit).map(publicLongVideoProject);
+}
+
+export function getLongVideoProject(id, ownerUserId) {
+  return publicLongVideoProject(database.prepare(`
+    SELECT ${LONG_VIDEO_COLUMNS}
+    FROM long_video_projects
+    WHERE id = ? AND owner_user_id = ?
+  `).get(id, ownerUserId));
+}
+
+export function createLongVideoProject({ id = crypto.randomUUID(), ownerUserId, record = {} }) {
+  const now = new Date().toISOString();
+  database.prepare(`
+    INSERT INTO long_video_projects (id, owner_user_id, record_json, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(id, ownerUserId, JSON.stringify(sanitizeLongVideoValue(record) || {}), now, now);
+  return getLongVideoProject(id, ownerUserId);
+}
+
+export function updateLongVideoProject(id, ownerUserId, record = {}) {
+  const current = database.prepare("SELECT id FROM long_video_projects WHERE id = ? AND owner_user_id = ?").get(id, ownerUserId);
+  if (!current) return null;
+  database.prepare(`
+    UPDATE long_video_projects SET record_json = ?, updated_at = ?
+    WHERE id = ? AND owner_user_id = ?
+  `).run(JSON.stringify(sanitizeLongVideoValue(record) || {}), new Date().toISOString(), id, ownerUserId);
+  return getLongVideoProject(id, ownerUserId);
+}
+
+export function deleteLongVideoProject(id, ownerUserId) {
+  const project = getLongVideoProject(id, ownerUserId);
+  if (!project) return null;
+  const files = [project.source, ...(Array.isArray(project.materials) ? project.materials : [])]
+    .map((item) => item?.localFile)
+    .filter(Boolean);
+  const deleted = database.prepare("DELETE FROM long_video_projects WHERE id = ? AND owner_user_id = ?").run(id, ownerUserId).changes > 0;
+  if (deleted) {
+    for (const file of files) {
+      try { fs.rmSync(path.join(longVideoDirectory, path.basename(file)), { force: true }); } catch (error) {
+        console.warn(`[long-video] local file cleanup: ${error.message}`);
+      }
+    }
+  }
+  return { deleted, project };
 }
 
 const KNOWLEDGE_COLUMNS = `
@@ -1602,6 +1991,33 @@ function mapKnowledgeEntry(row) {
   return { ...entry, metadata: parseJson(metadataJson, {}) };
 }
 
+function positiveNumber(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function normalizeKnowledgeMetadata(metadata, sourceDuration = null) {
+  const next = metadata && typeof metadata === "object" && !Array.isArray(metadata) ? { ...metadata } : {};
+  const explicitDuration = positiveNumber(sourceDuration ?? next.sourceDuration);
+  if (explicitDuration != null) next.sourceDuration = explicitDuration;
+  const duration = positiveNumber(next.sourceDuration);
+  const rawStart = Number(next.sourceStart);
+  const rawEnd = Number(next.sourceEnd);
+  const hasStart = Number.isFinite(rawStart);
+  const hasEnd = Number.isFinite(rawEnd);
+  const start = hasStart
+    ? Math.max(0, duration != null ? Math.min(rawStart, duration) : rawStart)
+    : null;
+  const end = hasEnd
+    ? Math.max(start ?? 0, duration != null ? Math.min(rawEnd, duration) : rawEnd)
+    : null;
+  if (start != null) next.sourceStart = start;
+  else delete next.sourceStart;
+  if (end != null) next.sourceEnd = end;
+  else delete next.sourceEnd;
+  return next;
+}
+
 export function listKnowledgeEntries(ownerUserId, { status = null, limit = 100 } = {}) {
   const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
   const normalizedStatus = ["review", "approved", "reconsider", "rejected"].includes(status) ? status : null;
@@ -1615,31 +2031,46 @@ export function getKnowledgeEntry(id, ownerUserId) {
   return mapKnowledgeEntry(database.prepare(`SELECT ${KNOWLEDGE_COLUMNS} FROM knowledge_entries WHERE id = ? AND owner_user_id = ?`).get(id, ownerUserId));
 }
 
-export function saveKnowledgeEntry({
-  id = crypto.randomUUID(),
-  ownerUserId,
-  sourceRecordId = null,
-  sourceName = "",
-  domain = "短视频运营",
-  title = "",
-  summary = "",
-  purpose = "",
-  tag = "",
-  status = "review",
-  metadata = {},
-}) {
+export function saveKnowledgeEntry(input = {}) {
+  const {
+    id = crypto.randomUUID(),
+    ownerUserId,
+    sourceRecordId = null,
+    sourceName = "",
+    domain = "短视频运营",
+    title = "",
+    summary = "",
+    purpose = "",
+    tag = "",
+    status = "review",
+    reviewedByUserId = null,
+    reviewedAt = null,
+    metadata = {},
+  } = input;
   const safeStatus = ["review", "approved", "reconsider", "rejected"].includes(status) ? status : "review";
   const now = new Date().toISOString();
   const existing = database.prepare("SELECT owner_user_id AS ownerUserId FROM knowledge_entries WHERE id = ?").get(id);
   const entryId = existing && existing.ownerUserId !== ownerUserId ? crypto.randomUUID() : id;
   const ownedSource = sourceRecordId
-    ? database.prepare("SELECT id FROM video_breakdown_records WHERE id = ? AND owner_user_id = ?").get(sourceRecordId, ownerUserId)
+    ? database.prepare(`
+      SELECT id, facts_json AS factsJson
+      FROM video_breakdown_records
+      WHERE id = ? AND owner_user_id = ?
+    `).get(sourceRecordId, ownerUserId)
     : null;
+  const sourceDuration = positiveNumber(parseJson(ownedSource?.factsJson, {})?.duration);
+  // Knowledge entries are user-editable and can be created from imported
+  // breakdown snapshots. Apply the same privacy boundary as breakdown facts:
+  // credentials are dropped, inline media is replaced with a marker, and
+  // signed upstream URLs are not persisted. Keep only bounded JSON metadata.
+  const sanitizedMetadata = sanitizeBreakdownValue(metadata);
+  const normalizedMetadata = normalizeKnowledgeMetadata(sanitizedMetadata, sourceDuration);
   database.prepare(`
     INSERT INTO knowledge_entries (
       id, owner_user_id, source_record_id, source_name, domain,
-      title, summary, purpose, tag, status, metadata_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      title, summary, purpose, tag, status, reviewed_by_user_id,
+      reviewed_at, metadata_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       source_record_id = excluded.source_record_id,
       source_name = excluded.source_name,
@@ -1648,6 +2079,9 @@ export function saveKnowledgeEntry({
       summary = excluded.summary,
       purpose = excluded.purpose,
       tag = excluded.tag,
+      status = excluded.status,
+      reviewed_by_user_id = excluded.reviewed_by_user_id,
+      reviewed_at = excluded.reviewed_at,
       metadata_json = excluded.metadata_json,
       updated_at = excluded.updated_at
       WHERE knowledge_entries.owner_user_id = excluded.owner_user_id
@@ -1662,7 +2096,9 @@ export function saveKnowledgeEntry({
     String(purpose || "").slice(0, 1000),
     String(tag || "").slice(0, 80),
     safeStatus,
-    JSON.stringify(metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {}),
+    reviewedByUserId ? String(reviewedByUserId).slice(0, 160) : null,
+    reviewedAt ? String(reviewedAt).slice(0, 64) : null,
+    JSON.stringify(normalizedMetadata),
     now,
     now,
   );
@@ -1846,6 +2282,24 @@ function mapAudioTranscriptionRun(row) {
   };
 }
 
+function sanitizeAudioResponse(value, depth = 0) {
+  if (depth > 10 || value == null) return value == null ? value : null;
+  if (typeof value === "string") {
+    // Do not retain inline media or an accidentally echoed credential in an
+    // audit response.  The transcription text itself is stored separately.
+    if (/^data:/i.test(value)) return "<inline media omitted>";
+    return value.slice(0, 120_000);
+  }
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (Array.isArray(value)) return value.slice(0, 500).map((item) => sanitizeAudioResponse(item, depth + 1));
+  if (typeof value !== "object") return null;
+  return Object.fromEntries(Object.entries(value).slice(0, 300).flatMap(([key, item]) => {
+    if (/(?:token|cookie|authorization|api.?key|password|secret|session)/i.test(key)) return [];
+    if (/(?:url|uri)$/i.test(key) && typeof item === "string") return [[key, "<temporary URL omitted>"]];
+    return [[key, sanitizeAudioResponse(item, depth + 1)]];
+  }));
+}
+
 const AUDIO_TRANSCRIPTION_RUN_COLUMNS = `
   id, owner_user_id AS ownerUserId, provider_key AS providerKey,
   model, mode, task_status AS taskStatus, task_id AS taskId,
@@ -1917,7 +2371,7 @@ export function saveAudioTranscriptionRun({
     id, ownerUserId, providerKey, model, mode, taskStatus, taskId, queryEndpoint,
     sourceName, sourceMimeType, sourceByteSize, sourceDurationMs,
     sourceLocalFile, request ? JSON.stringify(request) : null,
-    JSON.stringify(parameters || {}), response ? JSON.stringify(response) : null,
+    JSON.stringify(parameters || {}), response ? JSON.stringify(sanitizeAudioResponse(response)) : null,
     transcriptText, JSON.stringify(segments || []), usage ? JSON.stringify(usage) : null,
     latencyMs, requestId, errorCode, errorMessage, now, now,
   );
@@ -1936,7 +2390,7 @@ export function updateAudioTranscriptionRun(id, updates = {}) {
     WHERE id = ?
   `).run(
     next.taskStatus, next.taskId || null, next.queryEndpoint || null,
-    next.response ? JSON.stringify(next.response) : null,
+    next.response ? JSON.stringify(sanitizeAudioResponse(next.response)) : null,
     next.transcriptText || "", JSON.stringify(next.segments || []),
     next.usage ? JSON.stringify(next.usage) : null, next.latencyMs || null,
     next.requestId || null, next.errorCode || null, next.errorMessage || null,
@@ -2784,6 +3238,7 @@ export function getDatabaseStats() {
     videoRuns: database.prepare("SELECT COUNT(*) AS count FROM video_runs").get().count,
     audioTranscriptionRuns: database.prepare("SELECT COUNT(*) AS count FROM audio_transcription_runs").get().count,
     digitalHumanRecords: database.prepare("SELECT COUNT(*) AS count FROM digital_human_records").get().count,
+    longVideoProjects: database.prepare("SELECT COUNT(*) AS count FROM long_video_projects").get().count,
     collectorRecords: database.prepare("SELECT COUNT(*) AS count FROM collector_records").get().count,
     videoBreakdownRecords: database.prepare("SELECT COUNT(*) AS count FROM video_breakdown_records").get().count,
     knowledgeEntries: database.prepare("SELECT COUNT(*) AS count FROM knowledge_entries").get().count,
@@ -2805,6 +3260,7 @@ export const storageInfo = {
   videoInputsDirectory,
   audioInputsDirectory,
   digitalHumanDirectory,
+  longVideoDirectory,
   materialsDirectory,
   charactersDirectory,
   host: os.hostname(),

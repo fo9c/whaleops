@@ -54,10 +54,15 @@
       "server/**/*",
       "electron/**/*",
       "package.json",
-      "!node_modules/**/*"
+      "node_modules/ws/**/*",
+      "node_modules/puppeteer-core/**/*",
+      "build-assets/provider-seed.json"
     ],
     "asarUnpack": [
-      "server/**/*"
+      "server/**/*",
+      "node_modules/ws/**/*",
+      "node_modules/puppeteer-core/**/*",
+      "build-assets/provider-seed.json"
     ],
     "win": {
       "target": [
@@ -70,6 +75,15 @@
       ],
       "artifactName": "Yingyan-AI-${version}-portable.${ext}",
       "signAndEditExecutable": false
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.graphics-design",
+      "artifactName": "Yingyan-AI-${version}-${arch}.${ext}",
+      "identity": null
     }
   }
 }
