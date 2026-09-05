@@ -345,7 +345,13 @@
 .breakdown-dropzone svg { width: 28px; }
 .breakdown-dropzone b { max-width: 100%; overflow: hidden; color: #4c5b76; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .breakdown-dropzone small { color: #8a94a2; font-size: 9.5px; }
-.breakdown-source-video { width: 100%; aspect-ratio: 16 / 9; margin-top: 12px; display: block; object-fit: contain; background: #161a20; border-radius: 8px; }
+.breakdown-upload-preview { width: 100%; margin-top: 16px; overflow: hidden; display: grid; place-items: center; background: #161a20; border: 1px solid #d8dee8; border-radius: 9px; }
+.breakdown-upload-preview.dragging { outline: 2px solid #7896d8; outline-offset: 2px; }
+.breakdown-source-video { width: 100%; height: auto; max-height: 420px; display: block; object-fit: contain; background: #161a20; }
+.breakdown-reupload { width: 100%; min-height: 31px; margin-top: 7px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: #4c5f85; background: #fff; border: 1px solid #d7dee9; border-radius: 7px; cursor: pointer; font-size: 9.5px; font-weight: 680; }
+.breakdown-reupload:hover:not(:disabled) { color: #3153a3; background: #f6f8fc; border-color: #bfcbe1; }
+.breakdown-reupload:disabled { opacity: .62; cursor: wait; }
+.breakdown-reupload svg { width: 13px; }
 .breakdown-facts { margin: 11px 0 0; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; }
 .breakdown-facts > div { min-width: 0; padding: 7px; background: #f7f8fa; border-radius: 6px; }
 .breakdown-facts dt { color: #8b94a0; font-size: 8.5px; }

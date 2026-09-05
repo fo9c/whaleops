@@ -987,7 +987,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
       ? ["角色资产管理", "角色库", "统一管理模特、数字人与品牌角色。"]
     : isData
       ? dataMode === "breakdown"
-        ? ["数据工具 · 爆款拆解", "爆款视频拆解", "提取镜头关键帧与完整口播，交给 AI 深度分析并沉淀可复用方法。"]
+        ? ["数据工具 · 爆款拆解", "爆款视频拆解", ""]
         : dataMode === "knowledge"
           ? ["数据工具 · 知识沉淀", "知识沉淀", "审核并沉淀爆款视频拆解中的可复用内容方法。"]
           : ["数据工具 · 数据采集", "数据采集", "解析抖音等平台的真实视频链接，提取可播放视频与页面详情。"]
@@ -1008,7 +1008,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
   return <div className="app-shell">
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={setActiveTool} dataMode={dataMode} setDataMode={setDataMode} currentUser={currentUser} onLogout={onLogout}/>
     <main className={`main-shell${isData && dataMode === "resolver" ? " data-collection-main" : ""}`}>
-      {(!isData || dataMode !== "resolver") && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1><p>{pageMeta[2]}</p></div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
+      {(!isData || dataMode !== "resolver") && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && !(isData && dataMode === "breakdown") && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
       {visitedTools.has("text-chat") && <WorkspaceRoute active={isText}><TextWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("audio-transcription") && <WorkspaceRoute active={isAudioTranscription}><AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
