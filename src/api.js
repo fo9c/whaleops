@@ -353,6 +353,12 @@ export function updateVideoBreakdownRecord(id, record) {
   });
 }
 
+export function deleteVideoBreakdownRecord(id) {
+  return apiRequest(`/api/video-breakdown/records/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
 // Audio transcription runs are separate from breakdown records so an
 // interrupted browser session can recover an in-flight ASR task by its durable
 // run id.  The server scopes both endpoints to the authenticated user.

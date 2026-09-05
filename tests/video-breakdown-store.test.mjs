@@ -156,6 +156,13 @@ test("video breakdown history and knowledge entries are owner-isolated", async (
   assert.equal(approved.reviewedByUserId, alice.id);
   assert.equal(store.updateKnowledgeEntryStatus(entry.id, bob.id, "rejected"), null);
 
+  assert.equal(store.deleteVideoBreakdownRecord(first.id, bob.id), null);
+  const deletedBreakdown = store.deleteVideoBreakdownRecord(first.id, alice.id);
+  assert.equal(deletedBreakdown.deleted, true);
+  assert.equal(deletedBreakdown.record.id, first.id);
+  assert.equal(store.getVideoBreakdownRecord(first.id, alice.id), null);
+  assert.equal(store.getKnowledgeEntry(entry.id, alice.id).sourceRecordId, null);
+
   // Offline status edits are synced through the same idempotent save path.
   const syncedEntry = store.saveKnowledgeEntry({
     ownerUserId: alice.id,

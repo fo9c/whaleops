@@ -339,13 +339,13 @@
 .breakdown-card h2, .breakdown-result-head h2, .breakdown-knowledge-panel h2 { margin: 0; color: #2b333e; font-size: 14px; font-weight: 730; }
 .breakdown-card p, .breakdown-result-head p, .breakdown-knowledge-panel p { margin: 4px 0 0; color: #7b8591; font-size: 10px; line-height: 1.45; }
 .breakdown-card > header em, .breakdown-result-head > b { padding: 3px 7px; flex: 0 0 auto; color: #4c648f; background: #eef3ff; border-radius: 5px; font-size: 9px; font-style: normal; font-weight: 680; }
-.breakdown-dropzone { width: 100%; min-height: 188px; margin-top: 16px; padding: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #63718b; background: #f7f9fc; border: 1px dashed #c6d0e4; border-radius: 9px; cursor: pointer; }
+.breakdown-dropzone { width: 100%; min-height: 188px; padding: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #63718b; background: #f7f9fc; border: 1px dashed #c6d0e4; border-radius: 9px; cursor: pointer; }
 .breakdown-dropzone:hover, .breakdown-dropzone.dragging { color: #35559d; background: #f2f5ff; border-color: #98abe1; }
 .breakdown-dropzone:disabled { opacity: .72; cursor: wait; }
 .breakdown-dropzone svg { width: 28px; }
 .breakdown-dropzone b { max-width: 100%; overflow: hidden; color: #4c5b76; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .breakdown-dropzone small { color: #8a94a2; font-size: 9.5px; }
-.breakdown-upload-preview { width: 100%; margin-top: 16px; overflow: hidden; display: grid; place-items: center; background: #161a20; border: 1px solid #d8dee8; border-radius: 9px; }
+.breakdown-upload-preview { width: 100%; overflow: hidden; display: grid; place-items: center; background: #161a20; border: 1px solid #d8dee8; border-radius: 9px; }
 .breakdown-upload-preview.dragging { outline: 2px solid #7896d8; outline-offset: 2px; }
 .breakdown-source-video { width: 100%; height: auto; max-height: 420px; display: block; object-fit: contain; background: #161a20; }
 .breakdown-reupload { width: 100%; min-height: 31px; margin-top: 7px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: #4c5f85; background: #fff; border: 1px solid #d7dee9; border-radius: 7px; cursor: pointer; font-size: 9.5px; font-weight: 680; }
@@ -393,6 +393,10 @@
 .breakdown-result-head-meta { min-width: 0; display: flex !important; align-items: center; gap: 6px !important; }
 .breakdown-result-head-meta::before { display: none; }
 .breakdown-result-head-meta > b { padding: 3px 7px; color: #4c648f; background: #eef3ff; border-radius: 5px; font-size: 9px; font-weight: 680; white-space: nowrap; }
+.breakdown-delete-record { min-height: 27px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; color: #9b4f58; background: #fff; border: 1px solid #e4c9cd; border-radius: 6px; cursor: pointer; font-size: 9px; font-weight: 680; white-space: nowrap; }
+.breakdown-delete-record:hover:not(:disabled) { color: #a33945; background: #fff5f6; border-color: #dcaeb4; }
+.breakdown-delete-record:disabled { opacity: .58; cursor: wait; }
+.breakdown-delete-record svg { width: 12px; }
 .breakdown-sync-state { padding: 3px 6px; color: #6d7885; background: #f1f3f5; border-radius: 5px; font-size: 8.5px; font-style: normal; white-space: nowrap; }
 .breakdown-sync-state.server { color: #397256; background: #e9f6ee; }
 .breakdown-sync-state.degraded, .breakdown-sync-state.local { color: #85682b; background: #fff4d9; }
@@ -525,20 +529,14 @@
 /* Report cards mirror the information architecture visible in the reference
    video. Values inferred from local frames are deliberately marked as such. */
 .breakdown-insight-report { margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
-.breakdown-insight-report-head { min-height: 52px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #fff; border: 1px solid #dfe4ea; border-radius: 9px; }
-.breakdown-insight-report-head > div { min-width: 0; display: flex; align-items: center; gap: 8px; }
-.breakdown-insight-report-head > div > svg { width: 17px; flex: 0 0 17px; color: #4668b1; }
-.breakdown-insight-report-head b { display: block; color: #2e3947; font-size: 13px; font-weight: 740; }
-.breakdown-insight-report-head small { display: block; margin-top: 3px; color: #7d8792; font-size: 10px; line-height: 1.35; }
-.breakdown-insight-report-head > span { flex: 0 0 auto; padding: 4px 7px; color: #8a682d; background: #fff5df; border: 1px solid #f1dfb7; border-radius: 5px; font-size: 9px; white-space: nowrap; }
-.breakdown-report-head-actions { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
-.breakdown-report-head-actions > span { flex: 0 0 auto; padding: 4px 7px; color: #8a682d; background: #fff5df; border: 1px solid #f1dfb7; border-radius: 5px; font-size: 9px; white-space: nowrap; }
-.breakdown-report-head-actions > button { min-height: 29px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px; color: #3153a3; background: #f3f6ff; border: 1px solid #cbd7f2; border-radius: 6px; cursor: pointer; font-size: 9px; font-weight: 680; white-space: nowrap; }
-.breakdown-report-head-actions > button:hover { background: #eaf0ff; border-color: #aebfe9; }
-.breakdown-report-head-actions > button svg { width: 13px; }
-.breakdown-kernel-card { padding: 14px 15px; background: #202a38; border: 1px solid #202a38; border-radius: 9px; box-shadow: 0 5px 14px rgba(24,35,52,.12); }
-.breakdown-kernel-card > span { display: block; color: #aebbd0; font-size: 10px; font-weight: 650; letter-spacing: .02em; }
-.breakdown-kernel-card > p { margin: 8px 0 0; color: #fff; font-size: 16px; font-weight: 720; line-height: 1.45; }
+.breakdown-kernel-card { padding: 13px 14px 15px; background: #eef4ff; border: 1px solid #cad8f3; border-radius: 9px; }
+.breakdown-kernel-card > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.breakdown-kernel-card > header > div { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.breakdown-kernel-card > header > div > svg { width: 17px; flex: 0 0 17px; color: #4164ad; }
+.breakdown-kernel-card > header b { display: block; color: #304a7c; font-size: 13px; font-weight: 740; }
+.breakdown-kernel-card > header small { display: block; margin-top: 3px; color: #6d7f9e; font-size: 10px; line-height: 1.35; }
+.breakdown-kernel-card > header > span { flex: 0 0 auto; padding: 4px 7px; color: #526b9d; background: rgba(255,255,255,.72); border: 1px solid #c5d3ed; border-radius: 5px; font-size: 9px; white-space: nowrap; }
+.breakdown-kernel-card > p { margin: 11px 0 0; color: #233b67; font-size: 16px; font-weight: 720; line-height: 1.5; }
 .breakdown-report-grid { display: grid; grid-template-columns: minmax(0,.9fr) minmax(0,1.1fr); gap: 10px; }
 .breakdown-mechanism-card, .breakdown-narrative-card, .breakdown-strength-card, .breakdown-ratio-section { min-width: 0; padding: 12px; background: #fff; border: 1px solid #dfe4ea; border-radius: 9px; }
 .breakdown-mechanism-card > header, .breakdown-narrative-card > header, .breakdown-strength-card > header, .breakdown-ratio-section > header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -753,7 +751,7 @@
   .breakdown-application-flow-list { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media (max-width: 560px) {
-  .breakdown-insight-report-head { align-items: flex-start; flex-direction: column; }
+  .breakdown-kernel-card > header { align-items: flex-start; flex-direction: column; }
   .breakdown-kernel-card > p { font-size: 14px; }
   .breakdown-keep-lines { grid-template-columns: 1fr; }
   .breakdown-narrative-row { grid-template-columns: 82px minmax(0,1fr); }
@@ -762,8 +760,6 @@
   .breakdown-replication-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
-  .breakdown-report-head-actions { width: 100%; justify-content: flex-start; flex-wrap: wrap; }
-  .breakdown-report-head-actions > span { order: 2; }
   .breakdown-signal-label-grid { grid-template-columns: 1fr; }
   .breakdown-replication-advice { grid-template-columns: 1fr; }
   .breakdown-architecture-modules, .breakdown-application-flow-list { grid-template-columns: 1fr; }
