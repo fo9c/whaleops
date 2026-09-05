@@ -13,7 +13,14 @@ const REFERENCE_PROFILE = {
   match: /虚拟IP|虚拟 ?ip|4000万|AI做的/i,
   overview: {
     coreKernel: "结果承诺 → 真人反差 → 成本与案例证据 → 细粒度拆解 → 规则回流",
-    contentMechanism: "用真实访谈承载案例，用数字人样片与操作界面作证据，再把成功经验抽象成可复用规则。",
+    contentMechanism: [
+      "先用可验证的高结果数字建立观看理由，再追问结果是怎么做出来的。",
+      "用真人访谈承载案例与可信度，让数字人样片成为可核对的视觉证据。",
+      "通过皮肤、服装、动作和场景变化，证明同一套能力可以批量生成不同形象。",
+      "补充规模、成本和效率信息，把‘看起来很酷’转成可评估的商业价值。",
+      "把成片拆成镜头、人物、商品、场景、动作和需求，说明成功不是偶然。",
+      "经过单帧打标与人工校准后，把经验沉淀成样本、规则，再回流下一轮生产。",
+    ],
     hook: "一个月卖货 4000 万的虚拟 IP：先给结果，再追问它是怎么做出来的。",
     emotionalDriver: "好奇（真假反差）+ 商业机会感 + 对低成本高规模的期待",
     conversionMechanism: "结果证据 → 规模/成本证明 → 方法拆解 → 企业级闭环，逐步把兴趣转成对系统能力的信任。",
@@ -85,6 +92,20 @@ function makeTable(items, totalDuration) {
   }));
 }
 
+function scaleNarrative(items, duration) {
+  const sourceDuration = Math.max(
+    0.1,
+    ...items.map((item) => number(item?.end, number(item?.start))),
+  );
+  const scale = duration / sourceDuration;
+  return items.map((item) => ({
+    ...item,
+    start: Math.round(Math.max(0, number(item?.start)) * scale * 10) / 10,
+    end: Math.round(Math.max(0, number(item?.end, item?.start)) * scale * 10) / 10,
+    estimated: true,
+  }));
+}
+
 function findProfile(sourceName, transcript) {
   const value = `${sourceName || ""} ${transcript || ""}`;
   return REFERENCE_PROFILE.match.test(value) ? REFERENCE_PROFILE : null;
@@ -108,7 +129,10 @@ export function buildBreakdownInsights({
   );
   const profile = findProfile(sourceName, transcript);
   const overview = profile?.overview || GENERIC_OVERVIEW;
-  const sortedNarrative = (profile?.narrative || []).map((item) => ({ ...item }));
+  const sortedNarrative = scaleNarrative(
+    profile?.narrative || [],
+    duration,
+  );
   const shotTypeDurations = new Map();
   const segmentSignals = {};
 
@@ -134,15 +158,32 @@ export function buildBreakdownInsights({
   });
 
   const shotTypes = makeTable(
-    [...shotTypeDurations.entries()].map(([label, value]) => ({ label, duration: value })),
+    [...shotTypeDurations.entries()].map(([label, value]) => ({
+      label,
+      duration: value,
+      reuse: {
+        "开场/结果": "复用结果承诺与第一眼画面",
+        "证据/演示": "复用界面、样片或可验证证据",
+        对比: "复用前后状态或真假反差",
+        "拆解/方法": "复用步骤、规则与讲解节奏",
+        "收口/总结": "复用行动提示与记忆点",
+        "访谈/讲解": "复用人物讲解与观点承接",
+      }[label] || "待人工补充复用用途",
+    })),
     duration,
   );
-  const defaultSelling = [
-    { label: "结果/收益", duration: duration * 0.2 },
-    { label: "证据/演示", duration: duration * 0.3 },
-    { label: "方法/拆解", duration: duration * 0.35 },
-    { label: "总结/行动", duration: duration * 0.15 },
-  ];
+  const defaultSelling = profile && sortedNarrative.length
+    ? sortedNarrative.map((item, index) => ({
+        label: item.label,
+        duration: Math.max(0, number(item.end) - number(item.start)),
+        keepLevel: index < 2 ? "必须保留" : "加分",
+      }))
+    : [
+        { label: "结果/收益", duration: duration * 0.2, keepLevel: "必须保留" },
+        { label: "证据/演示", duration: duration * 0.3, keepLevel: "必须保留" },
+        { label: "方法/拆解", duration: duration * 0.35, keepLevel: "加分" },
+        { label: "总结/行动", duration: duration * 0.15, keepLevel: "加分" },
+      ];
   const sellingPoints = makeTable(defaultSelling, duration);
 
   return {
@@ -192,4 +233,3 @@ export function buildBreakdownInsights({
 export function getBreakdownSegmentSignal(insights, segmentId) {
   return insights?.segmentSignals?.[segmentId] || null;
 }
-
