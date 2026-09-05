@@ -52,7 +52,7 @@ npm run dev
 pnpm dev:lan
 ```
 
-该命令仅将前端 `5174` 端口监听到局域网；本地 API 继续限定在 `127.0.0.1:8787`，浏览器的 `/api` 请求由 Vite 在主机内部转发。在 Windows 防火墙提示中只允许“专用网络”，再通过 `ipconfig` 查看 Wi-Fi 网卡的 IPv4 地址。同一 Wi-Fi 下的其他设备访问：
+该命令仅将前端 `5174` 端口监听到局域网；本地 API 继续限定在 `127.0.0.1:8234`，浏览器的 `/api` 请求由 Vite 在主机内部转发。在 Windows 防火墙提示中只允许“专用网络”，再通过 `ipconfig` 查看 Wi-Fi 网卡的 IPv4 地址。同一 Wi-Fi 下的其他设备访问：
 
 ```text
 http://<Windows IPv4>:5174/

@@ -178,10 +178,17 @@ const REFERENCE_PROFILE = {
     domain: "AI 内容生产 / 电商视频",
     audience: "需要批量生产并持续优化短视频的企业团队",
     need: "降低拍摄与试错成本，同时解释爆款为什么有效",
+    // Knowledge is a method for the complete source video, not a saved hook
+    // or an isolated shot. Keep the dimensions explicit so the UI and future
+    // automation can distinguish the whole-video logic from segment evidence.
+    overallLogic: "先以结果建立观看理由，再用证据证明方法，最后把拆解与审核回流生产",
     hookPattern: "高结果数字 + 真假反差 + 追问实现方式",
     sellingPointPattern: "样片证据 + 成本/规模证明 + 细节拆解",
+    stylePattern: "真人访谈承载可信度，数字人样片与界面证据交替，信息密度逐步上升",
+    contentRoute: "结果证明 → 商业价值 → 方法拆解 → 人工校准 → 生产回流",
     structurePattern: "结果 → 证据 → 方法 → 拆解 → 校准 → 回流",
     reuseRule: "先让观看者相信结果，再公开可验证的过程，最后把过程沉淀成带条件的规则。",
+    reuseConditions: "仅复用已核对的证据、信息顺序和镜头规则；替换主体与业务数字前需重新审核",
     applicability: "适合 AI 数字人、电商素材工厂、内容运营系统等需要规模化复用的主题。",
   },
 };
@@ -302,10 +309,51 @@ export function normalizeBreakdownModelAnalysis(value, durationSeconds = 0, segm
 
   const knowledgeInput = insightObject(input.knowledgeDraft);
   const knowledgeDraft = {};
-  ["domain", "audience", "need", "hookPattern", "sellingPointPattern", "structurePattern", "reuseRule", "applicability"].forEach((key) => {
-    const text = safeText(knowledgeInput[key] ?? input[key], "");
+  // These fields describe one complete video's reusable method. Keep the
+  // older aliases (`reuseRule`, `applicability`, `logicPattern`) for model
+  // compatibility, while normalizing the canonical names used by the
+  // knowledge library.
+  const knowledgeAliases = {
+    domain: ["domain"],
+    audience: ["audience", "targetAudience"],
+    need: ["need", "painPoint"],
+    overallLogic: ["overallLogic", "logicPattern", "videoLogic", "coreKernel"],
+    hookPattern: ["hookPattern", "hookUse", "hookUsage"],
+    sellingPointPattern: ["sellingPointPattern", "sellingPointLogic"],
+    stylePattern: ["stylePattern", "visualStyle", "style", "tone"],
+    contentRoute: ["contentRoute", "route", "contentStrategy"],
+    structurePattern: ["structurePattern", "structure", "narrativePattern"],
+    reuseRule: ["reuseRule", "reuseConditions"],
+    reuseConditions: ["reuseConditions", "reuseRule", "reuseMethod"],
+    applicability: ["applicability", "contentRoute"],
+  };
+  Object.entries(knowledgeAliases).forEach(([key, aliases]) => {
+    const value = aliases
+      .map((alias) => knowledgeInput[alias] ?? input[alias])
+      .find((item) => String(item ?? "").trim());
+    const text = safeText(value, "");
     if (text) knowledgeDraft[key] = text;
   });
+
+  // A model often puts the one-line method in `overview.coreKernel` rather
+  // than repeating it under `knowledgeDraft`. Promote it to the canonical
+  // whole-video field without inventing a new claim.
+  if (!knowledgeDraft.overallLogic) {
+    const overviewLogic = safeText(overview.coreKernel, "");
+    if (overviewLogic) knowledgeDraft.overallLogic = overviewLogic;
+  }
+  if (!knowledgeDraft.contentRoute && knowledgeDraft.applicability) {
+    knowledgeDraft.contentRoute = knowledgeDraft.applicability;
+  }
+  if (!knowledgeDraft.applicability && knowledgeDraft.contentRoute) {
+    knowledgeDraft.applicability = knowledgeDraft.contentRoute;
+  }
+  if (!knowledgeDraft.reuseConditions && knowledgeDraft.reuseRule) {
+    knowledgeDraft.reuseConditions = knowledgeDraft.reuseRule;
+  }
+  if (!knowledgeDraft.reuseRule && knowledgeDraft.reuseConditions) {
+    knowledgeDraft.reuseRule = knowledgeDraft.reuseConditions;
+  }
 
   if (!Object.keys(overview).length && !narrative.length && !Object.keys(replication).length && !Object.keys(knowledgeDraft).length) return null;
   return {
@@ -580,10 +628,14 @@ export function buildBreakdownInsights({
       domain: "待标注",
       audience: "待标注",
       need: "待人工补充",
+      overallLogic: "待人工补充整条视频的内容逻辑",
       hookPattern: "待人工补充",
       sellingPointPattern: "待人工补充",
+      stylePattern: "待人工补充",
+      contentRoute: "待人工补充",
       structurePattern: "按时间码复用已审核片段",
       reuseRule: "只复用通过审核的片段和规则，并保留适用条件。",
+      reuseConditions: "仅在素材已授权、证据已核对且人工审核通过时复用",
       applicability: "待人工评审",
     },
     grounding: {
