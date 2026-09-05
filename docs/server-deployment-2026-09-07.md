@@ -57,3 +57,14 @@
 4. 验证 work、finance HTTPS 正常。此回滚会撤下 tool 入口，不删除应用容器或数据库。
 
 新增备份：`nginx.before-cert-20260907.conf`（原始网关），`nginx.before-https-20260907.conf`（只含验证入口的过渡网关），均在 `/opt/whale-ai-deploy/`。
+
+## 2026-09-09 应用更新
+
+- 服务器源码由 `768df86` 快进至 GitHub `main` 的 `1a8e0aaaac9160dd7254d38fc7e1968779a192a5`。
+- 使用服务器专用 ECR Node 基础镜像和阿里云 Debian 软件源构建 `whale-ai:1a8e0aa`；镜像 ID 前缀 `56baedcdf0cf`。
+- 切换前确认没有运行中的视频任务；两条现有视频记录均为成功状态。
+- 只停止并重建 `whale-ai-app`。完整停机数据备份位于 `/opt/whale-ai-backups/20260909T001700Z-before-1a8e0aa/whale-ai-data.tgz`，权限 600，SHA-256 为 `caa7dafb0c08353178d757294fe0e7016f6354558e3c33590ccb9e5dd59cb4ac`；同目录保留旧 Compose、Dockerfile 和容器 inspect 信息。
+- 数据继续挂载 `/opt/whale-ai-data:/data`；生产管理员密码存于 `/opt/whale-ai-deploy/production.env`（600）并由 Compose `env_file` 注入，不使用代码默认密码。
+- 新容器健康，公网首页和健康接口为 200。真实 Cookie 流程的管理员登录与管理接口为 200；匿名管理接口及公网本机快捷入口为 403。
+- 数据抽查保留 9 个资产、1 个素材、2 个视频记录。所有原有非工具容器 ID 和启动时间不变；work、finance、tool 均为 HTTPS 200，证书验证通过。
+- 网关不需要重载；证书自动续期 timer 保持 active。
