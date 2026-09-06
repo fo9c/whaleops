@@ -36,6 +36,7 @@ import {
   deleteAsset,
   deleteCharacter,
   deleteDigitalHumanRecord,
+  deleteVideoBreakdownRecord,
   deleteLongVideoProject,
   deleteImageRun,
   deleteMaterial,
@@ -3007,7 +3008,9 @@ function routeAction(request, url) {
   if (url.pathname === "/api/video-breakdown/records") return request.method === "POST"
     ? "data_collection.breakdown.record.save"
     : "data_collection.breakdown.record.list";
-  if (url.pathname.startsWith("/api/video-breakdown/records/")) return "data_collection.breakdown.record.update";
+  if (url.pathname.startsWith("/api/video-breakdown/records/")) return request.method === "DELETE"
+    ? "data_collection.breakdown.record.delete"
+    : "data_collection.breakdown.record.update";
   if (url.pathname === "/api/video-breakdown/knowledge") return request.method === "POST"
     ? "data_collection.knowledge.save"
     : "data_collection.knowledge.list";
@@ -3848,6 +3851,24 @@ export async function handleApi(request, response) {
     }
 
     const breakdownRecordMatch = url.pathname.match(/^\/api\/video-breakdown\/records\/([^/]+)$/);
+    if (request.method === "DELETE" && breakdownRecordMatch) {
+      const id = decodeURIComponent(breakdownRecordMatch[1]);
+      const current = getVideoBreakdownRecord(id, context.session.user.id);
+      if (!current) { const error = new Error("拆解记录不存在"); error.statusCode = 404; throw error; }
+      await audited(context, {
+        action: "data_collection.breakdown.record.delete",
+        targetType: "video_breakdown_record",
+        targetId: id,
+        details: () => ({ sourceName: current.sourceName || "", billableCall: false }),
+      }, async () => {
+        if (!deleteVideoBreakdownRecord(id, context.session.user.id)?.deleted) {
+          const error = new Error("拆解记录不存在");
+          error.statusCode = 404;
+          throw error;
+        }
+      });
+      return json(response, 200, { ok: true, id });
+    }
     if (request.method === "PUT" && breakdownRecordMatch) {
       let body = {};
       const record = await audited(context, {
