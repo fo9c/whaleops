@@ -292,18 +292,18 @@ export async function logoutAuthSession() {
   }
 }
 
-export function parseCollectorUrl(url) {
+export function parseCollectorUrl(url, mode = "smart") {
   return apiRequest("/api/collector/parse", {
     method: "POST",
-    body: JSON.stringify({ url }),
+    body: JSON.stringify({ url, mode }),
     timeoutMs: 30_000,
   });
 }
 
-export function resolveCollectorVideo(url) {
+export function resolveCollectorVideo(url, mode = "smart") {
   return apiRequest("/api/collector/resolve", {
     method: "POST",
-    body: JSON.stringify({ url }),
+    body: JSON.stringify({ url, mode }),
     timeoutMs: 90_000,
   });
 }
@@ -319,17 +319,25 @@ export function saveCollectorRecord(url, result) {
   });
 }
 
-export function startCollectorWebLogin(url) {
+export function startCollectorWebLogin(url, mode = "smart") {
   return apiRequest("/api/collector/login/start", {
     method: "POST",
-    body: JSON.stringify({ url }),
+    body: JSON.stringify({ url, mode }),
     timeoutMs: 30_000,
   });
 }
 
-export function getCollectorWebLoginStatus(platform) {
-  return apiRequest(`/api/collector/login/status?platform=${encodeURIComponent(platform)}`, {
+export function getCollectorWebLoginStatus(platform, mode = "smart") {
+  return apiRequest(`/api/collector/login/status?platform=${encodeURIComponent(platform)}&mode=${encodeURIComponent(mode)}&ensure=1`, {
     timeoutMs: 15_000,
+  });
+}
+
+export function clearCollectorWebLogin(platform, mode = "smart") {
+  return apiRequest("/api/collector/login/clear", {
+    method: "POST",
+    body: JSON.stringify({ platform, mode }),
+    timeoutMs: 30_000,
   });
 }
 
