@@ -2735,7 +2735,6 @@ function VideoBreakdown({ notify, currentUser }) {
     : analysisStage === "transcribing" ? "正在识别口播"
       : ["summarizing", "analyzing"].includes(analysisStage) ? "正在拆解内容"
         : analysisStage === "ready" ? "重新进行 AI 深度解析" : "开始 AI 深度解析";
-  const estimatedAsrPoints = facts ? Math.round((.1 + Math.max(1, facts.duration / 60) * .1) * 10) / 10 : null;
   const estimatedAsrModel = asrModels.find((item) => item.id) || { id: "qwen3-asr-flash" };
   const selectedHistoryRecord = history.find((record) => record.id === selectedHistoryId) || null;
   const breakdownSourceName = file?.name || selectedHistoryRecord?.sourceName || "";
@@ -2827,20 +2826,18 @@ function VideoBreakdown({ notify, currentUser }) {
     <aside className="video-breakdown-input">
       <section className="breakdown-card">
         <header><div><span><Scissors/></span><div><h2>爆款视频拆解</h2><p>提取镜头关键帧与完整口播，交给 AI 进行深度分析</p></div></div><em>AI 深度解析</em></header>
-        <button type="button" disabled={analysisBusy} className={`breakdown-dropzone ${dragging ? "dragging" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
-          {file ? <><FileVideo2/><b title={file.name}>{file.name}</b><small>点击更换视频 · {Math.round(file.size / 1024 / 1024 * 10) / 10} MB</small></> : selectedHistoryId && segments.length ? <><History/><b>已恢复历史拆解记录</b><small>重新上传原视频可再次识别口播 · 支持 MP4、MOV</small></> : <><FileVideo2/><b>拖入视频或点击上传</b><small>支持 MP4、MOV · 最大 500MB</small></>}
-        </button>
-        <input ref={inputRef} className="sr-only" type="file" accept="video/*" onChange={(event) => { chooseFile(event.target.files?.[0]); event.target.value = ""; }}/>
-        {source && (
+        {file && source ? <div className={`breakdown-upload-preview ${dragging ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
           <video ref={videoRef} className="breakdown-source-video" src={source} controls preload="metadata" onLoadedMetadata={() => { void readMetadata(); }}/>
-        )}
+        </div> : <button type="button" disabled={analysisBusy} className={`breakdown-dropzone ${dragging ? "dragging" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
+          {selectedHistoryId && segments.length ? <><History/><b>已恢复历史拆解记录</b><small>重新上传原视频可再次识别口播 · 支持 MP4、MOV</small></> : <><FileVideo2/><b>拖入视频或点击上传</b><small>支持 MP4、MOV · 最大 500MB</small></>}
+        </button>}
+        <input ref={inputRef} className="sr-only" type="file" accept="video/*" onChange={(event) => { chooseFile(event.target.files?.[0]); event.target.value = ""; }}/>
+        {file && source && <button type="button" className="breakdown-reupload" disabled={analysisBusy} onClick={() => inputRef.current?.click()}><RefreshCw/>重新上传</button>}
         {facts && <dl className="breakdown-facts"><div><dt>时长</dt><dd>{breakdownClock(facts.duration)}</dd></div><div><dt>原始尺寸</dt><dd>{facts.width} × {facts.height}</dd></div><div><dt>关键帧</dt><dd>{scanning ? `${scanProgress}%` : `${segments.filter((item) => item.thumbnail).length} 张`}</dd></div></dl>}
         <div className={`breakdown-ai-action ${analysisStage}`}>
-          <div><span><AudioLines/></span><p><b>AI 深度解析</b><small>{scanning ? `正在提取镜头关键帧（${scanProgress}%）` : estimatedAsrPoints == null ? "上传视频后会先提取关键帧，再识别口播并分析" : provider?.hasApiKey ? `包含语音识别、关键帧理解与文本结构分析；预计语音识别约 ${estimatedAsrPoints} 积分，点击后才调用` : "请先在设置中配置模型和 API Key"}</small></p></div>
           <button type="button" className="data-ai-breakdown-button" disabled={!file || !facts || !segments.length || analysisBusy} onClick={startAiBreakdown}>{analysisBusy && !scanning ? <LoaderCircle className="data-spinner"/> : <Sparkles/>}<span className="submit-credit-label"><b>{scanning ? `正在提取关键帧 ${scanProgress}%` : analysisButtonLabel}</b>{provider?.hasApiKey && <CreditCostGroup items={[{ action: "model.audio.transcribe", details: { model: estimatedAsrModel.id, durationMs: facts ? facts.duration * 1000 : 0 } }, { action: "model.text.generate", details: { model: provider?.defaultModel || "qwen3.8-flash" } }]}/>}</span></button>
           {analysisError && <p className="breakdown-analysis-error"><AlertCircle/>{analysisError}</p>}
         </div>
-        {transcript && <section className={`breakdown-transcript ${transcriptSource}`}><header><b>完整口播文案</b><span>{transcriptSourceLabel(transcriptSource)} · {transcript.length} 字</span></header><p>{transcript}</p>{transcriptSource !== "asr" && <small>历史记录尚未保存真实口播；重新执行 AI 深度解析后会补齐转写。</small>}</section>}
       </section>
     </aside>
     <main className="video-breakdown-result">
