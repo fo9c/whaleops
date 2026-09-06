@@ -1,7 +1,7 @@
 {
   "name": "ai-video-ui-prototype",
   "version": "0.2.0",
-  "description": "影研 AI 电商视频工作台桌面端",
+  "description": "鲸鱼 AI 电商视频工作台桌面端",
   "private": true,
   "type": "module",
   "engines": {
@@ -43,7 +43,7 @@
   },
   "build": {
     "appId": "com.yingyan.ai",
-    "productName": "影研 AI",
+    "productName": "鲸鱼 AI",
     "asar": true,
     "compression": "maximum",
     "directories": {
@@ -73,7 +73,7 @@
           ]
         }
       ],
-      "artifactName": "Yingyan-AI-${version}-portable.${ext}",
+      "artifactName": "Jingyu-AI-${version}-portable.${ext}",
       "signAndEditExecutable": false
     },
     "mac": {
@@ -82,7 +82,7 @@
         "zip"
       ],
       "category": "public.app-category.graphics-design",
-      "artifactName": "Yingyan-AI-${version}-${arch}.${ext}",
+      "artifactName": "Jingyu-AI-${version}-${arch}.${ext}",
       "identity": null
     }
   }
