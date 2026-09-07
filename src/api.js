@@ -272,10 +272,10 @@ export function getAuthSession() {
   return apiRequest("/api/auth/session", { timeoutMs: 12_000 });
 }
 
-export async function loginWithPassword(password) {
+export async function loginWithPassword(password, options = {}) {
   const payload = await apiRequest("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({ password, ...options }),
     timeoutMs: 15_000,
   });
   if (usesHeaderAuthTransport() && payload?.sessionToken) {

@@ -1,5 +1,7 @@
 # Prototype Instructions
 
+- Account access now requires a username and password with administrator approval. New registrations remain pending and cannot call application APIs. Settings and the login page expose a separate administrator login. Keep account deletion logical so assets, credit balances and audit lineage survive. Registration records device ID and IP; passwords are hashed and never audited. These requirements supersede the older passwordless identity-selection decisions below.
+
 Run the local server yourself and open the preview in the browser available to this environment. Do not give the user server-start instructions when you can run it.
 
 Before making substantial visual changes, use the Product Design plugin's `get-context` skill when the visual source is unclear or no longer matches the current goal. When the user gives durable prototype-specific design feedback, preferences, or decisions, record them in `AGENTS.md`.

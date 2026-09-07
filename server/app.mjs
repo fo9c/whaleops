@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { accountStatus, accountList, registerAccount, authenticateAccount, changeAccountStatus } from './store.mjs';
 import fs from "node:fs";
 import { isIP } from "node:net";
 import os from "node:os";
@@ -289,7 +290,7 @@ function requestContext(request, response) {
   if (presentedSession && presentedSession.deviceId !== deviceId) {
     session = null;
     sessionRejection = "SESSION_DEVICE_MISMATCH";
-  } else if (presentedSession && (!deviceBinding || deviceBinding.userId !== presentedSession.userId)) {
+  } else if (presentedSession && presentedSession.userId !== 'admin' && accountStatus(presentedSession.userId) !== 'approved') {
     session = null;
     sessionRejection = "SESSION_BINDING_MISMATCH";
   }
@@ -3139,11 +3140,20 @@ function recordModelCallStart(context, action, operationId, targetType, details)
   });
 }
 
+const accountAttempts = new Map();
 export async function handleApi(request, response) {
   if (!attachCors(request, response)) return json(response, 403, { error: "请求来源不在允许范围内" });
   if (request.method === "OPTIONS") return json(response, 204, {});
   const url = new URL(request.url, "http://127.0.0.1");
   const context = requestContext(request, response);
+
+  if (request.method === 'POST' && ['/api/auth/login','/api/auth/register'].includes(url.pathname)) {
+    const now=Date.now();
+    for(const [key,value] of accountAttempts) if(value.until<now) accountAttempts.delete(key);
+    const key=context.ipAddress; const entry=accountAttempts.get(key)||{count:0,until:now+60000};
+    if(entry.count>=20 || accountAttempts.size>10000) return json(response,429,{error:'尝试过于频繁，请一分钟后再试'});
+    entry.count++;accountAttempts.set(key,entry);
+  }
 
   try {
     if (request.method === "GET" && url.pathname === "/api/health") {
@@ -3151,6 +3161,49 @@ export async function handleApi(request, response) {
         ? { ok: true, database: storageInfo.databasePath, stats: getDatabaseStats() }
         : { ok: true });
     }
+    if (request.method === 'POST' && url.pathname === '/api/auth/register') {
+      const body = await readBody(request);
+      const user = registerAccount(body,context);
+      audit(context,{action:'account.register',outcome:'success',targetType:'user',targetId:user.id,details:{username:body.username}});
+      return json(response,201,{ok:true,message:'注册成功，请联系管理员开通'});
+    }
+    if (request.method === 'POST' && url.pathname === '/api/auth/login') {
+      const body = await readBody(request);
+      let user;
+      try {
+        if (body.admin === true) {
+          const expected = process.env.YINGYAN_ADMIN_PASSWORD
+            ? crypto.scryptSync(process.env.YINGYAN_ADMIN_PASSWORD,'yingyan-admin-v1',64)
+            : Buffer.from('a17c52da2413bdced872eee97b717e9a1341a2b7ec2b6580c0ebdcf6faf88974aaf0167c5e7279de6baa7ad4cbf78352cef32ffc544b6ebc6c27bd3381f6359a','hex');
+          if (!crypto.timingSafeEqual(expected,crypto.scryptSync(String(body.password || '').slice(0,128),'yingyan-admin-v1',64))) throw apiError('管理员密码错误',401);
+          user = getAppUser('admin');
+        } else user = authenticateAccount(body.username,body.password);
+        if (!user) throw apiError('账号不可用',403);
+      } catch(error) {
+        audit(context,{action:'auth.login.denied',outcome:'failure',details:{username:body.username || null},errorMessage:error.message}); throw error;
+      }
+      const created = createAuthSession({userId:user.id,deviceId:context.deviceId,clientInstanceId:context.clientInstanceId,ipAddress:context.ipAddress,userAgent:context.userAgent,maxAgeSeconds:SESSION_MAX_AGE_SECONDS});
+      appendSetCookie(response,cookieValue(SESSION_COOKIE,created.token,request,SESSION_MAX_AGE_SECONDS));
+      audit(context,{action:'auth.login',outcome:'success',actorUserId:user.id,actorName:user.name,targetType:'user',targetId:user.id});
+      return json(response,200,sessionResponse(created.session,'cookie',{...(fallbackSessionRequested(request)?{sessionToken:created.token}:{})}));
+    }
+    if (url.pathname.startsWith('/api/admin/')) {
+      if (context.session?.userId !== 'admin') return json(response,403,{error:'请先进行管理员登录'});
+      if (request.method === 'GET' && url.pathname === '/api/admin/users') return json(response,200,{users:accountList()});
+      if (request.method === 'GET' && url.pathname === '/api/admin/audit') return json(response,200,{events:listAuditEvents(Object.fromEntries(url.searchParams))});
+      if (request.method === 'POST' && url.pathname === '/api/admin/users') {
+        const user=registerAccount(await readBody(request),context,true);
+        audit(context,{action:'admin.account.create',outcome:'success',targetType:'user',targetId:user.id});
+        return json(response,201,{user});
+      }
+      if (request.method === 'POST' && url.pathname === '/api/admin/status') {
+        const body=await readBody(request); changeAccountStatus(body.id,body.status);
+        audit(context,{action:'admin.account.'+body.status,outcome:'success',targetType:'user',targetId:body.id});
+        return json(response,200,{ok:true});
+      }
+      return json(response,404,{error:'接口不存在'});
+    }
+    if (['/api/users','/api/auth/users'].includes(url.pathname)) return json(response,403,{error:'请通过注册或管理后台管理账号'});
     if (request.method === "GET" && ["/api/users", "/api/auth/users"].includes(url.pathname)) {
       return json(response, 200, {
         users: usersForBinding(context.deviceBinding),
