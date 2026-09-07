@@ -763,6 +763,75 @@ export function listCreditLedger(userId, limit = 50) {
   }));
 }
 
+export function listCreditAdminAccounts() {
+  return database.prepare(`
+    SELECT u.id AS userId, u.display_name AS name, u.role, u.is_active AS isActive,
+           c.username, COALESCE(c.status, 'legacy') AS status,
+           COALESCE(a.balance_micros, 0) AS balanceMicros,
+           COALESCE(SUM(CASE WHEN l.delta_micros < 0 THEN -l.delta_micros ELSE 0 END), 0) AS consumedMicros,
+           COALESCE(SUM(CASE WHEN l.delta_micros > 0 THEN l.delta_micros ELSE 0 END), 0) AS creditedMicros,
+           COUNT(l.id) AS ledgerCount, MAX(l.created_at) AS lastActivityAt,
+           a.updated_at AS updatedAt
+    FROM app_users u
+    LEFT JOIN account_credentials c ON c.user_id = u.id
+    LEFT JOIN credit_accounts a ON a.user_id = u.id
+    LEFT JOIN credit_ledger l ON l.user_id = u.id
+    GROUP BY u.id, u.display_name, u.role, u.is_active, c.username, c.status,
+             a.balance_micros, a.updated_at
+    ORDER BY CASE COALESCE(c.status, 'legacy') WHEN 'approved' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
+             COALESCE(MAX(l.created_at), u.created_at) DESC
+  `).all().map(({ balanceMicros, consumedMicros, creditedMicros, isActive, ...row }) => ({
+    ...row,
+    isActive: Boolean(isActive),
+    balance: creditsToNumber(balanceMicros),
+    consumed: creditsToNumber(consumedMicros),
+    credited: creditsToNumber(creditedMicros),
+  }));
+}
+
+export function listCreditLedgerAll(limit = 200) {
+  const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
+  return database.prepare(`
+    SELECT l.id, l.user_id AS userId, u.display_name AS userName, c.username,
+           l.delta_micros AS deltaMicros, l.balance_after_micros AS balanceAfterMicros,
+           l.entry_type AS entryType, l.reference_id AS referenceId,
+           l.description, l.metadata_json AS metadataJson, l.created_at AS createdAt
+    FROM credit_ledger l
+    LEFT JOIN app_users u ON u.id = l.user_id
+    LEFT JOIN account_credentials c ON c.user_id = l.user_id
+    ORDER BY l.created_at DESC, l.rowid DESC
+    LIMIT ?
+  `).all(safeLimit).map(({ metadataJson, deltaMicros, balanceAfterMicros, ...entry }) => ({
+    ...entry,
+    delta: creditsToNumber(deltaMicros),
+    balanceAfter: creditsToNumber(balanceAfterMicros),
+    metadata: parseJson(metadataJson, {}),
+  }));
+}
+
+export function getCreditAdminSummary() {
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const totals = database.prepare(`
+    SELECT COALESCE(SUM(balance_micros), 0) AS balanceMicros,
+           (SELECT COUNT(*) FROM app_users) AS accountCount
+    FROM credit_accounts
+  `).get();
+  const usage = database.prepare(`
+    SELECT COALESCE(SUM(CASE WHEN delta_micros < 0 THEN -delta_micros ELSE 0 END), 0) AS consumedMicros,
+           COALESCE(SUM(CASE WHEN delta_micros < 0 AND created_at >= ? THEN -delta_micros ELSE 0 END), 0) AS todayConsumedMicros
+    FROM credit_ledger
+  `).get(todayStart.toISOString());
+  return {
+    balance: creditsToNumber(totals.balanceMicros),
+    consumed: creditsToNumber(usage.consumedMicros),
+    todayConsumed: creditsToNumber(usage.todayConsumedMicros),
+    accountCount: Number(totals.accountCount || 0),
+    currency: CREDIT_CURRENCY,
+    pointsPerYuan: 1,
+  };
+}
+
 export function grantCredits(userId, amount, { entryType = "grant", referenceId = null, description = "积分入账", metadata = {} } = {}) {
   const amountMicros = parseCreditAmount(amount);
   if (!["grant", "refund", "adjustment"].includes(entryType)) throw creditError("积分流水类型无效", "CREDIT_ENTRY_TYPE_INVALID", 400);
