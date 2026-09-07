@@ -19,6 +19,7 @@ import { DataCollection } from "./DataCollection.jsx";
 import { DigitalHumanWorkspace } from "./DigitalHumanWorkspace.jsx";
 import { LongVideoImitationWorkspace } from "./LongVideoImitationWorkspace.jsx";
 import { OneClickRemakeWorkspace } from "./OneClickRemakeWorkspace.jsx";
+import { ShotTimelineWorkspace } from "./ShotTimelineWorkspace.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { AuthGate, authToneForUser, authUserInitials } from "./AuthGate.jsx";
 import { apiRequest, apiUrl, fetchAuthenticatedMedia } from "./api.js";
@@ -119,6 +120,14 @@ const TOOL_GUIDES = {
       ["03", "核对并沉淀结果", "链接任务保留真实作品记录；爆款拆解保留时间轴、口播文案和关键帧，并自动生成知识复用记录。"],
     ],
   },
+  "shot-timeline-test": {
+    title: "镜头文案识别测试指南",
+    steps: [
+      ["01", "上传原始视频", "左侧上传本地视频，系统会读取真实时长并决定画面扫描频率。"],
+      ["02", "并行识别画面与语音", "相邻画面变化用于定位切镜点，语音识别同时返回带时间码的句子。"],
+      ["03", "复核镜头文案时间线", "右侧按镜头输出起止时间和对应口播；渐变、闪光和极短镜头需人工复核。"],
+    ],
+  },
 };
 
 function IconButton({ label, children, className = "", onClick }) {
@@ -130,6 +139,7 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
   const [imageOpen, setImageOpen] = useState(true);
   const [videoOpen, setVideoOpen] = useState(true);
   const [dataOpen, setDataOpen] = useState(true);
+  const [testOpen, setTestOpen] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef(null);
   const navRef = useRef(null);
@@ -204,6 +214,10 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
           <button className={activeTool === "data-collect" && dataMode === "resolver" ? "active" : ""} aria-label="数据采集" title="数据采集" onClick={() => { setDataMode("resolver"); setActiveTool("data-collect"); }}><Download/><span>数据采集</span></button>
           <button className={activeTool === "data-collect" && dataMode === "breakdown" ? "active" : ""} aria-label="爆款视频拆解" title="爆款视频拆解" onClick={() => { setDataMode("breakdown"); setActiveTool("data-collect"); }}><Scissors/><span>爆款视频拆解</span></button>
           <button className={activeTool === "data-collect" && dataMode === "knowledge" ? "active" : ""} aria-label="知识沉淀" title="知识沉淀" onClick={() => { setDataMode("knowledge"); setActiveTool("data-collect"); }}><Bookmark/><span>知识沉淀</span></button>
+        </div>}
+        <button className={`nav-item nav-section ${activeTool === "shot-timeline-test" ? "section-active" : ""}`} aria-label="功能测试" title="功能测试" aria-expanded={expanded && testOpen} onClick={() => toggleSection(setTestOpen)}><ScanSearch/><span>功能测试</span><ChevronDown className="nav-tail"/></button>
+        {expanded && testOpen && <div className="nav-children">
+          <button className={activeTool === "shot-timeline-test" ? "active" : ""} aria-label="镜头文案识别" title="镜头文案识别" onClick={() => setActiveTool("shot-timeline-test")}><AudioLines/><span>镜头文案识别</span></button>
         </div>}
         <div className="nav-bottom-actions">
           <div className="nav-rule" />
@@ -896,6 +910,7 @@ const WORKSPACE_TOOL_IDS = new Set([
   "assets", "materials", "characters", "text-chat", "audio-transcription",
   "image-call", "image-decompose", "generate", "digital-human", "replicate", "one-click-remake",
   "long-video", "data-collect", "settings",
+  "shot-timeline-test",
 ]);
 
 function workspaceSessionKey(userId) {
@@ -970,6 +985,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
   const isCharacters = activeTool === "characters";
   const isSettings = activeTool === "settings";
   const isData = activeTool === "data-collect";
+  const isShotTimelineTest = activeTool === "shot-timeline-test";
   const activeGuide = TOOL_GUIDES[activeTool];
   const pageMeta = isText
     ? ["文字工具 · Developer Playground", "文本模型调用", "直接调用 OpenAI Compatible API，调试模型、原始参数、Thinking、SSE 流与 Token 指标。"]
@@ -993,6 +1009,8 @@ function WorkspaceApp({ currentUser, onLogout }) {
           : ["数据工具 · 数据采集", "数据采集", "解析抖音等平台的真实视频链接，提取可播放视频与页面详情。"]
     : isSettings
       ? ["应用设置 · 本地模式", "设置", "统一管理模型服务商、API Key、默认模型和本地数据。"]
+      : isShotTimelineTest
+        ? ["功能测试 · 多模态时间轴", "镜头文案识别", "同时检测真实切镜边界与语音时间码，输出逐镜对齐的文案时间线。"]
       : isGenerate
         ? ["视频工具 · Developer Playground", "视频模型调用", "直接调用 Wan 3.0 原生异步 API，支持全模态输入、常用生产参数、任务轮询与本地资产归档。"]
         : isReplicate
@@ -1018,6 +1036,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
       {visitedTools.has("characters") && <WorkspaceRoute active={isCharacters}><CharacterLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("data-collect") && <WorkspaceRoute active={isData}><DataCollection notify={notify} mode={dataMode} currentUser={currentUser}/></WorkspaceRoute>}
       {visitedTools.has("settings") && <WorkspaceRoute active={isSettings}><SettingsPage notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("shot-timeline-test") && <WorkspaceRoute active={isShotTimelineTest}><ShotTimelineWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("generate") && <WorkspaceRoute active={isGenerate}><VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
       {visitedTools.has("digital-human") && <WorkspaceRoute active={isDigitalHuman}><DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("replicate") && <WorkspaceRoute active={isReplicate}><VideoReplacementErrorBoundary notify={notify}/></WorkspaceRoute>}
