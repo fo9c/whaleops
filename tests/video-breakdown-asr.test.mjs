@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mergeAnalyzedSegments, normalizeTranscriptSegments } from "../src/video-breakdown-asr.js";
+import { buildTranscriptSections, mergeAnalyzedSegments, normalizeTranscriptSegments } from "../src/video-breakdown-asr.js";
 
 test("Filetrans 毫秒时间码在长视频只有首句时仍转换为秒", () => {
   const result = normalizeTranscriptSegments([
@@ -90,4 +90,61 @@ test("延迟分析结果不会覆盖员工在等待期间的字段编辑", () =>
   assert.equal(merged[0].summary, "人工摘要");
   assert.equal(merged[0].tag, "模型标签");
   assert.equal(merged[0].purpose, "模型目的");
+});
+
+test("语义板块使用首末 ASR 句子的真实时间边界", () => {
+  const speech = [
+    { id: "s1", start: 0, end: 1.2, text: "先说问题。" },
+    { id: "s2", start: 1.4, end: 3.1, text: "再补充问题的后果。" },
+    { id: "s3", start: 3.5, end: 5.4, text: "接下来演示产品。" },
+    { id: "s4", start: 5.7, end: 8.25, text: "展示使用结果。" },
+  ];
+  const result = buildTranscriptSections(speech, [
+    { startSentenceIndex: 1, endSentenceIndex: 2, title: "问题铺垫", tag: "场景" },
+    { startSentenceIndex: 3, endSentenceIndex: 4, title: "产品演示", tag: "卖点" },
+  ], 9);
+  assert.deepEqual(result.map(({ start, end, startSentenceIndex, endSentenceIndex }) => ({ start, end, startSentenceIndex, endSentenceIndex })), [
+    { start: 0, end: 3.1, startSentenceIndex: 1, endSentenceIndex: 2 },
+    { start: 3.5, end: 8.25, startSentenceIndex: 3, endSentenceIndex: 4 },
+  ]);
+  assert.equal(result[0].summary, "先说问题。再补充问题的后果。");
+  assert.equal(result[1].boundarySource, "asr+semantic-model");
+});
+
+test("重叠、倒序或未覆盖全部句子的模型分组会被丢弃", () => {
+  const speech = [
+    { start: 0, end: 1, text: "第一句。" },
+    { start: 1.1, end: 2.1, text: "第二句。" },
+    { start: 2.2, end: 3.2, text: "第三句。" },
+  ];
+  const result = buildTranscriptSections(speech, [
+    { startSentenceIndex: 1, endSentenceIndex: 2, title: "前半" },
+    { startSentenceIndex: 2, endSentenceIndex: 3, title: "重叠" },
+  ], 4);
+  assert.equal(result.some((item) => item.title === "重叠"), false);
+  assert.equal(result.every((item) => item.boundarySource === "asr+semantic-fallback"), true);
+  assert.equal(result[0].start, 0);
+  assert.equal(result.at(-1).end, 3.2);
+});
+
+test("无模型板块时依据长停顿和语义转折合并句子，不按固定秒数切分", () => {
+  const speech = [
+    { start: 0, end: 1, text: "这是问题。" },
+    { start: 1.1, end: 3, text: "它会带来两个后果。" },
+    { start: 3.1, end: 5.5, text: "我们先看第一个。" },
+    { start: 8, end: 9.4, text: "接下来演示方法。" },
+    { start: 9.6, end: 12.7, text: "这个步骤完成了。" },
+  ];
+  const result = buildTranscriptSections(speech, [], 13);
+  assert.deepEqual(result.map(({ startSentenceIndex, endSentenceIndex }) => ({ startSentenceIndex, endSentenceIndex })), [
+    { startSentenceIndex: 1, endSentenceIndex: 3 },
+    { startSentenceIndex: 4, endSentenceIndex: 5 },
+  ]);
+  assert.notEqual(result[0].end - result[0].start, 5);
+});
+
+test("单句口播只形成一个合法内容板块", () => {
+  const result = buildTranscriptSections([{ start: 0.35, end: 2.75, text: "只有一句。" }], [], 3);
+  assert.equal(result.length, 1);
+  assert.deepEqual({ start: result[0].start, end: result[0].end }, { start: 0.35, end: 2.75 });
 });
