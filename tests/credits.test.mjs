@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 
 function listen(server) {
@@ -86,10 +87,36 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
   const memberAdminCode = await request(baseUrl, "/api/admin/activation-codes", member.headers, { method: "POST", body: { amount: 1 } });
   assert.equal(memberAdminCode.response.status, 403);
 
-  const created = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: "12.5", maxRedemptions: 1 } });
+  const missingPassword = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: 1 } });
+  assert.equal(missingPassword.response.status, 401);
+  const wrongPassword = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: 1, password: "wrong" } });
+  assert.equal(wrongPassword.response.status, 401);
+
+  const created = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: "12.5", maxRedemptions: 1, password: "credit-admin-password" } });
   assert.equal(created.response.status, 201);
   assert.equal(created.payload.amount, 12.5);
-  assert.match(created.payload.code, /^WHALE-/);
+  assert.equal(created.payload.licenseVersion, 1);
+  assert.match(created.payload.code, /^WHALE-L1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+  assert.equal(created.payload.privateKey, undefined);
+  const defaultLifetime = new Date(created.payload.expiresAt).getTime() - Date.now();
+  assert.ok(defaultLifetime > 9.9 * 60 * 60 * 1000 && defaultLifetime <= 10 * 60 * 60 * 1000);
+
+  const publicKey = fs.readFileSync(path.join(dataDirectory, "license-signing-public.pem")).toString("base64");
+  assert.equal(fs.statSync(path.join(dataDirectory, "license-signing-private.pem")).mode & 0o777, 0o600);
+  const verifierDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-license-verify-"));
+  const verifierEnvironment = { ...process.env, YINGYAN_DATA_DIR: verifierDirectory, YINGYAN_LICENSE_PUBLIC_KEY: publicKey, TEST_LICENSE: created.payload.code };
+  delete verifierEnvironment.YINGYAN_LICENSE_PRIVATE_KEY;
+  const verifiedElsewhere = spawnSync(process.execPath, ["--input-type=module", "-e", "const store=await import('./server/store.mjs'); console.log(JSON.stringify(store.redeemCreditActivationCode('admin',process.env.TEST_LICENSE)));"], {
+    cwd: path.resolve(import.meta.dirname, ".."), env: verifierEnvironment, encoding: "utf8",
+  });
+  fs.rmSync(verifierDirectory, { recursive: true, force: true });
+  assert.equal(verifiedElsewhere.status, 0, verifiedElsewhere.stderr);
+  assert.equal(JSON.parse(verifiedElsewhere.stdout).amount, 12.5);
+
+  const tamperedParts = created.payload.code.split(".");
+  tamperedParts[1] = `${tamperedParts[1].slice(0, -1)}${tamperedParts[1].endsWith("A") ? "B" : "A"}`;
+  const tampered = await request(baseUrl, "/api/credits/redeem", member.headers, { method: "POST", body: { code: tamperedParts.join(".") } });
+  assert.equal(tampered.response.status, 400);
 
   const redeemed = await request(baseUrl, "/api/credits/redeem", member.headers, { method: "POST", body: { code: created.payload.code } });
   assert.equal(redeemed.response.status, 200);
@@ -101,17 +128,18 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
   const codes = await request(baseUrl, "/api/admin/activation-codes", admin.headers);
   assert.equal(codes.response.status, 200);
   assert.equal(codes.payload.codes[0].code, undefined);
-  assert.equal(codes.payload.codes[0].codeHint, created.payload.code.slice(-4));
+  assert.equal(codes.payload.codes[0].codeHint, created.payload.code.slice(-8));
 
   const adminCredits = await request(baseUrl, "/api/admin/credits", admin.headers);
   assert.equal(adminCredits.response.status, 200);
   assert.ok(adminCredits.payload.accounts.some((account) => account.userId === member.user.id && account.balance === 112.5));
   assert.ok(adminCredits.payload.ledger.some((entry) => entry.userId === member.user.id && entry.description === "兑换激活码"));
 
-  const expired = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: 1, expiresAt: "2000-01-01T00:00:00.000Z" } });
-  assert.equal(expired.response.status, 201);
-  const expiredRedeem = await request(baseUrl, "/api/credits/redeem", member.headers, { method: "POST", body: { code: expired.payload.code } });
-  assert.equal(expiredRedeem.response.status, 400);
+  const audit = await request(baseUrl, "/api/admin/audit?limit=100", admin.headers);
+  assert.equal(JSON.stringify(audit.payload).includes("credit-admin-password"), false);
+
+  const expired = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: 1, expiresAt: "2000-01-01T00:00:00.000Z", password: "credit-admin-password" } });
+  assert.equal(expired.response.status, 400);
 
   const { consumeCredits } = await import("../server/store.mjs");
   assert.throws(() => consumeCredits(member.user.id, 10_000), (error) => error.statusCode === 402 && error.creditBalance === 112.5 && error.creditRequired === 10_000);
