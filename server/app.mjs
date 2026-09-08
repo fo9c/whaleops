@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { accountStatus, accountList, registerAccount, authenticateAccount, changeAccountStatus, updateAccount, verifyAccountPassword } from './store.mjs';
+import { accountStatus, accountList, registerAccount, authenticateAccount, changeAccountStatus, updateAccount, verifyLicenseIssuancePassword } from './store.mjs';
 import fs from "node:fs";
 import { isIP } from "node:net";
 import os from "node:os";
@@ -3250,7 +3250,7 @@ export async function handleApi(request, response) {
           details:(code)=>({amount:code?.amount || null,maxRedemptions:code?.maxRedemptions || null,expiresAt:code?.expiresAt || null,codeReturned:Boolean(code?.code)}),
         },async()=>{
           body=await readBody(request);
-          if (!verifyAccountPassword(context.session.user.id, body.password)) throw apiError('管理员密码错误',401,'ADMIN_PASSWORD_INVALID');
+          if (!verifyLicenseIssuancePassword(body.password)) throw apiError('签发密码错误',401,'LICENSE_ISSUANCE_PASSWORD_INVALID');
           return createCreditActivationCode({amount:body.amount,maxRedemptions:body.maxRedemptions,expiresAt:body.expiresAt,createdByUserId:context.session.user.id});
         });
         return json(response,201,created);
@@ -3531,7 +3531,7 @@ export async function handleApi(request, response) {
         }),
       }, async () => {
         body = await readBody(request);
-        if (!verifyAccountPassword(context.session.user.id, body.password)) throw apiError("管理员密码错误", 401, "ADMIN_PASSWORD_INVALID");
+        if (!verifyLicenseIssuancePassword(body.password)) throw apiError("签发密码错误", 401, "LICENSE_ISSUANCE_PASSWORD_INVALID");
         return createCreditActivationCode({
           amount: body.amount,
           maxRedemptions: body.maxRedemptions,

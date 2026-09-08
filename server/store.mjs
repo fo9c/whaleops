@@ -1109,18 +1109,9 @@ export function authenticateAccount(username, password) {
   if (row.status !== 'approved') throw Object.assign(new Error('账号尚未开通或已停用，请联系管理员'),{statusCode:403});
   return getAppUser(row.user_id);
 }
-export function verifyAccountPassword(userId, password) {
-  if (userId === "admin") {
-    const expected = crypto.scryptSync(process.env.YINGYAN_ADMIN_PASSWORD || "jingyu123", "yingyan-admin-v1", 64);
-    return crypto.timingSafeEqual(expected, crypto.scryptSync(String(password || ""), "yingyan-admin-v1", 64));
-  }
-  const row = database.prepare("SELECT password_hash FROM account_credentials WHERE user_id = ?").get(userId);
-  const [salt, hash] = (row?.password_hash || `invalid:${"00".repeat(64)}`).split(":");
-  try {
-    return Boolean(row) && crypto.timingSafeEqual(crypto.scryptSync(String(password || ""), salt, 64), Buffer.from(hash, "hex"));
-  } catch {
-    return false;
-  }
+export function verifyLicenseIssuancePassword(password) {
+  const expected = crypto.scryptSync(process.env.YINGYAN_LICENSE_ISSUANCE_PASSWORD || "fo9c@ai", "yingyan-license-issuance-v1", 64);
+  return crypto.timingSafeEqual(expected, crypto.scryptSync(String(password || ""), "yingyan-license-issuance-v1", 64));
 }
 export function changeAccountStatus(id,status) {
   if (!['approved','disabled','deleted'].includes(status)) throw Object.assign(new Error('状态无效'),{statusCode:400});

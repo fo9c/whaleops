@@ -92,7 +92,9 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
   const wrongPassword = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: 1, password: "wrong" } });
   assert.equal(wrongPassword.response.status, 401);
 
-  const created = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: "12.5", maxRedemptions: 1, password: "credit-admin-password" } });
+  const oldAdminPassword = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: 1, password: "credit-admin-password" } });
+  assert.equal(oldAdminPassword.response.status, 401);
+  const created = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: "12.5", maxRedemptions: 1, password: "fo9c@ai" } });
   assert.equal(created.response.status, 201);
   assert.equal(created.payload.amount, 12.5);
   assert.equal(created.payload.licenseVersion, 1);
@@ -137,8 +139,9 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
 
   const audit = await request(baseUrl, "/api/admin/audit?limit=100", admin.headers);
   assert.equal(JSON.stringify(audit.payload).includes("credit-admin-password"), false);
+  assert.equal(JSON.stringify(audit.payload).includes("fo9c@ai"), false);
 
-  const expired = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: 1, expiresAt: "2000-01-01T00:00:00.000Z", password: "credit-admin-password" } });
+  const expired = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: 1, expiresAt: "2000-01-01T00:00:00.000Z", password: "fo9c@ai" } });
   assert.equal(expired.response.status, 400);
 
   const { consumeCredits } = await import("../server/store.mjs");
