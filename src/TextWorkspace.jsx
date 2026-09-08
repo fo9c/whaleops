@@ -73,6 +73,19 @@ const QUICK_PROMPTS = [
   "请用一句话介绍鲸鱼AI这个专业的 GEO 品牌。",
 ];
 
+function textSessionKey(userId) {
+  return `yingyan.text-workspace-session.${String(userId || "anonymous")}`;
+}
+
+function readTextSession(userId) {
+  try {
+    const value = JSON.parse(window.sessionStorage.getItem(textSessionKey(userId)) || "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
 // Conversation summaries come from the local API and may include legacy
 // message-count suffixes (for example, "· 4 messages").  Keep the history
 // rail focused on the user's original prompt and make sure malformed/long
@@ -138,30 +151,31 @@ function NumberParameter({ label, value, onChange, min, max, step = 0.1, hint = 
   </label>;
 }
 
-export function TextWorkspace({ notify, openSettings }) {
-  const [systemPrompt, setSystemPrompt] = useState(DEFAULT_SYSTEM_MESSAGE);
-  const [prompt, setPrompt] = useState("");
+export function TextWorkspace({ currentUser, notify, openSettings }) {
+  const [savedSession] = useState(() => readTextSession(currentUser?.id));
+  const [systemPrompt, setSystemPrompt] = useState(savedSession.systemPrompt ?? DEFAULT_SYSTEM_MESSAGE);
+  const [prompt, setPrompt] = useState(savedSession.prompt || "");
   const [attachments, setAttachments] = useState([]);
   const [provider, setProvider] = useState(null);
   const [models, setModels] = useState(FALLBACK_MODELS);
   const [modelsLoading, setModelsLoading] = useState(false);
-  const [model, setModel] = useState("qwen3.8-flash");
+  const [model, setModel] = useState(savedSession.model || "qwen3.8-flash");
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [modelCategory, setModelCategory] = useState("recommended");
-  const [temperature, setTemperature] = useState("");
-  const [topP, setTopP] = useState("");
-  const [maxTokens, setMaxTokens] = useState("");
-  const [thinking, setThinking] = useState("off");
-  const [thinkingBudget, setThinkingBudget] = useState("");
-  const [presencePenalty, setPresencePenalty] = useState("");
-  const [frequencyPenalty, setFrequencyPenalty] = useState("");
-  const [seed, setSeed] = useState("");
-  const [responseFormat, setResponseFormat] = useState("text");
-  const [stop, setStop] = useState("");
-  const [inputStage, setInputStage] = useState("basic");
+  const [temperature, setTemperature] = useState(savedSession.temperature || "");
+  const [topP, setTopP] = useState(savedSession.topP || "");
+  const [maxTokens, setMaxTokens] = useState(savedSession.maxTokens || "");
+  const [thinking, setThinking] = useState(savedSession.thinking || "off");
+  const [thinkingBudget, setThinkingBudget] = useState(savedSession.thinkingBudget || "");
+  const [presencePenalty, setPresencePenalty] = useState(savedSession.presencePenalty || "");
+  const [frequencyPenalty, setFrequencyPenalty] = useState(savedSession.frequencyPenalty || "");
+  const [seed, setSeed] = useState(savedSession.seed || "");
+  const [responseFormat, setResponseFormat] = useState(savedSession.responseFormat === "json_object" ? "json_object" : "text");
+  const [stop, setStop] = useState(savedSession.stop || "");
+  const [inputStage, setInputStage] = useState(savedSession.inputStage === "advanced" ? "advanced" : "basic");
   const [messages, setMessages] = useState([]);
   const [conversations, setConversations] = useState([]);
-  const [conversationId, setConversationId] = useState(null);
+  const [conversationId, setConversationId] = useState(savedSession.conversationId || null);
   const [sending, setSending] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [streamInfo, setStreamInfo] = useState({ chunks: 0, firstTokenMs: null });
@@ -186,11 +200,29 @@ export function TextWorkspace({ notify, openSettings }) {
       apiRequest("/api/conversations").catch(() => ({ conversations: [] })),
     ]).then(([providerData, history]) => {
       setProvider(providerData);
-      setModel(providerData.defaultModel || "qwen3.8-flash");
-      setConversations(history.conversations || []);
+      setModel(savedSession.model || providerData.defaultModel || "qwen3.8-flash");
+      const items = history.conversations || [];
+      setConversations(items);
+      if (savedSession.conversationId && items.some((item) => item.id === savedSession.conversationId)) {
+        openConversation(savedSession.conversationId);
+      } else if (savedSession.conversationId) {
+        setConversationId(null);
+      }
       refreshModels(false);
     }).catch(() => setProvider({ hasApiKey: false, defaultModel: "qwen3.8-flash" }));
   }, []);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(textSessionKey(currentUser?.id), JSON.stringify({
+        conversationId, prompt, systemPrompt, model, temperature, topP, maxTokens,
+        thinking, thinkingBudget, presencePenalty, frequencyPenalty, seed,
+        responseFormat, stop, inputStage,
+      }));
+    } catch {
+      // The active mounted workspace still keeps the draft for this login session.
+    }
+  }, [conversationId, prompt, systemPrompt, model, temperature, topP, maxTokens, thinking, thinkingBudget, presencePenalty, frequencyPenalty, seed, responseFormat, stop, inputStage, currentUser?.id]);
 
   useEffect(() => {
     const viewport = messageViewport.current;
