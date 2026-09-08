@@ -3206,7 +3206,7 @@ export async function handleApi(request, response) {
           const expected = process.env.YINGYAN_ADMIN_PASSWORD
             ? crypto.scryptSync(process.env.YINGYAN_ADMIN_PASSWORD,'yingyan-admin-v1',64)
             : crypto.scryptSync('jingyu123','yingyan-admin-v1',64);
-          if (!crypto.timingSafeEqual(expected,crypto.scryptSync(String(body.password || '').slice(0,128),'yingyan-admin-v1',64))) throw apiError('管理员密码错误',401);
+          if (!crypto.timingSafeEqual(expected,crypto.scryptSync(String(body.password || ''),'yingyan-admin-v1',64))) throw apiError('管理员密码错误',401);
           user = getAppUser('admin');
         } else user = authenticateAccount(body.username,body.password);
         if (!user) throw apiError('账号不可用',403);
