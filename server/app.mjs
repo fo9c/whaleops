@@ -3231,7 +3231,7 @@ export async function handleApi(request, response) {
       return json(response,200,sessionResponse(created.session,'cookie',{...(fallbackSessionRequested(request)?{sessionToken:created.token}:{})}));
     }
     if (url.pathname.startsWith('/api/admin/')) {
-      if (context.session?.userId !== 'admin') return json(response,403,{error:'请先进行管理员登录'});
+      if (context.session?.user?.role !== 'admin') return json(response,403,{error:'当前账号没有管理员权限'});
       if (request.method === 'GET' && url.pathname === '/api/admin/users') return json(response,200,{users:accountList()});
       if (request.method === 'GET' && url.pathname === '/api/admin/audit') return json(response,200,{events:listAuditEvents(Object.fromEntries(url.searchParams))});
       if (request.method === 'GET' && url.pathname === '/api/admin/credits') return json(response,200,{
@@ -3262,8 +3262,9 @@ export async function handleApi(request, response) {
       if (request.method === 'PATCH' && /^\/api\/admin\/users\/[^/]+$/.test(url.pathname)) {
         const id=decodeURIComponent(url.pathname.split('/').pop());
         const body=await readBody(request);
-        const user=updateAccount(id,{name:body.name,password:body.password});
-        audit(context,{action:'admin.account.update',outcome:'success',targetType:'user',targetId:id,details:{nameChanged:body.name!==undefined,passwordChanged:Boolean(body.password)}});
+        const previous=accountList().find((account)=>account.id===id);
+        const user=updateAccount(id,{name:body.name,password:body.password,role:body.role});
+        audit(context,{action:'admin.account.update',outcome:'success',targetType:'user',targetId:id,details:{nameChanged:body.name!==undefined,passwordChanged:Boolean(body.password),roleChanged:body.role!==undefined && previous?.role!==body.role,targetRole:body.role || null}});
         return json(response,200,{user});
       }
       if (request.method === 'POST' && url.pathname === '/api/admin/status') {
