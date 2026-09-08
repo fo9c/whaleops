@@ -286,7 +286,7 @@ export function AssetDetail({ asset, run, onClose, onDelete, onRecreate, onAddTo
   </div>}</>;
 }
 
-export function AssetLibrary({ notify }) {
+export function AssetLibrary({ currentUser, notify }) {
   const [assets, setAssets] = useState([]);
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
@@ -386,6 +386,6 @@ export function AssetLibrary({ notify }) {
       </button>)}</div> : <div className="asset-library-empty"><FolderArchive/><h3>这里还没有匹配的资产</h3><p>完成图像或视频模型调用后，真实输出会自动出现在这里。</p></div>}
     </div>
     <footer className="asset-library-footer"><span><Database/>资产索引保存在本地 SQLite</span><b>{visibleLocalCount}/{visibleAssets.length} 已保存原始文件</b></footer>
-    <AssetDetail asset={selected} run={runDetail} notify={notify} onDelete={deleteSelected} onAddToMaterials={addToMaterials} materialState={selected ? materialStates[selected.id] : "idle"} onClose={() => setSelected(null)}/>
+    <AssetDetail asset={selected} run={runDetail} notify={notify} onDelete={selected && (currentUser?.role === "admin" || selected.ownerUserId === currentUser?.id) ? deleteSelected : null} onAddToMaterials={addToMaterials} materialState={selected ? materialStates[selected.id] : "idle"} onClose={() => setSelected(null)}/>
   </section>;
 }

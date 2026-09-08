@@ -133,4 +133,47 @@ test("workspace conversations are isolated by the authenticated user session", a
     answer: "must fail",
     ownerUserId: aliceCreated.payload.user.id,
   }), (error) => error.code === "OWNER_REQUIRED" && error.statusCode === 403);
+
+  const sharedRun = store.saveImageRun({
+    id: "alice-shared-image-run",
+    prompt: "Alice shared asset",
+    model: "test-image-model",
+    mode: "generate",
+    protocol: "test",
+    resultImages: ["https://example.invalid/alice-shared.png"],
+    ownerUserId: aliceCreated.payload.user.id,
+  });
+  const sharedAsset = store.listAssetsBySource("image", sharedRun.id)[0];
+  assert.ok(sharedAsset);
+  const sharedBytes = Buffer.from("shared-team-image");
+  const sharedFile = `${sharedAsset.id}.png`;
+  fs.writeFileSync(path.join(dataDirectory, "assets", sharedFile), sharedBytes);
+  store.markAssetLocal(sharedAsset.id, {
+    localFile: sharedFile,
+    mimeType: "image/png",
+    byteSize: sharedBytes.length,
+  });
+
+  const bobAssetList = await jsonRequest(baseUrl, "/api/assets", { cookie: bobCookie });
+  assert.ok(bobAssetList.payload.assets.some((item) => item.id === sharedAsset.id));
+
+  const bobRunList = await jsonRequest(baseUrl, "/api/image-runs", { cookie: bobCookie });
+  assert.ok(bobRunList.payload.runs.some((item) => item.id === sharedRun.id));
+  const bobRunDetail = await jsonRequest(baseUrl, `/api/image-runs/${sharedRun.id}`, { cookie: bobCookie });
+  assert.equal(bobRunDetail.response.status, 200);
+  assert.equal(bobRunDetail.payload.id, sharedRun.id);
+
+  const bobDownload = await fetch(`${baseUrl}/api/assets/${sharedAsset.id}/download`, {
+    headers: { cookie: bobCookie },
+  });
+  assert.equal(bobDownload.status, 200);
+  assert.deepEqual(Buffer.from(await bobDownload.arrayBuffer()), sharedBytes);
+
+  const bobDeleteSharedAsset = await jsonRequest(baseUrl, `/api/assets/${sharedAsset.id}`, {
+    cookie: bobCookie,
+    method: "DELETE",
+  });
+  assert.equal(bobDeleteSharedAsset.response.status, 403);
+  assert.equal(bobDeleteSharedAsset.payload.code, "OWNER_REQUIRED");
+  assert.equal(store.getAsset(sharedAsset.id)?.ownerUserId, aliceCreated.payload.user.id);
 });
