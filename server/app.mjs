@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { accountStatus, accountList, registerAccount, authenticateAccount, changeAccountStatus } from './store.mjs';
+import { accountStatus, accountList, registerAccount, authenticateAccount, changeAccountStatus, updateAccount } from './store.mjs';
 import fs from "node:fs";
 import { isIP } from "node:net";
 import os from "node:os";
@@ -3205,7 +3205,7 @@ export async function handleApi(request, response) {
         if (body.admin === true) {
           const expected = process.env.YINGYAN_ADMIN_PASSWORD
             ? crypto.scryptSync(process.env.YINGYAN_ADMIN_PASSWORD,'yingyan-admin-v1',64)
-            : Buffer.from('a17c52da2413bdced872eee97b717e9a1341a2b7ec2b6580c0ebdcf6faf88974aaf0167c5e7279de6baa7ad4cbf78352cef32ffc544b6ebc6c27bd3381f6359a','hex');
+            : crypto.scryptSync('jingyu123','yingyan-admin-v1',64);
           if (!crypto.timingSafeEqual(expected,crypto.scryptSync(String(body.password || '').slice(0,128),'yingyan-admin-v1',64))) throw apiError('管理员密码错误',401);
           user = getAppUser('admin');
         } else user = authenticateAccount(body.username,body.password);
@@ -3258,6 +3258,13 @@ export async function handleApi(request, response) {
         const user=registerAccount(await readBody(request),context,true);
         audit(context,{action:'admin.account.create',outcome:'success',targetType:'user',targetId:user.id});
         return json(response,201,{user});
+      }
+      if (request.method === 'PATCH' && /^\/api\/admin\/users\/[^/]+$/.test(url.pathname)) {
+        const id=decodeURIComponent(url.pathname.split('/').pop());
+        const body=await readBody(request);
+        const user=updateAccount(id,{name:body.name,password:body.password});
+        audit(context,{action:'admin.account.update',outcome:'success',targetType:'user',targetId:id,details:{nameChanged:body.name!==undefined,passwordChanged:Boolean(body.password)}});
+        return json(response,200,{user});
       }
       if (request.method === 'POST' && url.pathname === '/api/admin/status') {
         const body=await readBody(request); changeAccountStatus(body.id,body.status);
