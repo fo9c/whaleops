@@ -2027,41 +2027,14 @@ function VideoBreakdown({ notify, currentUser }) {
     const currentFile = fileRef.current;
     if (!video || !currentFile || !Number.isFinite(video.duration)) return;
     const stableKey = `${currentFile.name}:${currentFile.size}:${currentFile.lastModified}`;
-    if (metadataKeyRef.current === stableKey || scanning) return;
+    if (metadataKeyRef.current === stableKey) return;
     metadataKeyRef.current = stableKey;
-    const scanToken = scanTokenRef.current + 1;
-    scanTokenRef.current = scanToken;
-    const analysisToken = analysisTokenRef.current;
     const duration = finiteVideoDuration(video.duration);
-    const nextFacts = { duration, width: video.videoWidth, height: video.videoHeight, size: currentFile.size, analysis: "本地关键帧扫描" };
+    const nextFacts = { duration, width: video.videoWidth, height: video.videoHeight, size: currentFile.size, analysis: "等待 AI 深度解析" };
     factsRef.current = nextFacts;
     setFacts(nextFacts);
-    setScanning(true);
     setScanProgress(0);
-    try {
-      const scanned = await scanLocalVideo(video, duration, (progress) => {
-        if (scanToken === scanTokenRef.current) setScanProgress(progress);
-      });
-      if (scanToken !== scanTokenRef.current || fileRef.current !== currentFile) return;
-      const nextSegments = scanned.length ? scanned : localBreakdownSegments(duration);
-      segmentsRef.current = nextSegments;
-      setSegments(nextSegments);
-      void persistAnalysisRecord(nextSegments, "", null, "none", nextFacts, analysisToken);
-      notify?.(`已完成 ${nextSegments.length} 段真实关键帧扫描，可继续识别口播文案`);
-    } catch (error) {
-      if (scanToken !== scanTokenRef.current || fileRef.current !== currentFile) return;
-      const nextSegments = localBreakdownSegments(duration);
-      segmentsRef.current = nextSegments;
-      setSegments(nextSegments);
-      void persistAnalysisRecord(nextSegments, "", null, "none", nextFacts, analysisToken);
-      setAnalysisError(error.message);
-      notify?.(`关键帧扫描未完成，已保留时间骨架：${error.message}`);
-    } finally {
-      if (scanToken === scanTokenRef.current) {
-        setScanning(false);
-        setScanProgress(100);
-      }
-    }
+    notify?.("视频已上传，点击“AI 深度解析”后才会识别口播、切分镜头并提取关键帧");
   }
 
   function persistRecord(record, { quiet = false, select = true, analysisToken = null } = {}) {
@@ -2612,7 +2585,8 @@ function VideoBreakdown({ notify, currentUser }) {
 
   async function startAiBreakdown() {
     const currentFile = fileRef.current;
-    if (!currentFile || !facts || !segments.length || scanning || ["uploading", "transcribing", "summarizing", "analyzing"].includes(analysisStage)) return;
+    const currentVideo = videoRef.current;
+    if (!currentFile || !facts || !currentVideo || scanning || ["uploading", "transcribing", "summarizing", "analyzing"].includes(analysisStage)) return;
     const analysisToken = analysisTokenRef.current;
     const sourceKey = breakdownStableKey(currentFile);
     if (!provider?.hasApiKey || !provider?.defaultModel) {
@@ -2623,9 +2597,35 @@ function VideoBreakdown({ notify, currentUser }) {
     }
     const model = asrModels.find((item) => (!item.maxBytes || item.maxBytes >= currentFile.size) && (!item.maxDurationSeconds || item.maxDurationSeconds * 1000 >= facts.duration * 1000));
     if (!model) { notify?.("当前语音识别模型无法处理这个文件的时长或大小"); return; }
-    setAnalysisStage("uploading");
+    const scanToken = scanTokenRef.current + 1;
+    scanTokenRef.current = scanToken;
+    setAnalysisStage("scanning");
+    setScanning(true);
+    setScanProgress(0);
     setAnalysisError("");
     appliedRunRef.current = "";
+    let scannedSegments = [];
+    try {
+      const scanned = await scanLocalVideo(currentVideo, facts.duration, (progress) => {
+        if (scanToken === scanTokenRef.current) setScanProgress(progress);
+      });
+      if (scanToken !== scanTokenRef.current || analysisToken !== analysisTokenRef.current || fileRef.current !== currentFile) return;
+      scannedSegments = scanned.length ? scanned : localBreakdownSegments(facts.duration);
+    } catch (error) {
+      if (scanToken !== scanTokenRef.current || analysisToken !== analysisTokenRef.current || fileRef.current !== currentFile) return;
+      scannedSegments = localBreakdownSegments(facts.duration);
+      setAnalysisError(`关键帧提取未完整，已使用时间骨架继续识别：${error.message}`);
+    } finally {
+      if (scanToken === scanTokenRef.current) {
+        setScanning(false);
+        setScanProgress(100);
+      }
+    }
+    if (scanToken !== scanTokenRef.current || analysisToken !== analysisTokenRef.current || fileRef.current !== currentFile) return;
+    segmentsRef.current = scannedSegments;
+    setSegments(scannedSegments);
+    setAnalysisStage("uploading");
+    void persistAnalysisRecord(scannedSegments, "", null, "none", facts, analysisToken, [], { analysisStage: "uploading", analysisStatus: "draft", analysisErrorCode: null, analysisErrorMessage: null, asrRunId: null });
     try {
       const result = await uploadBinary("/api/audio/transcriptions", currentFile, {
         "Content-Type": currentFile.type || "application/octet-stream",
@@ -2809,7 +2809,8 @@ function VideoBreakdown({ notify, currentUser }) {
   }
 
   const analysisBusy = scanning || ["uploading", "transcribing", "summarizing", "analyzing"].includes(analysisStage);
-  const analysisButtonLabel = analysisStage === "uploading" ? "正在上传音轨"
+  const analysisButtonLabel = analysisStage === "scanning" ? "正在识别镜头与关键帧"
+    : analysisStage === "uploading" ? "正在上传音轨"
     : analysisStage === "transcribing" ? "正在识别口播"
       : ["summarizing", "analyzing"].includes(analysisStage) ? "正在拆解内容"
         : analysisStage === "ready" ? "重新进行 AI 深度解析" : "开始 AI 深度解析";
@@ -2910,37 +2911,28 @@ function VideoBreakdown({ notify, currentUser }) {
         </button>}
         <input ref={inputRef} className="sr-only" type="file" accept="video/*" onChange={(event) => { chooseFile(event.target.files?.[0]); event.target.value = ""; }}/>
         {file && source && <button type="button" className="breakdown-reupload" disabled={analysisBusy} onClick={() => inputRef.current?.click()}><RefreshCw/>重新上传</button>}
-        {facts && <dl className="breakdown-facts"><div><dt>时长</dt><dd>{breakdownClock(facts.duration)}</dd></div><div><dt>原始尺寸</dt><dd>{facts.width} × {facts.height}</dd></div><div><dt>关键帧</dt><dd>{scanning ? `${scanProgress}%` : `${segments.filter((item) => item.thumbnail).length} 张`}</dd></div></dl>}
-        <div className={`breakdown-ai-action ${analysisStage}`}>
-          <button type="button" className="data-ai-breakdown-button" disabled={!file || !facts || !segments.length || analysisBusy} onClick={startAiBreakdown}>{analysisBusy && !scanning ? <LoaderCircle className="data-spinner"/> : <Sparkles/>}<span className="submit-credit-label"><b>{scanning ? `正在提取关键帧 ${scanProgress}%` : analysisButtonLabel}</b>{provider?.hasApiKey && <CreditCostGroup items={[{ action: "model.audio.transcribe", details: { model: estimatedAsrModel.id, durationMs: facts ? facts.duration * 1000 : 0 } }, { action: "model.text.generate", details: { model: provider?.defaultModel || "qwen3.8-flash" } }]}/>}</span></button>
-          {analysisError && <p className="breakdown-analysis-error"><AlertCircle/>{analysisError}</p>}
-        </div>
+        {facts && <dl className="breakdown-facts"><div><dt>时长</dt><dd>{breakdownClock(facts.duration)}</dd></div><div><dt>原始尺寸</dt><dd>{facts.width} × {facts.height}</dd></div><div><dt>关键帧</dt><dd>{scanning ? `${scanProgress}%` : segments.length ? `${segments.filter((item) => item.thumbnail).length} 张` : "待解析"}</dd></div></dl>}
+        <button type="button" className="data-ai-breakdown-button" disabled={!file || !facts || analysisBusy} onClick={startAiBreakdown}>{analysisBusy && !scanning ? <LoaderCircle className="data-spinner"/> : <Sparkles/>}<span className="submit-credit-label"><b>{scanning ? `正在提取关键帧 ${scanProgress}%` : analysisButtonLabel}</b>{provider?.hasApiKey && <CreditCostGroup items={[{ action: "model.audio.transcribe", details: { model: estimatedAsrModel.id, durationMs: facts ? facts.duration * 1000 : 0 } }, { action: "model.text.generate", details: { model: provider?.defaultModel || "qwen3.8-flash" } }]}/>}</span></button>
+        {analysisError && <p className="breakdown-analysis-error"><AlertCircle/>{analysisError}</p>}
       </section>
     </aside>
     <main className="video-breakdown-result">
-      <header className="breakdown-result-head"><div><span><FileImage/></span><div><h2>解析结果</h2><p>{segments.length ? `${segments.length} 个真实画面段 · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : "上传视频后扫描关键帧与镜头变化"}</p></div></div><div className="breakdown-result-head-meta">{segments.length > 0 && <b>{analysisStage === "ready" ? "拆解已完成" : analysisStage === "failed" ? "分析失败，可重试" : "已扫描，可继续"}</b>}{selectedHistoryRecord && <button type="button" className="breakdown-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}</div></header>
+      <header className="breakdown-result-head"><div><span><FileImage/></span><div><h2>解析结果</h2><p>{segments.length ? `${segments.length} 个真实画面段 · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : file ? "视频已上传，点击 AI 深度解析后开始整体识别" : "等待上传视频"}</p></div></div><div className="breakdown-result-head-meta">{segments.length > 0 && <b>{analysisStage === "ready" ? "拆解已完成" : analysisStage === "failed" ? "分析失败，可重试" : "解析中"}</b>}{selectedHistoryRecord && <button type="button" className="breakdown-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}</div></header>
       {history.length > 0 && <nav className="breakdown-history" aria-label="爆款视频拆解记录"><span><History/>拆解记录</span><div>{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={() => openHistory(record)}><b title={record.sourceName}>{record.sourceName}</b><small>{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</div></nav>}
-      {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>等待视频素材</h3><p>上传一个本地视频，系统会读取时长与画面尺寸，生成可编辑的镜头时间轴。</p><div><span><Clock3/>按时间切段</span><span><Copy/>复制到文本工具</span></div></div> : <div className="breakdown-result-scroll">
+      {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>{file ? "视频已准备" : "等待视频素材"}</h3><p>{file ? "上传不会自动切分画面。点击左侧“AI 深度解析”后，系统才会统一进行语音识别、镜头切分、关键帧理解和文本结构分析。" : "上传一个本地视频，系统只会读取基础时长与画面尺寸。"}</p></div> : <div className="breakdown-result-scroll">
         <section className="breakdown-insight-report" aria-label="视频拆解报告">
           <article className="breakdown-kernel-card">
             <header><div><Sparkles/><div><b>最小内核</b><small>{transcriptSource === "asr" ? "已含真实口播文案" : "基于真实画面与时间码的结构推断"}</small></div></div><span>{insightGrounding}</span></header>
             <p>{insightOverview.coreKernel || "待人工补充视频的核心承诺与复用逻辑"}</p>
           </article>
-          <div className="breakdown-report-grid">
-            <article className="breakdown-mechanism-card">
-              <header><b>内核成立方式</b><small>为什么这条内容能成立</small></header>
-              <ol>{breakdownInsightLines(insightOverview.contentMechanism).map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}</ol>
-            </article>
-            <article className="breakdown-narrative-card">
-              <header><b>剧情结构（多镜头剪辑）</b><small>{narrativeRows.length} 个阶段 · 精确到时间码</small></header>
-              <div className="breakdown-narrative-list">
-                {narrativeRows.length ? narrativeRows.map((item) => <div className="breakdown-narrative-row" key={`${item.key || item.label}-${item.index}`}>
-                  <div className="breakdown-narrative-time"><b>{breakdownClock(item.start)}–{breakdownClock(item.end)}</b><span>{breakdownInsightDuration(item.end - item.start)}</span></div>
-                  <div className="breakdown-narrative-copy"><strong>{item.label || `阶段 ${item.index + 1}`}</strong><p>{item.purpose || "待人工补充阶段目的"}</p><i><span style={{ width: `${Math.max(3, Math.min(100, (item.end - item.start) / insightDuration * 100))}%` }}/></i></div>
-                </div>) : <p className="breakdown-insight-empty">扫描后生成剧情阶段</p>}
-              </div>
-            </article>
-          </div>
+          <section className="breakdown-overview breakdown-script-result" aria-label="完整脚本与文案">
+            <header><div><AudioLines/><b>完整脚本 / 文案</b></div><small>{transcript ? `${transcriptSourceLabel(transcriptSource)} · ${transcript.length} 字` : "等待口播识别"}</small></header>
+            {transcript ? <>
+              <p>{transcript}</p>
+              {transcriptSegments.length > 0 && <div className="breakdown-transcript-timeline" aria-label="逐句口播时间码">{transcriptSegments.map((item, index) => <button type="button" key={item.id || `${item.start}-${index}`} onClick={() => seekSegment(item)} title="定位到这句口播"><time>{breakdownClock(item.start)}–{breakdownClock(item.end)}</time><span>{item.text}</span></button>)}</div>}
+              {transcriptSource !== "asr" && <small className="breakdown-grounding-note">当前内容来自真实画面分段与规则推断，未读取原声；不会冒充视频口播。</small>}
+            </> : <p className="breakdown-script-placeholder">语音识别完成后，这里将按原口播顺序展示完整脚本与逐句时间码。</p>}
+          </section>
           <section className="breakdown-strength-card">
             <header><b>强成立爆款要点总览</b><small>{insightGrounding}</small></header>
             <div className="breakdown-strength-grid">
@@ -2953,6 +2945,20 @@ function VideoBreakdown({ notify, currentUser }) {
               <div><b>可替换 / 加分</b>{breakdownInsightLines([...(insightReplication.replaceable || []), ...(insightReplication.bonus || [])], "待人工标记").map((line, index) => <span key={`replace-${index}`}>{line}</span>)}</div>
             </div>
           </section>
+          <article className="breakdown-narrative-card">
+            <header><b>剧情结构（多镜头剪辑）</b><small>{narrativeRows.length} 个阶段 · 精确到时间码</small></header>
+            <div className="breakdown-narrative-list">
+              {narrativeRows.length ? narrativeRows.map((item) => <div className="breakdown-narrative-row" key={`${item.key || item.label}-${item.index}`}>
+                <div className="breakdown-narrative-time"><b>{breakdownClock(item.start)}–{breakdownClock(item.end)}</b><span>{breakdownInsightDuration(item.end - item.start)}</span></div>
+                <div className="breakdown-narrative-copy"><strong>{item.label || `阶段 ${item.index + 1}`}</strong><p>{item.purpose || "待人工补充阶段目的"}</p><i><span style={{ width: `${Math.max(3, Math.min(100, (item.end - item.start) / insightDuration * 100))}%` }}/></i></div>
+              </div>) : <p className="breakdown-insight-empty">解析后生成剧情阶段</p>}
+            </div>
+          </article>
+          <div className="breakdown-secondary-divider" role="separator"><span>其他分析结果</span><small>待确认是否保留在主要视图</small></div>
+          <article className="breakdown-mechanism-card">
+            <header><b>内核成立方式</b><small>为什么这条内容能成立</small></header>
+            <ol>{breakdownInsightLines(insightOverview.contentMechanism).map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}</ol>
+          </article>
           <section className="breakdown-ratio-section">
             <header><div><b>卖点与镜头占比</b><small>用于判断内容重心与复刻投入，不代表平台真实业务数据</small></div><span>{insightGrounding}</span></header>
             <div className="breakdown-ratio-grid">
@@ -3019,12 +3025,6 @@ function VideoBreakdown({ notify, currentUser }) {
             </div>
           </section>
         </section>
-        {transcript && <section className="breakdown-overview breakdown-script-result" aria-label="完整脚本与文案">
-          <header><div><AudioLines/><b>{transcriptSource === "asr" ? "完整脚本 / 文案" : "脚本结构骨架"}</b></div><small>{transcriptSourceLabel(transcriptSource)} · {transcript.length} 字</small></header>
-          <p>{transcript}</p>
-          {transcriptSegments.length > 0 && <div className="breakdown-transcript-timeline" aria-label="逐句口播时间码">{transcriptSegments.map((item, index) => <button type="button" key={item.id || `${item.start}-${index}`} onClick={() => seekSegment(item)} title="定位到这句口播"><time>{breakdownClock(item.start)}–{breakdownClock(item.end)}</time><span>{item.text}</span></button>)}</div>}
-          {transcriptSource !== "asr" && <small className="breakdown-grounding-note">当前内容来自真实画面分段与规则推断，未读取原声；不会冒充视频口播。</small>}
-        </section>}
         <div className="breakdown-timeline-bar">{segments.map((segment) => <span key={segment.id} style={{ flex: Math.max(.5, segment.end - segment.start) }} title={`${breakdownClock(segment.start)} – ${breakdownClock(segment.end)}`}><i>{segment.title}</i></span>)}</div>
         <div className="breakdown-segment-list">{segments.map((segment, index) => {
           const signal = breakdownInsights?.segmentSignals?.[segment.id] || {};
