@@ -8,6 +8,7 @@ import {
   WebDataCollector,
   findBrowserExecutable,
   isPublicNetworkAddress,
+  normalizeCollectorMode,
   normalizeDouyinApiDetail,
   parseDouyinMediaUrl,
   selectDouyinMediaCandidates,
@@ -137,13 +138,137 @@ function fakeConnectedBrowser(page, userDataDir) {
   };
 }
 
+test("collector mode normalization defaults to smart and rejects unknown modes", () => {
+  assert.equal(normalizeCollectorMode(), "smart");
+  assert.equal(normalizeCollectorMode(" smart "), "smart");
+  assert.equal(normalizeCollectorMode("TRADITIONAL"), "traditional");
+  assert.throws(
+    () => normalizeCollectorMode("legacy"),
+    (error) => error.code === "invalid_collector_mode" && error.statusCode === 400,
+  );
+});
+
+test("public login status reports the selected smart or traditional transport", async (context) => {
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-web-collector-status-mode-"));
+  const collector = new WebDataCollector({
+    dataDirectory,
+    executablePath: process.execPath,
+  });
+  context.after(async () => {
+    await collector.close();
+    fs.rmSync(dataDirectory, { recursive: true, force: true });
+  });
+
+  const smart = await collector.status("status-owner", { mode: "smart" });
+  assert.equal(smart.mode, "smart");
+  assert.equal(smart.transport, "cdp_headless_browser");
+  assert.equal(smart.authenticated, false);
+
+  const traditional = await collector.status("status-owner", { mode: "traditional" });
+  assert.equal(traditional.mode, "traditional");
+  assert.equal(traditional.transport, "web_managed_browser");
+  assert.equal(traditional.authenticated, false);
+});
+
+test("concurrent login-status probes launch only one owner-scoped browser", async (context) => {
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-web-collector-session-lock-"));
+  const page = new FakePage();
+  let launchCount = 0;
+  const launchBrowser = fakeBrowserLaunch(page);
+  const collector = new WebDataCollector({
+    dataDirectory,
+    executablePath: process.execPath,
+    launch: async (options) => {
+      launchCount += 1;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return launchBrowser(options);
+    },
+  });
+  context.after(async () => {
+    await collector.close();
+    fs.rmSync(dataDirectory, { recursive: true, force: true });
+  });
+
+  const [smart, traditional] = await Promise.all([
+    collector.status("shared-owner", { mode: "smart", ensureSession: true }),
+    collector.status("shared-owner", { mode: "traditional", ensureSession: true }),
+  ]);
+
+  assert.equal(launchCount, 1);
+  assert.equal(smart.state, "login_required");
+  assert.equal(traditional.state, "login_required");
+  assert.equal(collector.sessions.size, 1);
+});
+
+test("clearing login closes only the selected owner session and removes only its platform profile", async (context) => {
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-web-collector-clear-login-"));
+  const collector = new WebDataCollector({
+    dataDirectory,
+    executablePath: process.execPath,
+  });
+  const ownerUserId = "owner-to-clear";
+  const otherOwnerUserId = "owner-to-preserve";
+  const ownerKey = webCollectorInternals.safeOwnerKey(ownerUserId);
+  const otherOwnerKey = webCollectorInternals.safeOwnerKey(otherOwnerUserId);
+  const targetProfile = path.join(dataDirectory, "collector-browser-sessions", ownerKey, "douyin");
+  const siblingPlatformProfile = path.join(dataDirectory, "collector-browser-sessions", ownerKey, "xiaohongshu");
+  const otherOwnerProfile = path.join(dataDirectory, "collector-browser-sessions", otherOwnerKey, "douyin");
+  const ownerMedia = path.join(dataDirectory, "collector-media", ownerKey);
+  for (const directory of [targetProfile, siblingPlatformProfile, otherOwnerProfile, ownerMedia]) {
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, "keep-marker"), directory);
+  }
+
+  let targetClosed = false;
+  let otherClosed = false;
+  collector.sessions.set(collector.sessionKey(ownerUserId), {
+    state: "authenticated",
+    operation: Promise.resolve(),
+    lastActiveAt: Date.now(),
+    browser: {
+      connected: true,
+      close: async () => { targetClosed = true; },
+    },
+  });
+  collector.sessions.set(collector.sessionKey(otherOwnerUserId), {
+    state: "authenticated",
+    operation: Promise.resolve(),
+    lastActiveAt: Date.now(),
+    browser: {
+      connected: true,
+      close: async () => { otherClosed = true; },
+    },
+  });
+  context.after(async () => {
+    await collector.close();
+    fs.rmSync(dataDirectory, { recursive: true, force: true });
+  });
+
+  const status = await collector.clearLogin(ownerUserId, { mode: "traditional" });
+
+  assert.equal(status.cleared, true);
+  assert.equal(status.state, "login_cleared");
+  assert.equal(status.mode, "traditional");
+  assert.equal(status.transport, "web_managed_browser");
+  assert.equal(targetClosed, true);
+  assert.equal(otherClosed, false);
+  assert.equal(collector.sessions.has(collector.sessionKey(ownerUserId)), false);
+  assert.equal(collector.sessions.has(collector.sessionKey(otherOwnerUserId)), true);
+  assert.equal(fs.existsSync(targetProfile), false);
+  assert.equal(fs.existsSync(siblingPlatformProfile), true);
+  assert.equal(fs.existsSync(otherOwnerProfile), true);
+  assert.equal(fs.existsSync(ownerMedia), true);
+});
+
 test("web collector URL and network policies fail closed", () => {
   assert.ok(parseDouyinMediaUrl("https://www.douyin.com/aweme/v1/play/?video_id=test"));
   assert.ok(parseDouyinMediaUrl("https://v3-web.douyinvod.com/video/file.mp4"));
+  assert.ok(parseDouyinMediaUrl("https://v95-zjwz2tc-web.douyinvod.com/a5ae94431f346205e81bcca603a7e399?media=1"));
   for (const rejected of [
     "http://www.douyin.com/aweme/v1/play/?video_id=test",
     "https://www.douyin.com/video/7679096768084069641",
     "https://v3-web.douyinvod.com.evil.example/video.mp4",
+    "https://v3-web.douyinvod.com/not-a-media-object",
     "https://127.0.0.1/video.mp4",
   ]) assert.equal(parseDouyinMediaUrl(rejected), null, rejected);
 
@@ -203,6 +328,109 @@ test("network media capture accepts only trusted video responses", () => {
   assert.equal(webCollectorInternals.mediaResponseCandidate(response("https://v26-web.douyinvod.com/account/profile")), null);
   assert.equal(webCollectorInternals.mediaResponseCandidate(response("https://v26-web.douyinvod.com/page", { "content-type": "text/html" })), null);
   assert.equal(webCollectorInternals.mediaResponseCandidate(response("https://v26-web.douyinvod.com/video.mp4", {}, 206, "document")), null);
+});
+
+test("smart media capture keeps only safe browser request headers", () => {
+  const candidate = webCollectorInternals.mediaResponseCandidate({
+    url: () => "https://v26-web.douyinvod.com/video/clip.mp4",
+    headers: () => ({ "content-type": "video/mp4" }),
+    status: () => 206,
+    request: () => ({
+      resourceType: () => "media",
+      headers: () => ({
+        accept: "*/*",
+        referer: TARGET.canonicalUrl,
+        range: "bytes=0-1048575",
+        cookie: "sessionid=must-not-leave-browser",
+        authorization: "must-not-leave-browser",
+        "sec-fetch-site": "cross-site",
+      }),
+    }),
+  });
+
+  assert.deepEqual(candidate.requestHeaders, {
+    accept: "*/*",
+    referer: TARGET.canonicalUrl,
+    "sec-fetch-site": "cross-site",
+  });
+  assert.equal(Object.hasOwn(candidate.requestHeaders, "cookie"), false);
+  assert.equal(Object.hasOwn(candidate.requestHeaders, "authorization"), false);
+  assert.equal(Object.hasOwn(candidate.requestHeaders, "range"), false);
+});
+
+test("smart media requests scope cookies by domain and retry access rejection with a full range", async () => {
+  assert.equal(
+    webCollectorInternals.cookieHeaderForUrl([
+      { name: "sessionid", value: "douyin-session", domain: ".douyin.com", path: "/", expires: -1, secure: true },
+      { name: "vod-token", value: "vod-cookie", domain: ".douyinvod.com", path: "/video", expires: -1, secure: true },
+    ], "https://www.douyin.com/aweme/v1/play/?video_id=test"),
+    "sessionid=douyin-session",
+  );
+  assert.equal(
+    webCollectorInternals.cookieHeaderForUrl([
+      { name: "sessionid", value: "douyin-session", domain: ".douyin.com", path: "/", expires: -1, secure: true },
+      { name: "vod-token", value: "vod-cookie", domain: ".douyinvod.com", path: "/video", expires: -1, secure: true },
+    ], "https://v26-web.douyinvod.com/video/clip.mp4"),
+    "vod-token=vod-cookie",
+  );
+
+  const requests = [];
+  const fetched = await webCollectorInternals.fetchMedia("https://v26-web.douyinvod.com/video/clip.mp4", {
+    cookies: [{ name: "sessionid", value: "douyin-session", domain: ".douyin.com", path: "/", expires: -1 }],
+    referer: TARGET.canonicalUrl,
+    userAgent: "test-browser",
+    lookup: async () => [{ address: "1.1.1.1", family: 4 }],
+    fetchImpl: async (url, options) => {
+      requests.push({ url: String(url), headers: options.headers });
+      if (requests.length === 1) return new Response(null, { status: 403 });
+      return new Response(new Uint8Array([0, 1, 2, 3]), {
+        status: 206,
+        headers: {
+          "content-type": "video/mp4",
+          "content-length": "4",
+          "content-range": "bytes 0-3/4",
+        },
+      });
+    },
+  });
+
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].headers.range, undefined);
+  assert.equal(requests[1].headers.range, "bytes=0-");
+  assert.equal(requests[0].headers.cookie, undefined);
+  assert.equal(requests[1].headers.cookie, undefined);
+  assert.equal(requests[1].headers["accept-encoding"], "identity");
+  await fetched.response.body.cancel();
+});
+
+test("smart media archive reuses an existing verified local file before requesting a temporary URL", async (context) => {
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-web-collector-media-cache-"));
+  let fetchCalls = 0;
+  const collector = new WebDataCollector({
+    dataDirectory,
+    executablePath: process.execPath,
+    lookup: async () => [{ address: "1.1.1.1", family: 4 }],
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      return new Response(new Uint8Array([0, 1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "video/mp4", "content-length": "4" },
+      });
+    },
+  });
+  context.after(async () => {
+    await collector.close();
+    fs.rmSync(dataDirectory, { recursive: true, force: true });
+  });
+  const requestContext = { cookies: [], referer: TARGET.canonicalUrl, userAgent: "test-browser" };
+  const options = { purpose: "preview", quality: { width: 720, height: 1280, codec: "h264", bitrate: 1_000_000 } };
+
+  const first = await collector.archiveMedia("cache-owner", TARGET, "https://v26-web.douyinvod.com/video/clip.mp4", requestContext, options);
+  const second = await collector.archiveMedia("cache-owner", TARGET, "https://v26-web.douyinvod.com/video/expired.mp4", requestContext, options);
+
+  assert.equal(fetchCalls, 1);
+  assert.equal(second.id, first.id);
+  assert.equal(second.bytes, first.bytes);
 });
 
 test("Douyin detail response matching accepts current and legacy endpoint variants", () => {

@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import {
   apiRequest,
+  clearCollectorWebLogin,
   createClientId,
   getCollectorRecords,
   getCollectorWebLoginStatus,
@@ -47,7 +48,6 @@ import {
   getProvider,
   parseCollectorUrl,
   resolveCollectorVideo,
-  saveCollectorRecord,
   saveKnowledgeEntry,
   saveVideoBreakdownRecord,
   startCollectorWebLogin,
@@ -3192,12 +3192,45 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
   const [selectedRecordId, setSelectedRecordId] = useState(null);
   const [error, setError] = useState(null);
   const [loginDialog, setLoginDialog] = useState(null);
+  const [collectorMode, setCollectorMode] = useState("smart");
+  const [platformLoginStatus, setPlatformLoginStatus] = useState({ state: "unknown", authenticated: false });
+  const [loginAction, setLoginAction] = useState("");
   const [downloading, setDownloading] = useState(false);
   const requestId = useRef(0);
   const loginPollId = useRef(0);
   const submitButtonRef = useRef(null);
   const recognition = useMemo(() => identifyUrl(url), [url]);
   const collector = typeof window !== "undefined" ? window.desktopApp?.collector : null;
+  const loginPlatform = recognition.platform || parsedTarget?.platform || "douyin";
+
+  useEffect(() => {
+    try {
+      const savedMode = window.sessionStorage.getItem(`yingyan:collector-mode:${currentUser?.id || "anonymous"}`);
+      if (["smart", "traditional"].includes(savedMode)) setCollectorMode(savedMode);
+    } catch {
+      // The in-memory default remains available when browser storage is unavailable.
+    }
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(`yingyan:collector-mode:${currentUser?.id || "anonymous"}`, collectorMode);
+    } catch {
+      // Mode persistence is a convenience; it must not block collection.
+    }
+  }, [collectorMode, currentUser?.id]);
+
+  useEffect(() => {
+    if (mode !== "resolver" || !loginPlatform) return undefined;
+    let active = true;
+    setPlatformLoginStatus(previous => ({ ...previous, state: "checking" }));
+    getCollectorWebLoginStatus(loginPlatform, collectorMode).then(payload => {
+      if (active) setPlatformLoginStatus(payload || { state: "unknown", authenticated: false });
+    }).catch(caught => {
+      if (active) setPlatformLoginStatus({ state: "error", authenticated: false, message: caught?.message || "登录状态检测失败" });
+    });
+    return () => { active = false; };
+  }, [collectorMode, loginPlatform, mode]);
 
   const targetFromRecord = record => {
     const sourceRecognition = identifyUrl(record.sourceUrl || record.canonicalUrl);
@@ -3284,7 +3317,10 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
     setStatus("idle");
     setLoginDialog({
       mode,
-      transport: collector && target.platform === "douyin" ? "desktop" : "web",
+      // Both extraction strategies intentionally share the same owner-scoped
+      // backend browser profile. The mode changes how the page is inspected,
+      // never which Cookie jar is used.
+      transport: "web",
       platform: target.platform,
       platformLabel: target.platformLabel || recognition.platformLabel || "平台",
       target,
@@ -3297,40 +3333,6 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
     requestAnimationFrame(() => submitButtonRef.current?.focus());
   };
 
-  const resolveDesktopPage = async (target, submittedUrl, currentRequest) => {
-    setStatus("resolving");
-    const payload = await withClientTimeout(collector.resolveAuthenticatedPage({
-      platform: target.platform,
-      url: target.canonicalUrl || submittedUrl,
-    }), 90_000, "平台页面解析超过 90 秒，已停止等待；请检查网络或登录状态后重试。");
-    if (currentRequest !== requestId.current) return;
-
-    if (payload?.ok || payload?.code === "DOWNLOAD_NOT_ALLOWED") {
-      setResult(normalizedResult(payload, target, submittedUrl));
-      setSelectedRecordId(null);
-      setError(null);
-      setStatus("result");
-      try {
-        const saved = await saveCollectorRecord(submittedUrl, payload);
-        if (currentRequest === requestId.current && saved?.record) upsertRecord(saved.record);
-      } catch {
-        if (currentRequest === requestId.current) notify?.("解析成功，但本次记录未能保存");
-      }
-      return;
-    }
-    if (payload?.code === "LOGIN_REQUIRED" || payload?.state === "login_required") {
-      openLoginDialog(target, "reauth");
-      return;
-    }
-    if (payload?.code === "CHALLENGE_REQUIRED" || payload?.state === "challenge_required") {
-      openLoginDialog(target, "verification");
-      return;
-    }
-    throw Object.assign(new Error(payload?.message || "平台页面未返回可验证的视频信息"), {
-      code: payload?.code || "PAGE_RESOLUTION_FAILED",
-    });
-  };
-
   const resolveWebPage = async (target, submittedUrl, currentRequest) => {
     setStatus("resolving");
     try {
@@ -3340,7 +3342,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
         ? submittedUrl
         : target.canonicalUrl || submittedUrl;
       const payload = await withClientTimeout(
-        resolveCollectorVideo(resolutionUrl),
+        resolveCollectorVideo(resolutionUrl, collectorMode),
         90_000,
         "平台页面解析超过 90 秒，已停止等待；请检查网络或登录状态后重试。",
       );
@@ -3379,7 +3381,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
       await new Promise(resolve => setTimeout(resolve, 1800));
       if (pollId !== loginPollId.current || currentRequest !== requestId.current) return;
       try {
-        const loginStatus = await getCollectorWebLoginStatus(dialogState.platform);
+        const loginStatus = await getCollectorWebLoginStatus(dialogState.platform, collectorMode);
         consecutiveFailures = 0;
         if (pollId !== loginPollId.current || currentRequest !== requestId.current) return;
         if (loginStatus?.state === "challenge_required") {
@@ -3389,6 +3391,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
           return;
         }
         if (loginStatus?.authenticated) {
+          setPlatformLoginStatus(loginStatus);
           loginPollId.current += 1;
           setLoginDialog(null);
           await resolveWebPage(dialogState.target, url.trim(), currentRequest);
@@ -3448,41 +3451,16 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
 
     try {
       const target = await withClientTimeout(
-        parseCollectorUrl(submittedUrl),
+        parseCollectorUrl(submittedUrl, collectorMode),
         30_000,
         "链接规则与登录态核对超过 30 秒，已停止等待；请确认本地服务正在运行后重试。",
       );
       if (currentRequest !== requestId.current) return;
       setParsedTarget({ ...target, linkType: recognition.linkType });
+      if (target?.access) setPlatformLoginStatus(target.access);
       setStatus("checking");
 
-      if (target.platform !== "douyin" || !collector?.getPlatformLoginStatus || !collector?.resolveAuthenticatedPage) {
-        await resolveWebPage(target, submittedUrl, currentRequest);
-        return;
-      }
-
-      const loginStatus = await withClientTimeout(
-        collector.getPlatformLoginStatus(target.platform),
-        12_000,
-        "平台登录态核对超过 12 秒，已停止等待；请重启本地服务或稍后重试。",
-      );
-      if (currentRequest !== requestId.current) return;
-      if (!loginStatus?.supported || loginStatus?.loginWindowSupported === false) {
-        setError({
-          message: `${target.platformLabel || "该平台"}登录窗口与页面解析尚未接入当前桌面版本`,
-          code: "PLATFORM_LOGIN_UNSUPPORTED",
-        });
-        setStatus("error");
-        return;
-      }
-      if (loginStatus?.state === "error") {
-        throw Object.assign(new Error(loginStatus.message || "无法读取平台登录状态"), { code: "LOGIN_STATUS_FAILED" });
-      }
-      if (!loginStatus?.authenticated) {
-        openLoginDialog(target, "login");
-        return;
-      }
-      await resolveDesktopPage(target, submittedUrl, currentRequest);
+      await resolveWebPage(target, submittedUrl, currentRequest);
     } catch (caught) {
       if (currentRequest !== requestId.current) return;
       setError({
@@ -3496,79 +3474,102 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
   const startLogin = async () => {
     const current = loginDialog;
     if (!current) return;
-    if (current.transport === "web" || !collector?.openPlatformLogin) {
-      setLoginDialog({ ...current, mode: "opening" });
-      try {
-        const loginStatus = await startCollectorWebLogin(current.target.canonicalUrl || url.trim());
-        if (loginStatus?.authenticated) {
-          setLoginDialog(null);
-          await resolveWebPage(current.target, url.trim(), requestId.current);
-          return;
-        }
-        const nextDialog = {
-          ...current,
-          mode: loginStatus?.state === "waiting_confirmation" ? "waiting_confirmation" : "web_qr",
-          qrCode: loginStatus?.qrCode || "",
-          expiresAt: loginStatus?.expiresAt || null,
-        };
-        setLoginDialog(nextDialog);
-        void waitForWebLogin(nextDialog, requestId.current);
-      } catch (caught) {
-        const code = caught?.payload?.code || caught?.code;
-        if (["challenge_required", "CHALLENGE_REQUIRED"].includes(code)) {
-          setStatus("idle");
-          setLoginDialog({ ...current, mode: "verification" });
-          return;
-        }
-        setLoginDialog(null);
-        setError({ message: caught?.message || "无法启动网页登录", code: caught?.payload?.code || "WEB_LOGIN_FAILED" });
-        setStatus("error");
-      }
-      return;
-    }
-
     setLoginDialog({ ...current, mode: "opening" });
     try {
-      const loginRequest = current.mode === "reauth"
-        ? { platform: current.platform, url: current.target.canonicalUrl || url.trim(), force: true }
-        : current.platform;
-      const loginStatus = await collector.openPlatformLogin(loginRequest);
-      if (!loginStatus?.authenticated) {
-        setLoginDialog({ ...current, mode: "login" });
-        notify?.("尚未检测到有效登录，请完成登录后再继续");
+      const loginStatus = await startCollectorWebLogin(current.target.canonicalUrl || url.trim(), collectorMode);
+      setPlatformLoginStatus(loginStatus || { state: "login_required", authenticated: false });
+      if (loginStatus?.authenticated) {
+        setPlatformLoginStatus(loginStatus);
+        setLoginDialog(null);
+        await resolveWebPage(current.target, url.trim(), requestId.current);
+        return;
+      }
+      const nextDialog = {
+        ...current,
+        mode: loginStatus?.state === "waiting_confirmation" ? "waiting_confirmation" : "web_qr",
+        qrCode: loginStatus?.qrCode || "",
+        expiresAt: loginStatus?.expiresAt || null,
+      };
+      setLoginDialog(nextDialog);
+      void waitForWebLogin(nextDialog, requestId.current);
+    } catch (caught) {
+      const code = caught?.payload?.code || caught?.code;
+      if (["challenge_required", "CHALLENGE_REQUIRED"].includes(code)) {
+        setStatus("idle");
+        setLoginDialog({ ...current, mode: "verification" });
         return;
       }
       setLoginDialog(null);
-      const currentRequest = requestId.current;
-      await resolveDesktopPage(current.target, url.trim(), currentRequest);
-    } catch (caught) {
-      setLoginDialog(null);
-      setError({ message: caught?.message || "无法打开平台登录窗口", code: "LOGIN_WINDOW_FAILED" });
+      setError({ message: caught?.message || "无法启动网页登录", code: caught?.payload?.code || "WEB_LOGIN_FAILED" });
       setStatus("error");
     }
   };
 
   const openVerification = async () => {
-    const current = loginDialog;
-    if (!current) return;
-    if (current.transport === "web" || !collector?.openPlatformLogin) {
-      await startLogin();
+    await startLogin();
+  };
+
+  const refreshPlatformLoginStatus = async () => {
+    if (!loginPlatform) return;
+    setLoginAction("checking");
+    setPlatformLoginStatus(previous => ({ ...previous, state: "checking" }));
+    try {
+      const payload = await getCollectorWebLoginStatus(loginPlatform, collectorMode);
+      setPlatformLoginStatus(payload || { state: "unknown", authenticated: false });
+      notify?.(payload?.authenticated ? `${payload.platformLabel || "平台"}已登录` : `${payload?.platformLabel || "平台"}当前未登录`);
+    } catch (caught) {
+      setPlatformLoginStatus({ state: "error", authenticated: false, message: caught?.message || "登录状态检测失败" });
+      notify?.(caught?.message || "无法检测平台登录状态");
+    } finally {
+      setLoginAction("");
+    }
+  };
+
+  const clearLoginAndRelogin = async () => {
+    if (loginPlatform !== "douyin") {
+      notify?.("当前只支持重置抖音的隔离登录会话");
       return;
     }
-    setLoginDialog({ ...current, mode: "opening" });
+    const target = parsedTarget?.platform === loginPlatform
+      ? parsedTarget
+      : recognition.state === "valid" ? recognition : null;
+    setLoginAction("clearing");
+    loginPollId.current += 1;
+    setLoginDialog(null);
     try {
-      const verificationRequest = { platform: current.platform, url: current.target.canonicalUrl || url.trim(), force: true };
-      const verificationStatus = await collector.openPlatformLogin(verificationRequest);
-      if (!verificationStatus?.authenticated) {
-        setLoginDialog({ ...current, mode: "verification" });
+      const cleared = await clearCollectorWebLogin(loginPlatform, collectorMode);
+      setPlatformLoginStatus(cleared || { state: "login_cleared", authenticated: false });
+      notify?.("已清除当前用户的抖音登录态，正在重新建立会话");
+      if (!target) return;
+      const dialogState = {
+        mode: "opening",
+        transport: "web",
+        platform: target.platform,
+        platformLabel: target.platformLabel || "抖音",
+        target,
+      };
+      setLoginDialog(dialogState);
+      const loginStatus = await startCollectorWebLogin(target.canonicalUrl || url.trim(), collectorMode);
+      if (loginStatus?.authenticated) {
+        setPlatformLoginStatus(loginStatus);
+        setLoginDialog(null);
         return;
       }
-      setLoginDialog(null);
-      await resolveDesktopPage(current.target, url.trim(), requestId.current);
+      const nextDialog = {
+        ...dialogState,
+        mode: loginStatus?.state === "waiting_confirmation" ? "waiting_confirmation" : "web_qr",
+        qrCode: loginStatus?.qrCode || "",
+        expiresAt: loginStatus?.expiresAt || null,
+      };
+      setLoginDialog(nextDialog);
+      void waitForWebLogin(nextDialog, requestId.current);
     } catch (caught) {
       setLoginDialog(null);
-      setError({ message: caught?.message || "无法打开平台验证窗口", code: "VERIFICATION_WINDOW_FAILED" });
+      setPlatformLoginStatus({ state: "error", authenticated: false, message: caught?.message || "重置登录态失败" });
+      setError({ message: caught?.message || "无法清除登录态并重新登录", code: caught?.payload?.code || "LOGIN_RESET_FAILED" });
       setStatus("error");
+    } finally {
+      setLoginAction("");
     }
   };
 
@@ -3604,6 +3605,16 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
   };
 
   const processing = ["parsing", "checking", "resolving"].includes(status);
+  const loginChecking = platformLoginStatus.state === "checking" || loginAction === "checking";
+  const loginStatusLabel = loginChecking
+    ? "检测中"
+    : platformLoginStatus.authenticated
+      ? "已登录"
+      : platformLoginStatus.state === "error"
+        ? "状态异常"
+        : platformLoginStatus.state === "login_cleared"
+          ? "已清除"
+          : "未登录";
   return <section className="data-collection-shell">
     {mode === "breakdown" ? <VideoBreakdown notify={notify} currentUser={currentUser}/> : mode === "knowledge" ? <KnowledgeLibrary notify={notify} currentUser={currentUser}/> : <section className="data-collection-layout">
     <section className="data-input-panel">
@@ -3636,13 +3647,24 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
           </div>
         </div>
         <RecognitionSummary recognition={recognition} target={parsedTarget} onCopy={copyValue} />
-        <div className="data-login-note">
-          <LockKeyhole />
-          <div><b>解析前需要平台登录</b><p>若平台登录墙阻止视频渲染，任务会立即停止并打开登录提示，不会返回模拟结果。</p></div>
+        <div className="data-login-note data-collector-mode-card">
+          <div className="data-collector-mode-head">
+            <div><LockKeyhole /><span><b>解析模式</b><small>抖音链接会先统一转换为 /video/内容ID</small></span></div>
+            <span className={`data-login-state ${platformLoginStatus.authenticated ? "authenticated" : platformLoginStatus.state === "error" ? "error" : ""}`}><i/>{loginStatusLabel}</span>
+          </div>
+          <div className="data-collector-mode-switch" role="group" aria-label="选择视频解析模式">
+            <button type="button" className={collectorMode === "smart" ? "active" : ""} aria-pressed={collectorMode === "smart"} disabled={processing || Boolean(loginAction)} onClick={() => { loginPollId.current += 1; setLoginDialog(null); setCollectorMode("smart"); }}><Sparkles/><span><b>智能模式</b><small>CDP 无头浏览器</small></span></button>
+            <button type="button" className={collectorMode === "traditional" ? "active" : ""} aria-pressed={collectorMode === "traditional"} disabled={processing || Boolean(loginAction)} onClick={() => { loginPollId.current += 1; setLoginDialog(null); setCollectorMode("traditional"); }}><Link2/><span><b>传统模式</b><small>页面渲染解析</small></span></button>
+          </div>
+          <p>{collectorMode === "smart" ? "两种模式共享当前用户登录态。智能模式通过 CDP 优先获取详情接口与真实媒体流。" : "两种模式共享当前用户登录态。传统模式仅使用页面渲染与 DOM 规则作为兼容回退。"}</p>
+          <div className="data-login-actions">
+            <button type="button" disabled={loginChecking} onClick={refreshPlatformLoginStatus}>{loginChecking ? <LoaderCircle className="data-spinner"/> : <RefreshCw/>}检测登录状态</button>
+            <button type="button" className="danger" disabled={loginChecking || loginPlatform !== "douyin"} onClick={clearLoginAndRelogin}>{loginAction === "clearing" ? <LoaderCircle className="data-spinner"/> : <X/>}清除并重新登录</button>
+          </div>
         </div>
       </div>
       <footer className="data-submit-bar">
-        <p>{recognition.state === "selection_required" ? <Info /> : <ShieldCheck />}{recognition.state === "selection_required" ? "请先在列表中打开目标作品，再复制带 modal_id 的链接" : "仅在独立平台会话中读取页面"}</p>
+        <p>{recognition.state === "selection_required" ? <Info /> : <ShieldCheck />}{recognition.state === "selection_required" ? "请先在列表中打开目标作品，再复制带 modal_id 的链接" : collectorMode === "smart" ? "智能模式·CDP 隔离无头会话" : "传统模式·页面渲染解析"}</p>
         <button ref={submitButtonRef} type="button" disabled={processing || recognition.state !== "valid"} onClick={runExtraction}>
           {processing ? <LoaderCircle className="data-spinner" /> : <ScanSearch />}
           {processing ? "正在解析" : recognition.state === "selection_required" ? "需先打开具体作品" : "开始解析"}
