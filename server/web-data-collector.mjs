@@ -18,6 +18,7 @@ const LOGIN_COOKIE_GROUPS = Object.freeze([
 ]);
 const MAX_MEDIA_BYTES = 1024 * 1024 * 1024;
 const MAX_MEDIA_REDIRECTS = 4;
+const MEDIA_REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
 const SESSION_IDLE_MS = 30 * 60 * 1000;
 const QR_MAX_LENGTH = 1024 * 1024;
 const CHALLENGE_TEXT_PATTERN = /(完成验证|拖动(?:下方)?滑块|安全验证|请(?:先)?进行验证|访问过于频繁|操作过于频繁|账号存在风险)/;
@@ -91,6 +92,14 @@ const NON_PUBLIC_NETWORKS = new BlockList();
 
 function collectorError(code, message, statusCode = 400, details = {}) {
   return new DataCollectionError(code, message, statusCode, details);
+}
+
+export function normalizeCollectorMode(value) {
+  const mode = String(value || "smart").trim().toLowerCase();
+  if (!["smart", "traditional"].includes(mode)) {
+    throw collectorError("invalid_collector_mode", "解析模式仅支持 smart 或 traditional", 400);
+  }
+  return mode;
 }
 
 function safeOwnerKey(ownerUserId) {
@@ -201,7 +210,10 @@ export function parseDouyinMediaUrl(value) {
     // path restricted to the known play endpoints.
     if ((hostname === "www.douyin.com" || hostname === "aweme.snssdk.com") && directPlayPath) return url;
     const vodMediaPath = /^\/(?:video|obj|tos|play|aweme\/v1\/play)(?:\/|$)/i.test(url.pathname)
-      || /\.(?:mp4|webm|mov|m3u8|m4s)$/i.test(url.pathname);
+      || /\.(?:mp4|webm|mov|m3u8|m4s)$/i.test(url.pathname)
+      // Current web playback redirects use a content-addressed object path
+      // directly under the official Douyin VOD host, without an extension.
+      || /^\/[a-f0-9]{32}(?:\/|$)/i.test(url.pathname);
     if (hostnameMatches(hostname, "douyinvod.com") && vodMediaPath) return url;
     return null;
   } catch {
@@ -263,12 +275,12 @@ function mediaResponseCandidate(response) {
     if (Number.isFinite(status) && (status < 200 || status >= 300)) return null;
     const headers = typeof response?.headers === "function" ? response.headers() || {} : response?.headers || {};
     const contentType = String(headers["content-type"] || headers["Content-Type"] || "").split(";", 1)[0].trim().toLowerCase();
-    const resourceType = String(
-      typeof response?.request === "function" ? response.request()?.resourceType?.() : response?.resourceType || "",
-    ).toLowerCase();
+    const request = typeof response?.request === "function" ? response.request() : null;
+    const resourceType = String(request?.resourceType?.() || response?.resourceType || "").toLowerCase();
     if (contentType && !contentType.startsWith("video/") && contentType !== "application/octet-stream") return null;
     if (!contentType && resourceType && !["media", "xhr", "fetch"].includes(resourceType)) return null;
     const descriptor = `${url.pathname} ${contentType}`.toLowerCase();
+    const browserHeaders = sanitizeMediaRequestHeaders(request?.headers?.());
     return {
       url: url.href,
       width: null,
@@ -279,10 +291,111 @@ function mediaResponseCandidate(response) {
       container: contentType || "mp4",
       source: "network_response",
       isDash: /dash|m4s|audio\//.test(descriptor),
+      ...(Object.keys(browserHeaders).length ? { requestHeaders: browserHeaders } : {}),
     };
   } catch {
     return null;
   }
+}
+
+function sanitizeMediaRequestHeaders(headers) {
+  if (!headers || typeof headers !== "object") return {};
+  const allowed = new Set([
+    "accept",
+    "accept-language",
+    "origin",
+    "referer",
+    "sec-ch-ua",
+    "sec-ch-ua-mobile",
+    "sec-ch-ua-platform",
+    "sec-fetch-dest",
+    "sec-fetch-mode",
+    "sec-fetch-site",
+    "user-agent",
+  ]);
+  const sanitized = {};
+  for (const [name, value] of Object.entries(headers)) {
+    const normalizedName = String(name || "").trim().toLowerCase();
+    const normalizedValue = String(value || "").trim();
+    if (!allowed.has(normalizedName) || !normalizedValue || /[\r\n]/.test(normalizedValue)) continue;
+    if (normalizedName === "origin" || normalizedName === "referer") {
+      try {
+        const parsed = new URL(normalizedValue);
+        if (parsed.protocol !== "https:" || !hostnameMatches(parsed.hostname, "douyin.com")) continue;
+      } catch {
+        continue;
+      }
+    }
+    sanitized[normalizedName] = normalizedValue.slice(0, 1024);
+  }
+  return sanitized;
+}
+
+function cookieHeaderForUrl(cookies, value) {
+  let url;
+  try {
+    url = value instanceof URL ? value : new URL(String(value || ""));
+  } catch {
+    return "";
+  }
+  const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
+  const pathname = url.pathname || "/";
+  return (Array.isArray(cookies) ? cookies : [])
+    .filter((cookie) => {
+      if (!cookieIsActive(cookie)) return false;
+      const name = String(cookie?.name || "");
+      const valueText = String(cookie?.value || "");
+      if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name) || /[;\r\n]/.test(valueText)) return false;
+      const domain = String(cookie?.domain || "www.douyin.com").toLowerCase().replace(/^\./, "").replace(/\.$/, "");
+      if (!domain || (hostname !== domain && !hostname.endsWith(`.${domain}`))) return false;
+      const cookiePath = String(cookie?.path || "/");
+      if (!pathname.startsWith(cookiePath)) return false;
+      if (cookie?.secure && url.protocol !== "https:") return false;
+      return true;
+    })
+    .sort((left, right) => String(right.path || "/").length - String(left.path || "/").length)
+    .map((cookie) => `${cookie.name}=${cookie.value}`)
+    .join("; ");
+}
+
+function mediaHostFamily(value) {
+  try {
+    const hostname = new URL(String(value || "")).hostname;
+    if (hostnameMatches(hostname, "douyinvod.com")) return "douyinvod";
+    if (hostnameMatches(hostname, "douyin.com") || hostname === "aweme.snssdk.com") return "douyin_play";
+  } catch {}
+  return "unknown";
+}
+
+function mediaFetchError(code, message, { status = null, phase = "request", url = "" } = {}) {
+  const error = new Error(message);
+  error.code = code;
+  const normalizedStatus = status == null || status === "" ? null : Number(status);
+  error.status = Number.isFinite(normalizedStatus) ? normalizedStatus : null;
+  error.phase = phase;
+  error.hostFamily = mediaHostFamily(url);
+  try {
+    const parsed = new URL(String(url || ""));
+    error.hostname = parsed.hostname.toLowerCase().replace(/\.$/, "").slice(0, 160);
+    error.pathPrefix = (parsed.pathname.split("/").filter(Boolean)[0] || "/").slice(0, 96);
+  } catch {
+    error.hostname = "";
+    error.pathPrefix = "";
+  }
+  return error;
+}
+
+function mediaFailureSummary(error, candidate) {
+  return {
+    code: String(error?.code || "media_request_failed").slice(0, 64),
+    status: Number.isFinite(error?.status) ? error.status : null,
+    phase: String(error?.phase || "archive").slice(0, 32),
+    hostFamily: String(error?.hostFamily || mediaHostFamily(candidate?.url)).slice(0, 32),
+    hostname: String(error?.hostname || "").slice(0, 160),
+    pathPrefix: String(error?.pathPrefix || "").slice(0, 96),
+    source: String(candidate?.source || "unknown").slice(0, 32),
+    browserHeaders: Boolean(candidate?.requestHeaders && Object.keys(candidate.requestHeaders).length),
+  };
 }
 
 function finitePositiveNumber(value) {
@@ -1005,40 +1118,77 @@ function mediaTypeAndExtension(contentType, url) {
 }
 
 async function fetchMedia(mediaUrl, {
-  cookieHeader,
+  cookies = [],
   referer,
   userAgent,
+  requestHeaders = {},
   lookup = dns.lookup,
   fetchImpl = fetch,
   allowSyntheticDns = false,
 }) {
-  let current = parseDouyinMediaUrl(mediaUrl);
-  if (!current) throw new Error("Rejected an untrusted media URL");
-  for (let redirectCount = 0; redirectCount <= MAX_MEDIA_REDIRECTS; redirectCount += 1) {
-    await assertPublicHostname(current.hostname, lookup, { allowSyntheticDns });
-    const response = await fetchImpl(current, {
-      method: "GET",
-      redirect: "manual",
-      headers: {
-        accept: "video/*,application/octet-stream;q=0.9,*/*;q=0.1",
-        cookie: cookieHeader,
-        referer,
-        "user-agent": userAgent,
-      },
-      signal: AbortSignal.timeout(60_000),
-    });
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get("location");
-      await response.body?.cancel?.().catch(() => {});
-      if (!location) throw new Error("Media redirect is missing a target");
-      current = parseDouyinMediaUrl(new URL(location, current).href);
-      if (!current) throw new Error("Media redirect left the trusted Douyin boundary");
-      continue;
+  const start = parseDouyinMediaUrl(mediaUrl);
+  if (!start) throw mediaFetchError("untrusted_media_url", "Rejected an untrusted media URL", { phase: "policy", url: mediaUrl });
+  const capturedHeaders = sanitizeMediaRequestHeaders(requestHeaders);
+  const requestOnce = async (useRange) => {
+    let current = start;
+    for (let redirectCount = 0; redirectCount <= MAX_MEDIA_REDIRECTS; redirectCount += 1) {
+      await assertPublicHostname(current.hostname, lookup, { allowSyntheticDns });
+      const headers = {
+        ...capturedHeaders,
+        accept: capturedHeaders.accept || "video/*,application/octet-stream;q=0.9,*/*;q=0.1",
+        "accept-encoding": "identity",
+        referer: capturedHeaders.referer || referer,
+        "user-agent": capturedHeaders["user-agent"] || userAgent,
+        ...(useRange ? { range: "bytes=0-" } : {}),
+      };
+      const cookieHeader = cookieHeaderForUrl(cookies, current);
+      if (cookieHeader) headers.cookie = cookieHeader;
+      else delete headers.cookie;
+      let response;
+      try {
+        response = await fetchImpl(current, {
+          method: "GET",
+          redirect: "manual",
+          headers,
+          signal: AbortSignal.timeout(MEDIA_REQUEST_TIMEOUT_MS),
+        });
+      } catch (error) {
+        throw mediaFetchError(
+          error?.name === "TimeoutError" || error?.name === "AbortError" ? "media_request_timeout" : "media_network_error",
+          error?.name === "TimeoutError" || error?.name === "AbortError" ? "Media request timed out" : "Media request failed",
+          { phase: "request", url: current.href },
+        );
+      }
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        await response.body?.cancel?.().catch(() => {});
+        if (!location) throw mediaFetchError("media_redirect_missing", "Media redirect is missing a target", { status: response.status, phase: "redirect", url: current.href });
+        const redirectTarget = new URL(location, current);
+        const redirected = parseDouyinMediaUrl(redirectTarget.href);
+        if (!redirected) throw mediaFetchError("media_redirect_rejected", "Media redirect left the trusted Douyin boundary", { status: response.status, phase: "redirect", url: redirectTarget.href });
+        current = redirected;
+        continue;
+      }
+      if (!response.ok || !response.body) {
+        const status = response.status;
+        await response.body?.cancel?.().catch(() => {});
+        throw mediaFetchError(
+          [403, 412].includes(status) ? "media_access_rejected" : status === 416 ? "media_range_rejected" : "media_http_error",
+          `Media request failed (${status})`,
+          { status, phase: "response", url: current.href },
+        );
+      }
+      return { response, finalUrl: current.href };
     }
-    if (!response.ok || !response.body) throw new Error(`Media request failed (${response.status})`);
-    return { response, finalUrl: current.href };
+    throw mediaFetchError("media_redirect_limit", "Media redirected too many times", { phase: "redirect", url: start.href });
+  };
+
+  try {
+    return await requestOnce(false);
+  } catch (error) {
+    if (![400, 403, 412, 416].includes(Number(error?.status))) throw error;
+    return requestOnce(true);
   }
-  throw new Error("Media redirected too many times");
 }
 
 export class WebDataCollector {
@@ -1066,6 +1216,8 @@ export class WebDataCollector {
     this.fetchImpl = fetchImpl;
     this.allowSyntheticDns = allowSyntheticDns;
     this.sessions = new Map();
+    this.creatingSessions = new Map();
+    this.clearingSessions = new Map();
     this.dnsChecks = new Map();
     fs.mkdirSync(this.sessionsDirectory, { recursive: true, mode: 0o700 });
     fs.mkdirSync(this.mediaDirectory, { recursive: true, mode: 0o700 });
@@ -1077,13 +1229,15 @@ export class WebDataCollector {
     return `${safeOwnerKey(ownerUserId)}:${platform}`;
   }
 
-  publicStatus(session, evidence = { authenticated: false, requiredGroups: 2, satisfiedGroups: 0 }, { includeQr = false } = {}) {
+  publicStatus(session, evidence = { authenticated: false, requiredGroups: 2, satisfiedGroups: 0 }, { includeQr = false, mode = "smart" } = {}) {
+    const resolutionMode = normalizeCollectorMode(mode);
     return {
       ok: true,
       platform: PLATFORM,
       platformLabel: "抖音",
       supported: true,
-      transport: "web_managed_browser",
+      mode: resolutionMode,
+      transport: resolutionMode === "smart" ? "cdp_headless_browser" : "web_managed_browser",
       authenticated: evidence.authenticated,
       requiresLogin: !evidence.authenticated,
       action: evidence.authenticated ? null : "start_web_login",
@@ -1251,24 +1405,34 @@ export class WebDataCollector {
 
   async getSession(ownerUserId, { create = false } = {}) {
     const key = this.sessionKey(ownerUserId);
+    const clearing = this.clearingSessions.get(key);
+    if (clearing) await clearing;
     let session = this.sessions.get(key);
     if (session && !session.browser.connected) {
       this.sessions.delete(key);
       session = null;
     }
     if (!session && create) {
-      try {
-        session = await this.createSession(ownerUserId);
-      } catch (error) {
-        if (error instanceof DataCollectionError) throw error;
-        throw collectorError(
-          "browser_session_unavailable",
-          "平台登录会话暂时不可用，请稍后重试",
-          503,
-          { platform: PLATFORM },
-        );
+      let creating = this.creatingSessions.get(key);
+      if (!creating) {
+        creating = this.createSession(ownerUserId)
+          .then((created) => {
+            this.sessions.set(key, created);
+            return created;
+          })
+          .catch((error) => {
+            if (error instanceof DataCollectionError) throw error;
+            throw collectorError(
+              "browser_session_unavailable",
+              "平台登录会话暂时不可用，请稍后重试",
+              503,
+              { platform: PLATFORM },
+            );
+          })
+          .finally(() => this.creatingSessions.delete(key));
+        this.creatingSessions.set(key, creating);
       }
-      this.sessions.set(key, session);
+      session = await creating;
     }
     if (session) session.lastActiveAt = Date.now();
     return session || null;
@@ -1286,9 +1450,10 @@ export class WebDataCollector {
     }
   }
 
-  async status(ownerUserId, { includeQr = true } = {}) {
-    const session = await this.getSession(ownerUserId);
-    if (!session) return this.publicStatus(null, undefined, { includeQr });
+  async status(ownerUserId, { includeQr = true, mode = "smart", ensureSession = false } = {}) {
+    const resolutionMode = normalizeCollectorMode(mode);
+    const session = await this.getSession(ownerUserId, { create: ensureSession });
+    if (!session) return this.publicStatus(null, undefined, { includeQr, mode: resolutionMode });
     const cookies = await pageCookies(session.page);
     const evidence = authenticatedCookieEvidence(cookies);
     if (evidence.authenticated) {
@@ -1317,10 +1482,11 @@ export class WebDataCollector {
         session.qrCode = state.qr;
       }
     }
-    return this.publicStatus(session, evidence, { includeQr });
+    return this.publicStatus(session, evidence, { includeQr, mode: resolutionMode });
   }
 
-  async startLogin(ownerUserId, target) {
+  async startLogin(ownerUserId, target, { mode = "smart" } = {}) {
+    const resolutionMode = normalizeCollectorMode(mode);
     if (target.platform !== PLATFORM) {
       throw collectorError("platform_login_unsupported", `${target.platformLabel || "该平台"}网页登录尚未接入`, 501, {
         platform: target.platform,
@@ -1332,7 +1498,7 @@ export class WebDataCollector {
       const currentEvidence = authenticatedCookieEvidence(cookies);
       if (currentEvidence.authenticated) {
         session.state = "authenticated";
-        return this.publicStatus(session, currentEvidence, { includeQr: true });
+        return this.publicStatus(session, currentEvidence, { includeQr: true, mode: resolutionMode });
       }
       session.state = "opening_login";
       session.qrCode = null;
@@ -1413,11 +1579,12 @@ export class WebDataCollector {
       session.state = "qr_ready";
       session.qrCode = pageState.qrCode;
       session.qrExpiresAt = new Date(Date.now() + 2 * 60 * 1000).toISOString();
-      return this.publicStatus(session, currentEvidence, { includeQr: true });
+      return this.publicStatus(session, currentEvidence, { includeQr: true, mode: resolutionMode });
     });
   }
 
-  async resolve(ownerUserId, target) {
+  async resolve(ownerUserId, target, { mode = "smart" } = {}) {
+    const resolutionMode = normalizeCollectorMode(mode);
     if (target.platform !== PLATFORM) {
       throw collectorError("platform_parser_unsupported", `${target.platformLabel || "该平台"}网页解析尚未接入`, 501, {
         platform: target.platform,
@@ -1442,7 +1609,9 @@ export class WebDataCollector {
       }
       session.state = "resolving";
       session.networkMediaCandidates = [];
-      const apiDetailPromise = waitForDouyinDetailResponse(session.page, expectedVideoId(target));
+      const apiDetailPromise = resolutionMode === "smart"
+        ? waitForDouyinDetailResponse(session.page, expectedVideoId(target))
+        : Promise.resolve(null);
       await session.page.goto(target.canonicalUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
       const [renderedPage, apiDetail] = await Promise.all([
         inspectDouyinPage(session.page, expectedVideoId(target)),
@@ -1483,9 +1652,12 @@ export class WebDataCollector {
       }
       if (!page.detailFound || !page.metadata) {
         session.state = "error";
-        throw collectorError("video_metadata_not_found", "页面已加载，但未找到可验证的视频详情数据", 422, {
+        throw collectorError("video_metadata_not_found", resolutionMode === "traditional"
+          ? "传统模式未从页面渲染数据中找到视频详情，请切换智能模式重试"
+          : "页面已加载，但未找到可验证的视频详情数据", 422, {
           platform: PLATFORM,
           contentId: target.contentId,
+          ...(resolutionMode === "traditional" ? { recommendedMode: "smart" } : {}),
         });
       }
       if (!target.contentId || page.metadata.id !== target.contentId) {
@@ -1497,7 +1669,7 @@ export class WebDataCollector {
       }
       const structuredCandidates = [
         ...(Array.isArray(page.mediaCandidates) ? page.mediaCandidates : []),
-        ...session.networkMediaCandidates,
+        ...(resolutionMode === "smart" ? session.networkMediaCandidates : []),
       ];
       const genericCandidates = (page.mediaUrls || []).map((url) => ({
         url,
@@ -1525,10 +1697,9 @@ export class WebDataCollector {
         downloadCandidates,
         page.metadata.downloadAllowed === true,
       );
-      const cookieHeader = cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join("; ");
       const errors = [];
       const requestContext = {
-        cookieHeader,
+        cookies,
         referer: canonicalUrl,
         userAgent: session.userAgent,
       };
@@ -1538,10 +1709,13 @@ export class WebDataCollector {
             const asset = await this.archiveMedia(ownerUserId, target, candidate.url, requestContext, {
               purpose,
               quality: publicMediaQuality(candidate),
+              requestHeaders: candidate.requestHeaders,
             });
             return { asset, candidate };
           } catch (error) {
-            errors.push(error.message);
+            const summary = mediaFailureSummary(error, candidate);
+            errors.push(summary);
+            console.warn(`[collector:${PLATFORM}] media archive candidate failed`, JSON.stringify(summary));
           }
         }
         return null;
@@ -1562,6 +1736,8 @@ export class WebDataCollector {
         return {
           ok: true,
           platform: PLATFORM,
+          mode: resolutionMode,
+          transport: resolutionMode === "smart" ? "cdp_headless_browser" : "web_managed_browser",
           state: "resolved",
           code: "VIDEO_ARCHIVED",
           metadata,
@@ -1578,16 +1754,43 @@ export class WebDataCollector {
         {
           platform: PLATFORM,
           contentId: target.contentId,
+          mode: resolutionMode,
           attempts: errors.length,
+          archiveFailures: errors.slice(0, 6),
           mediaBoundary: page.hasBlobSource ? "blob_or_mse_without_trusted_response" : "no_trusted_playback_url",
         },
       );
     });
   }
 
-  async archiveMedia(ownerUserId, target, mediaUrl, requestContext, { purpose = "download", quality = null } = {}) {
+  async archiveMedia(ownerUserId, target, mediaUrl, requestContext, { purpose = "download", quality = null, requestHeaders = {} } = {}) {
+    if (!parseDouyinMediaUrl(mediaUrl)) {
+      throw mediaFetchError("untrusted_media_url", "Rejected an untrusted media URL", { phase: "policy", url: mediaUrl });
+    }
+    const ownerKey = safeOwnerKey(ownerUserId);
+    const ownerDirectory = path.join(this.mediaDirectory, ownerKey);
+    fs.mkdirSync(ownerDirectory, { recursive: true, mode: 0o700 });
+    const id = crypto.createHash("sha256")
+      .update(`${ownerKey}\0${target.contentId}\0${purpose}\0${quality?.width || 0}x${quality?.height || 0}\0${quality?.codec || "unknown"}\0${quality?.bitrate || 0}`)
+      .digest("hex");
+    for (const extension of ["mp4", "webm", "mov"]) {
+      const existingPath = path.join(ownerDirectory, `${id}.${extension}`);
+      if (!fs.existsSync(existingPath)) continue;
+      const stats = fs.statSync(existingPath);
+      if (!stats.isFile() || stats.size <= 0 || stats.size > MAX_MEDIA_BYTES) continue;
+      return {
+        id,
+        localUrl: `/api/collector/media/${id}`,
+        fileName: `${id}.${extension}`,
+        mimeType: extension === "webm" ? "video/webm" : extension === "mov" ? "video/quicktime" : "video/mp4",
+        bytes: stats.size,
+        archivedAt: stats.mtime.toISOString(),
+        quality,
+      };
+    }
     const { response, finalUrl } = await fetchMedia(mediaUrl, {
       ...requestContext,
+      requestHeaders,
       lookup: this.lookup,
       fetchImpl: this.fetchImpl,
       allowSyntheticDns: this.allowSyntheticDns,
@@ -1602,12 +1805,21 @@ export class WebDataCollector {
       await response.body.cancel().catch(() => {});
       throw new Error("Resolved video exceeds the 1 GB archive limit");
     }
-    const ownerKey = safeOwnerKey(ownerUserId);
-    const ownerDirectory = path.join(this.mediaDirectory, ownerKey);
-    fs.mkdirSync(ownerDirectory, { recursive: true, mode: 0o700 });
-    const id = crypto.createHash("sha256")
-      .update(`${ownerKey}\0${target.contentId}\0${purpose}\0${quality?.width || 0}x${quality?.height || 0}\0${quality?.codec || "unknown"}\0${quality?.bitrate || 0}`)
-      .digest("hex");
+    const contentRange = String(response.headers.get("content-range") || "");
+    const rangeMatch = contentRange.match(/^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i);
+    if (rangeMatch) {
+      const startByte = Number(rangeMatch[1]);
+      const endByte = Number(rangeMatch[2]);
+      const totalBytes = rangeMatch[3] === "*" ? null : Number(rangeMatch[3]);
+      if (startByte !== 0 || (Number.isFinite(totalBytes) && endByte + 1 !== totalBytes)) {
+        await response.body.cancel().catch(() => {});
+        throw mediaFetchError("media_range_incomplete", "Media server returned only part of the video", {
+          status: response.status,
+          phase: "response",
+          url: finalUrl,
+        });
+      }
+    }
     const fileName = `${id}.${media.extension}`;
     const filePath = path.join(ownerDirectory, fileName);
     if (!fs.existsSync(filePath)) {
@@ -1623,6 +1835,12 @@ export class WebDataCollector {
       });
       try {
         await pipeline(Readable.fromWeb(response.body), sizeLimiter, fs.createWriteStream(temporaryPath, { flags: "wx", mode: 0o600 }));
+        if (receivedBytes <= 0 || (declaredSize > 0 && receivedBytes !== declaredSize)) {
+          throw mediaFetchError("media_stream_incomplete", "Resolved video stream ended before completion", {
+            phase: "stream",
+            url: finalUrl,
+          });
+        }
         await fs.promises.rename(temporaryPath, filePath);
       } catch (error) {
         await fs.promises.unlink(temporaryPath).catch(() => {});
@@ -1661,6 +1879,36 @@ export class WebDataCollector {
     return null;
   }
 
+  async clearLogin(ownerUserId, { mode = "smart" } = {}) {
+    const resolutionMode = normalizeCollectorMode(mode);
+    const key = this.sessionKey(ownerUserId);
+    let clearing = this.clearingSessions.get(key);
+    if (!clearing) {
+      clearing = (async () => {
+        // Status detection and a manual reset can arrive together. Wait for
+        // the one owner-scoped launch to settle before deleting its profile.
+        await this.creatingSessions.get(key)?.catch(() => {});
+        const session = this.sessions.get(key) || null;
+        if (session) session.state = "clearing";
+        if (session) {
+          await this.runExclusive(session, async () => {
+            this.sessions.delete(key);
+            await session.browser.close().catch(() => {});
+          });
+        }
+        const profileDirectory = path.join(this.sessionsDirectory, safeOwnerKey(ownerUserId), PLATFORM);
+        await fs.promises.rm(profileDirectory, { recursive: true, force: true });
+      })().finally(() => this.clearingSessions.delete(key));
+      this.clearingSessions.set(key, clearing);
+    }
+    await clearing;
+    return {
+      ...this.publicStatus(null, undefined, { includeQr: false, mode: resolutionMode }),
+      state: "login_cleared",
+      cleared: true,
+    };
+  }
+
   async closeIdleSessions(now = Date.now()) {
     for (const [key, session] of this.sessions) {
       if (now - session.lastActiveAt < SESSION_IDLE_MS) continue;
@@ -1671,6 +1919,7 @@ export class WebDataCollector {
 
   async close() {
     clearInterval(this.cleanupTimer);
+    await Promise.allSettled([...this.creatingSessions.values()]);
     const sessions = [...this.sessions.values()];
     this.sessions.clear();
     await Promise.allSettled(sessions.map((session) => session.browser.close()));
@@ -1691,7 +1940,10 @@ export const webCollectorInternals = Object.freeze({
   pageResourceAllowed,
   requiredLoginRuntimeResource,
   loginLabelMatches,
+  cookieHeaderForUrl,
+  fetchMedia,
   mediaResponseCandidate,
+  sanitizeMediaRequestHeaders,
   resetDouyinLoginRuntime,
   qrCodeFromDouyinPage,
   safeOwnerKey,

@@ -13,7 +13,7 @@ import {
   assertNoRawPlatformSecrets,
   resolveDataCollectionUrl,
 } from "./data-collection.mjs";
-import { createWebDataCollector } from "./web-data-collector.mjs";
+import { createWebDataCollector, normalizeCollectorMode } from "./web-data-collector.mjs";
 import { createXiaohongshuWebCollector } from "./xiaohongshu-web-collector.mjs";
 import {
   audioTranscriptionEndpoint,
@@ -3000,6 +3000,7 @@ function routeAction(request, url) {
   if (url.pathname === "/api/collector/parse") return "data_collection.url.parse";
   if (url.pathname === "/api/collector/login/start") return "data_collection.platform.login.start";
   if (url.pathname === "/api/collector/login/status") return "data_collection.platform.login.status";
+  if (url.pathname === "/api/collector/login/clear") return "data_collection.platform.login.clear";
   if (url.pathname === "/api/collector/records") return request.method === "POST"
     ? "data_collection.record.save"
     : "data_collection.record.list";
@@ -3681,6 +3682,7 @@ export async function handleApi(request, response) {
     if (request.method === "POST" && url.pathname === "/api/collector/parse") {
       let body = {};
       let target = null;
+      let resolutionMode = "smart";
       const result = await audited(context, {
         action: "data_collection.url.parse",
         targetType: "external_video",
@@ -3689,15 +3691,21 @@ export async function handleApi(request, response) {
           platform: target?.platform || null,
           contentId: target?.contentId || null,
           source: target?.source || null,
+          mode: resolutionMode,
         }),
       }, async () => {
         body = await readBody(request);
-        assertNoRawPlatformSecrets(body);
+        assertNoRawPlatformSecrets(body, ["url", "mode"]);
+        resolutionMode = normalizeCollectorMode(body.mode);
         target = await resolveDataCollectionUrl(body.url);
         return {
           ...target,
           access: webCollectorForPlatform(target.platform)
-            ? await webCollectorForPlatform(target.platform).status(context.session.user.id, { includeQr: false })
+            ? await webCollectorForPlatform(target.platform).status(context.session.user.id, {
+                includeQr: false,
+                mode: resolutionMode,
+                ensureSession: true,
+              })
             : {
                 state: "unsupported",
                 requiresLogin: true,
@@ -3712,6 +3720,7 @@ export async function handleApi(request, response) {
     if (request.method === "POST" && url.pathname === "/api/collector/login/start") {
       let body = {};
       let target = null;
+      let resolutionMode = "smart";
       const result = await audited(context, {
         action: "data_collection.platform.login.start",
         targetType: "platform_session",
@@ -3719,16 +3728,18 @@ export async function handleApi(request, response) {
         details: () => ({
           platform: target?.platform || null,
           contentId: target?.contentId || null,
-          transport: "web_managed_browser",
+          transport: resolutionMode === "smart" ? "cdp_headless_browser" : "web_managed_browser",
+          mode: resolutionMode,
           billableCall: false,
         }),
       }, async () => {
         body = await readBody(request);
-        assertNoRawPlatformSecrets(body);
+        assertNoRawPlatformSecrets(body, ["url", "mode"]);
+        resolutionMode = normalizeCollectorMode(body.mode);
         target = await resolveDataCollectionUrl(body.url);
         const collector = webCollectorForPlatform(target.platform);
         if (!collector) throw new DataCollectionError("platform_login_unsupported", "该平台网页登录尚未接入", 501, { platform: target.platform });
-        return collector.startLogin(context.session.user.id, target);
+        return collector.startLogin(context.session.user.id, target, { mode: resolutionMode });
       });
       return json(response, 200, result);
     }
@@ -3737,7 +3748,26 @@ export async function handleApi(request, response) {
       const platform = String(url.searchParams.get("platform") || "").trim().toLowerCase();
       const collector = webCollectorForPlatform(platform);
       if (!collector) throw new DataCollectionError("platform_login_unsupported", "该平台网页登录尚未接入", 501, { platform });
-      return json(response, 200, await collector.status(context.session.user.id));
+      return json(response, 200, await collector.status(context.session.user.id, {
+        mode: normalizeCollectorMode(url.searchParams.get("mode")),
+        ensureSession: url.searchParams.get("ensure") === "1",
+      }));
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/collector/login/clear") {
+      const body = await readBody(request);
+      assertNoRawPlatformSecrets(body, ["platform", "mode"]);
+      const platform = String(body.platform || "").trim().toLowerCase();
+      const collector = webCollectorForPlatform(platform);
+      if (!collector?.clearLogin) throw new DataCollectionError("platform_login_unsupported", "该平台暂不支持清除登录态", 501, { platform });
+      const resolutionMode = normalizeCollectorMode(body.mode);
+      const result = await audited(context, {
+        action: "data_collection.platform.login.clear",
+        targetType: "platform_session",
+        targetId: platform,
+        details: { platform, mode: resolutionMode, billableCall: false },
+      }, () => collector.clearLogin(context.session.user.id, { mode: resolutionMode }));
+      return json(response, 200, result);
     }
 
     if (request.method === "GET" && url.pathname === "/api/collector/records") {
@@ -4007,6 +4037,7 @@ export async function handleApi(request, response) {
     if (request.method === "POST" && url.pathname === "/api/collector/resolve") {
       let body = {};
       let target = null;
+      let resolutionMode = "smart";
       const result = await audited(context, {
         action: "data_collection.video.resolve",
         targetType: "external_video",
@@ -4015,11 +4046,13 @@ export async function handleApi(request, response) {
           platform: target?.platform || null,
           contentId: target?.contentId || null,
           source: target?.source || null,
+          mode: resolutionMode,
           billableCall: false,
         }),
       }, async () => {
         body = await readBody(request);
-        assertNoRawPlatformSecrets(body);
+        assertNoRawPlatformSecrets(body, ["url", "mode"]);
+        resolutionMode = normalizeCollectorMode(body.mode);
         target = await resolveDataCollectionUrl(body.url);
         if (target.requiresSelection) {
           throw new DataCollectionError(
@@ -4031,7 +4064,10 @@ export async function handleApi(request, response) {
         }
         const collector = webCollectorForPlatform(target.platform);
         if (!collector) throw new DataCollectionError("platform_parser_unsupported", "该平台网页解析尚未接入", 501, { platform: target.platform });
-        const resolved = await collector.resolve(context.session.user.id, target, { sourceUrl: body.url });
+        const resolved = await collector.resolve(context.session.user.id, target, {
+          sourceUrl: body.url,
+          mode: resolutionMode,
+        });
         const storedResult = sanitizeCollectorResult(resolved, target);
         const record = saveCollectorRecord({
           ownerUserId: context.session.user.id,

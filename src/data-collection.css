@@ -73,12 +73,39 @@
 .data-content-id button:hover { color: #3154a7; background: #eef3ff; border-color: #d6dff7; }
 .data-content-id button svg { width: 12px; }
 .data-login-note {
-  margin-top: 14px; padding: 12px; display: grid; grid-template-columns: 28px minmax(0,1fr); gap: 10px; align-items: start;
+  margin-top: 14px; padding: 12px;
   color: #59677a; background: #f6f8fc; border: 1px solid #dfe5f0; border-radius: 9px;
 }
-.data-login-note > svg { width: 17px; margin: 2px auto 0; color: #526ca8; }
-.data-login-note b { display: block; color: #3e4a5c; font-size: 11.5px; }
-.data-login-note p { margin: 5px 0 0; color: #65707c; font-size: 10.5px; line-height: 1.55; }
+.data-collector-mode-card { display: flex; flex-direction: column; gap: 10px; }
+.data-collector-mode-head { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.data-collector-mode-head > div { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.data-collector-mode-head > div > svg { width: 16px; flex: 0 0 16px; color: #526ca8; }
+.data-collector-mode-head > div > span { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.data-collector-mode-head b { color: #3e4a5c; font-size: 11.5px; }
+.data-collector-mode-head small { overflow: hidden; color: #778291; font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+.data-login-state { min-height: 23px; padding: 0 7px; display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; color: #687585; background: #fff; border: 1px solid #dfe4ea; border-radius: 6px; font-size: 10.5px; font-weight: 680; }
+.data-login-state i { width: 6px; height: 6px; background: #a0a9b5; border-radius: 50%; }
+.data-login-state.authenticated { color: #2d704d; background: #f1faf5; border-color: #cce6d7; }
+.data-login-state.authenticated i { background: #38a66d; }
+.data-login-state.error { color: #9b4f55; background: #fff5f5; border-color: #eccfd2; }
+.data-login-state.error i { background: #d9636c; }
+.data-collector-mode-switch { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
+.data-collector-mode-switch > button { min-width: 0; min-height: 46px; padding: 7px 9px; display: flex; align-items: center; gap: 8px; color: #657181; text-align: left; background: #fff; border: 1px solid #dfe4eb; border-radius: 8px; cursor: pointer; transition: background .15s ease, border-color .15s ease, box-shadow .15s ease; }
+.data-collector-mode-switch > button:hover:not(:disabled) { background: #f8faff; border-color: #c8d4ee; }
+.data-collector-mode-switch > button.active { color: #3154a7; background: #eef3ff; border-color: #aebfe9; box-shadow: inset 0 0 0 1px rgba(77,107,254,.05); }
+.data-collector-mode-switch > button:disabled { opacity: .65; cursor: not-allowed; }
+.data-collector-mode-switch > button > svg { width: 15px; flex: 0 0 15px; }
+.data-collector-mode-switch > button > span { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.data-collector-mode-switch b { color: inherit; font-size: 11px; font-weight: 710; }
+.data-collector-mode-switch small { overflow: hidden; color: #7c8794; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.data-collector-mode-card > p { margin: 0; color: #65707c; font-size: 10.5px; line-height: 1.55; }
+.data-login-actions { display: flex; align-items: center; gap: 7px; }
+.data-login-actions > button { min-height: 30px; padding: 0 9px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; color: #536171; background: #fff; border: 1px solid #dce2e9; border-radius: 7px; cursor: pointer; font-size: 10.5px; font-weight: 650; }
+.data-login-actions > button:hover:not(:disabled) { color: #3154a7; background: #f7f9ff; border-color: #c9d4ed; }
+.data-login-actions > button.danger { margin-left: auto; color: #986067; }
+.data-login-actions > button.danger:hover:not(:disabled) { color: #a13f49; background: #fff5f5; border-color: #e9c8cc; }
+.data-login-actions > button:disabled { opacity: .55; cursor: not-allowed; }
+.data-login-actions svg { width: 12px; flex: 0 0 12px; }
 .data-submit-bar { padding: 13px 14px 14px; flex: 0 0 auto; background: #fff; border-top: 1px solid #e7eaee; }
 .data-submit-bar p { margin: 0 0 9px; display: flex; align-items: center; gap: 6px; color: #66717d; font-size: 10.5px; }
 .data-submit-bar p svg { width: 13px; }
