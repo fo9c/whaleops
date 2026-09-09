@@ -1410,8 +1410,11 @@ function VideoBreakdown({ notify, currentUser }) {
   const [deletingRecord, setDeletingRecord] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [sourceRecoveryState, setSourceRecoveryState] = useState("idle");
+  const [highlightedSegmentId, setHighlightedSegmentId] = useState("");
   const inputRef = useRef(null);
   const videoRef = useRef(null);
+  const segmentCardRefs = useRef(new Map());
+  const highlightTimerRef = useRef(null);
   const appliedRunRef = useRef("");
   const fileRef = useRef(file);
   const fileKeyRef = useRef("");
@@ -1424,8 +1427,6 @@ function VideoBreakdown({ notify, currentUser }) {
   // ASR and summary work may finish later, but must never write into the new
   // video selected by the employee.
   const analysisTokenRef = useRef(0);
-  const persistTimerRef = useRef(null);
-  const pendingPersistRef = useRef(null);
   // Serialize durable writes so an older response cannot arrive after a
   // newer edit and replace it in the server/local history snapshot.
   const persistQueueRef = useRef(Promise.resolve());
@@ -1442,11 +1443,6 @@ function VideoBreakdown({ notify, currentUser }) {
   const transcriptSourceRef = useRef(transcriptSource);
   const ownerKeyRef = useRef(ownerKey);
   const loadedOwnerKeyRef = useRef(null);
-  // Incremented for every employee edit to a section title, summary, or purpose.
-  // ASR text analysis is asynchronous; this lets the completion callback
-  // merge only fields that have not been edited since the callback started.
-  const segmentEditRevisionRef = useRef(0);
-
   useEffect(() => { historyRef.current = history; }, [history]);
   useEffect(() => { factsRef.current = facts; }, [facts]);
   useEffect(() => { segmentsRef.current = segments; }, [segments]);
@@ -1454,6 +1450,9 @@ function VideoBreakdown({ notify, currentUser }) {
   useEffect(() => { transcriptSegmentsRef.current = transcriptSegments; }, [transcriptSegments]);
   useEffect(() => { transcriptSourceRef.current = transcriptSource; }, [transcriptSource]);
   useEffect(() => { sourceRef.current = source; }, [source]);
+  useEffect(() => () => {
+    if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+  }, []);
   ownerKeyRef.current = ownerKey;
 
   function markBreakdownLifecycle(record, lifecycle, analysisToken) {
@@ -1623,13 +1622,6 @@ function VideoBreakdown({ notify, currentUser }) {
   }
 
   useEffect(() => () => { if (source) URL.revokeObjectURL(source); }, [source]);
-  useEffect(() => () => {
-    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
-    const pending = pendingPersistRef.current;
-    pendingPersistRef.current = null;
-    if (pending) void persistRecord(pending, { quiet: true, select: false });
-  }, []);
-
   useEffect(() => {
     Promise.all([
       getProvider().catch(() => null),
@@ -1681,7 +1673,6 @@ function VideoBreakdown({ notify, currentUser }) {
       setSelectedHistoryId(null);
       setAnalysisStage("idle");
       setAnalysisError("");
-      segmentEditRevisionRef.current += 1;
     }
     const localRecords = readBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY);
     if (ownerChanged) {
@@ -1909,13 +1900,6 @@ function VideoBreakdown({ notify, currentUser }) {
     if (!nextFile) return;
     if (!nextFile.type.startsWith("video/")) { notify?.("请上传 MP4、MOV 或其他视频文件"); return; }
     if (nextFile.size > 500 * 1024 * 1024) { notify?.("拆解视频不能超过 500MB"); return; }
-    // Do not discard the last debounced edit when the employee replaces the
-    // source file. The write is serialized in the background and the new
-    // generation gets its own token below.
-    flushQueuedPersistence();
-    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
-    persistTimerRef.current = null;
-    pendingPersistRef.current = null;
     analysisTokenRef.current += 1;
     scanTokenRef.current += 1;
     restoreTokenRef.current += 1;
@@ -1946,7 +1930,6 @@ function VideoBreakdown({ notify, currentUser }) {
     setAnalysisError("");
     setScanProgress(0);
     setSelectedHistoryId(null);
-    segmentEditRevisionRef.current += 1;
     appliedRunRef.current = "";
     void cacheBreakdownVideo(mediaKey(stableKey), nextFile);
   }
@@ -2027,72 +2010,25 @@ function VideoBreakdown({ notify, currentUser }) {
     return queued;
   }
 
-  function queuePersistRecord(record) {
-    if (!record) return;
-    pendingPersistRef.current = record;
-    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
-    persistTimerRef.current = window.setTimeout(() => {
-      persistTimerRef.current = null;
-      const pending = pendingPersistRef.current;
-      pendingPersistRef.current = null;
-      if (pending) void persistRecord(pending, { quiet: true, select: false });
-    }, 450);
-  }
-
-  function flushQueuedPersistence() {
-    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
-    persistTimerRef.current = null;
-    const pending = pendingPersistRef.current;
-    pendingPersistRef.current = null;
-    if (pending) void persistRecord(pending, { quiet: true, select: false });
-  }
-
-  function buildCurrentBreakdownInsights(nextSegments = segmentsRef.current, baseFacts = factsRef.current) {
-    const currentFile = fileRef.current;
-    const selected = historyRef.current.find((record) => record.id === selectedHistoryId);
-    return buildBreakdownInsights({
-      sourceName: currentFile?.name || selected?.sourceName || "",
-      facts: baseFacts || {},
-      segments: nextSegments,
-      transcript: transcriptRef.current,
-      transcriptSource: transcriptSourceRef.current,
-      previousInsights: baseFacts?.breakdownInsights,
-    });
-  }
-
-  function updateSegment(id, key, value) {
-    const nextSegments = segmentsRef.current.map((item) => item.id === id ? { ...item, [key]: value } : item);
-    segmentEditRevisionRef.current += 1;
-    segmentsRef.current = nextSegments;
-    setSegments(nextSegments);
-    const currentFacts = factsRef.current;
-    const nextFacts = currentFacts
-      ? {
-          ...currentFacts,
-          breakdownInsights: buildCurrentBreakdownInsights(nextSegments, currentFacts),
-        }
-      : currentFacts;
-    factsRef.current = nextFacts;
-    if (nextFacts) setFacts(nextFacts);
-    // Keep the local snapshot immediate, but debounce the server write so a
-    // curator typing a sentence does not produce one request per character.
-    if (selectedHistoryId) {
-      const nextRecords = historyRef.current.map((record) => record.id === selectedHistoryId
-        ? { ...record, facts: nextFacts || record.facts, segments: nextSegments, updatedAt: new Date().toISOString() }
-        : record);
-      historyRef.current = nextRecords;
-      setHistory(nextRecords);
-      writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, nextRecords);
-      const changed = nextRecords.find((record) => record.id === selectedHistoryId);
-      if (changed) queuePersistRecord(changed);
-    }
-  }
-
   function seekSegment(segment) {
     const video = videoRef.current;
     if (!video || !Number.isFinite(Number(segment?.start))) return;
     video.currentTime = Math.max(0, Number(segment.start));
     video.play().catch(() => {});
+  }
+
+  function focusSegment(segment) {
+    if (!segment) return;
+    seekSegment(segment);
+    setHighlightedSegmentId(segment.id);
+    window.requestAnimationFrame(() => {
+      segmentCardRefs.current.get(segment.id)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedSegmentId("");
+      highlightTimerRef.current = null;
+    }, 1500);
   }
 
   async function persistAnalysisRecord(nextSegments, nextTranscript, nextTranscriptSource = "none", factsOverride = null, analysisToken = analysisTokenRef.current, transcriptSegmentsOverride = null, lifecycle = {}, modelInsightsOverride = undefined) {
@@ -2162,8 +2098,6 @@ function VideoBreakdown({ notify, currentUser }) {
 
   function openHistory(record) {
     if (!record) return;
-    flushQueuedPersistence();
-    segmentEditRevisionRef.current += 1;
     const nextAnalysisToken = analysisTokenRef.current + 1;
     analysisTokenRef.current = nextAnalysisToken;
     scanTokenRef.current += 1;
@@ -2207,9 +2141,6 @@ function VideoBreakdown({ notify, currentUser }) {
     if (!record || deletingRecord) return;
     if (!window.confirm(`确定删除“${record.sourceName || "这条拆解记录"}”？该记录及本地缓存的原视频将一并删除。`)) return;
     setDeletingRecord(true);
-    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
-    persistTimerRef.current = null;
-    pendingPersistRef.current = null;
     analysisTokenRef.current += 1;
     scanTokenRef.current += 1;
     restoreTokenRef.current += 1;
@@ -2476,7 +2407,6 @@ function VideoBreakdown({ notify, currentUser }) {
     setAnalysisStage("summarizing");
     const transcriptText = String(asrRun.transcriptText || "").trim();
     const factsSnapshot = factsRef.current || facts;
-    const completionRevision = segmentEditRevisionRef.current;
     const timeline = normalizeTranscriptSegments(asrRun.segments, factsSnapshot?.duration);
     const sectionTimeline = timeline.length ? timeline : transcriptText ? [{
       id: "transcript-full",
@@ -2510,13 +2440,7 @@ function VideoBreakdown({ notify, currentUser }) {
     );
     summarizeBreakdown(mappedSegments, transcriptText, { analysisToken, sourceKey, factsSnapshot, speechTimeline: sectionTimeline }).then(({ segments: analyzedSegments, modelAnalysis }) => {
       if (!active || analysisToken !== analysisTokenRef.current || sourceKey !== fileKeyRef.current) return;
-      // The text-model call can take long enough for an employee to edit a
-      // title, summary, or purpose.  Merge against the latest refs so the
-      // delayed response never restores the stale completion-time snapshot.
-      const latestSegments = segmentsRef.current.length ? segmentsRef.current : mappedSegments;
-      const mergedSegments = segmentEditRevisionRef.current === completionRevision
-        ? analyzedSegments
-        : mergeAnalyzedSegments(latestSegments, baselineSegments, analyzedSegments);
+      const mergedSegments = analyzedSegments;
       const latestFacts = factsRef.current || factsSnapshot;
       const latestTranscript = transcriptRef.current || transcriptText;
       const latestTimeline = transcriptSegmentsRef.current.length ? transcriptSegmentsRef.current : timeline;
@@ -2592,17 +2516,6 @@ function VideoBreakdown({ notify, currentUser }) {
       },
     };
   }, [breakdownSourceName, facts, segments, transcript, transcriptSource]);
-  const insightDuration = Math.max(
-    0.1,
-    Number(facts?.duration) || segments.reduce((max, item) => Math.max(max, Number(item?.end) || 0), 0),
-  );
-  const narrativeRows = (Array.isArray(breakdownInsights?.narrative) ? breakdownInsights.narrative : [])
-    .map((item, index) => {
-      const start = Math.max(0, Math.min(insightDuration, Number(item?.start) || 0));
-      const end = Math.max(start, Math.min(insightDuration, Number(item?.end) || start));
-      return { ...item, index, start, end };
-    })
-    .filter((item) => item.end > item.start || item.label);
   const sellingRows = Array.isArray(breakdownInsights?.ratioTables?.sellingPoints)
     ? breakdownInsights.ratioTables.sellingPoints : [];
   const shotRows = Array.isArray(breakdownInsights?.ratioTables?.shotTypes)
@@ -2661,15 +2574,32 @@ function VideoBreakdown({ notify, currentUser }) {
               <div><b>可替换 / 加分</b>{breakdownInsightLines([...(insightReplication.replaceable || []), ...(insightReplication.bonus || [])], "待人工标记").map((line, index) => <span key={`replace-${index}`}>{line}</span>)}</div>
             </div>
           </section>
-          <article className="breakdown-narrative-card">
-            <header><b>剧情结构（多镜头剪辑）</b><small>{narrativeRows.length} 个阶段 · 精确到时间码</small></header>
-            <div className="breakdown-narrative-list">
-              {narrativeRows.length ? narrativeRows.map((item) => <div className="breakdown-narrative-row" key={`${item.key || item.label}-${item.index}`}>
-                <div className="breakdown-narrative-time"><b>{breakdownClock(item.start)}–{breakdownClock(item.end)}</b><span>{breakdownInsightDuration(item.end - item.start)}</span></div>
-                <div className="breakdown-narrative-copy"><strong>{item.label || `阶段 ${item.index + 1}`}</strong><p>{item.purpose || "待人工补充阶段目的"}</p><i><span style={{ width: `${Math.max(3, Math.min(100, (item.end - item.start) / insightDuration * 100))}%` }}/></i></div>
-              </div>) : <p className="breakdown-insight-empty">解析后生成剧情阶段</p>}
-            </div>
-          </article>
+          <section className="breakdown-story-analysis" aria-label="剧情结构解析">
+            <header><b>剧情结构解析</b><small>{segments.length} 个内容板块 · 点击时间轴联动视频与分镜</small></header>
+            <nav className="breakdown-timeline-bar" aria-label="可点击的内容板块时间轴">{segments.map((segment) => <button type="button" className={highlightedSegmentId === segment.id ? "active" : ""} key={segment.id} style={{ flex: Math.max(.5, segment.end - segment.start) }} title={`播放 ${breakdownClock(segment.start)} – ${breakdownClock(segment.end)}`} onClick={() => focusSegment(segment)}><i>{segment.title}</i><small>{breakdownClock(segment.start)}–{breakdownClock(segment.end)}</small></button>)}</nav>
+            <div className="breakdown-segment-list">{segments.map((segment, index) => {
+              const signal = breakdownInsights?.segmentSignals?.[segment.id] || {};
+              return <article
+                className={`breakdown-segment-card ${highlightedSegmentId === segment.id ? "is-highlighted" : ""}`}
+                key={segment.id}
+                ref={(node) => {
+                  if (node) segmentCardRefs.current.set(segment.id, node);
+                  else segmentCardRefs.current.delete(segment.id);
+                }}
+              >
+                <button type="button" className="breakdown-segment-visual" onClick={() => focusSegment(segment)} title="播放这一段并定位到开始时间">
+                  {segment.thumbnail ? <img src={segment.thumbnail} alt={`第 ${index + 1} 段证据帧`}/> : <span><Eye/></span>}
+                  <b>{String(index + 1).padStart(2, "0")}</b><small>{breakdownClock(segment.start)}–{breakdownClock(segment.end)}</small><i><PlayCircle/></i>
+                </button>
+                <div className="breakdown-segment-main">
+                  <header><h3>{segment.title || `内容板块 ${index + 1}`}</h3><span>{signal.shotType || segment.tag || "待标注"}</span></header>
+                  <div className="breakdown-segment-copy"><span>画面 / 口播摘要</span><p>{segment.summary || "待补充本段画面与口播摘要"}</p></div>
+                  <div className="breakdown-segment-purpose"><span>讲解目的</span><p>{segment.purpose || "待补充本段讲解目的"}</p></div>
+                  <div className="breakdown-segment-facts"><span>镜头：{signal.continuity || "连续镜头"}</span><span>证据：{signal.evidence?.frameAvailable ? "关键帧已捕获" : "待补充"}</span><span>置信度：{signal.evidence?.confidence === "medium" ? "中" : "低"}</span></div>
+                </div>
+              </article>;
+            })}</div>
+          </section>
           <div className="breakdown-secondary-divider" role="separator"><span>其他分析结果</span><small>待确认是否保留在主要视图</small></div>
           <article className="breakdown-mechanism-card">
             <header><b>内核成立方式</b><small>为什么这条内容能成立</small></header>
@@ -2691,22 +2621,6 @@ function VideoBreakdown({ notify, currentUser }) {
             </div>
           </section>
         </section>
-        <nav className="breakdown-timeline-bar" aria-label="可点击的内容板块时间轴">{segments.map((segment) => <button type="button" key={segment.id} style={{ flex: Math.max(.5, segment.end - segment.start) }} title={`播放 ${breakdownClock(segment.start)} – ${breakdownClock(segment.end)}`} onClick={() => seekSegment(segment)}><i>{segment.title}</i><small>{breakdownClock(segment.start)}</small></button>)}</nav>
-        <div className="breakdown-segment-list">{segments.map((segment, index) => {
-          const signal = breakdownInsights?.segmentSignals?.[segment.id] || {};
-          return <article className="breakdown-segment-card" key={segment.id}>
-            <button type="button" className="breakdown-segment-visual" onClick={() => seekSegment(segment)} title="播放这一段并定位到开始时间">
-              {segment.thumbnail ? <img src={segment.thumbnail} alt={`第 ${index + 1} 段证据帧`}/> : <span><Eye/></span>}
-              <b>{String(index + 1).padStart(2, "0")}</b><small>{breakdownClock(segment.start)}–{breakdownClock(segment.end)}</small><i><PlayCircle/></i>
-            </button>
-            <div className="breakdown-segment-main">
-              <header><input value={segment.title} aria-label={`第 ${index + 1} 段标题`} onChange={(event) => updateSegment(segment.id, "title", event.target.value)}/><span>{signal.shotType || segment.tag || "待标注"}</span></header>
-              <label><span>画面 / 口播摘要</span><textarea value={segment.summary} onChange={(event) => updateSegment(segment.id, "summary", event.target.value)}/></label>
-              <label><span>讲解目的</span><input value={segment.purpose} onChange={(event) => updateSegment(segment.id, "purpose", event.target.value)}/></label>
-              <div className="breakdown-segment-facts"><span>镜头：{signal.continuity || "连续镜头"}</span><span>证据：{signal.evidence?.frameAvailable ? "关键帧已捕获" : "待补充"}</span><span>置信度：{signal.evidence?.confidence === "medium" ? "中" : "低"}</span></div>
-            </div>
-          </article>;
-        })}</div>
       </div>}
     </main>
   </section>;
