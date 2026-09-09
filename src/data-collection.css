@@ -615,15 +615,19 @@
 .breakdown-ratio-row > em.keep { color: #397256; }
 .breakdown-ratio-row > em.bonus { color: #526b9d; }
 .breakdown-insight-empty { margin: 12px 9px; color: #9aa3ad; font-size: 9.5px; }
-.breakdown-script-result { margin-top: 0; }
-.breakdown-script-result > header > div { color: #3b4f7d; }
-.breakdown-script-result > p { max-height: 180px; margin: 9px 0 0; overflow-y: auto; color: #596574; font-size: 10px; line-height: 1.6; white-space: pre-wrap; }
-.breakdown-script-result > p.breakdown-script-placeholder { color: #8b95a2; font-style: normal; }
+.breakdown-script-result { margin-top: 0; padding: 14px 15px; background: #fff; border-color: #cad6eb; box-shadow: 0 3px 12px rgba(53,82,139,.07); }
+.breakdown-script-result > header { padding-bottom: 10px; border-bottom: 1px solid #e4e9f2; }
+.breakdown-script-result > header > div { gap: 8px; color: #3153a3; }
+.breakdown-script-result > header svg { width: 17px; height: 17px; }
+.breakdown-script-result > header b { color: #2f4777; font-size: 13px; font-weight: 750; }
+.breakdown-script-result > header small { color: #73819a; font-size: 10px; }
+.breakdown-script-result > p { max-height: 260px; margin: 12px 0 0; overflow-y: auto; color: #465466; font-size: 12px; line-height: 1.75; white-space: pre-wrap; }
+.breakdown-script-result > p.breakdown-script-placeholder { color: #7f8b9c; font-size: 11px; font-style: normal; }
 .breakdown-transcript-timeline { max-height: 210px; margin-top: 9px; overflow-y: auto; border-top: 1px solid #edf0f3; }
 .breakdown-transcript-timeline > button { width: 100%; min-width: 0; padding: 7px 0; display: grid; grid-template-columns: 92px minmax(0,1fr); gap: 8px; align-items: start; color: #5a6676; background: transparent; border: 0; border-bottom: 1px solid #edf0f3; cursor: pointer; text-align: left; }
 .breakdown-transcript-timeline > button:hover { color: #3153a3; background: #f7f9ff; }
-.breakdown-transcript-timeline time { color: #5972aa; font: 9px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace; white-space: nowrap; }
-.breakdown-transcript-timeline span { min-width: 0; color: inherit; font-size: 9.5px; line-height: 1.5; }
+.breakdown-transcript-timeline time { color: #5972aa; font: 10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace; white-space: nowrap; }
+.breakdown-transcript-timeline span { min-width: 0; color: inherit; font-size: 11px; line-height: 1.6; }
 .breakdown-secondary-divider { min-height: 35px; margin: 3px 0 0; padding-top: 12px; display: flex; align-items: center; gap: 8px; border-top: 1px solid #dbe1ea; }
 .breakdown-secondary-divider > span { color: #758091; font-size: 10px; font-weight: 700; }
 .breakdown-secondary-divider > small { color: #9aa3ae; font-size: 9px; }
