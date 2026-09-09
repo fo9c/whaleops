@@ -39,6 +39,7 @@ import {
   apiRequest,
   clearCollectorWebLogin,
   createClientId,
+  fetchAuthenticatedMedia,
   getCollectorRecords,
   getCollectorWebLoginStatus,
   getAudioTranscriptionRun,
@@ -58,6 +59,7 @@ import {
 import { CreditCostGroup } from "./credit-preview.jsx";
 import { buildBreakdownInsights, normalizeBreakdownModelAnalysis } from "./video-breakdown-insights.js";
 import { buildTranscriptSections, mergeAnalyzedSegments, normalizeTranscriptSegments } from "./video-breakdown-asr.js";
+import { breakdownMediaKeyCandidates, breakdownMediaLastModified, scopedBreakdownMediaKey } from "./video-breakdown-media.js";
 
 const SAMPLE_URL = "https://www.douyin.com/jingxuan?modal_id=7679096768084069641";
 
@@ -861,10 +863,6 @@ function scopedBreakdownKey(base, ownerId) {
   return `${base}:${safeOwner}`;
 }
 
-function scopedBreakdownMediaKey(stableKey, ownerId) {
-  return `${String(ownerId || "unbound").slice(0, 120)}:${String(stableKey || "").slice(0, 700)}`;
-}
-
 function readBreakdownStorage(key, fallback = []) {
   try {
     const value = JSON.parse(localStorage.getItem(key) || "null");
@@ -1411,6 +1409,7 @@ function VideoBreakdown({ notify, currentUser }) {
   const [persistenceState, setPersistenceState] = useState("loading");
   const [deletingRecord, setDeletingRecord] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [sourceRecoveryState, setSourceRecoveryState] = useState("idle");
   const inputRef = useRef(null);
   const videoRef = useRef(null);
   const appliedRunRef = useRef("");
@@ -1482,8 +1481,55 @@ function VideoBreakdown({ notify, currentUser }) {
     fileKeyRef.current = "";
     setFile(null);
     setSource("");
-    const cached = await readCachedBreakdownVideo(mediaKey(record.stableKey));
-    if (!cached || restoreToken !== restoreTokenRef.current) return false;
+    setSourceRecoveryState("restoring");
+
+    const currentMediaKey = mediaKey(desiredKey);
+    let cached = null;
+    let matchedMediaKey = "";
+    for (const candidate of breakdownMediaKeyCandidates(desiredKey, currentUser?.id)) {
+      cached = await readCachedBreakdownVideo(candidate);
+      if (cached) {
+        matchedMediaKey = candidate;
+        break;
+      }
+    }
+    if (restoreToken !== restoreTokenRef.current) return false;
+
+    // Move old unscoped/unbound IndexedDB entries into the current owner's
+    // cache namespace. Keep the legacy entry as a recovery copy until the
+    // account-scoped write has completed successfully.
+    if (cached && matchedMediaKey !== currentMediaKey) {
+      await cacheBreakdownVideo(currentMediaKey, cached);
+    }
+
+    // AI breakdown already uploads and archives the original media for ASR.
+    // Reuse that owner-scoped archive when this browser has no IndexedDB copy
+    // (for example after switching from Edge to the desktop in-app browser).
+    if (!cached && record?.asrRunId) {
+      try {
+        const archivedBlob = await fetchAuthenticatedMedia(`/api/audio-transcription-runs/${encodeURIComponent(record.asrRunId)}/media`);
+        cached = new File([archivedBlob], record.sourceName || "拆解视频.mp4", {
+          type: record.sourceMimeType || archivedBlob.type || "video/mp4",
+          lastModified: breakdownMediaLastModified(desiredKey, Date.parse(record.createdAt || "") || Date.now()),
+        });
+        if (restoreToken === restoreTokenRef.current) await cacheBreakdownVideo(currentMediaKey, cached);
+      } catch {
+        cached = null;
+      }
+    }
+
+    if (!cached || restoreToken !== restoreTokenRef.current) {
+      if (restoreToken === restoreTokenRef.current) setSourceRecoveryState("missing");
+      return false;
+    }
+    const canonicalLastModified = breakdownMediaLastModified(desiredKey, cached.lastModified || Date.parse(record.createdAt || "") || Date.now());
+    if (cached.name !== record.sourceName || cached.lastModified !== canonicalLastModified) {
+      cached = new File([cached], record.sourceName || cached.name || "拆解视频.mp4", {
+        type: record.sourceMimeType || cached.type || "video/mp4",
+        lastModified: canonicalLastModified,
+      });
+      await cacheBreakdownVideo(currentMediaKey, cached);
+    }
     const nextSource = URL.createObjectURL(cached);
     fileRef.current = cached;
     fileKeyRef.current = desiredKey;
@@ -1491,6 +1537,7 @@ function VideoBreakdown({ notify, currentUser }) {
     setFile(cached);
     sourceRef.current = nextSource;
     setSource(nextSource);
+    setSourceRecoveryState("ready");
     return true;
   }
 
@@ -1619,6 +1666,7 @@ function VideoBreakdown({ notify, currentUser }) {
       metadataKeyRef.current = "";
       setFile(null);
       setSource("");
+      setSourceRecoveryState("idle");
       setFacts(null);
       setSegments([]);
       setTranscript("");
@@ -1875,6 +1923,7 @@ function VideoBreakdown({ notify, currentUser }) {
     const nextSource = URL.createObjectURL(nextFile);
     const stableKey = breakdownStableKey(nextFile);
     setFile(nextFile);
+    setSourceRecoveryState("ready");
     fileRef.current = nextFile;
     fileKeyRef.current = stableKey;
     metadataKeyRef.current = "";
@@ -2150,7 +2199,7 @@ function VideoBreakdown({ notify, currentUser }) {
     } else {
       void restoreCachedVideo(record);
     }
-    notify?.("已打开历史拆解结果；如本机有缓存，原视频会自动恢复");
+    notify?.("已打开历史拆解结果，正在恢复原视频");
   }
 
   async function deleteCurrentRecord() {
@@ -2176,7 +2225,7 @@ function VideoBreakdown({ notify, currentUser }) {
       historyRef.current = next;
       setHistory(next);
       writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, next);
-      await deleteCachedBreakdownVideo(mediaKey(record.stableKey));
+      await Promise.all(breakdownMediaKeyCandidates(record.stableKey, currentUser?.id).map((key) => deleteCachedBreakdownVideo(key)));
       if (next.length) {
         openHistory(next[0]);
       } else {
@@ -2193,6 +2242,7 @@ function VideoBreakdown({ notify, currentUser }) {
         visualFramesRef.current = [];
         setFile(null);
         setSource("");
+        setSourceRecoveryState("idle");
         setFacts(null);
         setSegments([]);
         setTranscript("");
@@ -2570,8 +2620,10 @@ function VideoBreakdown({ notify, currentUser }) {
       <section className="breakdown-card">
         {file && source ? <div className={`breakdown-upload-preview ${dragging ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
           <video ref={videoRef} className="breakdown-source-video" src={source} controls preload="metadata" onLoadedMetadata={() => { void readMetadata(); }}/>
-        </div> : <button type="button" disabled={analysisBusy} className={`breakdown-dropzone ${dragging ? "dragging" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
-          {selectedHistoryId && segments.length ? <><History/><b>已恢复历史拆解记录</b><small>重新上传原视频可再次识别口播 · 支持 MP4、MOV</small></> : <><FileVideo2/><b>拖入视频或点击上传</b><small>支持 MP4、MOV · 最大 500MB</small></>}
+        </div> : <button type="button" disabled={analysisBusy || sourceRecoveryState === "restoring"} className={`breakdown-dropzone ${dragging ? "dragging" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
+          {sourceRecoveryState === "restoring" ? <><LoaderCircle className="data-spinner"/><b>正在恢复原视频</b><small>依次检查当前缓存、旧版缓存和已归档源文件</small></>
+            : selectedHistoryId && segments.length ? <><History/><b>{sourceRecoveryState === "missing" ? "拆解结果已恢复，原视频未能找回" : "已恢复历史拆解记录"}</b><small>{sourceRecoveryState === "missing" ? "可重新上传同一原视频继续使用" : "正在检查原视频归档 · 也可重新上传"}</small></>
+              : <><FileVideo2/><b>拖入视频或点击上传</b><small>支持 MP4、MOV · 最大 500MB</small></>}
         </button>}
         <input ref={inputRef} className="sr-only" type="file" accept="video/*" onChange={(event) => { chooseFile(event.target.files?.[0]); event.target.value = ""; }}/>
         {file && source && <button type="button" className="breakdown-reupload" disabled={analysisBusy} onClick={() => inputRef.current?.click()}><RefreshCw/>重新上传</button>}
