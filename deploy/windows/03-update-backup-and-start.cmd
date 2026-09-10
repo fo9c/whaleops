@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title Yingyan AI - Backup, update, and start
+title Jingyu AI - Backup, update, and start
 for %%I in ("%~dp0..\..") do set "APP_DIR=%%~fI"
 cd /d "%APP_DIR%" || goto :failed
 docker info >nul 2>nul || goto :docker_not_running
@@ -30,4 +30,3 @@ echo Docker Desktop is not running. Start it and try again.
 :failed
 pause
 exit /b 1
-

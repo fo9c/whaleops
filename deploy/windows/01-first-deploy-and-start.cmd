@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title Yingyan AI - First deployment
+title Jingyu AI - First deployment
 
 set "REPO_URL=https://github.com/fo9c3a/yingyan-ai-video-studio.git"
 set "SCRIPT_DIR=%~dp0"
@@ -23,7 +23,7 @@ cd /d "%APP_DIR%" || goto :failed
 if not exist ".env" copy /y ".env.docker.example" ".env" >nul
 if not exist ".data" mkdir ".data"
 
-echo Building and starting Yingyan AI for the first time...
+echo Building and starting Jingyu AI for the first time...
 docker compose up -d --build || goto :failed
 docker compose ps
 start "" "http://localhost:5174"
@@ -46,4 +46,3 @@ echo Deployment did not complete. Review the error above.
 :failed_pause
 pause
 exit /b 1
-

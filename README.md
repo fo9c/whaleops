@@ -1,4 +1,4 @@
-# 影研 AI · 电商视频工作台
+# 鲸鱼 AI · 电商视频工作台
 
 面向企业内部员工的 AI 电商内容生产工具。项目包含 React/Vite 界面、Electron 桌面壳、本地 Node API、SQLite 数据库和阿里云百炼 OpenAI 兼容接口连接。
 
@@ -78,7 +78,7 @@ http://<Windows IPv4>:5174/
 - `03-update-backup-and-start.cmd`：先停止服务并备份数据，然后拉取 GitHub 最新代码、重建并启动。
 - `04-stop.cmd`：停止容器，不删除数据。
 
-SQLite 数据库、加密密钥、设置、审计记录、生成素材和平台登录会话默认保存在项目的 `.data` 目录，不在 Docker 镜像中。重建或更新镜像不会删除它们。备份位于 `backups\data-日期时间`。要改网页端口或数据位置，先复制 `.env.docker.example` 为 `.env` 后修改；Windows 自定义数据路径请使用正斜杠，例如 `D:/YingyanData`。
+SQLite 数据库、加密密钥、设置、审计记录、生成素材和平台登录会话默认保存在项目的 `.data` 目录，不在 Docker 镜像中。重建或更新镜像不会删除它们。备份位于 `backups\data-日期时间`。要改网页端口或数据位置，先复制 `.env.docker.example` 为 `.env` 后修改；Windows 自定义数据路径请使用正斜杠，例如 `D:/JingyuAIData`。
 
 如果还在 Docker 前面配置了另一层 HTTPS 反向代理，并且外部域名或端口与本机入口不同，请在 `.env` 中设置完整来源，例如 `YINGYAN_ALLOWED_ORIGINS=https://ai.example.internal`；多个来源用英文逗号分隔，不支持通配符。直接使用 `http://localhost:5174/` 或局域网 `http://<Windows IPv4>:5174/` 时无需填写。
 
