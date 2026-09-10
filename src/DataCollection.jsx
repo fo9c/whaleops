@@ -834,20 +834,20 @@ function breakdownClock(seconds) {
   return `${minutes}:${rest}`;
 }
 
-function breakdownInsightLines(value, fallback = "待人工补充") {
+function breakdownInsightLines(value, fallback = "未提取到明确内容") {
   const values = Array.isArray(value) ? value : String(value || "").split(/\n+/u);
-  const lines = values.map((item) => String(item || "").trim()).filter(Boolean).slice(0, 12);
+  const lines = values
+    .map((item) => String(item || "").replace(/(?:待人工校准|本地推断|待校准|待人工标记|待补充)\s*[·:：-]?\s*/gu, "").trim())
+    .filter(Boolean)
+    .slice(0, 12);
   return lines.length ? lines : [fallback];
 }
 
-function breakdownInsightPercent(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? `${Math.max(0, Math.min(100, parsed)).toFixed(1)}%` : "待校准";
-}
-
-function breakdownInsightDuration(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? `${parsed.toFixed(1)} 秒` : "待校准";
+function breakdownInsightText(value, fallback) {
+  const text = String(value || "")
+    .replace(/(?:待人工校准|本地推断|待校准|待人工标记|待补充)\s*[·:：-]?\s*/gu, "")
+    .trim();
+  return text || fallback;
 }
 
 const BREAKDOWN_RECORDS_STORAGE_KEY = "yingyan.video-breakdown.records";
@@ -2516,15 +2516,8 @@ function VideoBreakdown({ notify, currentUser }) {
       },
     };
   }, [breakdownSourceName, facts, segments, transcript, transcriptSource]);
-  const sellingRows = Array.isArray(breakdownInsights?.ratioTables?.sellingPoints)
-    ? breakdownInsights.ratioTables.sellingPoints : [];
-  const shotRows = Array.isArray(breakdownInsights?.ratioTables?.shotTypes)
-    ? breakdownInsights.ratioTables.shotTypes : [];
   const insightOverview = breakdownInsights?.overview || {};
   const insightReplication = breakdownInsights?.replication || {};
-  const insightGrounding = breakdownInsights?.analysisSource === "asr+text-model"
-    ? "真实口播 + AI 分析 · 待人工校准"
-    : breakdownInsights?.estimated ? "本地推断 · 待人工校准" : "已核对";
   const semanticTimelineReady = segments.length > 0
     && segments.every((segment) => String(segment?.boundarySource || "").startsWith("asr+semantic"));
 
@@ -2546,14 +2539,19 @@ function VideoBreakdown({ notify, currentUser }) {
       </section>
     </aside>
     <main className="video-breakdown-result">
-      <header className="breakdown-result-head"><div><span><FileImage/></span><div><h2>解析结果</h2><p>{segments.length ? `${segments.length} 个${semanticTimelineReady ? "语义内容板块" : "历史拆解片段 · 重新解析后按语义板块更新"} · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : file ? "视频已上传，点击 AI 深度解析后开始整体识别" : "等待上传视频"}</p></div></div><div className="breakdown-result-head-meta">{segments.length > 0 && <b>{analysisStage === "ready" ? "拆解已完成" : analysisStage === "failed" ? "分析失败，可重试" : "解析中"}</b>}{selectedHistoryRecord && <button type="button" className="breakdown-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}</div></header>
-      {history.length > 0 && <nav className="breakdown-history" aria-label="爆款视频拆解记录"><span><History/>拆解记录</span><div>{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={() => openHistory(record)}><b title={record.sourceName}>{record.sourceName}</b><small>{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</div></nav>}
+      <header className="breakdown-result-head">
+        <div><span><FileImage/></span><div><h2>解析结果</h2><p>{segments.length ? `${segments.length} 个${semanticTimelineReady ? "语义内容板块" : "历史拆解片段 · 重新解析后按语义板块更新"} · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : file ? "视频已上传，点击 AI 深度解析后开始整体识别" : "等待上传视频"}</p></div></div>
+        <div className="breakdown-result-head-meta">
+          {segments.length > 0 && <b>{analysisStage === "ready" ? "拆解已完成" : analysisStage === "failed" ? "分析失败，可重试" : "解析中"}</b>}
+          {history.length > 0 && <details className="breakdown-history-menu">
+            <summary><History/><span>拆解记录</span><small>{history.length}</small><ChevronDown/></summary>
+            <nav aria-label="爆款视频拆解记录">{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={(event) => { openHistory(record); event.currentTarget.closest("details")?.removeAttribute("open"); }}><b title={record.sourceName}>{record.sourceName}</b><small>{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</nav>
+          </details>}
+          {selectedHistoryRecord && <button type="button" className="breakdown-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}
+        </div>
+      </header>
       {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>{file ? "视频已准备" : "等待视频素材"}</h3><p>{file ? "上传不会自动切分画面。点击左侧“AI 深度解析”后，系统才会统一进行关键帧提取、带时间戳口播识别与语义板块分析。" : "上传一个本地视频，系统只会读取基础时长与画面尺寸。"}</p></div> : <div className="breakdown-result-scroll">
         <section className="breakdown-insight-report" aria-label="视频拆解报告">
-          <article className="breakdown-kernel-card">
-            <header><div><Sparkles/><div><b>最小内核</b><small>{transcriptSource === "asr" ? "已含真实口播文案" : "基于真实画面与时间码的结构推断"}</small></div></div><span>{insightGrounding}</span></header>
-            <p>{insightOverview.coreKernel || "待人工补充视频的核心承诺与复用逻辑"}</p>
-          </article>
           <section className="breakdown-overview breakdown-script-result" aria-label="完整脚本与文案">
             <header><div><AudioLines/><b>完整脚本 / 文案</b></div><small>{transcript ? `${transcriptSourceLabel(transcriptSource)} · ${transcript.length} 字` : "等待口播识别"}</small></header>
             {transcript ? <>
@@ -2561,18 +2559,6 @@ function VideoBreakdown({ notify, currentUser }) {
               {transcriptSegments.length > 0 && <div className="breakdown-transcript-timeline" aria-label="逐句口播时间码">{transcriptSegments.map((item, index) => <button type="button" key={item.id || `${item.start}-${index}`} onClick={() => seekSegment(item)} title="定位到这句口播"><time>{breakdownClock(item.start)}–{breakdownClock(item.end)}</time><span>{item.text}</span></button>)}</div>}
               {transcriptSource !== "asr" && <small className="breakdown-grounding-note">当前尚未获得真实 ASR 时间戳；不会把固定秒数采样冒充口播板块。</small>}
             </> : <p className="breakdown-script-placeholder">语音识别完成后，这里将按原口播顺序展示完整脚本与逐句时间码。</p>}
-          </section>
-          <section className="breakdown-strength-card">
-            <header><b>强成立爆款要点总览</b><small>{insightGrounding}</small></header>
-            <div className="breakdown-strength-grid">
-              <article><span>脚本钩子</span><p>{insightOverview.hook || "待识别开场承诺"}</p></article>
-              <article><span>情绪驱动</span><p>{insightOverview.emotionalDriver || "待人工校准"}</p></article>
-              <article><span>转化机制</span><p>{insightOverview.conversionMechanism || "待人工校准"}</p></article>
-            </div>
-            <div className="breakdown-keep-lines">
-              <div><b>必须保留</b>{breakdownInsightLines(insightReplication.mustKeep, "待人工标记").map((line, index) => <span key={`keep-${index}`}>{line}</span>)}</div>
-              <div><b>可替换 / 加分</b>{breakdownInsightLines([...(insightReplication.replaceable || []), ...(insightReplication.bonus || [])], "待人工标记").map((line, index) => <span key={`replace-${index}`}>{line}</span>)}</div>
-            </div>
           </section>
           <section className="breakdown-story-analysis" aria-label="剧情结构解析">
             <header><b>剧情结构解析</b><small>{segments.length} 个内容板块 · 点击时间轴联动视频与分镜</small></header>
@@ -2592,34 +2578,30 @@ function VideoBreakdown({ notify, currentUser }) {
                   <b>{String(index + 1).padStart(2, "0")}</b><small>{breakdownClock(segment.start)}–{breakdownClock(segment.end)}</small><i><PlayCircle/></i>
                 </button>
                 <div className="breakdown-segment-main">
-                  <header><h3>{segment.title || `内容板块 ${index + 1}`}</h3><span>{signal.shotType || segment.tag || "待标注"}</span></header>
-                  <div className="breakdown-segment-copy"><span>画面 / 口播摘要</span><p>{segment.summary || "待补充本段画面与口播摘要"}</p></div>
-                  <div className="breakdown-segment-purpose"><span>讲解目的</span><p>{segment.purpose || "待补充本段讲解目的"}</p></div>
-                  <div className="breakdown-segment-facts"><span>镜头：{signal.continuity || "连续镜头"}</span><span>证据：{signal.evidence?.frameAvailable ? "关键帧已捕获" : "待补充"}</span><span>置信度：{signal.evidence?.confidence === "medium" ? "中" : "低"}</span></div>
+                  <header><h3>{segment.title || `内容板块 ${index + 1}`}</h3><span>{signal.shotType || segment.tag || "内容段"}</span></header>
+                  <div className="breakdown-segment-copy"><span>画面 / 口播摘要</span><p>{segment.summary || "未提取到本段摘要"}</p></div>
+                  <div className="breakdown-segment-purpose"><span>讲解目的</span><p>{segment.purpose || "未提取到本段目的"}</p></div>
+                  <div className="breakdown-segment-facts"><span>镜头：{signal.continuity || "连续镜头"}</span><span>证据：{signal.evidence?.frameAvailable ? "关键帧已捕获" : "未捕获关键帧"}</span><span>置信度：{signal.evidence?.confidence === "medium" ? "中" : "低"}</span></div>
                 </div>
               </article>;
             })}</div>
           </section>
-          <div className="breakdown-secondary-divider" role="separator"><span>其他分析结果</span><small>待确认是否保留在主要视图</small></div>
-          <article className="breakdown-mechanism-card">
-            <header><b>内核成立方式</b><small>为什么这条内容能成立</small></header>
-            <ol>{breakdownInsightLines(insightOverview.contentMechanism).map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}</ol>
-          </article>
-          <section className="breakdown-ratio-section">
-            <header><div><b>卖点与镜头占比</b><small>用于判断内容重心与复刻投入，不代表平台真实业务数据</small></div><span>{insightGrounding}</span></header>
-            <div className="breakdown-ratio-grid">
-              <article className="breakdown-ratio-card">
-                <header><b>卖点 / 剧情推进</b><small>时长 · 占比 · 复刻判断</small></header>
-                <div className="breakdown-ratio-table-head"><span>内容</span><span>时长</span><span>占比</span><span>判断</span></div>
-                {sellingRows.length ? sellingRows.map((row, index) => <div className="breakdown-ratio-row" key={`${row.label}-${index}`}><span><b>{row.label}</b><i><span style={{ width: `${Math.max(2, Math.min(100, Number(row.ratio) || 0))}%` }}/></i></span><small>{breakdownInsightDuration(row.duration)}</small><small>{breakdownInsightPercent(row.ratio)}</small><em className={row.keepLevel === "必须保留" ? "keep" : "bonus"}>{row.keepLevel || "待校准"}</em></div>) : <p className="breakdown-insight-empty">完成扫描后生成占比</p>}
-              </article>
-              <article className="breakdown-ratio-card">
-                <header><b>镜头类型占比</b><small>镜头集合 · 累计时长 · 复用用途</small></header>
-                <div className="breakdown-ratio-table-head"><span>镜头类型</span><span>时长</span><span>占比</span><span>复用用途</span></div>
-                {shotRows.length ? shotRows.map((row, index) => <div className="breakdown-ratio-row" key={`${row.label}-${index}`}><span><b>{row.label}</b><i><span style={{ width: `${Math.max(2, Math.min(100, Number(row.ratio) || 0))}%` }}/></i></span><small>{breakdownInsightDuration(row.duration)}</small><small>{breakdownInsightPercent(row.ratio)}</small><em title={row.reuse || "待人工补充"}>{row.reuse || "待人工补充"}</em></div>) : <p className="breakdown-insight-empty">完成扫描后生成镜头类型</p>}
-              </article>
+          <section className="breakdown-strength-card">
+            <header><b>强成立爆款要点总览</b></header>
+            <div className="breakdown-strength-grid">
+              <article><span>脚本钩子</span><p>{breakdownInsightText(insightOverview.hook, "未识别到明确开场承诺")}</p></article>
+              <article><span>情绪驱动</span><p>{breakdownInsightText(insightOverview.emotionalDriver, "未识别到明确情绪驱动")}</p></article>
+              <article><span>转化机制</span><p>{breakdownInsightText(insightOverview.conversionMechanism, "未识别到明确转化机制")}</p></article>
+            </div>
+            <div className="breakdown-keep-lines">
+              <div><b>必须保留</b>{breakdownInsightLines(insightReplication.mustKeep, "未提取到明确要点").map((line, index) => <span key={`keep-${index}`}>{line}</span>)}</div>
+              <div><b>可替换 / 加分</b>{breakdownInsightLines([...(insightReplication.replaceable || []), ...(insightReplication.bonus || [])], "未提取到明确要点").map((line, index) => <span key={`replace-${index}`}>{line}</span>)}</div>
             </div>
           </section>
+          <article className="breakdown-mechanism-card">
+            <header><b>内核成立方式</b><small>为什么这条内容能成立</small></header>
+            <ol>{breakdownInsightLines(insightOverview.contentMechanism, "未提取到明确成立逻辑").map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}</ol>
+          </article>
         </section>
       </div>}
     </main>
