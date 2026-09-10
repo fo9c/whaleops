@@ -319,6 +319,12 @@ export function saveCollectorRecord(url, result) {
   });
 }
 
+export function deleteCollectorRecord(id) {
+  return apiRequest(`/api/collector/records/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
 export function startCollectorWebLogin(url, mode = "smart") {
   return apiRequest("/api/collector/login/start", {
     method: "POST",
