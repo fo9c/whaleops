@@ -62,4 +62,12 @@ test("collector records are owner-isolated, deduplicated, and ordered by the lat
   assert.equal(store.listCollectorRecords(secondOwner.id).length, 1);
   assert.equal(store.getCollectorRecord(first.id, secondOwner.id), null);
   assert.equal(store.getDatabaseStats().collectorRecords, 3);
+
+  assert.equal(store.deleteCollectorRecord(first.id, secondOwner.id).deleted, false);
+  assert.equal(store.getCollectorRecord(first.id, firstOwner.id)?.id, first.id);
+  assert.equal(store.deleteCollectorRecord(first.id, firstOwner.id).deleted, true);
+  assert.equal(store.getCollectorRecord(first.id, firstOwner.id), null);
+  assert.equal(store.listCollectorRecords(firstOwner.id).length, 1);
+  assert.equal(store.listCollectorRecords(secondOwner.id).length, 1);
+  assert.equal(store.getDatabaseStats().collectorRecords, 2);
 });

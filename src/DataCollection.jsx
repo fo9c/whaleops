@@ -45,6 +45,7 @@ import {
   getAudioTranscriptionRun,
   getKnowledgeEntries,
   getVideoBreakdownRecords,
+  deleteCollectorRecord,
   deleteVideoBreakdownRecord,
   getProvider,
   parseCollectorUrl,
@@ -500,7 +501,7 @@ function RecordRail({ records, selectedRecordId, loading, onSelect }) {
   </section>;
 }
 
-function VideoResult({ result, onDownload, downloading }) {
+function VideoResult({ result, onDownload, downloading, onDelete, deleting }) {
   const hasVideo = Boolean(result.localAsset?.localUrl);
   const downloadable = Boolean(result.downloadAsset?.localUrl);
   const downloadWidth = Number(result.downloadAsset?.quality?.width || result.width || 0);
@@ -559,9 +560,13 @@ function VideoResult({ result, onDownload, downloading }) {
         <div><dt><Link2 />内容 ID</dt><dd>{result.contentId || "—"}</dd></div>
       </dl>
       <div className="data-result-actions">
-        <button type="button" className="primary" disabled={!downloadable || downloading} onClick={onDownload}>
+        <button type="button" className="primary" disabled={!downloadable || downloading || deleting} onClick={onDownload}>
           {downloading ? <LoaderCircle className="data-spinner" /> : <Download />}
           {downloading ? "正在保存" : "下载视频"}
+        </button>
+        <button type="button" className="danger" disabled={deleting || downloading} onClick={onDelete}>
+          {deleting ? <LoaderCircle className="data-spinner" /> : <Trash2 />}
+          {deleting ? "删除中" : "删除记录"}
         </button>
         {result.canonicalUrl && <button type="button" onClick={() => window.open(result.canonicalUrl, "_blank", "noopener,noreferrer")}><ExternalLink />查看原作品</button>}
       </div>
@@ -2724,6 +2729,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
   const [platformLoginStatus, setPlatformLoginStatus] = useState({ state: "unknown", authenticated: false });
   const [loginAction, setLoginAction] = useState("");
   const [downloading, setDownloading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const requestId = useRef(0);
   const loginPollId = useRef(0);
   const submitButtonRef = useRef(null);
@@ -3132,6 +3138,38 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
     }
   };
 
+  const deleteSelectedRecord = async () => {
+    const recordIndex = records.findIndex(record => record.id === selectedRecordId);
+    if (recordIndex < 0 || deleting) return;
+    const record = records[recordIndex];
+    const title = normalizedResult(record.result, targetFromRecord(record), record.sourceUrl).title || "这条视频";
+    if (!window.confirm(`确定删除“${title}”的采集记录吗？\n该记录独占的本地视频文件也会一并删除。`)) return;
+    setDeleting(true);
+    try {
+      await deleteCollectorRecord(record.id);
+      const remaining = records.filter(item => item.id !== record.id);
+      setRecords(remaining);
+      const nextRecord = remaining[Math.min(recordIndex, remaining.length - 1)] || null;
+      if (nextRecord) {
+        selectRecord(nextRecord);
+      } else {
+        requestId.current += 1;
+        loginPollId.current += 1;
+        setSelectedRecordId(null);
+        setParsedTarget(null);
+        setResult(null);
+        setError(null);
+        setLoginDialog(null);
+        setStatus("idle");
+      }
+      notify?.("采集记录已删除");
+    } catch (caught) {
+      notify?.(caught?.message || "删除采集记录失败");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const processing = ["parsing", "checking", "resolving"].includes(status);
   const loginChecking = platformLoginStatus.state === "checking" || loginAction === "checking";
   const loginStatusLabel = loginChecking
@@ -3216,7 +3254,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
         {status === "idle" && <EmptyResult />}
         {processing && <ProgressResult status={status} platformLabel={(parsedTarget || recognition).platformLabel} />}
         {status === "error" && <ErrorResult error={error} retry={runExtraction} />}
-        {status === "result" && result && <VideoResult result={result} onDownload={downloadVideo} downloading={downloading} />}
+        {status === "result" && result && <VideoResult result={result} onDownload={downloadVideo} downloading={downloading} onDelete={deleteSelectedRecord} deleting={deleting} />}
       </div>
     </section>
 

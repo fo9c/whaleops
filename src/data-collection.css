@@ -238,6 +238,8 @@
 .data-result-actions button:hover:not(:disabled) { color: #3153a3; background: #f7f9ff; border-color: #cdd8f4; }
 .data-result-actions button.primary { width: auto; height: 36px; color: #fff; background: var(--brand-500); border-color: var(--brand-500); box-shadow: 0 6px 16px rgba(77,107,254,.16); }
 .data-result-actions button.primary:hover:not(:disabled) { color: #fff; background: var(--brand-600); border-color: var(--brand-600); }
+.data-result-actions button.danger:not(:disabled) { color: #a34f4f; background: #fffafa; border-color: #ead0d0; }
+.data-result-actions button.danger:hover:not(:disabled) { color: #923f3f; background: #fff3f3; border-color: #dcaeae; }
 .data-result-actions button:disabled { color: #9da5af; background: #edf0f3; border-color: #e1e4e8; cursor: not-allowed; }
 .data-result-actions button svg { width: 14px; }
 

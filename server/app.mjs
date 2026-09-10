@@ -30,8 +30,10 @@ import {
   createLongVideoProject,
   createDeviceBoundUser,
   bindDeviceIdentity,
+  collectorAssetReferenceCount,
   createMaterial,
   deleteConversation,
+  deleteCollectorRecord,
   deleteAudioTranscriptionRun,
   deleteAsset,
   deleteCharacter,
@@ -46,6 +48,7 @@ import {
   getAppUser,
   getAuthSession,
   getCharacter,
+  getCollectorRecord,
   getConversation,
   getDatabaseStats,
   getDeviceBinding,
@@ -3004,6 +3007,7 @@ function routeAction(request, url) {
   if (url.pathname === "/api/collector/records") return request.method === "POST"
     ? "data_collection.record.save"
     : "data_collection.record.list";
+  if (url.pathname.startsWith("/api/collector/records/")) return "data_collection.record.delete";
   if (url.pathname === "/api/collector/resolve") return "data_collection.video.resolve";
   if (url.pathname.startsWith("/api/collector/media/")) return "data_collection.video.media";
   if (url.pathname === "/api/video-breakdown/records") return request.method === "POST"
@@ -3988,6 +3992,55 @@ export async function handleApi(request, response) {
         });
       });
       return json(response, 201, { record });
+    }
+
+    const collectorRecordMatch = url.pathname.match(/^\/api\/collector\/records\/([^/]+)$/);
+    if (request.method === "DELETE" && collectorRecordMatch) {
+      const id = decodeURIComponent(collectorRecordMatch[1]);
+      const current = getCollectorRecord(id, context.session.user.id);
+      if (!current) return json(response, 404, { error: "采集记录不存在", code: "COLLECTOR_RECORD_NOT_FOUND" });
+      const assetIds = [...new Set(
+        [current.result?.localAsset, current.result?.downloadAsset]
+          .map((asset) => String(asset?.id || asset?.localUrl || "").match(/[a-f0-9]{64}/i)?.[0]?.toLowerCase())
+          .filter(Boolean),
+      )];
+      const removedMedia = [];
+      await audited(context, {
+        action: "data_collection.record.delete",
+        targetType: "collector_record",
+        targetId: id,
+        details: () => ({
+          platform: current.platform,
+          contentId: current.contentId,
+          mediaCount: assetIds.length,
+          billableCall: false,
+        }),
+      }, async () => {
+        if (!deleteCollectorRecord(id, context.session.user.id)?.deleted) {
+          const deleteError = new Error("采集记录不存在");
+          deleteError.statusCode = 404;
+          throw deleteError;
+        }
+        for (const assetId of assetIds) {
+          if (collectorAssetReferenceCount(assetId, context.session.user.id) === 0) {
+            const ownedMedia = webDataCollector.mediaForOwner(context.session.user.id, assetId)
+              || xiaohongshuWebCollector.mediaForOwner(context.session.user.id, assetId);
+            if (ownedMedia?.filePath) {
+              await fs.promises.unlink(ownedMedia.filePath).then(() => removedMedia.push(assetId)).catch(() => {});
+            }
+          }
+          // Older Electron archives used one flat media directory. Only
+          // remove those bytes when no saved record for any owner still
+          // references the asset id.
+          if (collectorAssetReferenceCount(assetId) === 0) {
+            for (const extension of ["mp4", "webm", "mov"]) {
+              const legacyPath = path.join(storageInfo.dataDirectory, "collector-media", `${assetId}.${extension}`);
+              await fs.promises.unlink(legacyPath).then(() => removedMedia.push(assetId)).catch(() => {});
+            }
+          }
+        }
+      });
+      return json(response, 200, { ok: true, id, removedMedia: [...new Set(removedMedia)] });
     }
 
     if (request.method === "GET" && /^\/api\/collector\/media\/[a-f0-9]{64}$/.test(url.pathname)) {
