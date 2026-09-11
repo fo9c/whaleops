@@ -2778,7 +2778,7 @@ function exchangeMeta(input, request, answer, usage, latencyMs, requestId, respo
   });
 }
 
-async function completeChat(input, ownerUserId = null, { onCallStart = null } = {}) {
+async function completeChat(input, ownerUserId = null, { onCallStart = null, persistConversation = true } = {}) {
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
   const request = buildCompletionRequest(input, provider, false);
@@ -2791,8 +2791,141 @@ async function completeChat(input, ownerUserId = null, { onCallStart = null } = 
   if (!answer) throw new Error("模型没有返回可显示的文本");
   const latencyMs = Date.now() - startedAt;
   const requestId = requestIdFrom(upstream);
-  const conversation = exchangeMeta(input, request, answer, payload.usage || null, latencyMs, requestId, payload, ownerUserId);
-  return { conversation, usage: payload.usage || null, latencyMs, requestId, request: request.payload, response: payload };
+  const conversation = persistConversation
+    ? exchangeMeta(input, request, answer, payload.usage || null, latencyMs, requestId, payload, ownerUserId)
+    : null;
+  return { conversation, answer, usage: payload.usage || null, latencyMs, requestId, request: request.payload, response: payload };
+}
+
+function sanitizePromptAnalysisShot(value, fallback) {
+  const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const text = (input, limit = 1200) => String(input || "").trim().slice(0, limit);
+  return {
+    id: fallback.id,
+    start: fallback.start,
+    end: fallback.end,
+    transcript: text(fallback.transcript, 3000),
+    subject: text(source.subject),
+    scene: text(source.scene),
+    action: text(source.action),
+    composition: text(source.composition),
+    camera: text(source.camera),
+    lighting: text(source.lighting),
+    transition: text(source.transition),
+    onScreenText: Array.isArray(source.onScreenText)
+      ? source.onScreenText.map((item) => text(item, 300)).filter(Boolean).slice(0, 20)
+      : [],
+    confidence: Math.max(0, Math.min(1, Number(source.confidence) || 0)),
+  };
+}
+
+async function analyzeShotTimelinePrompt(input, context) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw apiError("视频分析数据格式不正确", 400, "SHOT_ANALYSIS_INVALID");
+  const duration = Math.max(.001, Math.min(3600, Number(input.duration) || 0));
+  const rawShots = Array.isArray(input.shots) ? input.shots.slice(0, 120) : [];
+  if (!duration || !rawShots.length) throw apiError("请先完成镜头检测", 400, "SHOT_ANALYSIS_EMPTY");
+  const shots = rawShots.map((shot, index) => ({
+    id: String(shot?.id || `shot-${index + 1}`).slice(0, 80),
+    start: Math.max(0, Math.min(duration, Number(shot?.start) || 0)),
+    end: Math.max(0, Math.min(duration, Number(shot?.end) || 0)),
+    transcript: String(shot?.transcript || "").trim().slice(0, 3000),
+    frame: typeof shot?.frame === "string" && /^data:image\/(?:jpeg|png|webp);base64,/i.test(shot.frame) ? shot.frame : "",
+  })).filter((shot) => shot.end > shot.start && shot.frame);
+  if (!shots.length) throw apiError("没有可用的镜头关键帧", 400, "SHOT_FRAMES_EMPTY");
+  const totalFrameBytes = shots.reduce((sum, shot) => sum + Buffer.byteLength(shot.frame, "utf8"), 0);
+  if (totalFrameBytes > 48 * 1024 * 1024) throw apiError("镜头关键帧总量超过 48MB", 400, "SHOT_FRAMES_TOO_LARGE");
+
+  const model = String(input.model || getProvider().defaultModel || "").trim();
+  if (!model) throw apiError("请先在设置中配置默认文本模型", 400, "MODEL_REQUIRED");
+  const batches = [];
+  for (let index = 0; index < shots.length; index += 10) batches.push(shots.slice(index, index + 10));
+  const analyzedShots = [];
+  const callIds = [];
+  const invoke = async (body, phase) => {
+    const operationId = crypto.randomUUID();
+    callIds.push(operationId);
+    return completeChat(body, context.session.user.id, {
+      persistConversation: false,
+      onCallStart: () => recordModelCallStart(context, "model.text.generate", operationId, "video_prompt_analysis", {
+        phase,
+        model,
+        shotCount: shots.length,
+        frameCount: shots.length,
+      }),
+    });
+  };
+
+  for (let batchIndex = 0; batchIndex < batches.length; batchIndex += 1) {
+    const batch = batches[batchIndex];
+    const evidence = batch.map((shot, index) => ({
+      attachment: index + 1,
+      shotId: shot.id,
+      start: shot.start,
+      end: shot.end,
+      transcript: shot.transcript || "无可对齐口播",
+    }));
+    const result = await invoke({
+      conversationId: null,
+      systemPrompt: "你是视频证据分析器。只根据附件画面和已给定口播识别，不得补写未出现的人物、商品、场景、文字或效果。OCR 仅抄录画面中清晰可读的文字，看不清就留空。输出合法 JSON。",
+      prompt: `请逐个分析这 ${batch.length} 个镜头。附件序号与证据表一一对应。\n证据表：${JSON.stringify(evidence)}\n输出严格 JSON：{"shots":[{"shotId":"","subject":"画面中真实人物或主体","scene":"真实场景","action":"此镜头可见动作","composition":"景别、机位和构图","camera":"只写能从画面证据确认的镜头特征","lighting":"光线与色彩","transition":"无法从单帧确认则留空","onScreenText":["逐字OCR"],"confidence":0.0}]}。`,
+      attachments: batch.map((shot, index) => ({ kind: "image", name: `镜头-${batchIndex * 10 + index + 1}.jpg`, type: "image/jpeg", size: shot.frame.length, dataUrl: shot.frame })),
+      model,
+      temperature: "0.1",
+      maxTokens: "3600",
+      thinking: "off",
+      responseFormat: "json_object",
+      history: [],
+    }, `visual-batch-${batchIndex + 1}`);
+    const parsed = parseModelJson(result.answer, `镜头视觉分析第 ${batchIndex + 1} 批`);
+    const byId = new Map((Array.isArray(parsed?.shots) ? parsed.shots : []).map((item) => [String(item?.shotId || ""), item]));
+    batch.forEach((shot) => analyzedShots.push(sanitizePromptAnalysisShot(byId.get(shot.id), shot)));
+  }
+
+  const transcriptText = String(input.transcript || "").trim().slice(0, 30000);
+  const synthesis = await invoke({
+    conversationId: null,
+    systemPrompt: "你是电商短视频提示词编译器。必须保留证据中的人物、商品、场景、动作顺序、口播和屏幕文字；不得把原话改写为建议文案。将相邻镜头按内容目的合并为 3–5 个大片段，不按平均时长切分。模型只返回镜头 ID，精确秒数由系统映射。输出合法 JSON。",
+    prompt: `请基于下列真实镜头证据生成“尽可能贴近原片”的即梦视频提示词。\n视频：${Number(input.width) || 0}×${Number(input.height) || 0}，${duration}秒。\n完整口播：${transcriptText || "未识别"}\n镜头证据：${JSON.stringify(analyzedShots)}\n要求：1.大片段必须覆盖所有镜头，严格按顺序且不重复；2.每段保留内部动作顺序；3.口播只引用证据，不生成“口播建议”；4.不把单帧无法确认的运镜当成事实；5.即梦提示词需含比例、时长、整体风格、分段动作和禁止项。\n输出严格 JSON：{"summary":"原片内容与结构概括","sections":[{"title":"大片段名称","shotIds":["shot-1"],"visual":"人物、场景和动作顺序","spokenText":"该片段对应原始口播","onScreenText":["原片OCR文字"],"prompt":"可直接使用的分段提示词"}],"jimengPrompt":"一段完整可复制的即梦提示词","negativePrompt":["禁止项"],"evidenceWarnings":["证据不足项"]}。`,
+    attachments: [],
+    model,
+    temperature: "0.1",
+    maxTokens: "5200",
+    thinking: "off",
+    responseFormat: "json_object",
+    history: [],
+  }, "prompt-synthesis");
+  const parsed = parseModelJson(synthesis.answer, "即梦提示词合并");
+  const shotMap = new Map(analyzedShots.map((shot) => [shot.id, shot]));
+  const used = new Set();
+  const sections = (Array.isArray(parsed?.sections) ? parsed.sections : []).slice(0, 8).map((section, index) => {
+    const ids = (Array.isArray(section?.shotIds) ? section.shotIds : []).map(String).filter((id) => shotMap.has(id) && !used.has(id));
+    ids.forEach((id) => used.add(id));
+    const selected = ids.map((id) => shotMap.get(id));
+    if (!selected.length) return null;
+    return {
+      id: `section-${index + 1}`,
+      title: String(section.title || `片段 ${index + 1}`).slice(0, 120),
+      shotIds: ids,
+      start: selected[0].start,
+      end: selected.at(-1).end,
+      visual: String(section.visual || "").slice(0, 5000),
+      spokenText: String(section.spokenText || "").slice(0, 8000),
+      onScreenText: Array.isArray(section.onScreenText) ? section.onScreenText.map((item) => String(item || "").slice(0, 300)).filter(Boolean).slice(0, 40) : [],
+      prompt: String(section.prompt || "").slice(0, 8000),
+    };
+  }).filter(Boolean);
+  return {
+    model,
+    providerCallCount: batches.length + 1,
+    frameCount: shots.length,
+    analyzedShots,
+    summary: String(parsed?.summary || "").slice(0, 5000),
+    sections,
+    jimengPrompt: String(parsed?.jimengPrompt || "").slice(0, 30000),
+    negativePrompt: Array.isArray(parsed?.negativePrompt) ? parsed.negativePrompt.map((item) => String(item || "").slice(0, 500)).filter(Boolean).slice(0, 40) : [],
+    evidenceWarnings: Array.isArray(parsed?.evidenceWarnings) ? parsed.evidenceWarnings.map((item) => String(item || "").slice(0, 1000)).filter(Boolean).slice(0, 30) : [],
+    operationIds: callIds,
+  };
 }
 
 async function streamChat(input, response, ownerUserId = null, { onCallStart = null } = {}) {
@@ -3027,6 +3160,7 @@ function routeAction(request, url) {
   if (url.pathname === "/api/videos/tasks") return "model.video.generate";
   if (url.pathname === "/api/video-replacement/analyze") return "model.text.video_replacement_analyze";
   if (url.pathname === "/api/one-click-remake/analyze") return "model.text.one_click_remake_analyze";
+  if (url.pathname === "/api/shot-timeline/analyze") return "video.prompt.analyze";
   if (url.pathname === "/api/chat" || url.pathname === "/api/chat/stream") return "model.text.generate";
   if (url.pathname === "/api/audio/transcriptions") return "model.audio.transcribe";
   if (request.method === "DELETE" && url.pathname.startsWith("/api/assets/")) return "asset.delete";
@@ -4879,6 +5013,27 @@ export async function handleApi(request, response) {
             providerCallAttempted = true;
           },
         });
+      });
+      return json(response, 200, result);
+    }
+    if (request.method === "POST" && url.pathname === "/api/shot-timeline/analyze") {
+      let body = {};
+      const result = await audited(context, {
+        action: "video.prompt.analyze",
+        targetType: "video_prompt_analysis",
+        targetId: (created) => created?.operationIds?.at(-1) || null,
+        details: (created) => ({
+          phase: "finished",
+          model: created?.model || body.model || null,
+          shotCount: Array.isArray(body.shots) ? body.shots.length : 0,
+          frameCount: created?.frameCount || 0,
+          providerCallCount: created?.providerCallCount || 0,
+          transcriptLength: String(body.transcript || "").length,
+          duration: Number(body.duration) || null,
+        }),
+      }, async () => {
+        body = await readBody(request, { limitBytes: 64 * 1024 * 1024 });
+        return analyzeShotTimelinePrompt(body, context);
       });
       return json(response, 200, result);
     }
