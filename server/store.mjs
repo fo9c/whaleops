@@ -2137,6 +2137,16 @@ export function saveVideoBreakdownRecord(input = {}) {
   return getVideoBreakdownRecord(recordId, ownerUserId);
 }
 
+export function deleteVideoBreakdownRecord(id, ownerUserId) {
+  const record = getVideoBreakdownRecord(id, ownerUserId);
+  if (!record) return null;
+  const deleted = database.prepare(`
+    DELETE FROM video_breakdown_records
+    WHERE id = ? AND owner_user_id = ?
+  `).run(id, ownerUserId).changes > 0;
+  return { deleted, record };
+}
+
 function sanitizeLongVideoValue(value, depth = 0) {
   if (depth > 8 || value == null) return value == null ? value : null;
   if (typeof value === "string") {

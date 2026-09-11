@@ -4,7 +4,6 @@ import {
   AudioLines,
   ArrowRight,
   Bookmark,
-  BookmarkPlus,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -32,6 +31,7 @@ import {
   Share2,
   ShieldCheck,
   Sparkles,
+  Trash2,
   UserRound,
   X,
 } from "lucide-react";
@@ -43,6 +43,7 @@ import {
   getAudioTranscriptionRun,
   getKnowledgeEntries,
   getVideoBreakdownRecords,
+  deleteVideoBreakdownRecord,
   getProvider,
   parseCollectorUrl,
   resolveCollectorVideo,
@@ -1007,6 +1008,25 @@ async function readCachedBreakdownVideo(stableKey) {
   }
 }
 
+async function deleteCachedBreakdownVideo(stableKey) {
+  if (!stableKey) return false;
+  let database;
+  try {
+    database = await openBreakdownMediaDb();
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(BREAKDOWN_MEDIA_STORE_NAME, "readwrite");
+      transaction.objectStore(BREAKDOWN_MEDIA_STORE_NAME).delete(stableKey);
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error("删除视频缓存失败"));
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    database?.close();
+  }
+}
+
 // The backend intentionally rejects data URLs and raw media bytes. Keep the
 // renderer-only thumbnail out of the payload while preserving all editable
 // analysis fields and enough metadata to restore the record later.
@@ -1463,6 +1483,7 @@ function VideoBreakdown({ notify, currentUser }) {
     readBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY),
   ));
   const [persistenceState, setPersistenceState] = useState("loading");
+  const [deletingRecord, setDeletingRecord] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [expandedSegmentIds, setExpandedSegmentIds] = useState(() => new Set());
   const inputRef = useRef(null);
@@ -2366,8 +2387,7 @@ function VideoBreakdown({ notify, currentUser }) {
       analysisErrorMessage: lifecycleValue("analysisErrorMessage", null),
       asrRunId: lifecycleValue("asrRunId", null),
       // Analysis only produces an editable `knowledgeDraft` inside
-      // breakdownInsights. A knowledge entry is created exclusively by the
-      // report-level “保存整片方法” action; never auto-write one during a
+      // breakdownInsights; it never auto-writes a knowledge entry during a
       // local/ASR pass.
       knowledgeId: existing?.knowledgeId || null,
     };
@@ -2420,6 +2440,64 @@ function VideoBreakdown({ notify, currentUser }) {
       void restoreCachedVideo(record);
     }
     notify?.("已打开历史拆解结果；如本机有缓存，原视频会自动恢复");
+  }
+
+  async function deleteCurrentRecord() {
+    const record = historyRef.current.find((item) => item.id === selectedHistoryId);
+    if (!record || deletingRecord) return;
+    if (!window.confirm(`确定删除“${record.sourceName || "这条拆解记录"}”？已沉淀的知识不会被删除。`)) return;
+    setDeletingRecord(true);
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = null;
+    pendingPersistRef.current = null;
+    analysisTokenRef.current += 1;
+    scanTokenRef.current += 1;
+    restoreTokenRef.current += 1;
+    try {
+      await persistQueueRef.current.catch(() => null);
+      try {
+        await deleteVideoBreakdownRecord(record.id);
+      } catch (error) {
+        const status = Number(error?.status || error?.payload?.status || 0);
+        if (status !== 404) throw error;
+      }
+      const next = historyRef.current.filter((item) => item.id !== record.id);
+      historyRef.current = next;
+      setHistory(next);
+      writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, next);
+      await deleteCachedBreakdownVideo(mediaKey(record.stableKey));
+      if (next.length) {
+        openHistory(next[0]);
+      } else {
+        if (sourceRef.current) URL.revokeObjectURL(sourceRef.current);
+        sourceRef.current = "";
+        fileRef.current = null;
+        fileKeyRef.current = "";
+        metadataKeyRef.current = "";
+        factsRef.current = null;
+        segmentsRef.current = [];
+        transcriptRef.current = "";
+        transcriptSegmentsRef.current = [];
+        transcriptSourceRef.current = "none";
+        setFile(null);
+        setSource("");
+        setFacts(null);
+        setSegments([]);
+        setTranscript("");
+        setTranscriptSegments([]);
+        setTranscriptSource("none");
+        setSelectedHistoryId(null);
+        setAnalysisStage("idle");
+        setAnalysisError("");
+        setExpandedSegmentIds(new Set());
+      }
+      setPersistenceState("server");
+      notify?.("拆解记录已删除");
+    } catch (error) {
+      notify?.(`删除失败：${breakdownErrorMessage(error, "请稍后重试")}`);
+    } finally {
+      setDeletingRecord(false);
+    }
   }
 
   async function summarizeBreakdown(mappedSegments, transcriptText, { analysisToken = analysisTokenRef.current, sourceKey = fileKeyRef.current, factsSnapshot = facts } = {}) {
@@ -2825,7 +2903,6 @@ function VideoBreakdown({ notify, currentUser }) {
   return <section className="video-breakdown-workspace">
     <aside className="video-breakdown-input">
       <section className="breakdown-card">
-        <header><div><span><Scissors/></span><div><h2>爆款视频拆解</h2><p>提取镜头关键帧与完整口播，交给 AI 进行深度分析</p></div></div><em>AI 深度解析</em></header>
         {file && source ? <div className={`breakdown-upload-preview ${dragging ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
           <video ref={videoRef} className="breakdown-source-video" src={source} controls preload="metadata" onLoadedMetadata={() => { void readMetadata(); }}/>
         </div> : <button type="button" disabled={analysisBusy} className={`breakdown-dropzone ${dragging ? "dragging" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
@@ -2841,16 +2918,12 @@ function VideoBreakdown({ notify, currentUser }) {
       </section>
     </aside>
     <main className="video-breakdown-result">
-      <header className="breakdown-result-head"><div><span><FileImage/></span><div><h2>镜头时间轴</h2><p>{segments.length ? `${segments.length} 个真实画面段 · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : "上传视频后扫描关键帧与镜头变化"}</p></div></div><div className="breakdown-result-head-meta">{segments.length > 0 && <b>{analysisStage === "ready" ? "拆解已完成" : analysisStage === "failed" ? "分析失败，可重试" : "已扫描，可继续"}</b>}<small className={`breakdown-sync-state ${persistenceState}`}>{persistenceState === "server" ? "已同步" : persistenceState === "local" || persistenceState === "degraded" ? "本机暂存" : "同步中"}</small></div></header>
+      <header className="breakdown-result-head"><div><span><FileImage/></span><div><h2>解析结果</h2><p>{segments.length ? `${segments.length} 个真实画面段 · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : "上传视频后扫描关键帧与镜头变化"}</p></div></div><div className="breakdown-result-head-meta">{segments.length > 0 && <b>{analysisStage === "ready" ? "拆解已完成" : analysisStage === "failed" ? "分析失败，可重试" : "已扫描，可继续"}</b>}{selectedHistoryRecord && <button type="button" className="breakdown-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}</div></header>
       {history.length > 0 && <nav className="breakdown-history" aria-label="爆款视频拆解记录"><span><History/>拆解记录</span><div>{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={() => openHistory(record)}><b title={record.sourceName}>{record.sourceName}</b><small>{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</div></nav>}
       {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>等待视频素材</h3><p>上传一个本地视频，系统会读取时长与画面尺寸，生成可编辑的镜头时间轴。</p><div><span><Clock3/>按时间切段</span><span><Copy/>复制到文本工具</span></div></div> : <div className="breakdown-result-scroll">
         <section className="breakdown-insight-report" aria-label="视频拆解报告">
-          <header className="breakdown-insight-report-head">
-            <div><Sparkles/><div><b>拆解结果总览</b><small>{transcriptSource === "asr" ? "已含真实口播文案" : "基于真实画面与时间码的结构推断"}</small></div></div>
-            <div className="breakdown-report-head-actions"><span>{insightGrounding}</span><button type="button" onClick={saveInsightKnowledge} title="将整片方法保存到独立的知识沉淀页面"><BookmarkPlus/>保存整片方法</button></div>
-          </header>
           <article className="breakdown-kernel-card">
-            <span>最小内核</span>
+            <header><div><Sparkles/><div><b>最小内核</b><small>{transcriptSource === "asr" ? "已含真实口播文案" : "基于真实画面与时间码的结构推断"}</small></div></div><span>{insightGrounding}</span></header>
             <p>{insightOverview.coreKernel || "待人工补充视频的核心承诺与复用逻辑"}</p>
           </article>
           <div className="breakdown-report-grid">
@@ -3105,7 +3178,7 @@ function KnowledgeLibrary({ notify, currentUser }) {
     <header className="knowledge-library-head"><div><span><Bookmark/></span><div><h2>知识沉淀</h2><p>每条知识对应一整条视频的方法论：钩子、风格、内容路线与可复用条件</p></div></div><div className="knowledge-library-head-meta"><b>{videoEntries.length} 条整片方法</b><small className={`breakdown-sync-state ${persistenceState}`}>{persistenceState === "server" ? "已同步" : persistenceState === "local" || persistenceState === "degraded" ? "本机暂存" : "同步中"}</small></div></header>
     {(persistenceState === "degraded" || persistenceState === "local") && <p className="knowledge-sync-notice" role="status"><Info/>{persistenceState === "degraded" ? "云端同步暂时停止；本机记录仍保留。稍后可手动进入页面重试。" : "当前无法连接云端；本机记录仍保留。恢复连接后可重新进入页面同步。"}</p>}
     <nav className="knowledge-filter" aria-label="知识审核状态">{statuses.map((item) => <button type="button" className={filter === item.key ? "active" : ""} key={item.key} onClick={() => setFilter(item.key)}>{item.label}<small>{item.key === "all" ? videoEntries.length : videoEntries.filter((entry) => (entry.status || "review") === item.key).length}</small></button>)}</nav>
-    {!visible.length ? <div className="knowledge-library-empty"><Bookmark/><h3>还没有整片视频方法</h3><p>完成一条视频的拆解后，点击报告顶部“保存整片方法”，这里会生成一条可审核的完整知识。</p></div> : <div className="knowledge-library-grid">{visible.map((entry) => <article key={entry.id}><header><span>{entry.domain || "短视频运营"}</span><time>{formatDate(entry.createdAt, true)}</time></header><h3>{entry.title}</h3><div className="knowledge-attributes"><span>来源视频：{entry.sourceName || "本地视频"}</span><span>整体逻辑：{entry.overallLogic || "待补充"}</span><span>目标受众：{entry.audience || entry.targetSubject || "待补充"}</span><span>内容路线：{entry.contentRoute || entry.applicability || "待补充"}</span><span>整体风格：{entry.stylePattern || "待补充"}</span><span>整片钩子：{entry.hookPattern || "待补充"}</span><span>结构：{entry.structurePattern || "待补充"}</span></div><p>{entry.summary}</p><small className="knowledge-purpose">复用条件：{entry.reuseConditions || entry.reuseMethod || entry.purpose || "待补充"}</small><footer><span className={`knowledge-status-pill ${entry.status || "review"}`}>{entry.status === "approved" ? "通过" : entry.status === "reconsider" ? "复议" : entry.status === "rejected" ? "不符合" : "待审核"}</span><div><button type="button" onClick={() => setStatus(entry.id, "approved")}>通过</button><button type="button" onClick={() => setStatus(entry.id, "reconsider")}>复议</button><button type="button" onClick={() => setStatus(entry.id, "rejected")}>不符合</button><button type="button" onClick={() => copy(entry)}><Copy/>复制</button></div></footer></article>)}</div>}
+    {!visible.length ? <div className="knowledge-library-empty"><Bookmark/><h3>还没有整片视频方法</h3><p>拆解结果会保留可复用的方法草稿，待后续审核与沉淀流程确认后再进入这里。</p></div> : <div className="knowledge-library-grid">{visible.map((entry) => <article key={entry.id}><header><span>{entry.domain || "短视频运营"}</span><time>{formatDate(entry.createdAt, true)}</time></header><h3>{entry.title}</h3><div className="knowledge-attributes"><span>来源视频：{entry.sourceName || "本地视频"}</span><span>整体逻辑：{entry.overallLogic || "待补充"}</span><span>目标受众：{entry.audience || entry.targetSubject || "待补充"}</span><span>内容路线：{entry.contentRoute || entry.applicability || "待补充"}</span><span>整体风格：{entry.stylePattern || "待补充"}</span><span>整片钩子：{entry.hookPattern || "待补充"}</span><span>结构：{entry.structurePattern || "待补充"}</span></div><p>{entry.summary}</p><small className="knowledge-purpose">复用条件：{entry.reuseConditions || entry.reuseMethod || entry.purpose || "待补充"}</small><footer><span className={`knowledge-status-pill ${entry.status || "review"}`}>{entry.status === "approved" ? "通过" : entry.status === "reconsider" ? "复议" : entry.status === "rejected" ? "不符合" : "待审核"}</span><div><button type="button" onClick={() => setStatus(entry.id, "approved")}>通过</button><button type="button" onClick={() => setStatus(entry.id, "reconsider")}>复议</button><button type="button" onClick={() => setStatus(entry.id, "rejected")}>不符合</button><button type="button" onClick={() => copy(entry)}><Copy/>复制</button></div></footer></article>)}</div>}
   </section>;
 }
 
