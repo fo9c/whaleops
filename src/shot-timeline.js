@@ -55,6 +55,19 @@ export function detectShotBoundaries(samples, durationSeconds) {
     .map((value) => Math.round(value * 1000) / 1000);
 }
 
+export function limitShotBoundaries(boundaries, samples, maxShots = 120) {
+  const cuts = (Array.isArray(boundaries) ? boundaries : []).filter(Number.isFinite);
+  const limit = Math.max(1, Math.floor(Number(maxShots) || 120));
+  if (cuts.length <= limit + 1) return cuts;
+  const scores = new Map((Array.isArray(samples) ? samples : []).map(item => [Number(item.time), Number(item.difference) || 0]));
+  const ranked = cuts.slice(1, -1)
+    .map(time => ({ time, score: scores.get(time) || 0 }))
+    .sort((left, right) => right.score - left.score)
+    .slice(0, limit - 1)
+    .sort((left, right) => left.time - right.time);
+  return [cuts[0], ...ranked.map(item => item.time), cuts.at(-1)];
+}
+
 export function alignTranscriptToShots(boundaries, transcriptSegments = []) {
   const cuts = Array.isArray(boundaries) ? boundaries : [];
   const speech = Array.isArray(transcriptSegments) ? transcriptSegments : [];
@@ -62,19 +75,34 @@ export function alignTranscriptToShots(boundaries, transcriptSegments = []) {
     const end = cuts[index + 1];
     const text = speech.filter((item) => Number(item.end) > start && Number(item.start) < end)
       .map((item) => String(item.text || "").trim()).filter(Boolean).join("");
-    return { index: index + 1, start, end, text };
+    return { id: `shot-${index + 1}`, index: index + 1, start, end, text, transcript: text };
   });
 }
 
+export function representativeFrameTime(startSeconds, endSeconds, durationSeconds) {
+  const duration = Math.max(0, Number(durationSeconds) || 0);
+  const start = clamp(Number(startSeconds) || 0, 0, duration);
+  const end = clamp(Number(endSeconds) || start, start, duration);
+  const inset = Math.min(.08, Math.max(0, (end - start) * .12));
+  return Math.round(clamp((start + end) / 2, start + inset, Math.max(start + inset, end - inset)) * 1000) / 1000;
+}
+
+export function shotAnalysisCallCount(frameCount, batchSize = 10) {
+  const frames = Math.max(0, Math.floor(Number(frameCount) || 0));
+  const size = Math.max(1, Math.floor(Number(batchSize) || 10));
+  return frames ? Math.ceil(frames / size) + 1 : 0;
+}
+
+export function formatTimelineTime(value) {
+  const totalMs = Math.max(0, Math.round((Number(value) || 0) * 1000));
+  const minutes = Math.floor(totalMs / 60000);
+  const seconds = Math.floor(totalMs % 60000 / 1000);
+  const milliseconds = totalMs % 1000;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(milliseconds).padStart(3, "0")}`;
+}
+
 export function formatShotTimeline(shots) {
-  const clock = value => {
-    const totalMs = Math.max(0, Math.round((Number(value) || 0) * 1000));
-    const minutes = Math.floor(totalMs / 60000);
-    const seconds = Math.floor(totalMs % 60000 / 1000);
-    const milliseconds = totalMs % 1000;
-    return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(milliseconds).padStart(3, "0")}`;
-  };
   return (Array.isArray(shots) ? shots : []).map((shot) =>
-    `镜头 ${String(shot.index).padStart(2, "0")}  ${clock(shot.start)} --> ${clock(shot.end)}\n${shot.text || "[无口播 / 未识别到语音]"}`,
+    `镜头 ${String(shot.index).padStart(2, "0")}  ${formatTimelineTime(shot.start)} --> ${formatTimelineTime(shot.end)}\n${shot.text || "[无口播 / 未识别到语音]"}`,
   ).join("\n\n");
 }
