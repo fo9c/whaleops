@@ -1734,6 +1734,31 @@ export function getCollectorRecord(id, ownerUserId) {
   `).get(id, ownerUserId));
 }
 
+export function collectorAssetReferenceCount(assetId, ownerUserId = null) {
+  const normalizedId = String(assetId || "").trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(normalizedId)) return 0;
+  if (ownerUserId) {
+    return database.prepare(`
+      SELECT COUNT(*) AS count
+      FROM collector_records
+      WHERE owner_user_id = ? AND instr(result_json, ?) > 0
+    `).get(ownerUserId, normalizedId).count;
+  }
+  return database.prepare(`
+    SELECT COUNT(*) AS count
+    FROM collector_records
+    WHERE instr(result_json, ?) > 0
+  `).get(normalizedId).count;
+}
+
+export function deleteCollectorRecord(id, ownerUserId) {
+  const result = database.prepare(`
+    DELETE FROM collector_records
+    WHERE id = ? AND owner_user_id = ?
+  `).run(id, ownerUserId);
+  return { deleted: result.changes > 0 };
+}
+
 export function saveCollectorRecord({
   ownerUserId,
   platform,

@@ -290,6 +290,7 @@ test("collector API parses the sample URL and enforces platform login before res
     "x-session-token": sessionToken,
   };
   const sampleUrl = "https://www.douyin.com/jingxuan?modal_id=7679096768084069641";
+  const savedAssetId = "a".repeat(64);
 
   const parsedResponse = await fetch(`${baseUrl}/api/collector/parse`, {
     method: "POST",
@@ -364,6 +365,12 @@ test("collector API parses the sample URL and enforces platform login before res
           coverUrl: "https://attacker.example/forged-cover.webp",
         },
         localAsset: { localUrl: "https://v3-web.douyinvod.com/signed.mp4" },
+        downloadAsset: {
+          id: savedAssetId,
+          localUrl: `/api/collector/media/${savedAssetId}`,
+          fileName: `${savedAssetId}.mp4`,
+          mimeType: "video/mp4",
+        },
       },
     }),
   });
@@ -373,6 +380,8 @@ test("collector API parses the sample URL and enforces platform login before res
   assert.equal(savedRecord.result.metadata.canonicalUrl, "https://www.douyin.com/video/7679096768084069641");
   assert.equal(savedRecord.result.metadata.coverUrl, "");
   assert.equal(savedRecord.result.localAsset, null);
+  assert.equal(savedRecord.result.downloadAsset.id, savedAssetId);
+  fs.writeFileSync(path.join(dataDirectory, "collector-media", `${savedAssetId}.mp4`), Buffer.from("collector-media-test"));
 
   const recordsResponse = await fetch(`${baseUrl}/api/collector/records`, {
     headers: authenticatedAppHeaders,
@@ -381,6 +390,24 @@ test("collector API parses the sample URL and enforces platform login before res
   const records = (await recordsResponse.json()).records;
   assert.equal(records.length, 1);
   assert.equal(records[0].contentId, "7679096768084069641");
+  const savedMediaResponse = await fetch(`${baseUrl}/api/collector/media/${savedAssetId}`, { headers: authenticatedAppHeaders });
+  assert.equal(savedMediaResponse.status, 200);
+
+  const deleteRecordResponse = await fetch(`${baseUrl}/api/collector/records/${encodeURIComponent(savedRecord.id)}`, {
+    method: "DELETE",
+    headers: authenticatedAppHeaders,
+  });
+  assert.equal(deleteRecordResponse.status, 200, JSON.stringify(await deleteRecordResponse.clone().json()));
+  assert.equal((await deleteRecordResponse.json()).id, savedRecord.id);
+  const deletedRecordResponse = await fetch(`${baseUrl}/api/collector/records`, { headers: authenticatedAppHeaders });
+  assert.deepEqual((await deletedRecordResponse.json()).records, []);
+  const deletedMediaResponse = await fetch(`${baseUrl}/api/collector/media/${savedAssetId}`, { headers: authenticatedAppHeaders });
+  assert.equal(deletedMediaResponse.status, 404);
+  const repeatedDeleteResponse = await fetch(`${baseUrl}/api/collector/records/${encodeURIComponent(savedRecord.id)}`, {
+    method: "DELETE",
+    headers: authenticatedAppHeaders,
+  });
+  assert.equal(repeatedDeleteResponse.status, 404);
 
   const missingLoginResponse = await fetch(`${baseUrl}/api/collector/resolve`, {
     method: "POST",
