@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildTimedReplicaPrompt, enforceNoVisibleTextNegative, enforceNoVisibleTextPrompt, NO_VISIBLE_TEXT_PROMPT } from "../server/shot-timeline-prompt.mjs";
+import { aspectRatioLabel, buildTimedReplicaPrompt, enforceNoVisibleTextNegative, enforceNoVisibleTextPrompt, NO_VISIBLE_TEXT_PROMPT } from "../server/shot-timeline-prompt.mjs";
 
 test("removes positive subtitle directions and appends the fixed no-text rule", () => {
   const result = enforceNoVisibleTextPrompt("人物拿起商品。画面叠加字幕“今日特价”。镜头缓慢推进。");
@@ -29,10 +29,18 @@ test("builds a complete time-ranged replica template with original speech and no
       { start: 3.2, end: 8.4, title: "演示", prompt: "人物按下开关，产品开始工作。", spokenText: "打开就能使用" },
     ],
   });
-  assert.match(result, /【0\.000秒–3\.200秒】开场/);
-  assert.match(result, /【3\.200秒–8\.400秒】演示/);
+  assert.match(result, /总时长 8\.4秒、画幅比例 9:16/);
+  assert.match(result, /【0秒–3\.2秒】开场/);
+  assert.match(result, /【3\.2秒–8\.4秒】演示/);
   assert.match(result, /口播文案.*这是今天的新品/);
   assert.match(result, /人物按下开关/);
   assert.doesNotMatch(result, /画面出现字幕“新品”/);
-  assert.ok(result.endsWith(NO_VISIBLE_TEXT_PROMPT));
+  assert.equal(result.split(NO_VISIBLE_TEXT_PROMPT).length - 1, 1);
+  assert.doesNotMatch(result, /仅作为声音，不在画面显示/);
+});
+
+test("formats source dimensions as a reduced aspect ratio", () => {
+  assert.equal(aspectRatioLabel(576, 1024), "9:16");
+  assert.equal(aspectRatioLabel(1920, 1080), "16:9");
+  assert.equal(aspectRatioLabel(0, 0), "自适应比例");
 });

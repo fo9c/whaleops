@@ -112,7 +112,7 @@ import {
 } from "./store.mjs";
 import { assetDownloadName, attachmentDisposition } from "./download-name.mjs";
 import { calculateCreditCost, publicCreditPricing, CREDIT_PRICING_VERSION, CREDIT_PRICING_SOURCE } from "./credit-pricing.mjs";
-import { buildTimedReplicaPrompt, enforceNoVisibleTextNegative, enforceNoVisibleTextPrompt } from "./shot-timeline-prompt.mjs";
+import { buildTimedReplicaPrompt, enforceNoVisibleTextNegative, removePositiveTextDirections } from "./shot-timeline-prompt.mjs";
 
 const webDataCollector = createWebDataCollector({ dataDirectory: storageInfo.dataDirectory });
 const xiaohongshuWebCollector = createXiaohongshuWebCollector({ dataDirectory: storageInfo.dataDirectory });
@@ -2912,7 +2912,7 @@ async function analyzeShotTimelinePrompt(input, context) {
       visual: String(section.visual || "").slice(0, 5000),
       spokenText: String(section.spokenText || "").slice(0, 8000),
       onScreenText: Array.isArray(section.onScreenText) ? section.onScreenText.map((item) => String(item || "").slice(0, 300)).filter(Boolean).slice(0, 40) : [],
-      prompt: enforceNoVisibleTextPrompt(String(section.prompt || "").slice(0, 8000)),
+      prompt: removePositiveTextDirections(String(section.prompt || "").slice(0, 8000)),
     };
   }).filter(Boolean);
   const replicaPrompt = buildTimedReplicaPrompt({ duration, width: input.width, height: input.height, sections });
