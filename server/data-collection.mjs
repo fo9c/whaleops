@@ -307,13 +307,14 @@ export function requirePlatformAccess(platform) {
   });
 }
 
-export function assertNoRawPlatformSecrets(body = {}) {
+export function assertNoRawPlatformSecrets(body = {}, allowedKeys = ["url"]) {
   const validObject = body && typeof body === "object" && !Array.isArray(body);
   const keys = validObject ? Object.keys(body) : [];
-  if (!validObject || keys.some((key) => key !== "url")) {
+  const allowed = new Set(allowedKeys);
+  if (!validObject || keys.some((key) => !allowed.has(key))) {
     throw collectionError(
       "invalid_request",
-      "数据采集请求只能包含视频 URL；平台凭据由桌面端独立管理",
+      "数据采集请求包含不支持的字段；平台凭据由后端隔离管理",
       400,
     );
   }

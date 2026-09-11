@@ -243,27 +243,28 @@ test("platform access gate never trusts renderer-supplied platform session heade
 
 test("collector API parses the sample URL and enforces platform login before resolution", async (context) => {
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
-  const previousAuthPassword = process.env.YINGYAN_AUTH_PASSWORD;
+  const previousAdminPassword = process.env.YINGYAN_ADMIN_PASSWORD;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-data-collection-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
   // The application login is password-gated; keep this integration test
   // deterministic without depending on a developer's local password.
-  process.env.YINGYAN_AUTH_PASSWORD = "collector-test-password";
+  process.env.YINGYAN_ADMIN_PASSWORD = "collector-test-password";
   const originalConsoleError = console.error;
   const errorLogs = [];
   console.error = (...parts) => errorLogs.push(parts.map(String).join(" "));
 
-  const { handleApi } = await import(`../server/app.mjs?data-collection-test=${Date.now()}`);
+  const { handleApi, closeApiResources } = await import(`../server/app.mjs?data-collection-test=${Date.now()}`);
   const api = http.createServer(handleApi);
   const apiPort = await listen(api);
   const baseUrl = `http://127.0.0.1:${apiPort}`;
   context.after(async () => {
     console.error = originalConsoleError;
     await close(api);
+    await closeApiResources();
     if (previousDataDirectory === undefined) delete process.env.YINGYAN_DATA_DIR;
     else process.env.YINGYAN_DATA_DIR = previousDataDirectory;
-    if (previousAuthPassword === undefined) delete process.env.YINGYAN_AUTH_PASSWORD;
-    else process.env.YINGYAN_AUTH_PASSWORD = previousAuthPassword;
+    if (previousAdminPassword === undefined) delete process.env.YINGYAN_ADMIN_PASSWORD;
+    else process.env.YINGYAN_ADMIN_PASSWORD = previousAdminPassword;
     fs.rmSync(dataDirectory, { recursive: true, force: true });
   });
 
@@ -273,21 +274,13 @@ test("collector API parses the sample URL and enforces platform login before res
     "x-auth-transport": "header",
     "x-device-id": "collector-test-browser",
   };
-  const identityResponse = await fetch(`${baseUrl}/api/auth/users`, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...deviceHeaders },
-    body: JSON.stringify({ name: "Collector Tester" }),
-  });
-  assert.equal(identityResponse.status, 201);
-  const identity = (await identityResponse.json()).user;
-
   const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
       ...deviceHeaders,
     },
-    body: JSON.stringify({ password: "collector-test-password" }),
+    body: JSON.stringify({ admin: true, password: "collector-test-password" }),
   });
   assert.equal(loginResponse.status, 200);
   const { sessionToken } = await loginResponse.json();
@@ -309,7 +302,27 @@ test("collector API parses the sample URL and enforces platform login before res
   assert.equal(parsed.contentId, "7679096768084069641");
   assert.equal(parsed.access.state, "login_required");
   assert.equal(parsed.access.action, "start_web_login");
-  assert.equal(parsed.access.transport, "web_managed_browser");
+  assert.equal(parsed.access.mode, "smart");
+  assert.equal(parsed.access.transport, "cdp_headless_browser");
+
+  const traditionalParsedResponse = await fetch(`${baseUrl}/api/collector/parse`, {
+    method: "POST",
+    headers: authenticatedAppHeaders,
+    body: JSON.stringify({ url: sampleUrl, mode: "traditional" }),
+  });
+  assert.equal(traditionalParsedResponse.status, 200);
+  const traditionalParsed = await traditionalParsedResponse.json();
+  assert.equal(traditionalParsed.canonicalUrl, "https://www.douyin.com/video/7679096768084069641");
+  assert.equal(traditionalParsed.access.mode, "traditional");
+  assert.equal(traditionalParsed.access.transport, "web_managed_browser");
+
+  const invalidModeResponse = await fetch(`${baseUrl}/api/collector/parse`, {
+    method: "POST",
+    headers: authenticatedAppHeaders,
+    body: JSON.stringify({ url: sampleUrl, mode: "legacy" }),
+  });
+  assert.equal(invalidModeResponse.status, 400);
+  assert.equal((await invalidModeResponse.json()).code, "invalid_collector_mode");
 
   const likesListUrl = "https://www.douyin.com/user/self?from_tab_name=main&showTab=like";
   const likesListParsedResponse = await fetch(`${baseUrl}/api/collector/parse`, {
@@ -407,6 +420,17 @@ test("collector API parses the sample URL and enforces platform login before res
   });
   assert.equal(authenticatedPlatformResponse.status, 428);
   assert.equal((await authenticatedPlatformResponse.json()).code, "login_required");
+
+  const clearLoginResponse = await fetch(`${baseUrl}/api/collector/login/clear`, {
+    method: "POST",
+    headers: authenticatedAppHeaders,
+    body: JSON.stringify({ platform: "douyin", mode: "smart" }),
+  });
+  assert.equal(clearLoginResponse.status, 200);
+  const clearedLogin = await clearLoginResponse.json();
+  assert.equal(clearedLogin.state, "login_cleared");
+  assert.equal(clearedLogin.authenticated, false);
+  assert.equal(clearedLogin.mode, "smart");
 
   const rawSecret = "must-never-appear-in-logs";
   const rejectedSecretResponse = await fetch(`${baseUrl}/api/collector/resolve`, {
