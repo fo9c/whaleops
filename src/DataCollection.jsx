@@ -57,7 +57,7 @@ import {
 } from "./api.js";
 import { CreditCostGroup } from "./credit-preview.jsx";
 import { buildBreakdownInsights, normalizeBreakdownModelAnalysis } from "./video-breakdown-insights.js";
-import { mergeAnalyzedSegments, normalizeTranscriptSegments } from "./video-breakdown-asr.js";
+import { buildTranscriptSections, mergeAnalyzedSegments, normalizeTranscriptSegments } from "./video-breakdown-asr.js";
 
 const SAMPLE_URL = "https://www.douyin.com/jingxuan?modal_id=7679096768084069641";
 
@@ -694,53 +694,6 @@ function LoginDialog({ dialog, onClose, onLogin, onRetry }) {
   </div>;
 }
 
-const BREAKDOWN_BEATS = [
-  ["开场钩子", "用一句结果导向的表达抓住注意力", "钩子"],
-  ["问题与场景", "先还原用户正在面对的具体场景", "场景"],
-  ["产品证据", "用界面、数据或近景证明卖点", "证据"],
-  ["功能拆解", "把核心功能拆成容易理解的动作", "卖点"],
-  ["对比强化", "通过前后对比放大价值感", "对比"],
-  ["案例结果", "展示实际结果与可复用的方法", "案例"],
-  ["信任补充", "补充规则、细节或专业背书", "信任"],
-  ["行动收口", "给出下一步行动与记忆点", "CTA"],
-];
-
-function localBreakdownSegments(durationSeconds) {
-  // Keep the actual media duration for short clips.  The previous minimum of
-  // eight seconds made a one-second upload render a timeline that extended
-  // beyond the playable video.  We still use eight seconds only when metadata
-  // is genuinely unavailable, and keep at least four editable beats inside
-  // whatever duration the browser reported.
-  const parsedDuration = Number(durationSeconds);
-  const safeDuration = Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 8;
-  const count = breakdownSegmentCount(safeDuration);
-  const slice = safeDuration / count;
-  return BREAKDOWN_BEATS.slice(0, count).map(([title, summary, tag], index) => {
-    const start = Math.min(safeDuration, Math.max(0, Math.round(index * slice * 1000) / 1000));
-    const end = Math.min(safeDuration, Math.max(start, Math.round(Math.min(safeDuration, (index + 1) * slice) * 1000) / 1000));
-    return {
-      id: `beat-${index + 1}`,
-      start,
-      end,
-      title,
-      summary,
-      purpose: index === 0 ? "建立观看理由" : index === count - 1 ? "引导继续行动" : "推进信息与说服",
-      tag,
-    };
-  }).filter((segment) => segment.end > segment.start);
-}
-
-function breakdownSegmentCount(durationSeconds) {
-  const duration = Number(durationSeconds);
-  if (!Number.isFinite(duration) || duration <= 0) return 1;
-  // Keep at least four beats for ordinary clips, but never create zero-length
-  // beats on a sub-second upload.  A quarter-second minimum gives the local
-  // timeline enough room for a meaningful thumbnail and leaves short clips
-  // with the greatest useful number of editable segments.
-  const maxByMinimumLength = Math.max(1, Math.floor(duration / 0.25 + 1e-9));
-  return Math.max(1, Math.min(BREAKDOWN_BEATS.length, Math.max(4, Math.ceil(duration / 9)), maxByMinimumLength));
-}
-
 function finiteVideoDuration(value, fallback = 0.1) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -794,7 +747,10 @@ function nearestFrame(frames, time) {
 
 async function scanLocalVideo(video, durationSeconds, onProgress) {
   const duration = finiteVideoDuration(durationSeconds);
-  const sampleCount = Math.min(44, Math.max(12, Math.ceil(duration / 12)));
+  // Sampling cadence is only for visual evidence, not section creation. Keep
+  // it dense enough that a semantic ASR section can usually receive a frame
+  // from inside its own interval, while bounding long-video decode work.
+  const sampleCount = Math.min(120, Math.max(8, Math.ceil(duration / 2) + 1));
   const frameWidth = 240;
   const frameHeight = Math.max(90, Math.round(frameWidth * (video.videoHeight || 9) / Math.max(1, video.videoWidth || 16)));
   const canvas = document.createElement("canvas");
@@ -827,61 +783,36 @@ async function scanLocalVideo(video, durationSeconds, onProgress) {
     if (!wasPaused) video.play().catch(() => {});
   }
 
-  const segmentCount = breakdownSegmentCount(duration);
-  const minimumGap = Math.max(2, duration / segmentCount * .42);
-  const selectedCuts = [];
-  const candidates = frames.slice(1, -1).sort((a, b) => b.difference - a.difference);
-  for (const candidate of candidates) {
-    if (selectedCuts.length >= segmentCount - 1) break;
-    if (selectedCuts.every((time) => Math.abs(time - candidate.time) >= minimumGap)) selectedCuts.push(candidate.time);
-  }
-  for (let index = 1; selectedCuts.length < segmentCount - 1 && index < segmentCount; index += 1) {
-    const time = duration * index / segmentCount;
-    if (selectedCuts.every((value) => Math.abs(value - time) >= minimumGap * .65)) selectedCuts.push(time);
-  }
-  const boundaries = [0, ...selectedCuts
-    .filter((value) => Number.isFinite(value) && value > 0 && value < duration)
-    .sort((a, b) => a - b)
-    .filter((value, index, values) => index === 0 || value - values[index - 1] > 0.001), duration];
-  return boundaries.slice(0, -1).map((start, index) => {
-    const end = boundaries[index + 1];
-    const roundedStart = Math.max(0, Math.min(duration, Math.round(start * 1000) / 1000));
-    const roundedEnd = Math.max(roundedStart, Math.min(duration, Math.round(end * 1000) / 1000));
-    if (!(roundedEnd > roundedStart)) return null;
-    const [title, summary, tag] = BREAKDOWN_BEATS[index] || [`镜头段 ${index + 1}`, "根据关键帧补充画面与文案摘要", "镜头"];
-    const frame = nearestFrame(frames, start + (end - start) * .35);
-    return {
-      // The index is the stable identity; timestamp-derived IDs can collide
-      // after millisecond rounding on very short clips.
-      id: `beat-${index + 1}-${Math.round(roundedStart * 1000)}`,
-      start: roundedStart,
-      end: roundedEnd,
-      title,
-      summary,
-      purpose: index === 0 ? "建立观看理由" : index === boundaries.length - 2 ? "引导继续行动" : "推进信息与说服",
-      tag,
-      thumbnail: frame?.thumbnail || "",
-      visualDifference: frame?.difference || 0,
-    };
-  }).filter(Boolean);
+  // These are evidence candidates only. Final content boundaries are derived
+  // from timestamped ASR sentences and semantic grouping after recognition.
+  // Keeping this pass boundary-free avoids turning sample cadence into a
+  // misleading fixed-duration or fixed-count timeline.
+  return frames;
 }
 
-function segmentTranscript(transcriptText, speechSegments, visualSegments, durationSeconds = 0) {
-  const speech = normalizeTranscriptSegments(speechSegments, durationSeconds);
-  if (speech.length) return visualSegments.map((segment) => {
-    const text = speech.filter((item) => {
-      const start = Number(item.start);
-      const end = Number(item.end);
-      return Number.isFinite(start) && Number.isFinite(end) && end > segment.start && start < segment.end;
-    }).map((item) => String(item.text || "").trim()).filter(Boolean).join("");
-    return { ...segment, summary: text || segment.summary };
-  });
-  const sentences = String(transcriptText || "").split(/(?<=[。！？!?])|\n+/u).map((item) => item.trim()).filter(Boolean);
-  if (!sentences.length) return visualSegments;
-  return visualSegments.map((segment, index) => {
-    const start = Math.floor(index * sentences.length / visualSegments.length);
-    const end = Math.max(start + 1, Math.floor((index + 1) * sentences.length / visualSegments.length));
-    return { ...segment, summary: sentences.slice(start, end).join("") || segment.summary };
+function attachRepresentativeFrames(sections, frames) {
+  const candidates = Array.isArray(frames) ? frames.filter((frame) => Number.isFinite(Number(frame?.time))) : [];
+  if (!candidates.length) return sections;
+  return sections.map((section) => {
+    const start = Number(section.start) || 0;
+    const end = Math.max(start, Number(section.end) || start);
+    const duration = Math.max(.001, end - start);
+    const margin = Math.min(.9, duration * .12);
+    const inRange = candidates.filter((frame) => frame.time >= start && frame.time <= end);
+    const inner = inRange.filter((frame) => frame.time >= start + margin && frame.time <= end - margin);
+    const pool = inner.length ? inner : inRange.length ? inRange : candidates;
+    const target = start + duration * .38;
+    const frame = pool.reduce((best, current) => {
+      const score = (Number(current.difference) || 0) * .4
+        + Math.max(0, 1 - Math.abs(current.time - target) / duration) * .6;
+      return !best || score > best.score ? { frame: current, score } : best;
+    }, null)?.frame || nearestFrame(candidates, target);
+    return {
+      ...section,
+      thumbnail: frame?.thumbnail || "",
+      visualDifference: frame?.difference || 0,
+      evidenceFrameTime: Number.isFinite(Number(frame?.time)) ? Math.round(frame.time * 1000) / 1000 : null,
+    };
   });
 }
 
@@ -1460,7 +1391,6 @@ function breakdownErrorMessage(error, fallback = "拆解失败，请稍后重试
 function VideoBreakdown({ notify, currentUser }) {
   const ownerKey = String(currentUser?.id || "unbound");
   const BREAKDOWN_RECORDS_STORAGE_KEY = scopedBreakdownKey("yingyan.video-breakdown.records", currentUser?.id);
-  const BREAKDOWN_KNOWLEDGE_STORAGE_KEY = scopedBreakdownKey("yingyan.video-breakdown.knowledge", currentUser?.id);
   const mediaKey = (stableKey) => scopedBreakdownMediaKey(stableKey, currentUser?.id);
   const [file, setFile] = useState(null);
   const [source, setSource] = useState("");
@@ -1478,14 +1408,9 @@ function VideoBreakdown({ notify, currentUser }) {
   const [asrRun, setAsrRun] = useState(null);
   const [history, setHistory] = useState(() => readBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY));
   const [selectedHistoryId, setSelectedHistoryId] = useState(null);
-  const [knowledge, setKnowledge] = useState(() => normalizeKnowledgeEntries(
-    readBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY),
-    readBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY),
-  ));
   const [persistenceState, setPersistenceState] = useState("loading");
   const [deletingRecord, setDeletingRecord] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [expandedSegmentIds, setExpandedSegmentIds] = useState(() => new Set());
   const inputRef = useRef(null);
   const videoRef = useRef(null);
   const appliedRunRef = useRef("");
@@ -1494,6 +1419,7 @@ function VideoBreakdown({ notify, currentUser }) {
   const sourceRef = useRef(source);
   const metadataKeyRef = useRef("");
   const scanTokenRef = useRef(0);
+  const visualFramesRef = useRef([]);
   const restoreTokenRef = useRef(0);
   // Every upload/history selection starts a new analysis generation. Async
   // ASR and summary work may finish later, but must never write into the new
@@ -1510,7 +1436,6 @@ function VideoBreakdown({ notify, currentUser }) {
   // safety window.
   const asrStartedAtRef = useRef({ id: "", startedAt: 0 });
   const historyRef = useRef(history);
-  const knowledgeRef = useRef(knowledge);
   const factsRef = useRef(facts);
   const segmentsRef = useRef(segments);
   const transcriptRef = useRef(transcript);
@@ -1518,13 +1443,12 @@ function VideoBreakdown({ notify, currentUser }) {
   const transcriptSourceRef = useRef(transcriptSource);
   const ownerKeyRef = useRef(ownerKey);
   const loadedOwnerKeyRef = useRef(null);
-  // Incremented for every employee edit to a segment or its review signals.
+  // Incremented for every employee edit to a section title, summary, or purpose.
   // ASR text analysis is asynchronous; this lets the completion callback
   // merge only fields that have not been edited since the callback started.
   const segmentEditRevisionRef = useRef(0);
 
   useEffect(() => { historyRef.current = history; }, [history]);
-  useEffect(() => { knowledgeRef.current = knowledge; }, [knowledge]);
   useEffect(() => { factsRef.current = facts; }, [facts]);
   useEffect(() => { segmentsRef.current = segments; }, [segments]);
   useEffect(() => { transcriptRef.current = transcript; }, [transcript]);
@@ -1705,38 +1629,30 @@ function VideoBreakdown({ notify, currentUser }) {
       transcriptRef.current = "";
       transcriptSegmentsRef.current = [];
       transcriptSourceRef.current = "none";
+      visualFramesRef.current = [];
       setSelectedHistoryId(null);
       setAnalysisStage("idle");
       setAnalysisError("");
-      setExpandedSegmentIds(new Set());
       segmentEditRevisionRef.current += 1;
     }
     const localRecords = readBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY);
-    const localKnowledge = normalizeKnowledgeEntries(readBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY), localRecords);
     if (ownerChanged) {
       // Repoint refs synchronously as soon as the identity changes. React
       // state effects run after paint; without this guard an in-flight
       // restore/migration callback could briefly merge the previous user's
       // records into the new identity's snapshot.
       historyRef.current = localRecords;
-      knowledgeRef.current = localKnowledge;
     }
     (async () => {
       try {
-        const [recordPayload, knowledgePayload] = await Promise.all([
-          getVideoBreakdownRecords(100),
-          getKnowledgeEntries({ limit: 200 }),
-        ]);
+        const recordPayload = await getVideoBreakdownRecords(100);
         if (!active) return;
         let serverRecords = Array.isArray(recordPayload?.records) ? recordPayload.records : [];
-        let serverKnowledge = Array.isArray(knowledgePayload?.entries)
-          ? normalizeKnowledgeEntries(knowledgePayload.entries, [...serverRecords, ...localRecords])
-          : [];
         let migrationRateLimited = false;
 
         // Migrate device-local records once. The stable key makes retries
         // idempotent. Also push a newer local snapshot back to the server;
-        // otherwise an offline title/tag/review edit would appear locally but
+        // otherwise an offline section edit would appear locally but
         // remain stale on the next device.
         const serverByRecordKey = new Map(serverRecords.map((item) => [item?.stableKey, item]));
         const recordsToSync = localRecords.filter((item) => {
@@ -1755,40 +1671,11 @@ function VideoBreakdown({ notify, currentUser }) {
           serverRecords = [...migration.items, ...serverRecords.filter((item) => !syncedKeys.has(item?.stableKey))];
         }
 
-        // Knowledge entries follow the same timestamp rule. This is
-        // particularly important for approval/reconsider decisions made while
-        // the API is unavailable.
-        const serverKnowledgeById = new Map(serverKnowledge.map((item) => [item?.id, item]));
-        const knowledgeToSync = localKnowledge.filter((item) => {
-          if (!item?.id) return false;
-          const remote = serverKnowledgeById.get(item.id);
-          return !remote || knowledgeEntryTimestamp(item) > knowledgeEntryTimestamp(remote);
-        });
-        if (knowledgeToSync.length) {
-          const migration = await migrateBreakdownItems(
-            knowledgeToSync,
-            async (item) => (await saveKnowledgeEntry({
-              ...item,
-              sourceRecordId: item.sourceRecordId || serverRecords.find((record) => record.stableKey === item.stableKey)?.id || null,
-            }))?.entry || null,
-            100,
-          );
-          migrationRateLimited ||= migration.rateLimited;
-          const syncedIds = new Set(migration.items.map((item) => item?.id));
-          serverKnowledge = [...migration.items, ...serverKnowledge.filter((item) => !syncedIds.has(item?.id))];
-        }
-
         const mergedRecords = mergeBreakdownThumbnails(serverRecords, localRecords)
           .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
           .slice(0, 100);
-        const mergedKnowledge = normalizeKnowledgeEntries(
-          mergeKnowledgeEntries(serverKnowledge, localKnowledge).slice(0, 200),
-          mergedRecords,
-        );
         historyRef.current = mergedRecords;
-        knowledgeRef.current = mergedKnowledge;
         setHistory(mergedRecords);
-        setKnowledge(mergedKnowledge);
         if (!fileRef.current && mergedRecords[0]) {
           const latest = mergedRecords[0];
           analysisTokenRef.current += 1;
@@ -1819,7 +1706,6 @@ function VideoBreakdown({ notify, currentUser }) {
           if (!BREAKDOWN_PENDING_STAGES.has(breakdownRecordStage(latest)) || !latest.asrRunId) void restoreCachedVideo(latest);
         }
         writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, mergeBreakdownThumbnails(mergedRecords, localRecords));
-        writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, mergedKnowledge);
         setPersistenceState(migrationRateLimited ? "degraded" : "server");
       } catch {
         if (!active) return;
@@ -1827,9 +1713,7 @@ function VideoBreakdown({ notify, currentUser }) {
         // Keep the already-loaded local snapshot visible. This is a fallback,
         // not the authoritative path when the backend is available.
         historyRef.current = localRecords;
-        knowledgeRef.current = localKnowledge;
         setHistory(localRecords);
-        setKnowledge(localKnowledge);
         if (!fileRef.current && localRecords[0]) {
           const latest = localRecords[0];
           analysisTokenRef.current += 1;
@@ -1862,7 +1746,7 @@ function VideoBreakdown({ notify, currentUser }) {
       }
     })();
     return () => { active = false; };
-  }, [BREAKDOWN_RECORDS_STORAGE_KEY, BREAKDOWN_KNOWLEDGE_STORAGE_KEY, ownerKey]);
+  }, [BREAKDOWN_RECORDS_STORAGE_KEY, ownerKey]);
 
   useEffect(() => {
     if (!["queued", "running"].includes(asrRun?.taskStatus)) return undefined;
@@ -1891,7 +1775,6 @@ function VideoBreakdown({ notify, currentUser }) {
           void persistAnalysisRecord(
             segmentsRef.current,
             transcriptRef.current,
-            null,
             transcriptSourceRef.current || "none",
             factsRef.current,
             analysisToken,
@@ -1925,7 +1808,6 @@ function VideoBreakdown({ notify, currentUser }) {
           void persistAnalysisRecord(
             segmentsRef.current,
             String(result.run.transcriptText || transcriptRef.current || ""),
-            null,
             "asr",
             factsRef.current,
             analysisToken,
@@ -1939,7 +1821,6 @@ function VideoBreakdown({ notify, currentUser }) {
           void persistAnalysisRecord(
             segmentsRef.current,
             transcriptRef.current,
-            null,
             transcriptSourceRef.current || "none",
             factsRef.current,
             analysisToken,
@@ -1964,7 +1845,6 @@ function VideoBreakdown({ notify, currentUser }) {
         void persistAnalysisRecord(
           segmentsRef.current,
           transcriptRef.current,
-          null,
           transcriptSourceRef.current || "none",
           factsRef.current,
           analysisToken,
@@ -2010,13 +1890,13 @@ function VideoBreakdown({ notify, currentUser }) {
     transcriptRef.current = "";
     transcriptSegmentsRef.current = [];
     transcriptSourceRef.current = "none";
+    visualFramesRef.current = [];
     asrStartedAtRef.current = { id: "", startedAt: 0 };
     setAsrRun(null);
     setAnalysisStage("idle");
     setAnalysisError("");
     setScanProgress(0);
     setSelectedHistoryId(null);
-    setExpandedSegmentIds(new Set());
     segmentEditRevisionRef.current += 1;
     appliedRunRef.current = "";
     void cacheBreakdownVideo(mediaKey(stableKey), nextFile);
@@ -2159,45 +2039,6 @@ function VideoBreakdown({ notify, currentUser }) {
     }
   }
 
-  function updateSegmentSignal(id, field, value) {
-    segmentEditRevisionRef.current += 1;
-    const currentFacts = factsRef.current || facts;
-    const baseInsights = currentFacts?.breakdownInsights || buildCurrentBreakdownInsights();
-    const currentSignal = baseInsights?.segmentSignals?.[id] || {};
-    const nextSignal = { ...currentSignal };
-    if (field.startsWith("labels.")) {
-      const labelKey = field.slice("labels.".length);
-      nextSignal.labels = { ...(currentSignal.labels || {}), [labelKey]: value };
-    } else {
-      nextSignal[field] = value;
-    }
-    const nextInsights = {
-      ...baseInsights,
-      generatedAt: new Date().toISOString(),
-      segmentSignals: { ...(baseInsights.segmentSignals || {}), [id]: nextSignal },
-    };
-    const nextFacts = { ...(currentFacts || {}), breakdownInsights: nextInsights };
-    factsRef.current = nextFacts;
-    setFacts(nextFacts);
-    if (!selectedHistoryId) return;
-    const nextRecords = historyRef.current.map((record) => record.id === selectedHistoryId
-      ? { ...record, facts: nextFacts, updatedAt: new Date().toISOString() }
-      : record);
-    historyRef.current = nextRecords;
-    setHistory(nextRecords);
-    writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, nextRecords);
-    const changed = nextRecords.find((record) => record.id === selectedHistoryId);
-    if (changed) queuePersistRecord(changed);
-  }
-
-  function toggleSegmentDetails(id) {
-    setExpandedSegmentIds((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  }
-
   function seekSegment(segment) {
     const video = videoRef.current;
     if (!video || !Number.isFinite(Number(segment?.start))) return;
@@ -2205,106 +2046,7 @@ function VideoBreakdown({ notify, currentUser }) {
     video.play().catch(() => {});
   }
 
-  async function saveInsightKnowledge() {
-    const currentFile = fileRef.current;
-    const draft = facts?.breakdownInsights?.knowledgeDraft || {};
-    const sourceRecord = historyRef.current.find((record) => record.id === selectedHistoryId);
-    const entry = normalizeKnowledgeEntry({
-      id: `breakdown-${sourceRecord?.stableKey || currentFile?.name || "record"}`.slice(0, 180),
-      sourceRecordId: sourceRecord?.id || null,
-      sourceName: currentFile?.name || sourceRecord?.sourceName || "本地视频",
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      title: draft.title || `可复用视频方法 · ${segments.length} 段`,
-      summary: draft.summary || insightOverview.coreKernel || "待人工补充拆解总结",
-      purpose: draft.reuseConditions || draft.reuseRule || "仅复用人工审核通过的镜头与规则",
-      reuseMethod: draft.reuseConditions || draft.reuseRule || "先保留结构和证据关系，再替换主体素材",
-      overallLogic: draft.overallLogic || draft.logicPattern || insightOverview.coreKernel || "",
-      audience: draft.audience || draft.targetAudience || "",
-      reuseConditions: draft.reuseConditions || draft.reuseRule || "",
-      hookPattern: draft.hookPattern || insightOverview.hook || "",
-      structurePattern: draft.structurePattern || insightOverview.coreKernel || "",
-      stylePattern: draft.stylePattern || insightOverview.emotionalDriver || "",
-      contentRoute: draft.contentRoute || draft.applicability || "",
-      targetSubject: draft.audience || "短视频运营团队",
-      domain: draft.domain || "短视频运营",
-      tag: "整片方法",
-      status: "review",
-      metadata: {
-        scope: "video",
-        knowledgeType: "video_method",
-        ...(draft || {}),
-        overallLogic: draft.overallLogic || draft.logicPattern || insightOverview.coreKernel || "",
-        audience: draft.audience || draft.targetAudience || "",
-        reuseConditions: draft.reuseConditions || draft.reuseRule || "",
-        hookPattern: draft.hookPattern || insightOverview.hook || "",
-        structurePattern: draft.structurePattern || insightOverview.coreKernel || "",
-        stylePattern: draft.stylePattern || insightOverview.emotionalDriver || "",
-        contentRoute: draft.contentRoute || draft.applicability || "",
-        reviewSummary,
-        materialChecklist,
-        sourceStableKey: sourceRecord?.stableKey || breakdownStableKey(currentFile),
-        sourceDuration: finitePositiveNumber(sourceRecord?.facts?.duration),
-      },
-    }, sourceRecord?.facts?.duration);
-    await upsertKnowledge(entry, sourceRecord?.id || null);
-    notify?.("整片拆解方法已保存到知识沉淀");
-  }
-
-  function upsertKnowledgeLocal(entry, sourceRecordId = null) {
-    const normalized = normalizeKnowledgeEntry(
-      { ...entry, sourceRecordId: entry?.sourceRecordId || sourceRecordId || null },
-      resolveKnowledgeSourceDuration(entry, historyRef.current),
-    );
-    const next = [normalized, ...knowledgeRef.current.filter((item) => item.id !== normalized.id)].slice(0, 200);
-    knowledgeRef.current = next;
-    setKnowledge(next);
-    writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, next);
-    return normalized;
-  }
-
-  async function upsertKnowledge(entry, sourceRecordId = null) {
-    const normalized = upsertKnowledgeLocal(entry, sourceRecordId);
-    try {
-      const response = await saveKnowledgeEntry(normalized);
-      const persisted = normalizeKnowledgeEntry(response?.entry || normalized, resolveKnowledgeSourceDuration(response?.entry || normalized, historyRef.current));
-      const synced = [persisted, ...knowledgeRef.current.filter((item) => item.id !== normalized.id && item.id !== persisted.id)].slice(0, 200);
-      knowledgeRef.current = synced;
-      setKnowledge(synced);
-      writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, synced);
-      setPersistenceState("server");
-      return persisted;
-    } catch (error) {
-      setPersistenceState((current) => current === "server" ? "degraded" : current);
-      notify?.(`知识条目已保存在本机，云端同步失败：${breakdownErrorMessage(error, "请求失败")}`);
-      return normalized;
-    }
-  }
-
-  async function updateKnowledgeStatus(id, status) {
-    const now = new Date().toISOString();
-    const next = knowledgeRef.current.map((item) => item.id === id ? { ...item, status, reviewedAt: now, updatedAt: now } : item);
-    knowledgeRef.current = next;
-    setKnowledge(next);
-    writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, next);
-    try {
-      const response = await updateKnowledgeEntryStatus(id, status);
-      if (response?.entry) {
-        const persisted = normalizeKnowledgeEntry(response.entry, resolveKnowledgeSourceDuration(response.entry, historyRef.current));
-        const synced = knowledgeRef.current.map((item) => item.id === id ? persisted : item);
-        knowledgeRef.current = synced;
-        setKnowledge(synced);
-        writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, synced);
-      }
-      setPersistenceState("server");
-    } catch (error) {
-      setPersistenceState((current) => current === "server" ? "degraded" : current);
-      notify?.(`状态已在本机更新，云端同步失败：${breakdownErrorMessage(error, "请求失败")}`);
-    }
-    notify?.(status === "approved" ? "已标记为通过" : status === "reconsider" ? "已标记为复议" : "已标记为不符合");
-  }
-
-  async function persistAnalysisRecord(nextSegments, nextTranscript, _nextKnowledge, nextTranscriptSource = "none", factsOverride = null, analysisToken = analysisTokenRef.current, transcriptSegmentsOverride = null, lifecycle = {}, modelInsightsOverride = undefined) {
+  async function persistAnalysisRecord(nextSegments, nextTranscript, nextTranscriptSource = "none", factsOverride = null, analysisToken = analysisTokenRef.current, transcriptSegmentsOverride = null, lifecycle = {}, modelInsightsOverride = undefined) {
     const recordFacts = factsOverride || factsRef.current || facts;
     const currentFile = fileRef.current;
     if (!currentFile || !recordFacts) return;
@@ -2359,10 +2101,6 @@ function VideoBreakdown({ notify, currentUser }) {
       analysisErrorCode: lifecycleValue("analysisErrorCode", null),
       analysisErrorMessage: lifecycleValue("analysisErrorMessage", null),
       asrRunId: lifecycleValue("asrRunId", null),
-      // Analysis only produces an editable `knowledgeDraft` inside
-      // breakdownInsights; it never auto-writes a knowledge entry during a
-      // local/ASR pass.
-      knowledgeId: existing?.knowledgeId || null,
     };
     const next = [record, ...historyRef.current.filter((item) => item.id !== record.id && item.stableKey !== stableKey)].slice(0, 100);
     historyRef.current = next;
@@ -2398,13 +2136,13 @@ function VideoBreakdown({ notify, currentUser }) {
     transcriptRef.current = nextTranscript;
     transcriptSegmentsRef.current = nextTimeline;
     transcriptSourceRef.current = nextTranscriptSource;
+    visualFramesRef.current = [];
     setFacts(nextFacts);
     setSegments(nextSegments);
     setTranscript(nextTranscript);
     setTranscriptSegments(nextTimeline);
     setTranscriptSource(nextTranscriptSource);
     setSelectedHistoryId(record.id);
-    setExpandedSegmentIds(new Set());
     setAnalysisStage(breakdownRecordStage(record));
     setAnalysisError("");
     if (BREAKDOWN_PENDING_STAGES.has(breakdownRecordStage(record)) && record.asrRunId) {
@@ -2418,7 +2156,7 @@ function VideoBreakdown({ notify, currentUser }) {
   async function deleteCurrentRecord() {
     const record = historyRef.current.find((item) => item.id === selectedHistoryId);
     if (!record || deletingRecord) return;
-    if (!window.confirm(`确定删除“${record.sourceName || "这条拆解记录"}”？已沉淀的知识不会被删除。`)) return;
+    if (!window.confirm(`确定删除“${record.sourceName || "这条拆解记录"}”？该记录及本地缓存的原视频将一并删除。`)) return;
     setDeletingRecord(true);
     if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
     persistTimerRef.current = null;
@@ -2452,6 +2190,7 @@ function VideoBreakdown({ notify, currentUser }) {
         transcriptRef.current = "";
         transcriptSegmentsRef.current = [];
         transcriptSourceRef.current = "none";
+        visualFramesRef.current = [];
         setFile(null);
         setSource("");
         setFacts(null);
@@ -2462,7 +2201,6 @@ function VideoBreakdown({ notify, currentUser }) {
         setSelectedHistoryId(null);
         setAnalysisStage("idle");
         setAnalysisError("");
-        setExpandedSegmentIds(new Set());
       }
       setPersistenceState("server");
       notify?.("拆解记录已删除");
@@ -2473,37 +2211,14 @@ function VideoBreakdown({ notify, currentUser }) {
     }
   }
 
-  async function summarizeBreakdown(mappedSegments, transcriptText, { analysisToken = analysisTokenRef.current, sourceKey = fileKeyRef.current, factsSnapshot = facts } = {}) {
+  async function summarizeBreakdown(mappedSegments, transcriptText, { analysisToken = analysisTokenRef.current, sourceKey = fileKeyRef.current, factsSnapshot = facts, speechTimeline = [] } = {}) {
     const currentFile = fileRef.current;
     if (analysisToken !== analysisTokenRef.current || sourceKey !== fileKeyRef.current) {
       const stale = new Error("分析来源已切换");
       stale.code = "STALE_ANALYSIS";
       throw stale;
     }
-    const fallbackKnowledge = {
-      // Use the same deterministic whole-video key as the explicit save
-      // action. A local/AI pass therefore updates one method record instead
-      // of creating a second entry for the same source video.
-      id: `breakdown-${breakdownStableKey(currentFile) || "record"}`.slice(0, 180),
-      stableKey: breakdownStableKey(currentFile),
-      sourceName: currentFile?.name || "本地视频",
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      title: `可复用视频结构 · ${mappedSegments.length} 段`,
-      summary: mappedSegments.map((item) => `${item.title}：${item.summary}`).join("\n").slice(0, 1600),
-      purpose: "复用这条视频的钩子、证据、卖点与收口节奏",
-      overallLogic: "按时间顺序组织结果、证据、方法与行动收口",
-      hookPattern: "待人工补充整片钩子使用方式",
-      stylePattern: "待人工补充整片内容风格",
-      contentRoute: "结果 → 证据 → 方法 → 行动",
-      structurePattern: "按时间码复用已审核的整片结构",
-      audience: "待人工补充目标受众",
-      reuseConditions: "仅复用已核对证据且人工审核通过的整片方法",
-      scope: "video",
-      metadata: { scope: "video", knowledgeType: "video_method", sourceStableKey: breakdownStableKey(currentFile) },
-      tag: "整片结构",
-    };
-    if (!provider?.hasApiKey || !provider?.defaultModel) return { segments: mappedSegments, knowledge: fallbackKnowledge };
+    if (!provider?.hasApiKey || !provider?.defaultModel) return { segments: mappedSegments, modelAnalysis: null };
 
     let responseText = "";
     const compactSegments = mappedSegments.map((item, index) => ({
@@ -2512,6 +2227,12 @@ function VideoBreakdown({ notify, currentUser }) {
       end: item.end,
       transcript: String(item.summary || "").slice(0, 900),
       keyframe: item.thumbnail ? `附件 ${index + 1}` : "无关键帧",
+    }));
+    const compactSentences = normalizeTranscriptSegments(speechTimeline, factsSnapshot?.duration).map((item, index) => ({
+      sentenceIndex: index + 1,
+      start: item.start,
+      end: item.end,
+      text: String(item.text || "").slice(0, 1200),
     }));
     // Send one representative frame per measured segment to the multimodal
     // model. The frame remains a transient request attachment; persistence
@@ -2528,8 +2249,8 @@ function VideoBreakdown({ notify, currentUser }) {
       .slice(0, 12);
     await streamApiRequest("/api/chat/stream", {
       conversationId: null,
-      systemPrompt: "你是短视频内容结构分析器。你会同时看到按镜头绑定的代表性关键帧、时间段摘要和口播转写。只根据这些真实证据分析；不要编造平台数据、界面模块、产品效果、案例数字或视频中没有的事实。输出必须是合法 JSON。",
-      prompt: `请将下列视频整理为可复用的爆款视频拆解。关键帧附件按顺序对应分段中的“附件 1、附件 2……”。请结合画面与文稿识别真实的大板块，例如开场结果/观点、案例或样片证据、产品/能力演示、技术或流程拆解、数据效果验证、方法论总结与行动收口；实际不存在的板块写“待人工校准”。\n注意：knowledgeDraft 必须描述整条视频的方法论，不能把某一个开头、钩子或单个镜头当成一条知识；片段只用于证据和复制。\n输出严格 JSON（不要 Markdown）：{"overview":{"coreKernel":"一句话概括最小内核","contentMechanism":["内核成立原因1","原因2"],"hook":"脚本钩子","emotionalDriver":"情绪驱动","conversionMechanism":"转化机制"},"narrative":[{"segmentIndex":1,"label":"剧情阶段","purpose":"阶段作用"}],"segments":[{"index":1,"title":"","tag":"钩子|场景|证据|卖点|对比|案例|信任|CTA","summary":"结合对应关键帧与口播描述画面和文稿关系","purpose":"镜头目的"}],"replication":{"mustKeep":["必须保留"],"replaceable":["可替换"],"bonus":["加分项"],"avoid":["不适合"],"selectionReference":{"mustHave":"","strengthen":"","optional":"","unsuitable":""},"replicationAdvice":["复刻建议"],"materialChecklist":[{"name":"素材名称","purpose":"用途","required":true}]},"knowledgeDraft":{"domain":"内容领域","audience":"整条视频的目标受众","need":"受众需求","overallLogic":"整条视频从开场到收口的整体逻辑","hookPattern":"钩子如何使用及其与后文的关系","sellingPointPattern":"整片卖点与证据安排","stylePattern":"整条视频的语言、视觉与节奏风格","contentRoute":"整片内容走向/转化路线","structurePattern":"整片结构模式","reuseRule":"整片复用规则","reuseConditions":"适用条件、前置要求与不可直接复用的边界","applicability":"适用场景"},"knowledge":{"title":"","summary":"整片方法总结","purpose":"整片复用目的","tag":"整片方法"}}。\n所有时间段只引用给定分段，不要假设未提供的事实；若无法判断就写“待人工校准”。\n视频信息：${factsSnapshot?.width || 0}×${factsSnapshot?.height || 0}，${Math.round(factsSnapshot?.duration || 0)}秒。\n分段：${JSON.stringify(compactSegments)}\n完整转写：${String(transcriptText || "").slice(0, 12000)}`,
+      systemPrompt: "你是短视频内容结构分析器。你会看到带真实时间戳的 ASR 句子和代表性画面。请先按语义把连续句子归并成内容板块，不按固定秒数、固定数量或每句拆分。模型只能返回句子索引，不得编写时间。只根据真实证据分析；不要编造平台数据、产品效果、案例数字或视频中没有的事实。输出必须是合法 JSON。",
+      prompt: `请将下列视频整理为可复用的爆款视频拆解。\n板块划分规则：\n1. sections 必须覆盖第 1 句到第 ${compactSentences.length} 句，每句只能属于一个板块，板块严格按顺序、不重叠、不遗漏。\n2. 连续多句在讲同一个目的时必须合并；不要每句一段，也不要为了凑数拆分。\n3. 仅在内容目的明显转换处分板块，例如开场承诺、问题场景、产品演示、证据/对比、方法说明、行动收口。\n4. startSentenceIndex 和 endSentenceIndex 是从 1 开始的包含式索引；不要输出秒数。最终时间边界由系统映射回 ASR 时间戳。\n5. 关键帧附件仅用于理解画面，不决定板块边界。附件顺序对应候选板块中的“附件 1、附件 2……”。\n输出严格 JSON（不要 Markdown）：{"sections":[{"startSentenceIndex":1,"endSentenceIndex":3,"title":"内容板块标题","tag":"钩子|场景|证据|卖点|对比|案例|信任|CTA","summary":"结合文案与画面的板块摘要","purpose":"这一板块的内容作用"}],"overview":{"coreKernel":"一句话概括最小内核","contentMechanism":["内核成立原因1","原因2"],"hook":"脚本钩子","emotionalDriver":"情绪驱动","conversionMechanism":"转化机制"},"narrative":[{"segmentIndex":1,"label":"剧情阶段","purpose":"阶段作用"}],"replication":{"mustKeep":["必须保留"],"replaceable":["可替换"],"bonus":["加分项"],"avoid":["不适合"]}}。\n视频信息：${factsSnapshot?.width || 0}×${factsSnapshot?.height || 0}，${Math.round(factsSnapshot?.duration || 0)}秒。\nASR 逐句时间轴：${JSON.stringify(compactSentences)}\n画面候选板块：${JSON.stringify(compactSegments)}\n完整转写：${String(transcriptText || "").slice(0, 12000)}`,
       attachments: keyframeAttachments,
       model: provider.defaultModel,
       temperature: "0.2",
@@ -2554,33 +2275,20 @@ function VideoBreakdown({ notify, currentUser }) {
     }
     const parsed = parseBreakdownJson(responseText);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { segments: mappedSegments, knowledge: fallbackKnowledge, modelAnalysis: null };
+      return { segments: mappedSegments, modelAnalysis: null };
     }
-    const parsedSegments = Array.isArray(parsed.segments)
-      ? parsed.segments.filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry))
+    const parsedSections = Array.isArray(parsed.sections)
+      ? parsed.sections.filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry))
       : [];
-    const nextSegments = mappedSegments.map((item, index) => {
-      const next = parsedSegments.find((entry) => Number(entry.index) === index + 1) || parsedSegments[index];
-      return next ? {
-        ...item,
-        title: String(next.title || item.title).slice(0, 80),
-        tag: String(next.tag || item.tag).slice(0, 16),
-        summary: String(next.summary || item.summary).slice(0, 1600),
-        purpose: String(next.purpose || item.purpose).slice(0, 240),
-      } : item;
-    });
-    const knowledgeEntry = parsed.knowledge && typeof parsed.knowledge === "object" && !Array.isArray(parsed.knowledge) ? {
-      ...fallbackKnowledge,
-      title: String(parsed.knowledge.title || fallbackKnowledge.title).slice(0, 120),
-      summary: String(parsed.knowledge.summary || fallbackKnowledge.summary).slice(0, 2000),
-      purpose: String(parsed.knowledge.purpose || fallbackKnowledge.purpose).slice(0, 400),
-      tag: String(parsed.knowledge.tag || fallbackKnowledge.tag).slice(0, 32),
-    } : fallbackKnowledge;
-    const modelAnalysis = normalizeBreakdownModelAnalysis(parsed, factsSnapshot?.duration, mappedSegments);
-    if (!parsedSegments.length && !modelAnalysis) {
-      return { segments: mappedSegments, knowledge: fallbackKnowledge, modelAnalysis: null };
+    const regrouped = parsedSections.length
+      ? buildTranscriptSections(speechTimeline, parsedSections, factsSnapshot?.duration)
+      : [];
+    const nextSegments = attachRepresentativeFrames(regrouped.length ? regrouped : mappedSegments, visualFramesRef.current);
+    const modelAnalysis = normalizeBreakdownModelAnalysis(parsed, factsSnapshot?.duration, nextSegments);
+    if (!parsedSections.length && !modelAnalysis) {
+      return { segments: mappedSegments, modelAnalysis: null };
     }
-    return { segments: nextSegments, knowledge: knowledgeEntry, modelAnalysis };
+    return { segments: nextSegments, modelAnalysis };
   }
 
   async function startAiBreakdown() {
@@ -2604,17 +2312,17 @@ function VideoBreakdown({ notify, currentUser }) {
     setScanProgress(0);
     setAnalysisError("");
     appliedRunRef.current = "";
-    let scannedSegments = [];
+    let scannedFrames = [];
     try {
       const scanned = await scanLocalVideo(currentVideo, facts.duration, (progress) => {
         if (scanToken === scanTokenRef.current) setScanProgress(progress);
       });
       if (scanToken !== scanTokenRef.current || analysisToken !== analysisTokenRef.current || fileRef.current !== currentFile) return;
-      scannedSegments = scanned.length ? scanned : localBreakdownSegments(facts.duration);
+      scannedFrames = scanned;
     } catch (error) {
       if (scanToken !== scanTokenRef.current || analysisToken !== analysisTokenRef.current || fileRef.current !== currentFile) return;
-      scannedSegments = localBreakdownSegments(facts.duration);
-      setAnalysisError(`关键帧提取未完整，已使用时间骨架继续识别：${error.message}`);
+      scannedFrames = [];
+      setAnalysisError(`关键帧提取未完整，将继续按真实口播时间戳拆解：${error.message}`);
     } finally {
       if (scanToken === scanTokenRef.current) {
         setScanning(false);
@@ -2622,10 +2330,13 @@ function VideoBreakdown({ notify, currentUser }) {
       }
     }
     if (scanToken !== scanTokenRef.current || analysisToken !== analysisTokenRef.current || fileRef.current !== currentFile) return;
-    segmentsRef.current = scannedSegments;
-    setSegments(scannedSegments);
+    visualFramesRef.current = scannedFrames;
+    // Do not expose sampled frames as content sections. The section timeline
+    // is created only after timestamped ASR is available.
+    segmentsRef.current = [];
+    setSegments([]);
     setAnalysisStage("uploading");
-    void persistAnalysisRecord(scannedSegments, "", null, "none", facts, analysisToken, [], { analysisStage: "uploading", analysisStatus: "draft", analysisErrorCode: null, analysisErrorMessage: null, asrRunId: null });
+    void persistAnalysisRecord([], "", "none", facts, analysisToken, [], { analysisStage: "uploading", analysisStatus: "draft", analysisErrorCode: null, analysisErrorMessage: null, asrRunId: null });
     try {
       const result = await uploadBinary("/api/audio/transcriptions", currentFile, {
         "Content-Type": currentFile.type || "application/octet-stream",
@@ -2652,7 +2363,6 @@ function VideoBreakdown({ notify, currentUser }) {
       void persistAnalysisRecord(
         segmentsRef.current,
         transcriptRef.current,
-        null,
         transcriptSourceRef.current || "none",
         factsRef.current,
         analysisToken,
@@ -2680,7 +2390,6 @@ function VideoBreakdown({ notify, currentUser }) {
       void persistAnalysisRecord(
         segmentsRef.current,
         transcriptRef.current,
-        null,
         transcriptSourceRef.current || "none",
         factsRef.current,
         analysisToken,
@@ -2703,7 +2412,6 @@ function VideoBreakdown({ notify, currentUser }) {
       void persistAnalysisRecord(
         segmentsRef.current,
         transcriptRef.current,
-        null,
         transcriptSourceRef.current || "none",
         factsRef.current,
         analysisToken,
@@ -2718,16 +2426,21 @@ function VideoBreakdown({ notify, currentUser }) {
     setAnalysisStage("summarizing");
     const transcriptText = String(asrRun.transcriptText || "").trim();
     const factsSnapshot = factsRef.current || facts;
-    const currentSegments = segmentsRef.current.length ? segmentsRef.current : segments;
-    const baselineSegments = currentSegments.map((item) => ({ ...item }));
     const completionRevision = segmentEditRevisionRef.current;
     const timeline = normalizeTranscriptSegments(asrRun.segments, factsSnapshot?.duration);
-    const mappedSegments = segmentTranscript(
-      transcriptText,
-      timeline,
-      currentSegments,
-      factsSnapshot?.duration,
+    const sectionTimeline = timeline.length ? timeline : transcriptText ? [{
+      id: "transcript-full",
+      start: 0,
+      end: Math.max(.001, Number(factsSnapshot?.duration) || .001),
+      text: transcriptText,
+      timeUnit: "s",
+      estimated: true,
+    }] : [];
+    const mappedSegments = attachRepresentativeFrames(
+      buildTranscriptSections(sectionTimeline, [], factsSnapshot?.duration),
+      visualFramesRef.current,
     );
+    const baselineSegments = mappedSegments.map((item) => ({ ...item }));
     setTranscript(transcriptText);
     transcriptRef.current = transcriptText;
     setTranscriptSegments(timeline);
@@ -2739,14 +2452,13 @@ function VideoBreakdown({ notify, currentUser }) {
     void persistAnalysisRecord(
       mappedSegments,
       transcriptText,
-      null,
       "asr",
       factsSnapshot,
       analysisToken,
       timeline,
       { analysisStage: "analyzing", analysisStatus: "draft", analysisErrorCode: null, analysisErrorMessage: null, asrRunId: asrRun.id },
     );
-    summarizeBreakdown(mappedSegments, transcriptText, { analysisToken, sourceKey, factsSnapshot }).then(({ segments: analyzedSegments, knowledge: knowledgeEntry, modelAnalysis }) => {
+    summarizeBreakdown(mappedSegments, transcriptText, { analysisToken, sourceKey, factsSnapshot, speechTimeline: sectionTimeline }).then(({ segments: analyzedSegments, modelAnalysis }) => {
       if (!active || analysisToken !== analysisTokenRef.current || sourceKey !== fileKeyRef.current) return;
       // The text-model call can take long enough for an employee to edit a
       // title, summary, or purpose.  Merge against the latest refs so the
@@ -2763,9 +2475,9 @@ function VideoBreakdown({ notify, currentUser }) {
       // `null` is intentional here: a malformed/partial model response must
       // not leave an older model pass attached to this retry.  `undefined`
       // means "preserve previous" in buildBreakdownInsights.
-      void persistAnalysisRecord(mergedSegments, latestTranscript, knowledgeEntry, "asr", latestFacts, analysisToken, latestTimeline, { analysisStage: "ready", analysisStatus: "ready", analysisErrorCode: null, analysisErrorMessage: null, asrRunId: asrRun.id }, modelAnalysis ?? null);
+      void persistAnalysisRecord(mergedSegments, latestTranscript, "asr", latestFacts, analysisToken, latestTimeline, { analysisStage: "ready", analysisStatus: "ready", analysisErrorCode: null, analysisErrorMessage: null, asrRunId: asrRun.id }, modelAnalysis ?? null);
       setAnalysisStage("ready");
-      notify?.("真实口播转写与结构拆解已完成；确认整片方法后可在报告顶部保存到知识沉淀");
+      notify?.("真实口播转写与内容结构拆解已完成");
     }).catch((error) => {
       if (!active || analysisToken !== analysisTokenRef.current || sourceKey !== fileKeyRef.current || error?.code === "STALE_ANALYSIS") return;
       const latestSegments = segmentsRef.current.length ? segmentsRef.current : mappedSegments;
@@ -2773,40 +2485,15 @@ function VideoBreakdown({ notify, currentUser }) {
       const latestFacts = factsRef.current || factsSnapshot;
       const latestTranscript = transcriptRef.current || transcriptText;
       const latestTimeline = transcriptSegmentsRef.current.length ? transcriptSegmentsRef.current : timeline;
-      const fallback = {
-        id: `breakdown-${breakdownStableKey(fileRef.current) || "record"}`.slice(0, 180),
-        stableKey: breakdownStableKey(fileRef.current),
-        sourceName: fileRef.current?.name || "本地视频",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        title: `可复用视频结构 · ${fallbackSegments.length} 段`,
-        summary: fallbackSegments.map((item) => `${item.title}：${item.summary}`).join("\n").slice(0, 1600),
-        purpose: "基于真实转写复用口播节奏与信息结构",
-        overallLogic: "按时间顺序组织结果、证据、方法与行动收口",
-        hookPattern: "待人工补充整片钩子使用方式",
-        stylePattern: "待人工补充整片内容风格",
-        contentRoute: "结果 → 证据 → 方法 → 行动",
-        structurePattern: "按时间码复用已审核的整片结构",
-        audience: "待人工补充目标受众",
-        reuseConditions: "仅复用已核对证据且人工审核通过的整片方法",
-        scope: "video",
-        metadata: { scope: "video", knowledgeType: "video_method", sourceStableKey: breakdownStableKey(fileRef.current) },
-        tag: "转写结构",
-      };
       segmentsRef.current = fallbackSegments;
       setSegments(fallbackSegments);
-      void persistAnalysisRecord(fallbackSegments, latestTranscript, fallback, "asr", latestFacts, analysisToken, latestTimeline, { analysisStage: "ready", analysisStatus: "ready", analysisErrorCode: "TEXT_ANALYSIS_FAILED", analysisErrorMessage: `口播已识别，文本结构分析未完成：${breakdownErrorMessage(error)}`, asrRunId: asrRun.id }, null);
+      void persistAnalysisRecord(fallbackSegments, latestTranscript, "asr", latestFacts, analysisToken, latestTimeline, { analysisStage: "ready", analysisStatus: "ready", analysisErrorCode: "TEXT_ANALYSIS_FAILED", analysisErrorMessage: `口播已识别，文本结构分析未完成：${breakdownErrorMessage(error)}`, asrRunId: asrRun.id }, null);
       setAnalysisStage("ready");
       setAnalysisError(`口播已识别，文本结构分析未完成：${breakdownErrorMessage(error)}`);
       notify?.("口播转写已保存，文本结构可继续手动编辑");
     });
     return () => { active = false; };
   }, [asrRun?.id, asrRun?.taskStatus]);
-
-  async function copySegment(segment) {
-    const text = `${segment.title}\n${segment.summary}\n用途：${segment.purpose}\n标签：${segment.tag}`;
-    try { await navigator.clipboard.writeText(text); notify?.("拆解段落已复制，可粘贴到文本工具"); } catch { notify?.("复制失败，请手动选择文本"); }
-  }
 
   const analysisBusy = scanning || ["uploading", "transcribing", "summarizing", "analyzing"].includes(analysisStage);
   const analysisButtonLabel = analysisStage === "scanning" ? "正在识别镜头与关键帧"
@@ -2875,31 +2562,8 @@ function VideoBreakdown({ notify, currentUser }) {
   const insightGrounding = breakdownInsights?.analysisSource === "asr+text-model"
     ? "真实口播 + AI 分析 · 待人工校准"
     : breakdownInsights?.estimated ? "本地推断 · 待人工校准" : "已核对";
-  const selectionReference = insightReplication?.selectionReference || {};
-  const replicationAdvice = Array.isArray(insightReplication?.replicationAdvice)
-    ? insightReplication.replicationAdvice
-    : [];
-  const materialChecklist = Array.isArray(insightReplication?.materialChecklist)
-    ? insightReplication.materialChecklist.map((item) => typeof item === "string"
-      ? { name: item, purpose: "待人工补充用途", required: false }
-      : item).filter((item) => item?.name)
-    : [];
-  const insightArchitecture = breakdownInsights?.architecture || {};
-  const interfaceModules = ((Array.isArray(breakdownInsights?.interfaceModules) && breakdownInsights.interfaceModules.length
-    ? breakdownInsights.interfaceModules
-    : Array.isArray(insightArchitecture.modules) && insightArchitecture.modules.length ? insightArchitecture.modules : []))
-    .filter((item) => item && (item.label || item.id));
-  const applicationFlow = ((Array.isArray(breakdownInsights?.applicationFlow) && breakdownInsights.applicationFlow.length
-    ? breakdownInsights.applicationFlow
-    : Array.isArray(insightArchitecture.applicationFlow) && insightArchitecture.applicationFlow.length ? insightArchitecture.applicationFlow : []))
-    .filter((item) => item && (item.label || item.detail));
-  const signalValues = Object.values(breakdownInsights?.segmentSignals || {});
-  const reviewSummary = {
-    approved: signalValues.filter((item) => item.reviewStatus === "approved").length,
-    review: signalValues.filter((item) => !item.reviewStatus || item.reviewStatus === "review").length,
-    reconsider: signalValues.filter((item) => item.reviewStatus === "reconsider").length,
-    rejected: signalValues.filter((item) => item.reviewStatus === "rejected").length,
-  };
+  const semanticTimelineReady = segments.length > 0
+    && segments.every((segment) => String(segment?.boundarySource || "").startsWith("asr+semantic"));
 
   return <section className="video-breakdown-workspace">
     <aside className="video-breakdown-input">
@@ -2917,9 +2581,9 @@ function VideoBreakdown({ notify, currentUser }) {
       </section>
     </aside>
     <main className="video-breakdown-result">
-      <header className="breakdown-result-head"><div><span><FileImage/></span><div><h2>解析结果</h2><p>{segments.length ? `${segments.length} 个真实画面段 · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : file ? "视频已上传，点击 AI 深度解析后开始整体识别" : "等待上传视频"}</p></div></div><div className="breakdown-result-head-meta">{segments.length > 0 && <b>{analysisStage === "ready" ? "拆解已完成" : analysisStage === "failed" ? "分析失败，可重试" : "解析中"}</b>}{selectedHistoryRecord && <button type="button" className="breakdown-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}</div></header>
+      <header className="breakdown-result-head"><div><span><FileImage/></span><div><h2>解析结果</h2><p>{segments.length ? `${segments.length} 个${semanticTimelineReady ? "语义内容板块" : "历史拆解片段 · 重新解析后按语义板块更新"} · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : file ? "视频已上传，点击 AI 深度解析后开始整体识别" : "等待上传视频"}</p></div></div><div className="breakdown-result-head-meta">{segments.length > 0 && <b>{analysisStage === "ready" ? "拆解已完成" : analysisStage === "failed" ? "分析失败，可重试" : "解析中"}</b>}{selectedHistoryRecord && <button type="button" className="breakdown-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}</div></header>
       {history.length > 0 && <nav className="breakdown-history" aria-label="爆款视频拆解记录"><span><History/>拆解记录</span><div>{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={() => openHistory(record)}><b title={record.sourceName}>{record.sourceName}</b><small>{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</div></nav>}
-      {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>{file ? "视频已准备" : "等待视频素材"}</h3><p>{file ? "上传不会自动切分画面。点击左侧“AI 深度解析”后，系统才会统一进行语音识别、镜头切分、关键帧理解和文本结构分析。" : "上传一个本地视频，系统只会读取基础时长与画面尺寸。"}</p></div> : <div className="breakdown-result-scroll">
+      {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>{file ? "视频已准备" : "等待视频素材"}</h3><p>{file ? "上传不会自动切分画面。点击左侧“AI 深度解析”后，系统才会统一进行关键帧提取、带时间戳口播识别与语义板块分析。" : "上传一个本地视频，系统只会读取基础时长与画面尺寸。"}</p></div> : <div className="breakdown-result-scroll">
         <section className="breakdown-insight-report" aria-label="视频拆解报告">
           <article className="breakdown-kernel-card">
             <header><div><Sparkles/><div><b>最小内核</b><small>{transcriptSource === "asr" ? "已含真实口播文案" : "基于真实画面与时间码的结构推断"}</small></div></div><span>{insightGrounding}</span></header>
@@ -2930,7 +2594,7 @@ function VideoBreakdown({ notify, currentUser }) {
             {transcript ? <>
               <p>{transcript}</p>
               {transcriptSegments.length > 0 && <div className="breakdown-transcript-timeline" aria-label="逐句口播时间码">{transcriptSegments.map((item, index) => <button type="button" key={item.id || `${item.start}-${index}`} onClick={() => seekSegment(item)} title="定位到这句口播"><time>{breakdownClock(item.start)}–{breakdownClock(item.end)}</time><span>{item.text}</span></button>)}</div>}
-              {transcriptSource !== "asr" && <small className="breakdown-grounding-note">当前内容来自真实画面分段与规则推断，未读取原声；不会冒充视频口播。</small>}
+              {transcriptSource !== "asr" && <small className="breakdown-grounding-note">当前尚未获得真实 ASR 时间戳；不会把固定秒数采样冒充口播板块。</small>}
             </> : <p className="breakdown-script-placeholder">语音识别完成后，这里将按原口播顺序展示完整脚本与逐句时间码。</p>}
           </section>
           <section className="breakdown-strength-card">
@@ -2974,66 +2638,11 @@ function VideoBreakdown({ notify, currentUser }) {
               </article>
             </div>
           </section>
-          <section className="breakdown-architecture-section" aria-label="界面模块与应用方式">
-            <header className="breakdown-architecture-head">
-              <div><b>界面模块与应用方式</b><small>把一次视频拆解成生产、学习、样本和审核的可执行链路</small></div>
-              <span>{insightGrounding}</span>
-            </header>
-            <div className="breakdown-architecture-modules">
-              {interfaceModules.length ? interfaceModules.map((module, index) => <article className={`breakdown-architecture-module module-${module.id || index}`} key={module.id || `${module.label}-${index}`}>
-                <header><span>{String(index + 1).padStart(2, "0")}</span><div><b>{module.label || `模块 ${index + 1}`}</b><small>{module.summary || "待人工补充模块职责"}</small></div></header>
-                <div className="breakdown-architecture-items">{(Array.isArray(module.items) ? module.items : []).map((item, itemIndex) => <span key={`${item}-${itemIndex}`}>{item}</span>)}</div>
-                <p><strong>应用方式</strong>{module.application || "待人工补充应用方式"}</p>
-              </article>) : <p className="breakdown-insight-empty">扫描后补充界面模块</p>}
-            </div>
-            <div className="breakdown-application-flow">
-              <div className="breakdown-application-flow-title"><b>从拆解到复用</b><small>审核是回流前的闸门</small></div>
-              <div className="breakdown-application-flow-list">
-                {applicationFlow.length ? applicationFlow.map((item, index) => <div className="breakdown-application-step" key={`${item.step || index}-${item.label}`}>
-                  <span>{String(item.step || index + 1).padStart(2, "0")}</span>
-                  <div><b>{item.label || `步骤 ${index + 1}`}</b><p>{item.detail || "待人工补充"}</p><small>产出：{item.output || "待校准"}</small></div>
-                  {index < applicationFlow.length - 1 && <ArrowRight aria-hidden="true"/>}
-                </div>) : <p className="breakdown-insight-empty">待人工补充应用流程</p>}
-              </div>
-            </div>
-          </section>
-          <section className="breakdown-replication-section" aria-label="选品与复刻素材">
-            <header className="breakdown-replication-head">
-              <div><b>选品与复刻准备</b><small>把拆解结论变成下一条视频可以执行的素材清单</small></div>
-              <span>{reviewSummary.approved}/{segments.length || 0} 段已通过</span>
-            </header>
-            <div className="breakdown-replication-grid">
-              <article className="breakdown-selection-card">
-                <header><b>选品参考</b><small>优先选择能被镜头证明的卖点</small></header>
-                <dl>
-                  <div><dt>必须具备</dt><dd>{selectionReference.mustHave || "待人工补充"}</dd></div>
-                  <div><dt>建议强化</dt><dd>{selectionReference.strengthen || "待人工补充"}</dd></div>
-                  <div><dt>可选加分</dt><dd>{selectionReference.optional || "待人工补充"}</dd></div>
-                  <div className="avoid"><dt>不适合</dt><dd>{selectionReference.unsuitable || (insightReplication.avoid || []).join("；") || "待人工补充"}</dd></div>
-                </dl>
-              </article>
-              <article className="breakdown-material-card">
-                <header><b>AI 复刻需要的素材</b><small>先准备素材，再进入自动化生产</small></header>
-                <ul>
-                  {materialChecklist.length ? materialChecklist.map((item, index) => <li key={`${item.name}-${index}`}><span className={item.required ? "required" : "optional"}>{item.required ? "必需" : "可选"}</span><div><b>{item.name}</b><small>{item.purpose || "待人工补充用途"}</small></div></li>) : <li className="empty">待人工补充素材清单</li>}
-                </ul>
-              </article>
-            </div>
-            <div className="breakdown-replication-advice">
-              <div><b>复刻建议</b><small>审核通过后才回流知识规则</small></div>
-              <ol>{(replicationAdvice.length ? replicationAdvice : ["先保留时间顺序、证据关系和可验证触发点，再替换主体素材。"]).map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ol>
-            </div>
-          </section>
         </section>
-        <div className="breakdown-timeline-bar">{segments.map((segment) => <span key={segment.id} style={{ flex: Math.max(.5, segment.end - segment.start) }} title={`${breakdownClock(segment.start)} – ${breakdownClock(segment.end)}`}><i>{segment.title}</i></span>)}</div>
+        <nav className="breakdown-timeline-bar" aria-label="可点击的内容板块时间轴">{segments.map((segment) => <button type="button" key={segment.id} style={{ flex: Math.max(.5, segment.end - segment.start) }} title={`播放 ${breakdownClock(segment.start)} – ${breakdownClock(segment.end)}`} onClick={() => seekSegment(segment)}><i>{segment.title}</i><small>{breakdownClock(segment.start)}</small></button>)}</nav>
         <div className="breakdown-segment-list">{segments.map((segment, index) => {
           const signal = breakdownInsights?.segmentSignals?.[segment.id] || {};
-          const labels = signal.labels || {};
-          const expanded = expandedSegmentIds.has(segment.id);
-          const reviewStatus = signal.reviewStatus || "review";
-          const keepLevel = signal.keepLevel || "待校准";
-          const updateLabel = (name, value) => updateSegmentSignal(segment.id, `labels.${name}`, value);
-          return <article className={`breakdown-segment-card ${expanded ? "expanded" : ""}`} key={segment.id}>
+          return <article className="breakdown-segment-card" key={segment.id}>
             <button type="button" className="breakdown-segment-visual" onClick={() => seekSegment(segment)} title="播放这一段并定位到开始时间">
               {segment.thumbnail ? <img src={segment.thumbnail} alt={`第 ${index + 1} 段证据帧`}/> : <span><Eye/></span>}
               <b>{String(index + 1).padStart(2, "0")}</b><small>{breakdownClock(segment.start)}–{breakdownClock(segment.end)}</small><i><PlayCircle/></i>
@@ -3043,36 +2652,7 @@ function VideoBreakdown({ notify, currentUser }) {
               <label><span>画面 / 口播摘要</span><textarea value={segment.summary} onChange={(event) => updateSegment(segment.id, "summary", event.target.value)}/></label>
               <label><span>讲解目的</span><input value={segment.purpose} onChange={(event) => updateSegment(segment.id, "purpose", event.target.value)}/></label>
               <div className="breakdown-segment-facts"><span>镜头：{signal.continuity || "连续镜头"}</span><span>证据：{signal.evidence?.frameAvailable ? "关键帧已捕获" : "待补充"}</span><span>置信度：{signal.evidence?.confidence === "medium" ? "中" : "低"}</span></div>
-              {expanded && <div className="breakdown-signal-editor">
-                <label><span>第一眼画面</span><input value={signal.firstLook || ""} placeholder="例如：人物正面 + 产品近景" onChange={(event) => updateSegmentSignal(segment.id, "firstLook", event.target.value)}/></label>
-                <label><span>停留画面</span><input value={signal.holdVisual || ""} placeholder="例如：产品细节停留 2 秒" onChange={(event) => updateSegmentSignal(segment.id, "holdVisual", event.target.value)}/></label>
-                <label><span>触发条件</span><input value={signal.trigger || ""} placeholder="例如：第一句结果承诺 / 前后对比出现" onChange={(event) => updateSegmentSignal(segment.id, "trigger", event.target.value)}/></label>
-                <label><span>口播 / 文字证据</span><textarea value={signal.textEvidence || ""} placeholder={signal.spokenText ? signal.spokenText : "未转写时请人工补充证据"} onChange={(event) => updateSegmentSignal(segment.id, "textEvidence", event.target.value)}/></label>
-                <div className="breakdown-signal-label-grid">
-                  <label><span>主体</span><input value={labels.subject || ""} placeholder="人物 / 商品" onChange={(event) => updateLabel("subject", event.target.value)}/></label>
-                  <label><span>商品 / USP</span><input value={labels.product || ""} placeholder="卖点或差异" onChange={(event) => updateLabel("product", event.target.value)}/></label>
-                  <label><span>场景</span><input value={labels.scene || ""} placeholder="场景位置" onChange={(event) => updateLabel("scene", event.target.value)}/></label>
-                  <label><span>动作</span><input value={labels.action || ""} placeholder="展示 / 对比 / 操作" onChange={(event) => updateLabel("action", event.target.value)}/></label>
-                  <label><span>视觉风格</span><input value={labels.style || ""} placeholder="口播 / 近景 / 快切" onChange={(event) => updateLabel("style", event.target.value)}/></label>
-                  <label><span>人群 / 需求</span><input value={labels.audience || ""} placeholder="目标人群与需求" onChange={(event) => updateLabel("audience", event.target.value)}/></label>
-                </div>
-                <label><span>内容模型</span><input value={labels.contentModel || ""} placeholder="结果、证据、对比、CTA…" onChange={(event) => updateLabel("contentModel", event.target.value)}/></label>
-                <label><span>可复刻要素（用顿号分隔）</span><input value={(signal.replicableElements || []).join("、")} placeholder="人物、镜头、动作、商品" onChange={(event) => updateSegmentSignal(segment.id, "replicableElements", event.target.value.split(/[、,，]\s*/u).map((item) => item.trim()).filter(Boolean).slice(0, 12))}/></label>
-                <label><span>最小内核学习说明</span><textarea value={signal.kernelLearning || ""} placeholder="这个镜头为什么成立，替换主体时必须保留什么" onChange={(event) => updateSegmentSignal(segment.id, "kernelLearning", event.target.value)}/></label>
-                <label><span>审核备注</span><textarea value={signal.reviewNote || ""} placeholder="记录人工判断依据或待讨论问题" onChange={(event) => updateSegmentSignal(segment.id, "reviewNote", event.target.value)}/></label>
-              </div>}
             </div>
-            <footer>
-              <button type="button" className="breakdown-detail-toggle" onClick={() => toggleSegmentDetails(segment.id)}><ChevronDown className={expanded ? "rotated" : ""}/>{expanded ? "收起标签与证据" : "标签与证据"}</button>
-              <label className="breakdown-keep-select"><span>复刻判断</span><select value={keepLevel} onChange={(event) => updateSegmentSignal(segment.id, "keepLevel", event.target.value)}><option value="待校准">待校准</option><option value="必须保留">必须保留</option><option value="可替换">可替换</option><option value="加分">加分</option><option value="不适合">不适合</option></select></label>
-              <div className="breakdown-review-actions" role="group" aria-label={`第 ${index + 1} 段审核状态`}>
-                <button type="button" className={reviewStatus === "review" ? "active" : ""} onClick={() => updateSegmentSignal(segment.id, "reviewStatus", "review")}>待讨论</button>
-                <button type="button" className={reviewStatus === "approved" ? "active approved" : "approved"} onClick={() => updateSegmentSignal(segment.id, "reviewStatus", "approved")}><Check/>通过</button>
-                <button type="button" className={reviewStatus === "reconsider" ? "active reconsider" : "reconsider"} onClick={() => updateSegmentSignal(segment.id, "reviewStatus", "reconsider")}>复议</button>
-                <button type="button" className={reviewStatus === "rejected" ? "active rejected" : "rejected"} onClick={() => updateSegmentSignal(segment.id, "reviewStatus", "rejected")}><X/>不符合</button>
-              </div>
-              <div className="breakdown-card-actions"><button type="button" onClick={() => copySegment(segment)}><Copy/>复制片段</button></div>
-            </footer>
           </article>;
         })}</div>
       </div>}

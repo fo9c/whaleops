@@ -212,6 +212,109 @@ export function normalizeTranscriptSegments(speechSegments, durationSeconds = 0)
     .slice(0, 500);
 }
 
+const SECTION_TRANSITION_PATTERN = /^(?:接下来|下面|然后|但是|不过|所以|因此|同时|另外|另一方面|反过来|最后|总结|第[一二三四五六七八九十\d]+|现在|那么|至于)/u;
+
+function median(values) {
+  const sorted = values.filter((value) => Number.isFinite(value)).sort((left, right) => left - right);
+  if (!sorted.length) return 0;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function fallbackSectionRanges(speech) {
+  if (!speech.length) return [];
+  if (speech.length === 1) return [{ startIndex: 0, endIndex: 0 }];
+  const gaps = speech.slice(0, -1)
+    .map((item, index) => Math.max(0, speech[index + 1].start - item.end))
+    .filter((gap) => gap > 0);
+  const pauseBoundary = Math.max(1.2, median(gaps) * 2.5);
+  const ranges = [];
+  let startIndex = 0;
+  for (let index = 0; index < speech.length - 1; index += 1) {
+    const next = speech[index + 1];
+    const gap = Math.max(0, next.start - speech[index].end);
+    const sentenceCount = index - startIndex + 1;
+    const sectionDuration = speech[index].end - speech[startIndex].start;
+    const hasLongPause = gap >= pauseBoundary;
+    const hasSemanticTurn = sentenceCount >= 2
+      && sectionDuration >= 4
+      && SECTION_TRANSITION_PATTERN.test(String(next.text || "").trim());
+    if (!hasLongPause && !hasSemanticTurn) continue;
+    ranges.push({ startIndex, endIndex: index });
+    startIndex = index + 1;
+  }
+  ranges.push({ startIndex, endIndex: speech.length - 1 });
+
+  // A tiny isolated sentence is usually a transcription fragment, not a
+  // meaningful content board. Merge it with its neighbour instead of
+  // exposing one card per ASR sentence.
+  return ranges.reduce((result, range) => {
+    const duration = speech[range.endIndex].end - speech[range.startIndex].start;
+    const sentenceCount = range.endIndex - range.startIndex + 1;
+    if (result.length && sentenceCount === 1 && duration < 2.5) {
+      result[result.length - 1].endIndex = range.endIndex;
+    } else {
+      result.push({ ...range });
+    }
+    return result;
+  }, []);
+}
+
+function validatedSectionRanges(sectionProposals, sentenceCount) {
+  const source = Array.isArray(sectionProposals) ? sectionProposals : [];
+  if (!source.length || sentenceCount <= 0) return null;
+  const ranges = [];
+  let expectedStart = 1;
+  for (const proposal of source) {
+    if (!proposal || typeof proposal !== "object" || Array.isArray(proposal)) return null;
+    const startSentenceIndex = Number(proposal.startSentenceIndex ?? proposal.start_sentence_index);
+    const endSentenceIndex = Number(proposal.endSentenceIndex ?? proposal.end_sentence_index);
+    if (!Number.isInteger(startSentenceIndex) || !Number.isInteger(endSentenceIndex)
+      || startSentenceIndex !== expectedStart || endSentenceIndex < startSentenceIndex
+      || endSentenceIndex > sentenceCount) return null;
+    ranges.push({ startIndex: startSentenceIndex - 1, endIndex: endSentenceIndex - 1, proposal });
+    expectedStart = endSentenceIndex + 1;
+  }
+  return expectedStart === sentenceCount + 1 ? ranges : null;
+}
+
+/**
+ * Convert sentence-level ASR timestamps into content-level sections.
+ *
+ * The model is allowed to group sentence indexes, but never invent seconds.
+ * Every final boundary is mapped back to the first and last real ASR
+ * sentence. Invalid, overlapping, incomplete or out-of-order model output is
+ * discarded and replaced by a conservative pause/topic-turn grouping.
+ */
+export function buildTranscriptSections(speechSegments, sectionProposals = [], durationSeconds = 0) {
+  const speech = normalizeTranscriptSegments(speechSegments, durationSeconds);
+  if (!speech.length) return [];
+  const proposed = validatedSectionRanges(sectionProposals, speech.length);
+  const ranges = proposed || fallbackSectionRanges(speech);
+  return ranges.map((range, index) => {
+    const proposal = range.proposal || {};
+    const first = speech[range.startIndex];
+    const last = speech[range.endIndex];
+    const summary = speech.slice(range.startIndex, range.endIndex + 1)
+      .map((item) => String(item.text || "").trim())
+      .filter(Boolean)
+      .join("");
+    return {
+      id: `section-${range.startIndex + 1}-${range.endIndex + 1}-${Math.round(first.start * 1000)}`,
+      start: first.start,
+      end: last.end,
+      startSentenceIndex: range.startIndex + 1,
+      endSentenceIndex: range.endIndex + 1,
+      sentenceIds: speech.slice(range.startIndex, range.endIndex + 1).map((item) => item.id),
+      title: String(proposal.title || `内容板块 ${String(index + 1).padStart(2, "0")}`).trim().slice(0, 80),
+      tag: String(proposal.tag || "内容").trim().slice(0, 16),
+      summary: String(proposal.summary || summary || "待人工补充").trim().slice(0, 1600),
+      purpose: String(proposal.purpose || "待 AI 结合上下文补充板块作用").trim().slice(0, 240),
+      boundarySource: proposed ? "asr+semantic-model" : "asr+semantic-fallback",
+    };
+  }).filter((section) => section.end > section.start);
+}
+
 const ANALYZED_SEGMENT_FIELDS = ["title", "tag", "summary", "purpose"];
 
 /**
