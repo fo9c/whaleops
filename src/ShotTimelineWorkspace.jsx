@@ -111,7 +111,7 @@ const STEP_LABELS = {
   keyframes: "为每个镜头提取代表画面",
   transcribing: "等待带时间码的语音识别",
   analyzing: "分批识别人、商品、动作、场景与画面文字",
-  synthesizing: "合并大片段并生成即梦提示词",
+  synthesizing: "合并大片段并生成仿制提示词",
 };
 
 function sumCost(pricing, duration, providerCalls) {
@@ -246,7 +246,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
       setStatus("synthesizing");
       setProgress(100);
       setResult(analysis);
-      setPrompt(analysis.jimengPrompt || "");
+      setPrompt(analysis.replicaPrompt || "");
       setStatus("completed");
       notify?.(`已识别 ${aligned.length} 个镜头，并合并为 ${analysis.sections?.length || 0} 个大片段`);
     } catch (error) {
@@ -259,7 +259,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
   const copyPrompt = async () => {
     if (!prompt) return;
     await navigator.clipboard.writeText(prompt);
-    notify?.("即梦提示词已复制");
+    notify?.("仿制提示词已复制");
   };
 
   const busy = !["idle", "completed", "failed"].includes(status);
@@ -302,14 +302,14 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
     </article>
 
     <article className="shot-test-output">
-      <header><div><span><Sparkles/></span><div><h2>即梦仿制提示词</h2><p>{result ? `${result.frameCount} 个镜头证据 · ${result.sections.length} 个大片段` : "等待完整识别结果"}</p></div></div><button type="button" disabled={!prompt} onClick={copyPrompt}><Clipboard/>复制完整提示词</button></header>
+      <header><div><span><Sparkles/></span><div><h2>仿制提示词</h2><p>{result ? `${result.frameCount} 个镜头证据 · ${result.sections.length} 个大片段` : "等待完整识别结果"}</p></div></div><button type="button" disabled={!prompt} onClick={copyPrompt}><Clipboard/>复制完整提示词</button></header>
       <div className="shot-result-scroll">
-        {!result ? <div className="shot-empty"><span><Images/></span><h3>{busy ? STEP_LABELS[status] : status === "failed" ? "本次识别没有完成" : "上传视频后开始识别"}</h3><p>{busy ? "镜头检测与语音识别先并行执行，再逐镜分析画面，最后生成大片段提示词。" : "结果将同时包含原片概括、大片段时间线、逐镜证据和可直接复制的即梦提示词。"}</p></div> : <>
+        {!result ? <div className="shot-empty"><span><Images/></span><h3>{busy ? STEP_LABELS[status] : status === "failed" ? "本次识别没有完成" : "上传视频后开始识别"}</h3><p>{busy ? "镜头检测与语音识别先并行执行，再逐镜分析画面，最后生成大片段提示词。" : "结果将同时包含原片概括、大片段时间线、逐镜证据和可直接复制的仿制提示词。"}</p></div> : <>
           <section className="shot-summary"><header><Layers3/><b>原片结构</b></header><p>{result.summary || "模型未返回结构概括"}</p></section>
           <section className="shot-sections"><header><div><h3>大片段时间线</h3><p>秒数由系统根据真实镜头边界映射</p></div><span>{result.sections.length} 段</span></header>
             {result.sections.map((section, index) => <article key={section.id}><header><i>{String(index + 1).padStart(2, "0")}</i><div><b>{section.title}</b><small>{formatTimelineTime(section.start)} — {formatTimelineTime(section.end)} · {section.shotIds.length} 个镜头</small></div></header><dl><div><dt>画面与动作</dt><dd>{section.visual || "未得到可靠画面描述"}</dd></div><div><dt>原始口播</dt><dd>{section.spokenText || "此片段没有可对齐的口播证据"}</dd></div>{section.onScreenText?.length > 0 && <div><dt>画面文字</dt><dd>{section.onScreenText.join(" ｜ ")}</dd></div>}<div><dt>分段提示词</dt><dd>{section.prompt || "—"}</dd></div></dl></article>)}
           </section>
-          <section className="shot-prompt-card"><header><div><h3>完整即梦提示词</h3><p>可以在识别结果上直接修改再复制</p></div><button type="button" onClick={copyPrompt}><Clipboard/>复制</button></header><textarea aria-label="完整即梦提示词" value={prompt} onChange={event => setPrompt(event.target.value)}/>{result.negativePrompt?.length > 0 && <div className="shot-negative"><b>禁止项</b><p>{result.negativePrompt.join("；")}</p></div>}</section>
+          <section className="shot-prompt-card"><header><div><h3>完整仿制提示词</h3><p>按原视频时间轴生成，可直接修改和复制</p></div><button type="button" onClick={copyPrompt}><Clipboard/>复制</button></header><textarea aria-label="完整仿制提示词" value={prompt} onChange={event => setPrompt(event.target.value)}/>{result.negativePrompt?.length > 0 && <div className="shot-negative"><b>禁止项</b><p>{result.negativePrompt.join("；")}</p></div>}</section>
           {(warning || result.evidenceWarnings?.length > 0) && <section className="shot-evidence-warning"><AlertTriangle/><div><b>证据边界</b>{warning && <p>{warning}</p>}{result.evidenceWarnings?.map((item, index) => <p key={index}>{item}</p>)}</div></section>}
           <section className="shot-evidence"><button type="button" onClick={() => setEvidenceOpen(value => !value)}><span><Eye/>逐镜证据 <small>{evidenceShots.length} 个</small></span><ChevronDown className={evidenceOpen ? "open" : ""}/></button>{evidenceOpen && <div className="shot-evidence-grid">{evidenceShots.map(shot => <article key={shot.id}>{shot.frame && <img src={shot.frame} alt={`镜头 ${shot.id} 代表画面`}/>}<div><header><b>{shot.id.replace("shot-", "镜头 ")}</b><small>{formatTimelineTime(shot.start)} — {formatTimelineTime(shot.end)}</small></header><p>{[shot.subject, shot.scene, shot.action].filter(Boolean).join("；") || "视觉证据不足"}</p>{shot.transcript && <q>{shot.transcript}</q>}{shot.onScreenText?.length > 0 && <em>OCR：{shot.onScreenText.join(" ｜ ")}</em>}</div></article>)}</div>}</section>
           <section className="shot-cost-card"><header><b>本次识别成本</b><strong>{actualCost?.total.toFixed(2)} 积分 ≈ ¥{actualCost?.total.toFixed(2)}</strong></header><div><span>语音识别</span><b>{actualCost?.audio.toFixed(2)} 积分</b><small>{duration.toFixed(1)} 秒，按后端最低计费单位</small></div><div><span>视觉分析与合成</span><b>{actualCost?.text.toFixed(2)} 积分</b><small>{result.providerCallCount - 1} 批视觉分析 + 1 次大片段合成</small></div><footer>1 积分 = 1 元；实际扣费以后端当前计价规则和已发起调用为准。</footer></section>

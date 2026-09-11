@@ -112,7 +112,7 @@ import {
 } from "./store.mjs";
 import { assetDownloadName, attachmentDisposition } from "./download-name.mjs";
 import { calculateCreditCost, publicCreditPricing, CREDIT_PRICING_VERSION, CREDIT_PRICING_SOURCE } from "./credit-pricing.mjs";
-import { enforceNoVisibleTextNegative, enforceNoVisibleTextPrompt } from "./shot-timeline-prompt.mjs";
+import { buildTimedReplicaPrompt, enforceNoVisibleTextNegative, enforceNoVisibleTextPrompt } from "./shot-timeline-prompt.mjs";
 
 const webDataCollector = createWebDataCollector({ dataDirectory: storageInfo.dataDirectory });
 const xiaohongshuWebCollector = createXiaohongshuWebCollector({ dataDirectory: storageInfo.dataDirectory });
@@ -2885,8 +2885,8 @@ async function analyzeShotTimelinePrompt(input, context) {
   const transcriptText = String(input.transcript || "").trim().slice(0, 30000);
   const synthesis = await invoke({
     conversationId: null,
-    systemPrompt: "你是电商短视频提示词编译器。必须保留证据中的人物、商品、场景、动作顺序和口播；不得把原话改写为建议文案。OCR 屏幕文字只允许保留在 onScreenText 证据字段中，绝对不能写入 section.prompt 或 jimengPrompt，也不能要求生成字幕、标题、价格、CTA、水印或任何可读字符。将相邻镜头按内容目的合并为 3–5 个大片段，不按平均时长切分。模型只返回镜头 ID，精确秒数由系统映射。输出合法 JSON。",
-    prompt: `请基于下列真实镜头证据生成“尽可能贴近原片”的即梦视频提示词。\n视频：${Number(input.width) || 0}×${Number(input.height) || 0}，${duration}秒。\n完整口播：${transcriptText || "未识别"}\n镜头证据：${JSON.stringify(analyzedShots)}\n要求：1.大片段必须覆盖所有镜头，严格按顺序且不重复；2.每段保留内部动作顺序；3.口播只引用证据，不生成“口播建议”；4.不把单帧无法确认的运镜当成事实；5.即梦提示词需含比例、时长、整体风格、分段动作和禁止项；6.固定使用纯画面规则：OCR 文字只作为证据展示，任何提示词均不得描述“出现/显示/叠加字幕或文字”，并明确禁止生成字幕、标题、价格文字、CTA、品牌水印及其他可读字符。\n输出严格 JSON：{"summary":"原片内容与结构概括","sections":[{"title":"大片段名称","shotIds":["shot-1"],"visual":"人物、场景和动作顺序","spokenText":"该片段对应原始口播","onScreenText":["原片OCR文字，仅作证据"],"prompt":"不含任何文字生成要求的纯视觉分段提示词"}],"jimengPrompt":"不含任何文字生成要求的一段完整即梦提示词","negativePrompt":["任何字幕或可读文字"],"evidenceWarnings":["证据不足项"]}。`,
+    systemPrompt: "你是电商短视频提示词编译器。必须保留证据中的人物、商品、场景、动作顺序和口播；不得把原话改写为建议文案。OCR 屏幕文字只允许保留在 onScreenText 证据字段中，绝对不能写入 section.prompt，也不能要求生成字幕、标题、价格、CTA、水印或任何可读字符。将相邻镜头按内容目的合并为 3–5 个大片段，不按平均时长切分。模型只返回镜头 ID，精确秒数和完整时间轴提示词由系统生成。输出合法 JSON。",
+    prompt: `请基于下列真实镜头证据生成“尽可能贴近原片”的视频仿制提示词。\n视频：${Number(input.width) || 0}×${Number(input.height) || 0}，${duration}秒。\n完整口播：${transcriptText || "未识别"}\n镜头证据：${JSON.stringify(analyzedShots)}\n要求：1.大片段必须覆盖所有镜头，严格按顺序且不重复；2.每段保留内部动作顺序，人物、商品、场景、构图和动作节奏必须与原视频一致；3.spokenText 必须使用对应镜头的原始口播，不改写、不扩写；4.不把单帧无法确认的运镜当成事实；5.固定使用纯画面规则：OCR 文字只作为证据展示，任何提示词均不得描述“出现/显示/叠加字幕或文字”，并明确禁止生成字幕、标题、价格文字、CTA、品牌水印及其他可读字符。\n输出严格 JSON：{"summary":"原片内容与结构概括","sections":[{"title":"大片段名称","shotIds":["shot-1"],"visual":"人物、场景和动作顺序","spokenText":"该片段对应的原始口播原文","onScreenText":["原片OCR文字，仅作证据"],"prompt":"与原片人物场景和动作一致、不含文字生成要求的纯视觉分段提示词"}],"negativePrompt":["任何字幕或可读文字"],"evidenceWarnings":["证据不足项"]}。`,
     attachments: [],
     model,
     temperature: "0.1",
@@ -2895,7 +2895,7 @@ async function analyzeShotTimelinePrompt(input, context) {
     responseFormat: "json_object",
     history: [],
   }, "prompt-synthesis");
-  const parsed = parseModelJson(synthesis.answer, "即梦提示词合并");
+  const parsed = parseModelJson(synthesis.answer, "仿制提示词合并");
   const shotMap = new Map(analyzedShots.map((shot) => [shot.id, shot]));
   const used = new Set();
   const sections = (Array.isArray(parsed?.sections) ? parsed.sections : []).slice(0, 8).map((section, index) => {
@@ -2915,6 +2915,7 @@ async function analyzeShotTimelinePrompt(input, context) {
       prompt: enforceNoVisibleTextPrompt(String(section.prompt || "").slice(0, 8000)),
     };
   }).filter(Boolean);
+  const replicaPrompt = buildTimedReplicaPrompt({ duration, width: input.width, height: input.height, sections });
   return {
     model,
     providerCallCount: batches.length + 1,
@@ -2922,7 +2923,7 @@ async function analyzeShotTimelinePrompt(input, context) {
     analyzedShots,
     summary: String(parsed?.summary || "").slice(0, 5000),
     sections,
-    jimengPrompt: enforceNoVisibleTextPrompt(String(parsed?.jimengPrompt || "").slice(0, 30000)),
+    replicaPrompt,
     negativePrompt: enforceNoVisibleTextNegative(Array.isArray(parsed?.negativePrompt) ? parsed.negativePrompt.map((item) => String(item || "").slice(0, 500)).filter(Boolean) : []),
     evidenceWarnings: Array.isArray(parsed?.evidenceWarnings) ? parsed.evidenceWarnings.map((item) => String(item || "").slice(0, 1000)).filter(Boolean).slice(0, 30) : [],
     operationIds: callIds,
