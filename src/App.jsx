@@ -120,14 +120,6 @@ const TOOL_GUIDES = {
       ["03", "核对并沉淀结果", "链接任务保留真实作品记录；爆款拆解保留时间轴、口播文案和关键帧，并自动生成知识复用记录。"],
     ],
   },
-  "shot-timeline-test": {
-    title: "镜头文案识别测试指南",
-    steps: [
-      ["01", "上传原始视频", "左侧上传本地视频，系统会读取真实时长并决定画面扫描频率。"],
-      ["02", "并行识别画面与语音", "相邻画面变化用于定位切镜点，语音识别同时返回带时间码的句子。"],
-      ["03", "复核镜头文案时间线", "右侧按镜头输出起止时间和对应口播；渐变、闪光和极短镜头需人工复核。"],
-    ],
-  },
 };
 
 function IconButton({ label, children, className = "", onClick }) {
@@ -1009,8 +1001,6 @@ function WorkspaceApp({ currentUser, onLogout }) {
           : ["数据工具 · 数据采集", "数据采集", "解析抖音等平台的真实视频链接，提取可播放视频与页面详情。"]
     : isSettings
       ? ["应用设置 · 本地模式", "设置", "统一管理模型服务商、API Key、默认模型和本地数据。"]
-      : isShotTimelineTest
-        ? ["功能测试 · 多模态时间轴", "镜头文案识别", "同时检测真实切镜边界与语音时间码，输出逐镜对齐的文案时间线。"]
       : isGenerate
         ? ["视频工具 · Developer Playground", "视频模型调用", "直接调用 Wan 3.0 原生异步 API，支持全模态输入、常用生产参数、任务轮询与本地资产归档。"]
         : isReplicate
@@ -1025,8 +1015,8 @@ function WorkspaceApp({ currentUser, onLogout }) {
 
   return <div className="app-shell">
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={setActiveTool} dataMode={dataMode} setDataMode={setDataMode} currentUser={currentUser} onLogout={onLogout}/>
-    <main className={`main-shell${isData && dataMode !== "knowledge" ? " data-collection-main" : ""}`}>
-      {(!isData || dataMode === "knowledge") && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
+    <main className={`main-shell${isData && dataMode !== "knowledge" ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}`}>
+      {!isShotTimelineTest && (!isData || dataMode === "knowledge") && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
       {visitedTools.has("text-chat") && <WorkspaceRoute active={isText}><TextWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("audio-transcription") && <WorkspaceRoute active={isAudioTranscription}><AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
