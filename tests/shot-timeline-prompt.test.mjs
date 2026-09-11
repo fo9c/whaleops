@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { aspectRatioLabel, buildTimedReplicaPrompt, enforceNoVisibleTextNegative, enforceNoVisibleTextPrompt, NO_VISIBLE_TEXT_PROMPT } from "../server/shot-timeline-prompt.mjs";
+import { aspectRatioLabel, buildTimedReplicaPrompt, enforceNoVisibleTextNegative, enforceNoVisibleTextPrompt, normalizeChineseVisualPrompt, NO_VISIBLE_TEXT_PROMPT } from "../server/shot-timeline-prompt.mjs";
 
 test("removes positive subtitle directions and appends the fixed no-text rule", () => {
   const result = enforceNoVisibleTextPrompt("人物拿起商品。画面叠加字幕“今日特价”。镜头缓慢推进。");
@@ -19,6 +19,15 @@ test("always includes one canonical no-visible-text negative item", () => {
   assert.deepEqual(result, ["画面抖动", "任何字幕、标题、价格文字、CTA、品牌水印或其他可读字符"]);
 });
 
+test("translates common visual terminology and removes remaining English", () => {
+  const result = normalizeChineseVisualPrompt("cinematic close-up，slow motion，人物拿起商品，soft light");
+  assert.match(result, /电影感特写/);
+  assert.match(result, /慢动作/);
+  assert.match(result, /人物拿起商品/);
+  assert.match(result, /柔光/);
+  assert.doesNotMatch(result, /[A-Za-z]/);
+});
+
 test("builds a complete time-ranged replica template with original speech and no subtitle direction", () => {
   const result = buildTimedReplicaPrompt({
     duration: 8.4,
@@ -26,7 +35,7 @@ test("builds a complete time-ranged replica template with original speech and no
     height: 1024,
     sections: [
       { start: 0, end: 3.2, title: "开场", prompt: "人物拿起商品。画面出现字幕“新品”。", spokenText: "这是今天的新品" },
-      { start: 3.2, end: 8.4, title: "演示", prompt: "人物按下开关，产品开始工作。", spokenText: "打开就能使用" },
+      { start: 3.2, end: 8.4, title: "演示", prompt: "wide shot，人物按下开关，产品开始工作，soft light。", spokenText: "打开就能使用" },
     ],
   });
   assert.match(result, /总时长 8\.4秒、画幅比例 9:16/);
@@ -37,6 +46,9 @@ test("builds a complete time-ranged replica template with original speech and no
   assert.doesNotMatch(result, /画面出现字幕“新品”/);
   assert.equal(result.split(NO_VISIBLE_TEXT_PROMPT).length - 1, 1);
   assert.doesNotMatch(result, /仅作为声音，不在画面显示/);
+  const visualLines = result.split("\n").filter((line) => line.startsWith("画面与动作："));
+  assert.equal(visualLines.length, 2);
+  visualLines.forEach((line) => assert.doesNotMatch(line, /[A-Za-z]/));
 });
 
 test("formats source dimensions as a reduced aspect ratio", () => {

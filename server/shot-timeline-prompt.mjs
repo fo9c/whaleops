@@ -11,6 +11,41 @@ export function removePositiveTextDirections(value) {
     .trim();
 }
 
+const CHINESE_VISUAL_TERM_REPLACEMENTS = [
+  [/depth[\s-]+of[\s-]+field/gi, "景深"],
+  [/tracking[\s-]+shot/gi, "跟拍镜头"],
+  [/medium[\s-]+shot/gi, "中景"],
+  [/close[\s-]+up/gi, "特写"],
+  [/wide[\s-]+shot/gi, "全景"],
+  [/slow[\s-]+motion/gi, "慢动作"],
+  [/soft[\s-]+light/gi, "柔光"],
+  [/warm[\s-]+tone/gi, "暖色调"],
+  [/high[\s-]+angle/gi, "俯拍"],
+  [/low[\s-]+angle/gi, "仰拍"],
+  [/push[\s-]+in/gi, "推镜头"],
+  [/handheld/gi, "手持摄影"],
+  [/cinematic/gi, "电影感"],
+  [/bokeh/gi, "背景虚化"],
+  [/pan/gi, "摇镜头"],
+  [/tilt/gi, "俯仰镜头"],
+];
+
+export function normalizeChineseVisualPrompt(value) {
+  let normalized = removePositiveTextDirections(value);
+  for (const [pattern, replacement] of CHINESE_VISUAL_TERM_REPLACEMENTS) {
+    normalized = normalized.replace(pattern, replacement);
+  }
+  normalized = normalized
+    .replace(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g, "")
+    .replace(/[ \t]+/g, " ")
+    .replace(/([\p{Script=Han}])\s+(?=[\p{Script=Han}])/gu, "$1")
+    .replace(/\s*([，。！？；：、])\s*/gu, "$1")
+    .replace(/([，。！？；：、])\1+/gu, "$1")
+    .replace(/^[\s,.;:!?，。！？；：、-]+|[\s,;:，；：、-]+$/gu, "")
+    .trim();
+  return normalized || "严格按照该时间段的原视频画面与动作复刻";
+}
+
 export function enforceNoVisibleTextPrompt(value) {
   const visualOnly = removePositiveTextDirections(value);
   if (!visualOnly) return NO_VISIBLE_TEXT_PROMPT;
@@ -54,7 +89,7 @@ export function buildTimedReplicaPrompt({ duration, width, height, sections } = 
     NO_VISIBLE_TEXT_PROMPT,
   ];
   for (const section of source) {
-    const visual = removePositiveTextDirections(section?.prompt || section?.visual || "") || "严格按照该时间段的原视频画面与动作复刻";
+    const visual = normalizeChineseVisualPrompt(section?.prompt || section?.visual || "");
     const spoken = String(section?.spokenText || "").trim();
     lines.push(
       `【${secondsLabel(section?.start)}–${secondsLabel(section?.end)}】${String(section?.title || "片段").trim()}`,
