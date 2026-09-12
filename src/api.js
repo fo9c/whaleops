@@ -416,23 +416,3 @@ export function uploadLongVideoProjectMedia(id, file, { role = "source", mediaId
   if (mediaId) headers["X-Long-Video-Media-Id"] = encodeURIComponent(mediaId);
   return uploadBinary(`/api/long-video/projects/${encodeURIComponent(id)}/upload`, file, headers);
 }
-
-export function getKnowledgeEntries({ limit = 100, status = "" } = {}) {
-  const query = new URLSearchParams({ limit: String(limit) });
-  if (status) query.set("status", status);
-  return apiRequest(`/api/video-breakdown/knowledge?${query.toString()}`);
-}
-
-export function saveKnowledgeEntry(entry) {
-  return apiRequest("/api/video-breakdown/knowledge", {
-    method: "POST",
-    body: JSON.stringify(entry),
-  });
-}
-
-export function updateKnowledgeEntryStatus(id, status) {
-  return apiRequest(`/api/video-breakdown/knowledge/${encodeURIComponent(id)}/status`, {
-    method: "PATCH",
-    body: JSON.stringify({ status }),
-  });
-}

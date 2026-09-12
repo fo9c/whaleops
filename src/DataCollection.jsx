@@ -47,18 +47,15 @@ import {
   getCollectorRecords,
   getCollectorWebLoginStatus,
   getAudioTranscriptionRun,
-  getKnowledgeEntries,
   getVideoBreakdownRecords,
   deleteCollectorRecord,
   deleteVideoBreakdownRecord,
   getProvider,
   parseCollectorUrl,
   resolveCollectorVideo,
-  saveKnowledgeEntry,
   saveVideoBreakdownRecord,
   startCollectorWebLogin,
   streamApiRequest,
-  updateKnowledgeEntryStatus,
   uploadBinary,
 } from "./api.js";
 import { CreditCostGroup } from "./credit-preview.jsx";
@@ -2854,108 +2851,6 @@ function VideoBreakdown({ notify, currentUser }) {
   </section>;
 }
 
-function KnowledgeLibrary({ notify, currentUser }) {
-  const ownerKey = String(currentUser?.id || "unbound");
-  const BREAKDOWN_RECORDS_STORAGE_KEY = scopedBreakdownKey("yingyan.video-breakdown.records", currentUser?.id);
-  const BREAKDOWN_KNOWLEDGE_STORAGE_KEY = scopedBreakdownKey("yingyan.video-breakdown.knowledge", currentUser?.id);
-  const [entries, setEntries] = useState(() => normalizeKnowledgeEntries(
-    readBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY),
-    readBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY),
-  ));
-  const [persistenceState, setPersistenceState] = useState("loading");
-  const [filter, setFilter] = useState("all");
-  const loadedOwnerKeyRef = useRef(null);
-  const statuses = [{ key: "all", label: "全部" }, { key: "approved", label: "通过" }, { key: "review", label: "待审核" }, { key: "reconsider", label: "复议" }, { key: "rejected", label: "不符合" }];
-  // Knowledge is a reusable method for the complete video. Segment-level
-  // drafts from older versions remain stored for audit, but are excluded from
-  // the library so a hook or opening beat can never appear as a knowledge item.
-  const videoEntries = entries.filter(isWholeVideoKnowledge);
-  const visible = videoEntries.filter((entry) => filter === "all" || (entry.status || "review") === filter);
-  useEffect(() => {
-    let active = true;
-    const ownerChanged = loadedOwnerKeyRef.current != null && loadedOwnerKeyRef.current !== ownerKey;
-    loadedOwnerKeyRef.current = ownerKey;
-    const localRecords = readBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY);
-    const localEntries = normalizeKnowledgeEntries(readBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY), localRecords);
-    if (ownerChanged) {
-      setEntries(localEntries);
-      setFilter("all");
-      setPersistenceState("loading");
-    }
-    (async () => {
-      try {
-        const payload = await getKnowledgeEntries({ limit: 200 });
-        if (!active) return;
-        let serverEntries = Array.isArray(payload?.entries) ? normalizeKnowledgeEntries(payload.entries, localRecords) : [];
-        let migrationRateLimited = false;
-        const serverById = new Map(serverEntries.map((entry) => [entry?.id, entry]));
-        const entriesToSync = localEntries.filter((entry) => {
-          if (!entry?.id) return false;
-          const remote = serverById.get(entry.id);
-          return !remote || knowledgeEntryTimestamp(entry) > knowledgeEntryTimestamp(remote);
-        });
-        if (entriesToSync.length) {
-          // Migrate one record at a time.  Local snapshots can contain many
-          // entries from older prototypes; firing all writes concurrently can
-          // trip the API's rate limiter even though this path never calls a
-          // model.  Keep failed items in the local fallback instead of
-          // retrying them in a tight loop.
-          const migration = await migrateBreakdownItems(
-            entriesToSync,
-            async (entry) => {
-              const saved = await saveKnowledgeEntry(entry);
-              return saved?.entry ? normalizeKnowledgeEntry(saved.entry, resolveKnowledgeSourceDuration(saved.entry, localRecords)) : null;
-            },
-            100,
-          );
-          const syncedIds = new Set(migration.items.map((entry) => entry?.id));
-          serverEntries = mergeKnowledgeEntries([...migration.items, ...serverEntries.filter((entry) => !syncedIds.has(entry?.id))], localEntries);
-          migrationRateLimited = migration.rateLimited;
-        }
-        serverEntries = normalizeKnowledgeEntries(mergeKnowledgeEntries(serverEntries, localEntries).slice(0, 200), localRecords);
-        setEntries(serverEntries);
-        writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, serverEntries);
-        setPersistenceState(migrationRateLimited ? "degraded" : "server");
-      } catch {
-        if (!active) return;
-        setPersistenceState("local");
-        setEntries(localEntries);
-      }
-    })();
-    return () => { active = false; };
-  }, [BREAKDOWN_KNOWLEDGE_STORAGE_KEY, ownerKey]);
-
-  const setStatus = async (id, status) => {
-    const now = new Date().toISOString();
-    const next = entries.map((entry) => entry.id === id ? { ...entry, status, reviewedAt: now, updatedAt: now } : entry);
-    setEntries(next);
-    writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, next);
-    try {
-      const payload = await updateKnowledgeEntryStatus(id, status);
-      if (payload?.entry) {
-        const persisted = normalizeKnowledgeEntry(payload.entry, resolveKnowledgeSourceDuration(payload.entry, readBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY)));
-        const synced = next.map((entry) => entry.id === id ? persisted : entry);
-        setEntries(synced);
-        writeBreakdownStorage(BREAKDOWN_KNOWLEDGE_STORAGE_KEY, synced);
-      }
-      setPersistenceState("server");
-    } catch (error) {
-      setPersistenceState((current) => current === "server" ? "degraded" : current);
-      notify?.(`状态已在本机更新，云端同步失败：${breakdownErrorMessage(error, "请求失败")}`);
-    }
-    notify?.("知识条目状态已更新");
-  };
-  const copy = async (entry) => {
-    try { await navigator.clipboard.writeText(`${entry.title}\n${entry.summary}\n用途：${entry.purpose || ""}`); notify?.("知识条目已复制"); } catch { notify?.("复制失败，请手动选择文本"); }
-  };
-  return <section className="knowledge-library">
-    <header className="knowledge-library-head"><div><span><Bookmark/></span><div><h2>知识沉淀</h2><p>每条知识对应一整条视频的方法论：钩子、风格、内容路线与可复用条件</p></div></div><div className="knowledge-library-head-meta"><b>{videoEntries.length} 条整片方法</b><small className={`breakdown-sync-state ${persistenceState}`}>{persistenceState === "server" ? "已同步" : persistenceState === "local" || persistenceState === "degraded" ? "本机暂存" : "同步中"}</small></div></header>
-    {(persistenceState === "degraded" || persistenceState === "local") && <p className="knowledge-sync-notice" role="status"><Info/>{persistenceState === "degraded" ? "云端同步暂时停止；本机记录仍保留。稍后可手动进入页面重试。" : "当前无法连接云端；本机记录仍保留。恢复连接后可重新进入页面同步。"}</p>}
-    <nav className="knowledge-filter" aria-label="知识审核状态">{statuses.map((item) => <button type="button" className={filter === item.key ? "active" : ""} key={item.key} onClick={() => setFilter(item.key)}>{item.label}<small>{item.key === "all" ? videoEntries.length : videoEntries.filter((entry) => (entry.status || "review") === item.key).length}</small></button>)}</nav>
-    {!visible.length ? <div className="knowledge-library-empty"><Bookmark/><h3>还没有整片视频方法</h3><p>拆解结果会保留可复用的方法草稿，待后续审核与沉淀流程确认后再进入这里。</p></div> : <div className="knowledge-library-grid">{visible.map((entry) => <article key={entry.id}><header><span>{entry.domain || "短视频运营"}</span><time>{formatDate(entry.createdAt, true)}</time></header><h3>{entry.title}</h3><div className="knowledge-attributes"><span>来源视频：{entry.sourceName || "本地视频"}</span><span>整体逻辑：{entry.overallLogic || "待补充"}</span><span>目标受众：{entry.audience || entry.targetSubject || "待补充"}</span><span>内容路线：{entry.contentRoute || entry.applicability || "待补充"}</span><span>整体风格：{entry.stylePattern || "待补充"}</span><span>整片钩子：{entry.hookPattern || "待补充"}</span><span>结构：{entry.structurePattern || "待补充"}</span></div><p>{entry.summary}</p><small className="knowledge-purpose">复用条件：{entry.reuseConditions || entry.reuseMethod || entry.purpose || "待补充"}</small><footer><span className={`knowledge-status-pill ${entry.status || "review"}`}>{entry.status === "approved" ? "通过" : entry.status === "reconsider" ? "复议" : entry.status === "rejected" ? "不符合" : "待审核"}</span><div><button type="button" onClick={() => setStatus(entry.id, "approved")}>通过</button><button type="button" onClick={() => setStatus(entry.id, "reconsider")}>复议</button><button type="button" onClick={() => setStatus(entry.id, "rejected")}>不符合</button><button type="button" onClick={() => copy(entry)}><Copy/>复制</button></div></footer></article>)}</div>}
-  </section>;
-}
-
 export function DataCollection({ notify, mode = "resolver", currentUser = null }) {
   const [url, setUrl] = useState(SAMPLE_URL);
   const [parsedTarget, setParsedTarget] = useState(null);
@@ -3438,7 +3333,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
           ? "已清除"
           : "未登录";
   return <section className="data-collection-shell">
-    {mode === "breakdown" ? <VideoBreakdown notify={notify} currentUser={currentUser}/> : mode === "knowledge" ? <KnowledgeLibrary notify={notify} currentUser={currentUser}/> : <section className="data-collection-layout">
+    {mode === "breakdown" ? <VideoBreakdown notify={notify} currentUser={currentUser}/> : <section className="data-collection-layout">
     <section className="data-input-panel">
       <header className="data-panel-head">
         <div><span><Link2 /></span><div><h2>链接解析</h2><p>按固定 URL 规则识别作品</p></div></div>

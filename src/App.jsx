@@ -1,6 +1,6 @@
 import { Component, useEffect, useRef, useState } from "react";
 import {
-  AudioLines, BadgeCheck, Bookmark, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
+  AudioLines, BadgeCheck, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
   CircleHelp, Download, FolderOpen,
   Database,
   GripVertical, House, Image, Layers3, List, Maximize2, MoreHorizontal, Pause, Scissors,
@@ -205,7 +205,6 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
         {expanded && dataOpen && <div className="nav-children">
           <button className={activeTool === "data-collect" && dataMode === "resolver" ? "active" : ""} aria-label="数据采集" title="数据采集" onClick={() => { setDataMode("resolver"); setActiveTool("data-collect"); }}><Download/><span>数据采集</span></button>
           <button className={activeTool === "data-collect" && dataMode === "breakdown" ? "active" : ""} aria-label="爆款视频拆解" title="爆款视频拆解" onClick={() => { setDataMode("breakdown"); setActiveTool("data-collect"); }}><Scissors/><span>爆款视频拆解</span></button>
-          <button className={activeTool === "data-collect" && dataMode === "knowledge" ? "active" : ""} aria-label="知识沉淀" title="知识沉淀" onClick={() => { setDataMode("knowledge"); setActiveTool("data-collect"); }}><Bookmark/><span>知识沉淀</span></button>
         </div>}
         <button className={`nav-item nav-section ${activeTool === "shot-timeline-test" ? "section-active" : ""}`} aria-label="功能测试" title="功能测试" aria-expanded={expanded && testOpen} onClick={() => toggleSection(setTestOpen)}><ScanSearch/><span>功能测试</span><ChevronDown className="nav-tail"/></button>
         {expanded && testOpen && <div className="nav-children">
@@ -914,7 +913,7 @@ function readWorkspaceSession(userId) {
     const stored = JSON.parse(window.sessionStorage.getItem(workspaceSessionKey(userId)) || "{}");
     return {
       activeTool: WORKSPACE_TOOL_IDS.has(stored.activeTool) ? stored.activeTool : "generate",
-      dataMode: ["resolver", "breakdown", "knowledge"].includes(stored.dataMode) ? stored.dataMode : "resolver",
+      dataMode: ["resolver", "breakdown"].includes(stored.dataMode) ? stored.dataMode : "resolver",
     };
   } catch {
     return { activeTool: "generate", dataMode: "resolver" };
@@ -956,6 +955,10 @@ function WorkspaceApp({ currentUser, onLogout }) {
   useEffect(() => () => {timers.current.forEach(clearTimeout); clearTimeout(timers.current.toast);}, []);
 
   useEffect(() => {
+    if (!["resolver", "breakdown"].includes(dataMode)) {
+      setDataMode("resolver");
+      return;
+    }
     setVisitedTools((current) => current.has(activeTool) ? current : new Set([...current, activeTool]));
     try {
       window.sessionStorage.setItem(workspaceSessionKey(currentUser?.id), JSON.stringify({ activeTool, dataMode }));
@@ -996,9 +999,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
     : isData
       ? dataMode === "breakdown"
         ? ["数据工具 · 爆款拆解", "爆款视频拆解", ""]
-        : dataMode === "knowledge"
-          ? ["数据工具 · 知识沉淀", "知识沉淀", "审核并沉淀爆款视频拆解中的可复用内容方法。"]
-          : ["数据工具 · 数据采集", "数据采集", "解析抖音等平台的真实视频链接，提取可播放视频与页面详情。"]
+        : ["数据工具 · 数据采集", "数据采集", "解析抖音等平台的真实视频链接，提取可播放视频与页面详情。"]
     : isSettings
       ? ["应用设置 · 本地模式", "设置", "统一管理模型服务商、API Key、默认模型和本地数据。"]
       : isGenerate
@@ -1015,8 +1016,8 @@ function WorkspaceApp({ currentUser, onLogout }) {
 
   return <div className="app-shell">
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={setActiveTool} dataMode={dataMode} setDataMode={setDataMode} currentUser={currentUser} onLogout={onLogout}/>
-    <main className={`main-shell${isData && dataMode !== "knowledge" ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}`}>
-      {!isShotTimelineTest && (!isData || dataMode === "knowledge") && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
+    <main className={`main-shell${isData ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}`}>
+      {!isShotTimelineTest && !isData && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
       {visitedTools.has("text-chat") && <WorkspaceRoute active={isText}><TextWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("audio-transcription") && <WorkspaceRoute active={isAudioTranscription}><AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
