@@ -15,6 +15,8 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 
 ## Durable product design decisions
 
+- 视频内容替换不显示页面顶部标题、说明和使用指南；每次进入（包括再次点击当前导航）默认展示已有灵感案例，不清空上传素材、草稿或任务。历史选择与提交才主动展示结果，后台任务刷新不得抢占灵感视图。
+
 - Keep one stable product shell across all current and future tools: global sidebar, page header, task-status pattern, typography, color, spacing, radii, and control language stay consistent.
 - Individual tools replace only the functional workspace: their inputs, settings, preview, timeline, and result states may differ without redesigning the entire application.
 - Use selected direction 3 as the visual source of truth: cold white and silver surfaces, near-black typography and primary actions, restrained cobalt-blue selection states, sparse borders, compact professional density, and no decorative purple AI gradients.

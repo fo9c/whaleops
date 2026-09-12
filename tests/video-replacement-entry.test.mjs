@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import puppeteer from 'puppeteer-core';
+import react from '@vitejs/plugin-react';
+import { createServer } from 'vite';
+
+test('replacement entry shows inspiration without discarding drafts or polling tasks', { timeout: 60000 }, async t => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'replacement-entry-'));
+  let browser, vite;
+  t.after(async () => { await browser?.close(); await vite?.close(); fs.rmSync(scratch, { recursive: true, force: true }); });
+  let refreshes = 0;
+  const run = { id: 'fixture-run', mode: 'replacement', taskStatus: 'RUNNING', prompt: '替换素材测试', parameters: {}, createdAt: new Date().toISOString() };
+  vite = await createServer({ configFile: false, cacheDir: path.join(scratch, 'vite'), plugins: [react(), {
+    name: 'isolated-api', configureServer(server) { server.middlewares.use((req, res, next) => {
+      if (!req.url.startsWith('/api/')) return next();
+      let value = {};
+      if (req.url === '/api/auth/session') value = { authenticated: true, user: { id: 'fixture-user', name: 'Test', role: 'admin', status: 'admin' } };
+      if (req.url === '/api/video-runs') value = { runs: [run] };
+      if (req.url.startsWith('/api/video-runs/')) { value = run; if (req.url.endsWith('/refresh')) refreshes++; }
+      res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(value));
+    }); },
+  }], server: { host: '127.0.0.1', port: 0, hmr: false }, logLevel: 'error' });
+  await vite.listen();
+  const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
+  browser = await puppeteer.launch({ executablePath: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', headless: true, userDataDir: path.join(scratch, 'browser'), args: ['--no-sandbox', '--disable-background-networking'] });
+  const page = await browser.newPage();
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.setRequestInterception(true);
+  page.on('request', req => req.url().startsWith(origin) || /^(data:|blob:)/.test(req.url()) ? req.continue() : req.abort());
+  await page.evaluateOnNewDocument(() => sessionStorage.setItem('yingyan.workspace-session.fixture-user', JSON.stringify({ activeTool: 'replicate' })));
+  await page.goto(origin);
+  await page.waitForSelector('.replacement-inspiration');
+  assert.equal(await page.$('.page-header'), null);
+  await page.type('.replacement-instruction-card textarea', '保留测试草稿');
+  await page.waitForSelector('.replacement-history-item');
+  await page.click('.replacement-history-item');
+  await page.waitForSelector('.replacement-run-detail');
+  const nav = async title => page.evaluate(title => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === title)?.click(), title);
+  await nav('视频内容替换');
+  await page.waitForSelector('.replacement-inspiration');
+  await nav('首页'); await nav('视频内容替换');
+  await page.waitForSelector('.replacement-inspiration');
+  assert.equal(await page.$eval('.replacement-instruction-card textarea', n => n.value), '保留测试草稿');
+  const before = refreshes;
+  await page.waitForFunction(() => !!document.querySelector('.replacement-inspiration'));
+  await new Promise(resolve => setTimeout(resolve, 16000));
+  assert.ok(refreshes > before, 'background polling continues');
+  assert.ok(await page.$('.replacement-inspiration'), 'polling does not steal the view');
+  assert.deepEqual(errors, []);
+});

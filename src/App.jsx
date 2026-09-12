@@ -444,7 +444,7 @@ function ReplacementPresetPopover({ type, value, onChange, sourceDimensions }) {
   </div>;
 }
 
-function VideoReplacementWorkspace({ notify }) {
+function VideoReplacementWorkspace({ notify, active, entryVersion }) {
   const [sourceFile, setSourceFile] = useState(null);
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceDuration, setSourceDuration] = useState(0);
@@ -470,7 +470,10 @@ function VideoReplacementWorkspace({ notify }) {
   const [submissionStage, setSubmissionStage] = useState("");
   const [submissionError, setSubmissionError] = useState("");
   const [deleting, setDeleting] = useState(false);
-  const [resultView, setResultView] = useState("result");
+  const [resultView, setResultView] = useState("inspiration");
+  useEffect(() => {
+    if (active) setResultView("inspiration");
+  }, [active, entryVersion]);
   const sourceInputRef = useRef(null);
   const replacementInputRef = useRef(null);
   const selectedRunIdRef = useRef(null);
@@ -489,7 +492,6 @@ function VideoReplacementWorkspace({ notify }) {
     selectedRunIdRef.current = nextRun.id || null;
     setRun(nextRun);
     setStatus(replacementVisualStatus(nextRun));
-    setResultView("result");
     if (!syncOutput) return;
     const parameters = nextRun.parameters || {};
     if (parameters.ratio) setRatio(parameters.ratio);
@@ -687,6 +689,7 @@ function VideoReplacementWorkspace({ notify }) {
     } catch (error) {
       setStatus("failed"); setSubmissionError(error.message || "视频替换任务创建失败"); notify(error.message);
     } finally { setBusy(false); setSubmissionStage(""); }
+    setResultView("result");
   }
 
   async function selectHistoryRun(historyRun) {
@@ -906,6 +909,11 @@ function WorkspaceRoute({ active, children }) {
   return <div className="workspace-route" style={{ display: active ? "contents" : "none" }} aria-hidden={!active}>{children}</div>;
 }
 
+  const [replacementEntryVersion, setReplacementEntryVersion] = useState(0);
+  function navigateTool(tool) {
+    if (tool === "replicate") setReplacementEntryVersion(value => value + 1);
+    setActiveTool(tool);
+  }
 function WorkspaceApp({ currentUser, onLogout }) {
   const [initialSession] = useState(() => readWorkspaceSession(currentUser?.id));
   const [expanded, setExpanded] = useState(true);
@@ -993,9 +1001,9 @@ function WorkspaceApp({ currentUser, onLogout }) {
         : ["视频工具 · 复刻工作台", "爆款视频复刻", "上传参考视频，智能拆解镜头并替换素材，一键生成同款视频。"];
 
   return <div className="app-shell">
-    <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={setActiveTool} dataMode={dataMode} setDataMode={setDataMode} currentUser={currentUser} onLogout={onLogout}/>
-    <main className={`main-shell${isData ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}${isOneClickRemake ? " one-click-remake-main" : ""}`}>
-      {!isShotTimelineTest && !isData && !isOneClickRemake && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
+    <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={navigateTool} dataMode={dataMode} setDataMode={setDataMode} currentUser={currentUser} onLogout={onLogout}/>
+    <main className={`main-shell${isData ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}${isOneClickRemake ? " one-click-remake-main" : ""}${isReplicate ? " video-replacement-main" : ""}`}>
+      {!isReplicate && !isShotTimelineTest && !isData && !isOneClickRemake && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
       {visitedTools.has("text-chat") && <WorkspaceRoute active={isText}><TextWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("audio-transcription") && <WorkspaceRoute active={isAudioTranscription}><AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
@@ -1008,7 +1016,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
       {visitedTools.has("shot-timeline-test") && <WorkspaceRoute active={isShotTimelineTest}><ShotTimelineWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("generate") && <WorkspaceRoute active={isGenerate}><VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
       {visitedTools.has("digital-human") && <WorkspaceRoute active={isDigitalHuman}><DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
-      {visitedTools.has("replicate") && <WorkspaceRoute active={isReplicate}><VideoReplacementErrorBoundary notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("replicate") && <WorkspaceRoute active={isReplicate}><VideoReplacementErrorBoundary notify={notify} active={isReplicate} entryVersion={replacementEntryVersion}/></WorkspaceRoute>}
       {visitedTools.has("one-click-remake") && <WorkspaceRoute active={isOneClickRemake}><OneClickRemakeWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openVideoGeneration={() => setActiveTool("generate")}/></WorkspaceRoute>}
       {!WORKSPACE_TOOL_IDS.has(activeTool) && <>
         <Stepper active={active} status={status}/>
