@@ -114,6 +114,7 @@ import { assetDownloadName, attachmentDisposition } from "./download-name.mjs";
 import { calculateCreditCost, publicCreditPricing, CREDIT_PRICING_VERSION, CREDIT_PRICING_SOURCE } from "./credit-pricing.mjs";
 import { buildTimedReplicaPrompt, enforceNoVisibleTextNegative, normalizeChineseVisualPrompt } from "./shot-timeline-prompt.mjs";
 import { normalizeRemakeRevision, REMAKE_REVISION_SYSTEM, remakeRevisionModelPrompt, finalizeRemakeRevision } from "./one-click-remake-revision.mjs";
+import { enforceRemakeNoSubtitles, sanitizeRemakeVisualText } from "./remake-prompt-policy.mjs";
 
 const webDataCollector = createWebDataCollector({ dataDirectory: storageInfo.dataDirectory });
 const xiaohongshuWebCollector = createXiaohongshuWebCollector({ dataDirectory: storageInfo.dataDirectory });
@@ -1511,9 +1512,9 @@ async function analyzeOneClickRemake(rawInput, { onCallStart = null } = {}) {
   const shots = Array.isArray(parsed.shots) ? parsed.shots.slice(0, 12).map((shot, index) => ({
     start: Math.max(0, Math.min(input.source.duration, Number(shot?.start) || 0)),
     end: Math.max(0, Math.min(input.source.duration, Number(shot?.end) || input.source.duration)),
-    purpose: String(shot?.purpose || `镜头节点${index + 1}`).trim(),
-    scene: String(shot?.scene || "").trim(),
-    visual: String(shot?.visual || shot?.action || "").trim(),
+    purpose: sanitizeRemakeVisualText(shot?.purpose) || `镜头节点${index + 1}`,
+    scene: sanitizeRemakeVisualText(shot?.scene),
+    visual: sanitizeRemakeVisualText(shot?.visual || shot?.action),
     spokenText: String(shot?.spokenText || "").trim(),
   })).filter((shot) => shot.end > shot.start) : [];
   if (!shots.length) throw apiError("模型没有返回可审核的镜头拆解，请重试", 502, "ONE_CLICK_ANALYSIS_EMPTY");
@@ -1526,7 +1527,7 @@ async function analyzeOneClickRemake(rawInput, { onCallStart = null } = {}) {
       shots,
       adaptedCopy: String(parsed.adaptedCopy || input.userCopy || input.transcript || "").trim(),
       riskNotes: Array.isArray(parsed.riskNotes) ? parsed.riskNotes.filter(Boolean).map(String).slice(0, 12) : [],
-      promptBase: String(parsed.promptBase || "").trim(),
+      promptBase: enforceRemakeNoSubtitles(parsed.promptBase),
     },
     model,
     usage: responsePayload.usage || null,
@@ -1539,9 +1540,11 @@ function buildVideoRequest(input, provider) {
   const model = typeof input.model === "string" ? input.model.trim() : "";
   if (!model) throw new Error("请输入视频模型 ID");
   const modelLimits = videoModelLimits(model);
-  const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
-  if (prompt.length > 20000) throw new Error("prompt 不能超过 20000 个字符");
   const mode = typeof input.mode === "string" ? input.mode : "text";
+  const rawPrompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
+  const prompt = mode === "one-click-remake" ? enforceRemakeNoSubtitles(rawPrompt) : rawPrompt;
+  if (prompt.length > 20000) throw new Error("prompt 不能超过 20000 个字符");
+  if (mode === "one-click-remake" && !prompt) throw new Error("一键做同款请先审核非空提示词");
   const region = typeof input.region === "string" ? input.region : "cn-beijing";
   const endpoints = videoEndpoints(provider, region);
   const media = normalizeVideoMedia(input);
@@ -1608,8 +1611,8 @@ function buildVideoRequest(input, provider) {
     ratio,
     duration,
     audio: typeof input.audio === "boolean" ? input.audio : true,
-    prompt_extend: typeof input.promptExtend === "boolean" ? input.promptExtend : true,
-    watermark: typeof input.watermark === "boolean" ? input.watermark : false,
+    prompt_extend: mode === "one-click-remake" ? false : typeof input.promptExtend === "boolean" ? input.promptExtend : true,
+    watermark: mode === "one-click-remake" ? false : typeof input.watermark === "boolean" ? input.watermark : false,
   };
   if (seed !== undefined) parameters.seed = seed;
   const payload = {
@@ -2826,6 +2829,7 @@ function sanitizePromptAnalysisShot(value, fallback) {
 
 async function analyzeShotTimelinePrompt(input, context) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw apiError("视频分析数据格式不正确", 400, "SHOT_ANALYSIS_INVALID");
+  const isRemake = input.workflowType === "one-click-remake";
   const duration = Math.max(.001, Math.min(3600, Number(input.duration) || 0));
   const rawShots = Array.isArray(input.shots) ? input.shots.slice(0, 120) : [];
   if (!duration || !rawShots.length) throw apiError("请先完成镜头检测", 400, "SHOT_ANALYSIS_EMPTY");
@@ -2889,7 +2893,7 @@ async function analyzeShotTimelinePrompt(input, context) {
   const transcriptText = String(input.transcript || "").trim().slice(0, 30000);
   const synthesis = await invoke({
     conversationId: null,
-    systemPrompt: "你是电商短视频提示词编译器。必须保留证据中的人物、商品、场景、动作顺序和口播；不得把原话改写为建议文案。visual 和 section.prompt 必须全部使用中文，景别、运镜、构图、光线和风格术语一律写成规范中文，不得使用英文缩写或英文镜头术语。OCR 屏幕文字只允许保留在 onScreenText 证据字段中，绝对不能写入 section.prompt，也不能要求生成字幕、标题、价格、行动号召、水印或任何可读字符。将相邻镜头按内容目的合并为 3–5 个大片段，不按平均时长切分。模型只返回镜头 ID，精确秒数和完整时间轴提示词由系统生成。输出合法 JSON。",
+    systemPrompt: "你是电商短视频提示词编译器。必须保留证据中的人物、商品、场景、动作顺序和口播；不得把原话改写为建议文案。visual 和 section.prompt 必须全部使用中文，景别、运镜、构图、光线和风格术语一律写成规范中文，不得使用英文缩写或英文镜头术语。OCR 屏幕文字只允许保留在 onScreenText 证据字段中，绝对不能写入 section.prompt，也不能要求生成字幕、标题、价格、行动号召、水印或任何可读字符。将相邻镜头按内容目的合并为 3–5 个大片段，不按平均时长切分。模型只返回镜头 ID，精确秒数和完整时间轴提示词由系统生成。输出合法 JSON。" + (isRemake ? " 参考关键帧中已经烧录的字幕、贴字和水印不属于视频生成参考内容；只可在OCR证据中记录，不可进入任何画面或生成提示词。保留商品本体的真实印刷标识，禁止的是后期字幕和文字层。" : ""),
     prompt: `请基于下列真实镜头证据生成“尽可能贴近原片”的视频仿制提示词。\n视频：${Number(input.width) || 0}×${Number(input.height) || 0}，${duration}秒。\n完整口播：${transcriptText || "未识别"}\n镜头证据：${JSON.stringify(analyzedShots)}\n要求：1.大片段必须覆盖所有镜头，严格按顺序且不重复；2.每段保留内部动作顺序，人物、商品、场景、构图和动作节奏必须与原视频一致；3.spokenText 必须使用对应镜头的原始口播，不改写、不扩写；4.不把单帧无法确认的运镜当成事实；5.visual 与 prompt 必须使用纯中文，所有景别、运镜、构图、光线和风格术语都写成规范中文，不出现英文缩写或英文镜头术语；6.固定使用纯画面规则：OCR 文字只作为证据展示，任何提示词均不得描述“出现/显示/叠加字幕或文字”，并明确禁止生成字幕、标题、价格文字、行动号召、品牌水印及其他可读字符。\n输出严格 JSON：{"summary":"原片内容与结构概括","sections":[{"title":"大片段名称","shotIds":["shot-1"],"visual":"纯中文的人物、场景和动作顺序","spokenText":"该片段对应的原始口播原文","onScreenText":["原片文字识别结果，仅作证据"],"prompt":"与原片人物场景和动作一致、不含文字生成要求的纯中文视觉分段提示词"}],"negativePrompt":["任何字幕或可读文字"],"evidenceWarnings":["证据不足项"]}。`,
     attachments: [],
     model,
@@ -2909,14 +2913,14 @@ async function analyzeShotTimelinePrompt(input, context) {
     if (!selected.length) return null;
     return {
       id: `section-${index + 1}`,
-      title: String(section.title || `片段 ${index + 1}`).slice(0, 120),
+      title: isRemake ? sanitizeRemakeVisualText(String(section.title || "").slice(0, 120)) || `片段 ${index + 1}` : String(section.title || `片段 ${index + 1}`).slice(0, 120),
       shotIds: ids,
       start: selected[0].start,
       end: selected.at(-1).end,
-      visual: normalizeChineseVisualPrompt(String(section.visual || "").slice(0, 5000)),
+      visual: normalizeChineseVisualPrompt(isRemake ? sanitizeRemakeVisualText(String(section.visual || "").slice(0, 5000)) : String(section.visual || "").slice(0, 5000)),
       spokenText: String(section.spokenText || "").slice(0, 8000),
       onScreenText: Array.isArray(section.onScreenText) ? section.onScreenText.map((item) => String(item || "").slice(0, 300)).filter(Boolean).slice(0, 40) : [],
-      prompt: normalizeChineseVisualPrompt(String(section.prompt || "").slice(0, 8000)),
+      prompt: normalizeChineseVisualPrompt(isRemake ? sanitizeRemakeVisualText(String(section.prompt || "").slice(0, 8000)) : String(section.prompt || "").slice(0, 8000)),
     };
   }).filter(Boolean);
   const replicaPrompt = buildTimedReplicaPrompt({ duration, width: input.width, height: input.height, sections });
@@ -2927,7 +2931,7 @@ async function analyzeShotTimelinePrompt(input, context) {
     analyzedShots,
     summary: String(parsed?.summary || "").slice(0, 5000),
     sections,
-    replicaPrompt,
+    replicaPrompt: isRemake ? enforceRemakeNoSubtitles(replicaPrompt) : replicaPrompt,
     negativePrompt: enforceNoVisibleTextNegative(Array.isArray(parsed?.negativePrompt) ? parsed.negativePrompt.map((item) => String(item || "").slice(0, 500)).filter(Boolean) : []),
     evidenceWarnings: Array.isArray(parsed?.evidenceWarnings) ? parsed.evidenceWarnings.map((item) => String(item || "").slice(0, 1000)).filter(Boolean).slice(0, 30) : [],
     operationIds: callIds,
@@ -2939,7 +2943,7 @@ async function reviseOneClickRemake(rawInput, context, onPrepared, onCallStart) 
   const model = input.model || getProvider().defaultModel || "qwen3.8-flash";
   onPrepared?.(input, model);
   if (!input.hasChanges) return {
-    prompt: input.prompt, sections: input.sections, copyText: input.transcript,
+    prompt: enforceRemakeNoSubtitles(input.prompt), sections: input.sections, copyText: input.transcript,
     changeSummary: [], model, usage: null, providerCallCount: 0, latencyMs: 0, requestId: null,
   };
   const image = input.changes.product?.image;

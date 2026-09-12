@@ -6,7 +6,8 @@ import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost, estimateCreditCost, useCreditPricing } from "./credit-preview.jsx";
 import { inspectSourceVideo, recognizeSourceVideo, recoverSourceFrames } from "./shot-recognition.js";
 import { shotAnalysisCallCount } from "./shot-timeline.js";
-import { REMAKE_VERSION, generationPrompt, generationReferences, hasReplacementChanges, outputRatio, replacementChanges, replacementSignature, revisionForStorage } from "./one-click-remake.js";
+import { REMAKE_VERSION, effectiveGenerationPrompt, generationPrompt, generationReferences, hasReplacementChanges, outputRatio, replacementChanges, replacementSignature, revisionForStorage, remakeAnalysisForUse } from "./one-click-remake.js";
+import { enforceRemakeNoSubtitles } from "../server/remake-prompt-policy.mjs";
 import "./one-click-remake.css";
 
 const STAGES = ["识别原片", "替换内容", "设置与生成"];
@@ -37,18 +38,21 @@ const MODELS = [
 
 function normalizeProject(value = {}) {
   const modern = value.workflowVersion === REMAKE_VERSION;
-  const analysis = modern ? value.analysis : null;
-  return {
+  const analysis = modern ? remakeAnalysisForUse(value.analysis) : null;
+  const next = {
     ...value, id: value.id || createClientId(), workflowType: "one-click-remake",
     title: value.title || value.source?.name || "新同款", createdAt: value.createdAt || new Date().toISOString(),
     status: value.status || "draft", stage: modern ? Math.min(3, Math.max(1, Number(value.stage) || 1)) : value.videoRunId ? 3 : 1,
     materials: value.materials || [], keyframeIds: value.keyframeIds || [], analysis,
     legacyAnalysis: value.legacyAnalysis || (modern ? null : value.analysis),
-    transcript: String(value.transcript || ""), basePrompt: modern ? value.basePrompt || analysis?.replicaPrompt || "" : "",
-    finalPrompt: String(value.finalPrompt || ""), errorMessage: value.errorMessage || "",
+    transcript: String(value.transcript || ""), basePrompt: modern ? enforceRemakeNoSubtitles(value.basePrompt || analysis?.replicaPrompt || "") : "",
+    finalPrompt: enforceRemakeNoSubtitles(value.finalPrompt), revision: revisionForStorage(value.revision), errorMessage: value.errorMessage || "",
     changes: { product: { enabled: false, description: "", materialId: "", ...value.changes?.product }, copy: { enabled: false, topic: "", productName: "", text: value.transcript || "", ...value.changes?.copy } },
     settings: { ratio: "adaptive", quality: "720P", audio: true, model: "wan3.0-video", duration: Math.min(30, Math.max(2, Math.round(value.source?.duration || 10))), ...value.settings },
   };
+  // Local policy upgrades do not invalidate an otherwise unchanged paid revision.
+  if (value.revisionSignature && value.revisionSignature === replacementSignature(value)) next.revisionSignature = replacementSignature(next);
+  return next;
 }
 function safePayload(project) {
   return JSON.parse(JSON.stringify(project, (key, value) => ["previewUrl", "file", "frame", "dataUrl"].includes(key) ? undefined : value));
@@ -137,6 +141,16 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   function saveDraft() {
     if (current.current && !taskLock.current) void persist(current.current).catch(error => notify?.(`保存失败：${error.message}`));
   }
+  function saveReviewedPrompt() {
+    const value = current.current;
+    if (!value || taskLock.current) return;
+    if (value.promptOverride != null) {
+      const clean = enforceRemakeNoSubtitles(value.promptOverride);
+      if (clean !== value.promptOverride) notify?.("已统一为无字幕提示词：口播仅用于声音，不复制参考图字幕");
+      edit({ promptOverride: clean });
+    }
+    saveDraft();
+  }
   function changeSettings(patch) {
     edit({ settings: { ...current.current.settings, ...patch }, promptOverride: null });
     saveDraft();
@@ -188,7 +202,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   async function loadRecord(item) {
     if (taskLock.current) return;
     await persistChain.current.catch(() => {});
-    setCurrent(normalizeProject(item)); setPreviewFile(files.current.get(`${item.id}:source`) || null);
+    setCurrent(normalizeProject({ ...item, promptOverride: item.promptOverride == null ? null : enforceRemakeNoSubtitles(item.promptOverride) })); setPreviewFile(files.current.get(`${item.id}:source`) || null);
     setRun(null); setHistoryOpen(false); setConfirmDelete(false); setProgress({ stage: "", value: 0 });
   }
   async function startNew() {
@@ -229,7 +243,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
         value = { ...value, source: { ...value.source, ...archive.project.source } };
       }
       await persist({ ...value, status: "analyzing", errorMessage: "" });
-      const result = await recognizeSourceVideo({ file, source: value.source, model: providerValue.defaultModel, valid: () => alive.current,
+      const result = await recognizeSourceVideo({ file, source: value.source, model: providerValue.defaultModel, workflowType: "one-click-remake", valid: () => alive.current,
         onProgress: (key, percent) => { if (alive.current) setProgress({ stage: key, value: percent }); },
       });
       if (!alive.current) return;
@@ -318,7 +332,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
       }
       const media = await Promise.all(refs.map(async item => ({ type: "reference_image", name: item.name, size: item.size,
         mimeType: item.mimeType || "image/jpeg", url: await imageData(await mediaBlob(item, value)) })));
-      const prompt = (value.promptOverride ?? generationPrompt(value)).trim();
+      const prompt = effectiveGenerationPrompt(value);
       if (!prompt || prompt.length > 20000) throw new Error("视频提示词需为 1–20000 字，请在右侧精简后重试");
       setBusy("正在创建视频任务");
       // Persist before the billable request: a lost response or reload must not
@@ -419,7 +433,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
         </>}
         {stage === 3 && <>
           {project.analysis ? <><div className="remake-output-choices"><Choice label="生成模型" value={project.settings.model} options={MODELS} disabled={Boolean(busy) || submitted} onChange={model => changeSettings({ model })}/><Choice label="视频画面比例" value={project.settings.ratio} options={RATIOS} ratio disabled={Boolean(busy) || submitted} onChange={ratio => changeSettings({ ratio })}/><Choice label="视频画质" value={project.settings.quality} options={QUALITIES} disabled={Boolean(busy) || submitted} onChange={quality => changeSettings({ quality })}/></div>
-          <label className="remake-duration"><span><b>视频时长</b><output>{project.settings.duration} 秒</output></span><input type="range" aria-label="视频时长" min="2" max="30" step="1" disabled={Boolean(busy) || submitted} value={project.settings.duration} onChange={event => changeSettings({ duration: Number(event.target.value) })}/><span className="remake-duration-marks"><small>2 秒</small><small>15 秒</small><small>30 秒</small></span></label><p className="remake-note">原片 {seconds(project.source?.duration)}；改变输出参数会重新整理最终提示词。</p>
+          <label className="remake-duration"><span><b>视频时长</b><output>{project.settings.duration} 秒</output></span><input type="range" aria-label="视频时长" min="2" max="30" step="1" disabled={Boolean(busy) || submitted} value={project.settings.duration} onChange={event => changeSettings({ duration: Number(event.target.value) })}/><span className="remake-duration-marks"><small>2 秒</small><small>15 秒</small><small>30 秒</small></span></label><p className="remake-note">原片 {seconds(project.source?.duration)}；改变输出参数会重新整理最终提示词。</p><p className="remake-note">固定无字幕：口播只用于声音，不复制参考图中的字幕、贴字或水印。</p>
           <label className="remake-toggle remake-audio"><span><b>同步音频</b><small>根据审核后的文案生成声音</small></span><input type="checkbox" role="switch" checked={project.settings.audio} disabled={Boolean(busy) || submitted} onChange={event => changeSettings({ audio: event.target.checked })}/></label><div className="remake-checklist"><Check/><span>{generationReferences(project).filter(item => item.purpose === "source").length} 张原片画面参考{target && project.changes.product.enabled ? " + 1 张目标产品图" : ""}</span></div><p className="remake-note">识别时分析全部镜头；生成时结合审核后的提示词与主要画面参考。</p></> : <p className="remake-note">这是旧版制作记录，生成结果可继续查看。重新识别原片后可使用新的制作流程。</p>}
           {project.videoRunId && <p className="remake-note">{statusLabel(project)}{project.videoTaskId ? ` · ${project.videoTaskId}` : ""}</p>}
         </>}
@@ -436,7 +450,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
         {resultMode ? <section className="remake-result-video">{project.status === "submitting" && !busy ? <div className="remake-empty"><span><TriangleAlert/></span><h3>提交状态待确认</h3><p>为避免重复扣费，已暂停再次提交。请到视频模型调用核对是否已经创建任务。</p><button type="button" className="remake-link" onClick={openVideoGeneration}>查看视频模型调用</button></div> : project.status === "completed" && resultUrl ? <video src={resultUrl} controls autoPlay muted playsInline/> : <div className="remake-empty"><span>{project.status === "failed" ? <TriangleAlert/> : <LoaderCircle className="rotating"/>}</span><h3>{project.status === "failed" ? "视频任务未完成" : "视频正在生成"}</h3><p>{project.status === "failed" ? project.errorMessage : "任务已保存，可以离开页面后从同款记录继续查看。"}</p></div>}{project.submittedPrompt && <details className="remake-evidence"><summary>本次生成提示词</summary><pre>{project.submittedPrompt}</pre></details>}</section> : !project?.analysis ? <div className="remake-empty"><span>{busy ? <LoaderCircle className="rotating"/> : <Layers3/>}</span><h3>{busy || "上传视频后开始识别"}</h3><p>先识别原片镜头与文案，再按需替换产品或主题，最后确认提示词并生成视频。</p></div> : <>
           {stage === 2 && <section className="remake-report-card"><header><FileText/><h3>原视频文案</h3></header><p className="remake-transcript">{project.transcript || "未识别到完整口播，可在左侧自行填写新文案。"}</p></section>}
           {stage === 3 && project.revision?.changeSummary && <section className="remake-report-card remake-summary"><header><Check/><h3>本次修改</h3></header><p>{Array.isArray(project.revision.changeSummary) ? project.revision.changeSummary.join("；") : project.revision.changeSummary}</p></section>}
-          <section className="remake-report-card remake-prompt"><header><h3>{stage === 3 ? "确认本次生成提示词" : "完整仿制提示词"}</h3><button type="button" onClick={async () => { try { await navigator.clipboard.writeText(prompt || ""); notify?.("提示词已复制"); } catch { notify?.("复制失败，请手动选择文字"); } }}><Copy/>复制</button></header>{stage === 3 ? <textarea aria-label="最终生成提示词" value={prompt} disabled={Boolean(busy)} onChange={event => edit({ promptOverride: event.target.value })} onBlur={saveDraft}/> : <pre>{prompt}</pre>}</section>
+          <section className="remake-report-card remake-prompt"><header><h3>{stage === 3 ? "确认本次生成提示词" : "完整仿制提示词"}</h3><button type="button" onClick={async () => { try { await navigator.clipboard.writeText(enforceRemakeNoSubtitles(prompt)); notify?.("提示词已复制"); } catch { notify?.("复制失败，请手动选择文字"); } }}><Copy/>复制</button></header>{stage === 3 ? <textarea aria-label="最终生成提示词" value={prompt} disabled={Boolean(busy)} onChange={event => edit({ promptOverride: event.target.value })} onBlur={saveReviewedPrompt}/> : <pre>{prompt}</pre>}</section>
           <details className="remake-evidence" open={stage === 1 ? true : undefined}><summary><Layers3/>原片结构与镜头证据</summary><p>{project.analysis.summary}</p>{(sections || []).map(section => {
             const frame = project.materials.find(item => section.shotIds?.includes(item.id));
             return <div className="remake-section" key={section.id}><button type="button" disabled={!sourceUrl || stage !== 1} aria-label={`跳转至 ${seconds(section.start)}`} onClick={() => { if (videoRef.current) { videoRef.current.currentTime = section.start; videoRef.current.play().catch(() => {}); } }}>{frame ? <ArchivedImage item={frame} alt={`${section.title}镜头画面`}/> : <Film/>}</button><div><header><b>{section.title}</b><small>{seconds(section.start)}–{seconds(section.end)}</small></header><p>{section.visual || section.prompt}</p>{section.spokenText && <q>{section.spokenText}</q>}</div></div>;

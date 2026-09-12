@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { revisionForStorage } from "../src/one-click-remake.js";
+import { enforceRemakeNoSubtitles } from "../server/remake-prompt-policy.mjs";
 
 const listen = (server) => new Promise((resolve, reject) => {
   server.once("error", reject);
@@ -72,7 +73,7 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
     } });
     assert.equal(result.status, 200);
     assert.equal(result.data.providerCallCount, 0);
-    assert.equal(result.data.prompt, baseInput.prompt);
+    assert.equal(result.data.prompt, enforceRemakeNoSubtitles(baseInput.prompt));
     assert.equal(result.data.copyText, originalText);
     assert.deepEqual(result.data.sections, sourceSections);
     assert.equal(calls.length, 0);

@@ -256,7 +256,7 @@ async function transcribeVideo(file, duration, asrModel, scope, setRunId) {
 }
 
 /** Shared real shot/ASR/visual pipeline. Uses its own decoder, never the preview. */
-export async function recognizeSourceVideo({ file, source, model, asrModel, onProgress, onEvidence, valid, signal }) {
+export async function recognizeSourceVideo({ file, source, model, asrModel, workflowType, onProgress, onEvidence, valid, signal }) {
   const scope = recognitionScope({ valid, signal });
   const update = (stage, value) => { scope.check(); onProgress?.(stage, value); };
   let decoder;
@@ -289,7 +289,7 @@ export async function recognizeSourceVideo({ file, source, model, asrModel, onPr
     update("analyzing", 0);
     const analysis = await request("/api/shot-timeline/analyze", {
       method: "POST",
-      body: JSON.stringify({ duration, width, height, model, transcript, shots: shots.map(({ id, start, end, text, frame }) => ({ id, start, end, transcript: text, frame })) }),
+      body: JSON.stringify({ duration, width, height, model, transcript, ...(workflowType ? { workflowType } : {}), shots: shots.map(({ id, start, end, text, frame }) => ({ id, start, end, transcript: text, frame })) }),
     }, scope, 240000);
     update("synthesizing", 100);
     return { analysis, shots, transcript, transcriptSegments, transcriptionRunId, warning, scanRate: visual.rate };

@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildTimedReplicaPrompt } from "../server/shot-timeline-prompt.mjs";
 import { normalizeRemakeRevision, finalizeRemakeRevision } from "../server/one-click-remake-revision.mjs";
-import { generationPrompt, generationReferences, hasReplacementChanges, outputRatio, replacementChanges, replacementSignature } from "../src/one-click-remake.js";
+import { effectiveGenerationPrompt, generationPrompt, generationReferences, hasReplacementChanges, outputRatio, replacementChanges, replacementSignature, remakeAnalysisForUse } from "../src/one-click-remake.js";
+import { REMAKE_NO_SUBTITLES_PROMPT } from "../server/remake-prompt-policy.mjs";
 
 function projectFixture() {
   const frames = Array.from({ length: 24 }, (_, index) => ({ id: `shot-${index + 1}`, time: index + .5, mediaPath: `/api/materials/shot-${index + 1}`, name: `shot-${index + 1}.jpg` }));
@@ -40,6 +41,8 @@ test("generation keeps the target first and uses at most ten ordered references 
   assert.equal(outputRatio(project), "16:9", "a portrait product picture cannot determine the output aspect ratio");
   assert.match(generationPrompt(project), /图1是本次目标产品的唯一外观参考/);
   assert.match(generationPrompt(project), /图2是原片/);
+  assert.match(generationPrompt(project), /不复制图片上的字幕、贴字和宣传文字层/);
+  assert.equal(generationPrompt(project).split("忽略画面上的字幕、贴字、标题和水印").length - 1, 9, "each original frame explicitly excludes overlay text");
 });
 
 test("hidden disabled replacements never enter the signature, image list, or generation prompt", () => {
@@ -109,4 +112,30 @@ test("missing optional target never crowds out existing source evidence or yield
   assert.deepEqual(references.map(item => item.id), ["shot-1", "shot-2"]);
   assert.ok(references.every(item => item.purpose === "source"));
   assert.doesNotMatch(generationPrompt(project), /唯一外观参考|图3/);
+});
+
+test("recognition and legacy reuse strip overlay directions but never rewrite OCR evidence or spoken copy", () => {
+  const project = projectFixture();
+  project.analysis.replicaPrompt += '\n底部白色中文字幕“点下方小黄车直接带走”。';
+  project.analysis.sections[0].prompt = '人物拿起产品，叠加促销字幕“今天特价”，镜头推进。';
+  project.analysis.sections[0].onScreenText = ["今天特价"];
+  project.analysis.sections[0].spokenText = "点下方小黄车直接带走";
+  const clean = remakeAnalysisForUse(project.analysis);
+  assert.doesNotMatch(clean.replicaPrompt, /底部白色中文字幕/);
+  assert.doesNotMatch(clean.sections[0].prompt, /叠加促销字幕|今天特价/);
+  assert.match(clean.sections[0].prompt, /人物拿起产品.*镜头推进/);
+  assert.equal(clean.sections[0].spokenText, "点下方小黄车直接带走");
+  assert.deepEqual(clean.sections[0].onScreenText, ["今天特价"]);
+  assert.match(project.analysis.replicaPrompt, /底部白色中文字幕/, "historical source data are not mutated");
+});
+
+test("final prompt policy covers editable overrides as well as generated prompts and preserves empty validation", () => {
+  const project = projectFixture();
+  project.promptOverride = '人物拿起产品，保留原片字幕。\n口播文案：“这个字幕软件很好用”';
+  const prompt = effectiveGenerationPrompt(project);
+  assert.doesNotMatch(prompt, /保留原片字幕/);
+  assert.match(prompt, /口播文案：“这个字幕软件很好用”/);
+  assert.ok(prompt.endsWith(REMAKE_NO_SUBTITLES_PROMPT));
+  assert.equal(effectiveGenerationPrompt({ ...project, promptOverride: "" }), "");
+  assert.ok(generationPrompt({ ...project, promptOverride: null }).endsWith(REMAKE_NO_SUBTITLES_PROMPT));
 });

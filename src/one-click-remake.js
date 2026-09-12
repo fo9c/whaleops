@@ -1,13 +1,34 @@
 import { aspectRatioLabel } from "../server/shot-timeline-prompt.mjs";
+import { enforceRemakeNoSubtitles, sanitizeRemakeVisualText } from "../server/remake-prompt-policy.mjs";
 
 export const REMAKE_VERSION = 2;
+
+export function remakeAnalysisForUse(analysis) {
+  if (!analysis) return analysis;
+  return {
+    ...analysis,
+    ...(analysis.replicaPrompt != null ? { replicaPrompt: enforceRemakeNoSubtitles(analysis.replicaPrompt) } : {}),
+    ...(analysis.prompt != null ? { prompt: enforceRemakeNoSubtitles(analysis.prompt) } : {}),
+    sections: (analysis.sections || []).map((section, index) => ({
+      ...section,
+      title: sanitizeRemakeVisualText(section.title) || `片段 ${index + 1}`,
+      visual: sanitizeRemakeVisualText(section.visual),
+      prompt: sanitizeRemakeVisualText(section.prompt),
+    })),
+  };
+}
+
+export function effectiveGenerationPrompt(project) {
+  return enforceRemakeNoSubtitles(project?.promptOverride ?? generationPrompt(project));
+}
 
 // Project records keep the reviewed content and call references. Provider usage
 // stays in server audit events, not inside the project document's token filter.
 export function revisionForStorage(result) {
   if (!result || typeof result !== "object") return null;
   const fields = ["prompt", "sections", "copyText", "changeSummary", "model", "operationId", "requestId", "providerCallCount", "latencyMs"];
-  return Object.fromEntries(fields.filter(key => result[key] !== undefined).map(key => [key, result[key]]));
+  const safe = Object.fromEntries(fields.filter(key => result[key] !== undefined).map(key => [key, result[key]]));
+  return remakeAnalysisForUse(safe);
 }
 
 export function replacementChanges(project) {
@@ -92,7 +113,7 @@ export function generationPrompt(project) {
   const refs = generationReferences(project);
   const product = replacementChanges(project).product;
   const roles = refs.map((item, i) => item.purpose === "product"
-    ? `图${i + 1}是本次目标产品的唯一外观参考，保持其形状、结构、颜色和材质。`
-    : `图${i + 1}是原片 ${seconds(item.time || 0)}秒附近的画面，参考未修改的人物、场景、构图和动作${product.enabled ? "，不要继承原产品外观" : ""}。`);
-  return `${timed}\n\n【生成参考素材】\n${roles.join("\n")}\n${product.enabled && product.description ? `新产品描述：${product.description}\n` : ""}以以上审核后的内容为准，仅替换明确指定的内容，保持其余信息与片段顺序。\n【输出设置】\n${duration}秒，${ratio}，${project.settings?.quality || "720P"}。${project.settings?.audio === false ? "不生成音频。" : "生成与审核后文案相匹配的同步音频。"}`;
+    ? `图${i + 1}是本次目标产品的唯一外观参考，保持其形状、结构、颜色和材质；不复制图片上的字幕、贴字和宣传文字层。`
+    : `图${i + 1}是原片 ${seconds(item.time || 0)}秒附近的画面，仅参考未修改的人物、场景、构图和动作${product.enabled ? "，不要继承原产品外观" : ""}；忽略画面上的字幕、贴字、标题和水印，不得复制到新视频。`);
+  return enforceRemakeNoSubtitles(`${timed}\n\n【生成参考素材】\n${roles.join("\n")}\n${product.enabled && product.description ? `新产品描述：${sanitizeRemakeVisualText(product.description)}\n` : ""}以以上审核后的内容为准，仅替换明确指定的内容，保持未修改的视觉主体、场景、动作与片段顺序；参考图上的后期文字层不属于保留内容。\n【输出设置】\n${duration}秒，${ratio}，${project.settings?.quality || "720P"}。${project.settings?.audio === false ? "不生成音频。" : "生成与审核后文案相匹配的同步音频，口播文案只用于发声。"}`);
 }

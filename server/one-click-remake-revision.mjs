@@ -1,4 +1,5 @@
 import { aspectRatioLabel, NO_VISIBLE_TEXT_PROMPT, normalizeChineseVisualPrompt } from "./shot-timeline-prompt.mjs";
+import { enforceRemakeNoSubtitles, sanitizeRemakeVisualText } from "./remake-prompt-policy.mjs";
 
 function invalid(message, status = 400, code = "ONE_CLICK_REVISION_INVALID") {
   return Object.assign(new Error(message), { statusCode: status, code });
@@ -38,9 +39,9 @@ export function normalizeRemakeRevision(raw = {}) {
     return {
       id, start, end,
       shotIds: section.shotIds.map((value) => text(value, "镜头标识", 80)),
-      title: text(section.title, "片段标题", 120) || `片段 ${index + 1}`,
-      visual: text(section.visual, "片段画面", 5000),
-      prompt: text(section.prompt, "片段提示词", 8000),
+      title: sanitizeRemakeVisualText(text(section.title, "片段标题", 120)) || `片段 ${index + 1}`,
+      visual: sanitizeRemakeVisualText(text(section.visual, "片段画面", 5000)),
+      prompt: sanitizeRemakeVisualText(text(section.prompt, "片段提示词", 8000)),
       spokenText: text(section.spokenText, "片段口播", 8000),
       onScreenText: Array.isArray(section.onScreenText) ? section.onScreenText.map((value) => text(value, "画面文字证据", 300)).slice(0, 40) : [],
     };
@@ -93,7 +94,7 @@ export function remakeRevisionModelPrompt(input) {
 1. 每个片段原样返回 id，不增减、不合并片段；start/end/shotIds 由系统保持，不要生成时间码。
 2. ${product ? "仅改产品及与新产品直接相关的动作，人物身份、场景、镜头节奏保留。逐段删除旧产品外观要求。图1若存在只提供产品身份，不提供人物或背景。" : "未修改产品：visual/prompt 原样返回，不改变人物、产品、场景、动作或构图。"}
 3. ${!copy ? "未修改文案：spokenText 原样返回。" : copy.manual ? "用户已手改全文：按原片各段内容功能分配新全文，各段 spokenText 按顺序拼接必须等于给定 text；不能删字、改字、添加说明或引号。text 为空表示全片不口播。" : "按新主题/产品名适配口播，信息推进与原文案一致，必须实际体现本次要求。"}
-4. visual/prompt 仅描述画面，使用中文镜头术语，不混入口播、时间表，不要求生成字幕或屏幕文字。保留原提示词中与本次替换不冲突的用户要求。
+4. visual/prompt 仅描述画面，使用中文镜头术语，不混入口播、时间表，不要求生成字幕或屏幕文字。参考图上已经存在的字幕、贴字和水印也不得保留或复制；它们只属于OCR证据。口播只通过声音呈现。保留原提示词中与本次替换及无字幕约定不冲突的用户要求。
 5. changeSummary 简要写出实际修改的项及方式；copyText 为完整最终口播，必须与各段 spokenText 顺序拼接一致。
 返回结构：{"sections":[{"id":"原片段id","visual":"修改后画面","prompt":"修改后画面提示词","spokenText":"该段最终口播"}],"copyText":"完整最终口播","changeSummary":["实际修改说明"]}`;
 }
@@ -112,8 +113,8 @@ export function finalizeRemakeRevision(input, parsed) {
   };
   const sections = input.sections.map((original) => {
     const revised = byId.get(original.id);
-    const visual = input.changes.product ? boundedResult(revised.visual, 5000, "画面描述") : original.visual;
-    const prompt = input.changes.product ? boundedResult(revised.prompt, 8000, "片段提示词") : original.prompt;
+    const visual = sanitizeRemakeVisualText(input.changes.product ? boundedResult(revised.visual, 5000, "画面描述") : original.visual);
+    const prompt = sanitizeRemakeVisualText(input.changes.product ? boundedResult(revised.prompt, 8000, "片段提示词") : original.prompt);
     if (input.changes.product && (!visual || !prompt)) fail("模型没有返回新的产品画面提示词，未应用修改，请重试");
     return {
       ...original, visual, prompt,
@@ -141,7 +142,7 @@ export function finalizeRemakeRevision(input, parsed) {
     `画面与动作：${normalizeChineseVisualPrompt(section.prompt || section.visual)}`,
     `口播文案：${section.spokenText ? `“${section.spokenText}”` : "无口播，保留环境声音"}`,
   );
-  const prompt = lines.join("\n");
+  const prompt = enforceRemakeNoSubtitles(lines.join("\n"));
   if (prompt.length > 20000) fail("修改后的提示词超过视频模型 20000 字上限，请精简产品描述或文案");
   return { prompt, sections, copyText, changeSummary };
 }

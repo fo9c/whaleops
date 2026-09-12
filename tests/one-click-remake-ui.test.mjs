@@ -8,6 +8,7 @@ import test from "node:test";
 import react from "@vitejs/plugin-react";
 import puppeteer from "puppeteer-core";
 import { createServer } from "vite";
+import { enforceRemakeNoSubtitles, REMAKE_NO_SUBTITLES_PROMPT } from "../server/remake-prompt-policy.mjs";
 
 // This is an explicitly isolated UI fixture. It never imports the application
 // backend or opens its database. All API and model responses exist only in this
@@ -20,8 +21,13 @@ const browserPath = [process.env.JINGYU_TEST_BROWSER,
 ].filter(Boolean).find(candidate => fs.existsSync(candidate));
 const transcript = "原片开场。原片产品介绍。原片行动号召。";
 const spoken = ["原片开场。", "原片产品介绍。", "原片行动号召。"];
-const basePrompt = "生成一条总时长 6秒、画幅比例 16:9 的仿制视频。\n【0秒–1秒】开场展示，口播：原片开场。\n【1秒–3秒】产品演示，口播：原片产品介绍。\n【3秒–6秒】效果收束，口播：原片行动号召。";
-const revisedPrompt = basePrompt.replace("原片产品介绍。", "银色保温杯让饮水更方便。");
+const basePrompt = "生成一条总时长 6秒、画幅比例 16:9 的仿制视频。\n【0秒–1秒】开场展示，口播：原片开场。\n画面与动作：产品居中，底部白色中文字幕“原片开场”。\n【1秒–3秒】产品演示，口播：原片产品介绍。\n【3秒–6秒】效果收束，口播：原片行动号召。";
+const revisedPrompt = `${basePrompt.replace("原片产品介绍。", "银色保温杯让饮水更方便。")}\n叠加中文字幕“银色保温杯”。`;
+
+function assertNoSubtitleDirections(prompt) {
+  assert.doesNotMatch(prompt, /底部白色中文字幕|叠加中文字幕|同步添加中文字幕/);
+  assert.equal(prompt.split(REMAKE_NO_SUBTITLES_PROMPT).length - 1, 1, "the explicit no-overlay rule is present exactly once");
+}
 
 async function bodyBytes(request) {
   const chunks = [];
@@ -145,7 +151,11 @@ test("one-click remake real browser: decode first, revise only changes, generate
     if (url.startsWith(origin) || /^(blob:|data:)/.test(url)) void request.continue();
     else { blocked.push(url); void request.abort(); }
   });
-  await page.evaluateOnNewDocument(() => sessionStorage.setItem("yingyan.workspace-session.fixture-user", JSON.stringify({ activeTool: "one-click-remake", dataMode: "resolver" })));
+  await page.evaluateOnNewDocument(() => {
+    sessionStorage.setItem("yingyan.workspace-session.fixture-user", JSON.stringify({ activeTool: "one-click-remake", dataMode: "resolver" }));
+    // Capture only this isolated browser's copy action; never touch the user's clipboard.
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async value => { window.__fixtureCopiedPrompt = value; } } });
+  });
   await page.goto(origin, { waitUntil: "networkidle0" });
   await page.waitForSelector(".remake-workspace");
   assert.equal(await page.$('[aria-label="长视频仿创"]'), null);
@@ -158,6 +168,14 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.equal(fixture.calls.filter(call => /transcriptions$|analyze$|revise$|tasks$/.test(call.route)).length, 0, "upload must not invoke any analysis or generation");
   assert.equal(fixture.media.size, 1, "upload archives source only, without extracting frames");
   await clickText(page, "识别并生成提示词");
+  await page.waitForFunction(() => document.querySelector(".remake-prompt pre")?.textContent.includes("原片行动号召。"));
+  const recognizedPrompt = await page.$eval(".remake-prompt pre", node => node.textContent);
+  assert.equal(recognizedPrompt, enforceRemakeNoSubtitles(basePrompt));
+  assertNoSubtitleDirections(recognizedPrompt);
+  for (const line of spoken) assert.ok(recognizedPrompt.includes(line), "recognition retains original spoken copy");
+  assert.match(recognizedPrompt, /产品居中/);
+  await clickText(page, "复制", ".remake-prompt");
+  assert.equal(await page.evaluate(() => window.__fixtureCopiedPrompt), recognizedPrompt, "copy uses the same sanitized recognition prompt shown on screen");
   await clickText(page, "下一步：选择替换内容");
   await waitStage(page, "替换内容");
   const visualCall = fixture.calls.find(call => call.route === "/api/shot-timeline/analyze");
@@ -174,7 +192,9 @@ test("one-click remake real browser: decode first, revise only changes, generate
   await clickText(page, "不替换，进入生成设置");
   await waitStage(page, "设置与生成");
   assert.equal(fixture.calls.filter(call => call.route.endsWith("/revise")).length, 0, "unchanged prefilled copy skips revision");
-  assert.match(await page.$eval('[aria-label="最终生成提示词"]', node => node.value), /原片产品介绍/);
+  const unchangedPrompt = await page.$eval('[aria-label="最终生成提示词"]', node => node.value);
+  assertNoSubtitleDirections(unchangedPrompt);
+  for (const line of spoken) assert.ok(unchangedPrompt.includes(line), "skipping revision keeps all original spoken copy");
   await clickText(page, "返回修改");
   await waitStage(page, "替换内容");
   await page.click('[aria-label="替换内容产品"]');
@@ -193,7 +213,7 @@ test("one-click remake real browser: decode first, revise only changes, generate
   await waitStage(page, "设置与生成");
   const revision = fixture.calls.filter(call => call.route.endsWith("/revise"));
   assert.equal(revision.length, 1);
-  assert.equal(revision[0].json.prompt, basePrompt);
+  assert.equal(revision[0].json.prompt, enforceRemakeNoSubtitles(basePrompt));
   assert.equal(revision[0].json.transcript, transcript);
   assert.equal(revision[0].json.changes.product.description, "银色保温杯，保持原片演示节奏");
   assert.match(revision[0].json.changes.product.image.dataUrl, /^data:image\/png;base64,/);
@@ -219,13 +239,22 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.match(generatedPrompt, /9:16/);
   assert.match(generatedPrompt, /1080P/);
   assert.match(generatedPrompt, /银色保温杯让饮水更方便/);
-  const finalPrompt = `${generatedPrompt}\n人工确认：杯子始终居中。`;
+  assertNoSubtitleDirections(generatedPrompt);
+  const manualPrompt = `${generatedPrompt}\n人工确认：杯子始终居中。\n同步添加中文字幕。`;
+  const finalPrompt = enforceRemakeNoSubtitles(manualPrompt);
   await inputText(page, "最终生成提示词", "");
   assert.equal(await page.$eval('[aria-label="最终生成提示词"]', node => node.value), "", "clearing the editor must not restore generated text");
   await clickText(page, "确认并生成视频");
   await page.waitForFunction(() => document.querySelector(".remake-error")?.textContent.includes("视频提示词"));
   assert.equal(fixture.calls.filter(call => call.route === "/api/videos/tasks").length, 0, "empty prompt must fail before any video submission");
-  await inputText(page, "最终生成提示词", finalPrompt);
+  await inputText(page, "最终生成提示词", manualPrompt);
+  const reviewedPrompt = await page.$eval('[aria-label="最终生成提示词"]', node => node.value);
+  assert.equal(reviewedPrompt, finalPrompt, "blur removes manual subtitle directions before the employee confirms the displayed prompt");
+  assertNoSubtitleDirections(reviewedPrompt);
+  assert.match(reviewedPrompt, /人工确认：杯子始终居中/);
+  for (const line of [spoken[0], "银色保温杯让饮水更方便。", spoken[2]]) assert.ok(reviewedPrompt.includes(line), "sanitizing manual edits preserves all approved spoken copy");
+  await clickText(page, "复制", ".remake-prompt");
+  assert.equal(await page.evaluate(() => window.__fixtureCopiedPrompt), reviewedPrompt, "copied generation prompt matches the visible reviewed prompt");
   const labelPositions = await page.$$eval(".remake-choice > button", buttons => buttons.map(button => button.querySelector("span:not(.aspect-ratio-glyph)").getBoundingClientRect().left));
   assert.ok(Math.max(...labelPositions) - Math.min(...labelPositions) <= 1, "ratio glyph and other output icons must use the same label alignment");
   await snapshot(page, "remake-step-3-desktop");
@@ -243,7 +272,8 @@ test("one-click remake real browser: decode first, revise only changes, generate
   await page.waitForFunction(() => document.querySelector(".remake-result-video")?.textContent.includes("视频正在生成"));
   await page.waitForFunction(() => document.querySelector(".remake-submit .remake-primary b")?.textContent === "视频生成中");
   const task = fixture.calls.find(call => call.route === "/api/videos/tasks");
-  assert.equal(task.json.prompt, finalPrompt);
+  assert.equal(task.json.prompt, reviewedPrompt, "actual video submission matches the visible and copied reviewed prompt");
+  assertNoSubtitleDirections(task.json.prompt);
   assert.equal(task.json.model, "wan3.0-video-prime");
   assert.equal(task.json.ratio, "9:16");
   assert.equal(task.json.resolution, "1080P");
