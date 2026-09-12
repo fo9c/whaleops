@@ -797,6 +797,42 @@ async function scanLocalVideo(video, durationSeconds, onProgress) {
   return frames;
 }
 
+async function captureMissingSegmentFrames(video, sections) {
+  const source = Array.isArray(sections) ? sections : [];
+  const missing = source.filter((section) => !section?.thumbnail);
+  if (!video || !missing.length) return source;
+  const frameWidth = 240;
+  const frameHeight = Math.max(90, Math.round(frameWidth * (video.videoHeight || 9) / Math.max(1, video.videoWidth || 16)));
+  const canvas = document.createElement("canvas");
+  canvas.width = frameWidth;
+  canvas.height = frameHeight;
+  const context = canvas.getContext("2d");
+  if (!context) return source;
+  const wasPaused = video.paused;
+  const originalTime = video.currentTime;
+  const thumbnails = new Map();
+  video.pause();
+  try {
+    for (const section of missing) {
+      const start = Math.max(0, Number(section.start) || 0);
+      const end = Math.max(start, Number(section.end) || start);
+      const evidenceTime = Number.isFinite(Number(section.evidenceFrameTime))
+        ? Number(section.evidenceFrameTime)
+        : start + Math.max(0, end - start) * .38;
+      await waitForVideoSeek(video, evidenceTime);
+      context.drawImage(video, 0, 0, frameWidth, frameHeight);
+      thumbnails.set(section.id, {
+        thumbnail: canvas.toDataURL("image/jpeg", .72),
+        evidenceFrameTime: Math.round(video.currentTime * 1000) / 1000,
+      });
+    }
+  } finally {
+    await waitForVideoSeek(video, originalTime).catch(() => {});
+    if (!wasPaused) video.play().catch(() => {});
+  }
+  return source.map((section) => thumbnails.has(section.id) ? { ...section, ...thumbnails.get(section.id) } : section);
+}
+
 function attachRepresentativeFrames(sections, frames) {
   const candidates = Array.isArray(frames) ? frames.filter((frame) => Number.isFinite(Number(frame?.time))) : [];
   if (!candidates.length) return sections;
@@ -859,6 +895,7 @@ const BREAKDOWN_RECORDS_STORAGE_KEY = "yingyan.video-breakdown.records";
 const BREAKDOWN_KNOWLEDGE_STORAGE_KEY = "yingyan.video-breakdown.knowledge";
 const BREAKDOWN_MEDIA_DB_NAME = "yingyan-video-breakdown-media";
 const BREAKDOWN_MEDIA_STORE_NAME = "videos";
+const BREAKDOWN_FRAME_STORE_NAME = "frames";
 
 function scopedBreakdownKey(base, ownerId) {
   // Local snapshots are not an authentication boundary. Namespacing them by
@@ -884,13 +921,80 @@ function writeBreakdownStorage(key, value) {
 function openBreakdownMediaDb() {
   if (typeof indexedDB === "undefined") return Promise.reject(new Error("当前环境不支持本地视频缓存"));
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(BREAKDOWN_MEDIA_DB_NAME, 1);
+    const request = indexedDB.open(BREAKDOWN_MEDIA_DB_NAME, 2);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(BREAKDOWN_MEDIA_STORE_NAME)) request.result.createObjectStore(BREAKDOWN_MEDIA_STORE_NAME);
+      if (!request.result.objectStoreNames.contains(BREAKDOWN_FRAME_STORE_NAME)) request.result.createObjectStore(BREAKDOWN_FRAME_STORE_NAME);
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error("无法打开本地视频缓存"));
   });
+}
+
+async function cacheBreakdownFrames(stableKey, segments) {
+  const frames = (Array.isArray(segments) ? segments : []).filter((segment) => segment?.id && /^data:image\//i.test(segment?.thumbnail || ""));
+  if (!stableKey || !frames.length) return false;
+  let database;
+  try {
+    database = await openBreakdownMediaDb();
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(BREAKDOWN_FRAME_STORE_NAME, "readwrite");
+      const store = transaction.objectStore(BREAKDOWN_FRAME_STORE_NAME);
+      frames.forEach((segment) => store.put({
+        thumbnail: segment.thumbnail,
+        evidenceFrameTime: Number.isFinite(Number(segment.evidenceFrameTime)) ? Number(segment.evidenceFrameTime) : null,
+        cachedAt: new Date().toISOString(),
+      }, `${stableKey}:${segment.id}`));
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error("关键帧缓存失败"));
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    database?.close();
+  }
+}
+
+async function readCachedBreakdownFrames(stableKey, segments) {
+  const source = Array.isArray(segments) ? segments : [];
+  if (!stableKey || !source.length) return new Map();
+  let database;
+  try {
+    database = await openBreakdownMediaDb();
+    const entries = await Promise.all(source.map((segment) => new Promise((resolve) => {
+      const transaction = database.transaction(BREAKDOWN_FRAME_STORE_NAME, "readonly");
+      const request = transaction.objectStore(BREAKDOWN_FRAME_STORE_NAME).get(`${stableKey}:${segment.id}`);
+      request.onsuccess = () => resolve([segment.id, request.result || null]);
+      request.onerror = () => resolve([segment.id, null]);
+    })));
+    return new Map(entries.filter(([, frame]) => /^data:image\//i.test(frame?.thumbnail || "")));
+  } catch {
+    return new Map();
+  } finally {
+    database?.close();
+  }
+}
+
+async function deleteCachedBreakdownFrames(stableKey, segments) {
+  const source = Array.isArray(segments) ? segments : [];
+  if (!stableKey || !source.length) return false;
+  let database;
+  try {
+    database = await openBreakdownMediaDb();
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(BREAKDOWN_FRAME_STORE_NAME, "readwrite");
+      const store = transaction.objectStore(BREAKDOWN_FRAME_STORE_NAME);
+      source.forEach((segment) => store.delete(`${stableKey}:${segment.id}`));
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error("删除关键帧缓存失败"));
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    database?.close();
+  }
 }
 
 async function cacheBreakdownVideo(stableKey, file) {
@@ -1545,6 +1649,43 @@ function VideoBreakdown({ notify, currentUser }) {
     return true;
   }
 
+  function applyRecoveredSegmentFrames(nextSegments, stableKey, analysisToken) {
+    if (analysisToken !== analysisTokenRef.current || stableKey !== fileKeyRef.current) return false;
+    segmentsRef.current = nextSegments;
+    setSegments(nextSegments);
+    const nextHistory = historyRef.current.map((item) => item.stableKey === stableKey ? { ...item, segments: nextSegments } : item);
+    historyRef.current = nextHistory;
+    setHistory(nextHistory);
+    writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, nextHistory);
+    void cacheBreakdownFrames(mediaKey(stableKey), nextSegments);
+    return true;
+  }
+
+  async function restoreSegmentFrames() {
+    const video = videoRef.current;
+    const stableKey = fileKeyRef.current;
+    const analysisToken = analysisTokenRef.current;
+    const currentSegments = segmentsRef.current;
+    if (!video || !stableKey || !currentSegments.length || currentSegments.every((segment) => segment.thumbnail)) return;
+    const cached = await readCachedBreakdownFrames(mediaKey(stableKey), currentSegments);
+    if (analysisToken !== analysisTokenRef.current || stableKey !== fileKeyRef.current) return;
+    let nextSegments = currentSegments.map((segment) => {
+      const frame = cached.get(segment.id);
+      return !segment.thumbnail && frame ? { ...segment, ...frame } : segment;
+    });
+    if (nextSegments.some((segment) => !segment.thumbnail)) {
+      try {
+        nextSegments = await captureMissingSegmentFrames(video, nextSegments);
+      } catch {
+        // The archived source remains usable even if this browser cannot
+        // decode a particular frame. Keep the honest missing-frame state.
+      }
+    }
+    if (nextSegments.some((segment, index) => segment.thumbnail !== currentSegments[index]?.thumbnail)) {
+      applyRecoveredSegmentFrames(nextSegments, stableKey, analysisToken);
+    }
+  }
+
   // Reattach an ASR task that was persisted before a refresh or route change.
   // The task record is intentionally fetched by id (rather than trusting the
   // local snapshot) so a stale tab cannot resume another user's run.  The
@@ -1944,7 +2085,10 @@ function VideoBreakdown({ notify, currentUser }) {
     const currentFile = fileRef.current;
     if (!video || !currentFile || !Number.isFinite(video.duration)) return;
     const stableKey = `${currentFile.name}:${currentFile.size}:${currentFile.lastModified}`;
-    if (metadataKeyRef.current === stableKey) return;
+    if (metadataKeyRef.current === stableKey) {
+      void restoreSegmentFrames();
+      return;
+    }
     metadataKeyRef.current = stableKey;
     const duration = finiteVideoDuration(video.duration);
     const nextFacts = { duration, width: video.videoWidth, height: video.videoHeight, size: currentFile.size, analysis: "等待 AI 深度解析" };
@@ -1952,6 +2096,7 @@ function VideoBreakdown({ notify, currentUser }) {
     setFacts(nextFacts);
     setScanProgress(0);
     notify?.("视频已上传，点击“AI 深度解析”后才会识别口播、切分镜头并提取关键帧");
+    void restoreSegmentFrames();
   }
 
   function persistRecord(record, { quiet = false, select = true, analysisToken = null } = {}) {
@@ -2092,6 +2237,7 @@ function VideoBreakdown({ notify, currentUser }) {
       analysisErrorMessage: lifecycleValue("analysisErrorMessage", null),
       asrRunId: lifecycleValue("asrRunId", null),
     };
+    void cacheBreakdownFrames(mediaKey(stableKey), nextSegments);
     const next = [record, ...historyRef.current.filter((item) => item.id !== record.id && item.stableKey !== stableKey)].slice(0, 100);
     historyRef.current = next;
     setHistory(next);
@@ -2161,7 +2307,10 @@ function VideoBreakdown({ notify, currentUser }) {
       historyRef.current = next;
       setHistory(next);
       writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, next);
-      await Promise.all(breakdownMediaKeyCandidates(record.stableKey, currentUser?.id).map((key) => deleteCachedBreakdownVideo(key)));
+      await Promise.all(breakdownMediaKeyCandidates(record.stableKey, currentUser?.id).flatMap((key) => [
+        deleteCachedBreakdownVideo(key),
+        deleteCachedBreakdownFrames(key, record.segments),
+      ]));
       if (next.length) {
         openHistory(next[0]);
       } else {
