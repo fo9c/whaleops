@@ -83,6 +83,8 @@ for (const [platform, definition] of Object.entries(PLATFORM_DEFINITIONS)) {
   for (const host of definition.shortHosts) SUPPORTED_HOSTS.set(host, { platform, kind: "short" });
 }
 
+const DOUYIN_SHARE_REDIRECT_HOSTS = new Set(["iesdouyin.com", "www.iesdouyin.com"]);
+
 export class DataCollectionError extends Error {
   constructor(code, message, statusCode = 400, details = {}) {
     super(message);
@@ -182,6 +184,30 @@ function classifySupportedUrl(value) {
   };
 }
 
+function classifyShortRedirectTarget(value, expectedPlatform) {
+  const url = parsePublicHttpsUrl(value instanceof URL ? value.toString() : value);
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (expectedPlatform === "douyin" && DOUYIN_SHARE_REDIRECT_HOSTS.has(host)) {
+    const contentId = url.pathname.match(/^\/share\/video\/(\d{5,32})\/?$/)?.[1] || "";
+    if (!contentId) {
+      throw collectionError("unsupported_url", "抖音短链接跳转目标不是有效的视频分享页", 400, {
+        platform: expectedPlatform,
+      });
+    }
+    return {
+      url,
+      platform: "douyin",
+      kind: "direct",
+      definition: PLATFORM_DEFINITIONS.douyin,
+      contentId,
+      source: "official_share_redirect",
+      canonicalUrl: PLATFORM_DEFINITIONS.douyin.canonicalUrl(contentId),
+      requiresSelection: false,
+    };
+  }
+  return classifySupportedUrl(url);
+}
+
 function publicTarget(classification, options = {}) {
   const target = {
     platform: classification.platform,
@@ -263,7 +289,7 @@ export async function resolveDataCollectionUrl(value, options = {}) {
 
     let next;
     try {
-      next = classifySupportedUrl(new URL(location, current.url));
+      next = classifyShortRedirectTarget(new URL(location, current.url), initial.platform);
     } catch (error) {
       if (error instanceof DataCollectionError) throw error;
       throw collectionError("unsupported_url", "短链接跳转目标无效", 400, { platform: initial.platform });

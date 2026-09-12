@@ -217,6 +217,38 @@ test("short-link resolution follows only manual, same-platform, allowlisted redi
   );
 });
 
+test("resolves a full Douyin app share copy through the official share redirect", async () => {
+  const contentId = "7668625180025249899";
+  const shareCopy = "0.79 10/17 J@v.SY :2pm YZm:/ 做GEO优化的，是不是都有过这种无力感？ # GEO优化 https://v.douyin.com/1mEQTXB-TB0/ 复制此链接，打开Dou音搜索，直接观看视频！";
+  const target = await resolveDataCollectionUrl(shareCopy, {
+    fetchImpl: async () => new Response(null, {
+      status: 302,
+      headers: {
+        location: `https://www.iesdouyin.com/share/video/${contentId}/?region=CN&share_sign=temporary`,
+      },
+    }),
+  });
+  const direct = parseDataCollectionUrl(`https://www.douyin.com/video/${contentId}`);
+
+  assert.equal(target.platform, "douyin");
+  assert.equal(target.contentId, contentId);
+  assert.equal(target.canonicalUrl, direct.canonicalUrl);
+  assert.equal(target.source, "short_redirect");
+  assert.equal(target.redirectCount, 1);
+});
+
+test("rejects non-video paths on Douyin's official share redirect host", async () => {
+  await assert.rejects(
+    resolveDataCollectionUrl("https://v.douyin.com/unsafe/", {
+      fetchImpl: async () => new Response(null, {
+        status: 302,
+        headers: { location: "https://www.iesdouyin.com/share/user/7668625180025249899/" },
+      }),
+    }),
+    (error) => error instanceof DataCollectionError && error.code === "unsupported_url",
+  );
+});
+
 test("platform access gate never trusts renderer-supplied platform session headers", () => {
   assert.deepEqual(platformAccessState("douyin"), {
     state: "login_required",
