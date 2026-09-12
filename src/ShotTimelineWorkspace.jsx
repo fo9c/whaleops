@@ -1,110 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, AudioLines, Check, ChevronDown, Clipboard, Eye, FileVideo2, Images, Layers3, LoaderCircle, ScanLine, Sparkles, Upload, Video, X } from "lucide-react";
-import { apiRequest, getProvider, uploadBinary } from "./api.js";
+import { apiRequest, getProvider } from "./api.js";
 import { estimateCreditCost, useCreditPricing } from "./credit-preview.jsx";
-import { normalizeTranscriptSegments } from "./video-breakdown-asr.js";
-import { alignTranscriptToShots, detectShotBoundaries, formatTimelineTime, limitShotBoundaries, representativeFrameTime, selectTimelineAsrModel, shotAnalysisCallCount, shotScanRate } from "./shot-timeline.js";
+import { formatTimelineTime, selectTimelineAsrModel, shotAnalysisCallCount } from "./shot-timeline.js";
+import { recognizeSourceVideo } from "./shot-recognition.js";
 import "./shot-timeline.css";
 
 const MAX_BYTES = 150 * 1024 * 1024;
-
-function waitForSeek(video, time) {
-  const duration = Math.max(.1, Number(video.duration) || .1);
-  const target = Math.max(0, Math.min(duration - .03, time));
-  if (video.readyState >= 2 && Math.abs(video.currentTime - target) < .025) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const timer = window.setTimeout(() => finish(new Error("视频解码超时")), 8000);
-    const finish = error => {
-      window.clearTimeout(timer);
-      video.removeEventListener("seeked", onSeeked);
-      video.removeEventListener("error", onError);
-      error ? reject(error) : resolve();
-    };
-    const onSeeked = () => finish();
-    const onError = () => finish(new Error("无法解码这个视频"));
-    video.addEventListener("seeked", onSeeked, { once: true });
-    video.addEventListener("error", onError, { once: true });
-    video.currentTime = target;
-  });
-}
-
-function signature(context, width, height) {
-  const pixels = context.getImageData(0, 0, width, height).data;
-  const result = [];
-  const columns = 20;
-  const rows = 12;
-  for (let row = 0; row < rows; row += 1) {
-    for (let column = 0; column < columns; column += 1) {
-      const x = Math.min(width - 1, Math.floor((column + .5) * width / columns));
-      const y = Math.min(height - 1, Math.floor((row + .5) * height / rows));
-      const offset = (y * width + x) * 4;
-      result.push(pixels[offset] / 255, pixels[offset + 1] / 255, pixels[offset + 2] / 255);
-    }
-  }
-  return result;
-}
-
-function difference(left, right) {
-  if (!left?.length || left.length !== right?.length) return 0;
-  return left.reduce((sum, value, index) => sum + Math.abs(value - right[index]), 0) / left.length;
-}
-
-async function scanEveryShot(video, duration, update, valid) {
-  const rate = shotScanRate(duration);
-  const sampleCount = Math.max(2, Math.ceil(duration * rate) + 1);
-  const scanCanvas = document.createElement("canvas");
-  scanCanvas.width = 240;
-  scanCanvas.height = Math.max(108, Math.round(240 * video.videoHeight / Math.max(1, video.videoWidth)));
-  const scanContext = scanCanvas.getContext("2d", { willReadFrequently: true });
-  if (!scanContext) throw new Error("当前环境无法读取视频画面");
-  const samples = [];
-  let previous = null;
-  video.pause();
-  for (let index = 0; index < sampleCount; index += 1) {
-    if (!valid()) throw new Error("识别已取消");
-    const time = Math.min(Math.max(0, duration - .03), index / rate);
-    await waitForSeek(video, time);
-    scanContext.drawImage(video, 0, 0, scanCanvas.width, scanCanvas.height);
-    const current = signature(scanContext, scanCanvas.width, scanCanvas.height);
-    samples.push({ time, difference: previous ? difference(previous, current) : 0 });
-    previous = current;
-    update("scanning", Math.round((index + 1) / sampleCount * 100));
-  }
-
-  const detected = detectShotBoundaries(samples, duration);
-  const boundaries = limitShotBoundaries(detected, samples, 120);
-  const widthScale = Math.min(1, 720 / Math.max(1, video.videoWidth), 720 / Math.max(1, video.videoHeight));
-  const frameCanvas = document.createElement("canvas");
-  frameCanvas.width = Math.max(2, Math.round(video.videoWidth * widthScale));
-  frameCanvas.height = Math.max(2, Math.round(video.videoHeight * widthScale));
-  const frameContext = frameCanvas.getContext("2d");
-  if (!frameContext) throw new Error("当前环境无法提取镜头关键帧");
-  const frames = [];
-  update("keyframes", 0);
-  for (let index = 0; index < boundaries.length - 1; index += 1) {
-    if (!valid()) throw new Error("识别已取消");
-    const start = boundaries[index];
-    const end = boundaries[index + 1];
-    const time = representativeFrameTime(start, end, duration);
-    await waitForSeek(video, time);
-    frameContext.drawImage(video, 0, 0, frameCanvas.width, frameCanvas.height);
-    frames.push({ id: `shot-${index + 1}`, index: index + 1, start, end, time, frame: frameCanvas.toDataURL("image/jpeg", .78) });
-    update("keyframes", Math.round((index + 1) / (boundaries.length - 1) * 100));
-  }
-  return { boundaries, frames, rate };
-}
-
-async function waitForTranscript(run, valid) {
-  let current = run;
-  for (let attempt = 0; ["queued", "running"].includes(current?.taskStatus) && attempt < 240; attempt += 1) {
-    await new Promise(resolve => window.setTimeout(resolve, 3000));
-    if (!valid()) throw new Error("识别已取消");
-    const result = await apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(current.id)}/refresh`, { method: "POST", timeoutMs: 20000 });
-    current = result.run;
-  }
-  if (current?.taskStatus !== "completed") throw new Error(current?.errorMessage || "语音识别未完成");
-  return current;
-}
 
 const STEP_LABELS = {
   scanning: "扫描画面变化，定位真实切镜点",
@@ -124,6 +26,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
   const inputRef = useRef(null);
   const videoRef = useRef(null);
   const runToken = useRef(0);
+  const runController = useRef(null);
   const pricing = useCreditPricing();
   const [file, setFile] = useState(null);
   const [url, setUrl] = useState("");
@@ -150,7 +53,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
     }).catch(() => setProvider({ hasApiKey: false }));
   }, []);
 
-  useEffect(() => () => { runToken.current += 1; if (url) URL.revokeObjectURL(url); }, [url]);
+  useEffect(() => () => { runToken.current += 1; runController.current?.abort(); if (url) URL.revokeObjectURL(url); }, [url]);
 
   const expectedCalls = shotAnalysisCallCount(shots.length || Math.max(1, Math.ceil(duration / 2)));
   const estimatedCost = useMemo(() => sumCost(pricing, duration, expectedCalls), [pricing, duration, expectedCalls]);
@@ -165,6 +68,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
     if (!next.type.startsWith("video/")) return notify?.("请上传视频文件");
     if (next.size > MAX_BYTES) return notify?.("测试版单文件上限为 150MB");
     runToken.current += 1;
+    runController.current?.abort();
     if (url) URL.revokeObjectURL(url);
     setFile(next);
     setUrl(URL.createObjectURL(next));
@@ -183,6 +87,9 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
     if (!file || !duration || !videoRef.current || !provider?.hasApiKey) return;
     const token = runToken.current + 1;
     runToken.current = token;
+    runController.current?.abort();
+    const controller = new AbortController();
+    runController.current = controller;
     const valid = () => runToken.current === token;
     setStatus("scanning");
     setProgress(0);
@@ -192,59 +99,25 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
     setResult(null);
     setPrompt("");
 
-    const visualPromise = scanEveryShot(videoRef.current, duration, (stage, value) => {
-      if (valid()) { setStatus(stage); setProgress(value); }
-    }, valid);
-    const speechPromise = uploadBinary("/api/audio/transcriptions", file, {
-      "Content-Type": file.type || "application/octet-stream",
-      "X-Audio-Model": encodeURIComponent(asrModel),
-      "X-Audio-Mode": encodeURIComponent("media"),
-      "X-Audio-Name": encodeURIComponent(file.name),
-      "X-Audio-Size": String(file.size),
-      "X-Audio-Duration-Ms": String(Math.round(duration * 1000)),
-      "X-Audio-Parameters": encodeURIComponent(JSON.stringify({ language: "zh" })),
-    }).then(payload => waitForTranscript(payload.run, valid));
-
     try {
-      const visual = await visualPromise;
-      if (!valid()) return;
-      setScanRate(visual.rate);
-      setShots(visual.frames);
-      setStatus("transcribing");
-      setProgress(100);
-      let speech = null;
-      let speechWarning = "";
-      try {
-        speech = await speechPromise;
-      } catch (error) {
-        speechWarning = `语音证据不可用：${error.message || "转写失败"}`;
-      }
-      if (!valid()) return;
-      const transcriptSegments = speech ? normalizeTranscriptSegments(speech.segments, duration) : [];
-      const transcriptText = speech ? String(speech.transcriptText || "").trim() : "";
-      const aligned = alignTranscriptToShots(visual.boundaries, transcriptSegments).map((shot, index) => ({ ...visual.frames[index], ...shot }));
-      setShots(aligned);
-      setFullTranscript(transcriptText);
-      if (transcriptText && !transcriptSegments.length) speechWarning = "ASR 只返回完整口播，没有句级时间码；系统不会把全文平均分配或伪造到各镜头。";
-      else if (!transcriptText && !speechWarning) speechWarning = "未识别到可用口播，提示词只使用画面与 OCR 证据。";
-      setWarning(speechWarning);
-      setStatus("analyzing");
-      setProgress(0);
-      const analysis = await apiRequest("/api/shot-timeline/analyze", {
-        method: "POST",
-        timeoutMs: 240000,
-        body: JSON.stringify({
-          duration,
-          width: dimensions.width,
-          height: dimensions.height,
-          model: provider.defaultModel,
-          transcript: transcriptText,
-          shots: aligned.map(({ id, start, end, text, frame }) => ({ id, start, end, transcript: text, frame })),
-        }),
+      const recognized = await recognizeSourceVideo({
+        file,
+        source: { duration, ...dimensions },
+        model: provider.defaultModel,
+        asrModel,
+        valid,
+        signal: controller.signal,
+        onProgress: (stage, value) => { if (valid()) { setStatus(stage); setProgress(value); } },
+        onEvidence: evidence => {
+          if (!valid()) return;
+          setShots(evidence.shots);
+          setScanRate(evidence.scanRate);
+          if (evidence.transcript !== undefined) setFullTranscript(evidence.transcript);
+          if (evidence.warning !== undefined) setWarning(evidence.warning);
+        },
       });
       if (!valid()) return;
-      setStatus("synthesizing");
-      setProgress(100);
+      const { analysis, shots: aligned } = recognized;
       setResult(analysis);
       setPrompt(analysis.replicaPrompt || "");
       setStatus("completed");
@@ -253,6 +126,8 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
       if (!valid()) return;
       setStatus("failed");
       setWarning(error.message || "视频提示词识别失败");
+    } finally {
+      if (runController.current === controller) runController.current = null;
     }
   };
 

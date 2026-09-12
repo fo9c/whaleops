@@ -1,0 +1,160 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { inspectSourceVideo, recognizeSourceVideo } from "../src/shot-recognition.js";
+
+function browserHarness(t, respond) {
+  const originals = { document: globalThis.document, fetch: globalThis.fetch, create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+  const videos = [];
+  const canvases = [];
+  const requests = [];
+  const revoked = [];
+  class SourceVideo extends EventTarget {
+    duration = 2;
+    videoWidth = 1920;
+    videoHeight = 1080;
+    readyState = 0;
+    time = 0;
+    seeks = [];
+    get currentTime() { return this.time; }
+    set currentTime(value) {
+      this.time = value;
+      this.seeks.push(value);
+      setTimeout(() => this.dispatchEvent(new Event("seeked")), 1);
+    }
+    load() {
+      if (!this.src) return;
+      queueMicrotask(() => {
+        this.readyState = 2;
+        this.dispatchEvent(new Event("loadedmetadata"));
+        this.dispatchEvent(new Event("loadeddata"));
+      });
+    }
+    pause() { this.paused = true; }
+    removeAttribute(name) { if (name === "src") this.src = ""; }
+  }
+  globalThis.document = {
+    createElement(tag) {
+      if (tag === "video") {
+        const video = new SourceVideo();
+        videos.push(video);
+        return video;
+      }
+      assert.equal(tag, "canvas");
+      const canvas = {
+        getContext() { return context; },
+        toDataURL() { return `data:image/jpeg;base64,${Buffer.from(String(context.video.currentTime)).toString("base64")}`; },
+      };
+      const context = {
+        drawImage(video) { this.video = video; },
+        getImageData() {
+          // Exactly one real visual transition at one second, not five
+          // uniform samples: black first shot, white second shot.
+          const data = new Uint8ClampedArray(canvas.width * canvas.height * 4);
+          if (this.video.currentTime >= 1) data.fill(255);
+          return { data };
+        },
+      };
+      canvases.push(canvas);
+      return canvas;
+    },
+  };
+  URL.createObjectURL = () => `blob:source-${videos.length}`;
+  URL.revokeObjectURL = url => revoked.push(url);
+  globalThis.fetch = async (path, options) => {
+    requests.push({ path, options });
+    const payload = await respond(path, options);
+    return new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  t.after(() => {
+    if (originals.document === undefined) delete globalThis.document;
+    else globalThis.document = originals.document;
+    globalThis.fetch = originals.fetch;
+    URL.createObjectURL = originals.create;
+    URL.revokeObjectURL = originals.revoke;
+  });
+  return { videos, canvases, requests, revoked };
+}
+
+const sourceFile = () => new File(["video bytes"], "原视频.mp4", { type: "video/mp4" });
+const speech = {
+  id: "speech-1", taskStatus: "completed", transcriptText: "先讲痛点，再展示产品。",
+  segments: [{ start: .1, end: .9, text: "先讲痛点，" }, { start: 1.1, end: 1.9, text: "再展示产品。" }],
+};
+
+test("source selection reads metadata without extracting frames or making model requests", async t => {
+  const browser = browserHarness(t, () => { throw new Error("selection must stay local"); });
+  const source = await inspectSourceVideo(sourceFile());
+  assert.deepEqual(source, { duration: 2, width: 1920, height: 1080 });
+  assert.equal(browser.requests.length, 0);
+  assert.equal(browser.canvases.length, 0);
+  assert.deepEqual(browser.videos[0].seeks, []);
+  assert.equal(browser.videos[0].src, "");
+  assert.equal(browser.revoked.length, 1);
+});
+
+test("shared recognition submits real cut-aligned frames and timestamped speech using its own decoder", async t => {
+  let submitted;
+  const browser = browserHarness(t, (path, options) => {
+    if (path === "/api/audio/transcriptions") return { run: speech };
+    assert.equal(path, "/api/shot-timeline/analyze");
+    submitted = JSON.parse(options.body);
+    return { replicaPrompt: "两个真实镜头", sections: [{ id: "section-1" }], providerCallCount: 2 };
+  });
+  const recognized = await recognizeSourceVideo({ file: sourceFile(), source: { duration: 30, width: 1, height: 1 }, model: "visual-model", asrModel: "asr-model" });
+  assert.equal(submitted.duration, 2, "fresh metadata supersedes stale stored metadata");
+  assert.equal(submitted.width, 1920);
+  assert.equal(submitted.model, "visual-model");
+  assert.deepEqual(submitted.shots.map(({ start, end, transcript }) => ({ start, end, transcript })), [
+    { start: 0, end: 1, transcript: "先讲痛点，" },
+    { start: 1, end: 2, transcript: "再展示产品。" },
+  ]);
+  assert.ok(submitted.shots.every(shot => shot.frame.startsWith("data:image/jpeg;base64,")));
+  assert.equal(recognized.transcriptionRunId, "speech-1");
+  assert.equal(recognized.transcript, speech.transcriptText);
+  assert.equal(recognized.scanRate, 8);
+  assert.equal(recognized.warning, "");
+  assert.equal(browser.videos.length, 1);
+  assert.equal(browser.videos[0].src, "");
+  assert.equal(browser.revoked.length, 1);
+  assert.ok(browser.requests[0].options.body instanceof File, "video upload remains binary");
+});
+
+test("ASR rejection during scanning is handled immediately and remains a visible evidence warning", async t => {
+  const unhandled = [];
+  const onUnhandled = error => unhandled.push(error);
+  process.on("unhandledRejection", onUnhandled);
+  t.after(() => process.removeListener("unhandledRejection", onUnhandled));
+  const browser = browserHarness(t, path => {
+    if (path === "/api/audio/transcriptions") throw new Error("没有音轨");
+    return { replicaPrompt: "仅根据画面", sections: [] };
+  });
+  const result = await recognizeSourceVideo({ file: sourceFile(), model: "visual-model", asrModel: "asr-model" });
+  assert.match(result.warning, /语音证据不可用：没有音轨/);
+  assert.equal(result.transcript, "");
+  assert.ok(result.shots.every(shot => shot.text === ""));
+  assert.deepEqual(unhandled, []);
+  assert.equal(browser.requests.length, 2);
+  assert.equal(browser.revoked.length, 1);
+});
+
+test("cancellation stops scanning and pending ASR transport, releases its video, and skips visual billing", async t => {
+  const controller = new AbortController();
+  let uploadAborted = false;
+  const browser = browserHarness(t, (path, options) => {
+    assert.equal(path, "/api/audio/transcriptions");
+    return new Promise((resolve, reject) => {
+      options.signal.addEventListener("abort", () => {
+        uploadAborted = true;
+        reject(new DOMException("Aborted", "AbortError"));
+      }, { once: true });
+    });
+  });
+  await assert.rejects(recognizeSourceVideo({
+    file: sourceFile(), model: "visual-model", asrModel: "asr-model", signal: controller.signal,
+    onProgress: (stage, progress) => { if (stage === "scanning" && progress >= 20) controller.abort(); },
+  }), { name: "AbortError" });
+  assert.equal(uploadAborted, true);
+  assert.equal(browser.requests.length, 1);
+  assert.equal(browser.videos[0].src, "");
+  assert.equal(browser.revoked.length, 1);
+});
