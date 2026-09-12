@@ -8,6 +8,16 @@ function cancellationError() {
   return error;
 }
 
+const VIDEO_TRACK_DECODE_MESSAGE = "当前设备无法解码该视频的画面。视频轨可能使用 H.265/HEVC、HDR 或 10-bit 编码；请在剪映中重新导出为 MP4（H.264/AVC + AAC、SDR）后重试。";
+const AUDIO_ONLY_DECODE_MESSAGE = "当前设备只读取到了音频，无法解码视频画面。视频轨可能使用 H.265/HEVC、HDR 或 10-bit 编码；请在剪映中重新导出为 MP4（H.264/AVC + AAC、SDR）后重试。";
+
+function videoDecodeError(video, { audioOnly = false } = {}) {
+  const error = new Error(audioOnly ? AUDIO_ONLY_DECODE_MESSAGE : VIDEO_TRACK_DECODE_MESSAGE);
+  error.code = "VIDEO_TRACK_UNSUPPORTED";
+  error.mediaErrorCode = Number(video?.error?.code) || null;
+  return error;
+}
+
 function recognitionScope({ signal, valid } = {}) {
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -40,7 +50,7 @@ function waitForVideo(video, eventName, ready, scope, start) {
       error ? reject(error) : resolve();
     };
     const onReady = () => finish();
-    const onError = () => finish(new Error("无法解码这个视频，请更换兼容的 MP4、MOV 或 WebM 文件"));
+    const onError = () => finish(videoDecodeError(video));
     const onAbort = () => finish(cancellationError());
     const timer = setTimeout(() => finish(new Error("视频解码超时")), 15000);
     video.addEventListener(eventName, onReady, { once: true });
@@ -71,9 +81,8 @@ async function openSourceVideo(file, scope, decodeFrames = false) {
     });
     scope.check();
     const source = { duration: Number(video.duration), width: Number(video.videoWidth), height: Number(video.videoHeight) };
-    if (!Number.isFinite(source.duration) || source.duration <= 0 || source.width <= 0 || source.height <= 0) {
-      throw new Error("无法读取视频时长或画幅，请更换视频文件");
-    }
+    if (!Number.isFinite(source.duration) || source.duration <= 0) throw new Error("无法读取视频时长，文件可能不完整或容器格式异常，请检查后重试。");
+    if (source.width <= 0 || source.height <= 0) throw videoDecodeError(video, { audioOnly: true });
     if (decodeFrames) await waitForVideo(video, "loadeddata", () => video.readyState >= 2, scope);
     return { video, source, dispose };
   } catch (error) {

@@ -2,17 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { inspectSourceVideo, recognizeSourceVideo, recoverSourceFrames } from "../src/shot-recognition.js";
 
-function browserHarness(t, respond) {
+function browserHarness(t, respond, videoOptions = {}) {
   const originals = { document: globalThis.document, fetch: globalThis.fetch, create: URL.createObjectURL, revoke: URL.revokeObjectURL };
   const videos = [];
   const canvases = [];
   const requests = [];
   const revoked = [];
   class SourceVideo extends EventTarget {
-    duration = 2;
-    videoWidth = 1920;
-    videoHeight = 1080;
+    duration = videoOptions.duration ?? 2;
+    videoWidth = videoOptions.videoWidth ?? 1920;
+    videoHeight = videoOptions.videoHeight ?? 1080;
     readyState = 0;
+    error = videoOptions.mediaErrorCode ? { code: videoOptions.mediaErrorCode } : null;
     time = 0;
     seeks = [];
     get currentTime() { return this.time; }
@@ -24,6 +25,10 @@ function browserHarness(t, respond) {
     load() {
       if (!this.src) return;
       queueMicrotask(() => {
+        if (videoOptions.loadError) {
+          this.dispatchEvent(new Event("error"));
+          return;
+        }
         this.readyState = 2;
         this.dispatchEvent(new Event("loadedmetadata"));
         this.dispatchEvent(new Event("loadeddata"));
@@ -90,6 +95,27 @@ test("source selection reads metadata without extracting frames or making model 
   assert.deepEqual(browser.videos[0].seeks, []);
   assert.equal(browser.videos[0].src, "");
   assert.equal(browser.revoked.length, 1);
+});
+
+test("source selection explains an unsupported video-track codec instead of reporting a vague metadata failure", async t => {
+  browserHarness(t, () => { throw new Error("selection must stay local"); }, { loadError: true, mediaErrorCode: 4 });
+  await assert.rejects(inspectSourceVideo(sourceFile()), error => {
+    assert.equal(error.code, "VIDEO_TRACK_UNSUPPORTED");
+    assert.equal(error.mediaErrorCode, 4);
+    assert.match(error.message, /H\.265\/HEVC/);
+    assert.match(error.message, /H\.264\/AVC \+ AAC/);
+    return true;
+  });
+});
+
+test("source selection identifies the audio-only browser result when video dimensions stay empty", async t => {
+  browserHarness(t, () => { throw new Error("selection must stay local"); }, { videoWidth: 0, videoHeight: 0 });
+  await assert.rejects(inspectSourceVideo(sourceFile()), error => {
+    assert.equal(error.code, "VIDEO_TRACK_UNSUPPORTED");
+    assert.match(error.message, /只读取到了音频/);
+    assert.match(error.message, /剪映/);
+    return true;
+  });
 });
 
 test("missing archived frames recover at saved positions without repeating recognition or making network requests", async t => {
