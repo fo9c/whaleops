@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inspectSourceVideo, recognizeSourceVideo } from "../src/shot-recognition.js";
+import { inspectSourceVideo, recognizeSourceVideo, recoverSourceFrames } from "../src/shot-recognition.js";
 
 function browserHarness(t, respond) {
   const originals = { document: globalThis.document, fetch: globalThis.fetch, create: URL.createObjectURL, revoke: URL.revokeObjectURL };
@@ -88,6 +88,35 @@ test("source selection reads metadata without extracting frames or making model 
   assert.equal(browser.requests.length, 0);
   assert.equal(browser.canvases.length, 0);
   assert.deepEqual(browser.videos[0].seeks, []);
+  assert.equal(browser.videos[0].src, "");
+  assert.equal(browser.revoked.length, 1);
+});
+
+test("missing archived frames recover at saved positions without repeating recognition or making network requests", async t => {
+  const browser = browserHarness(t, () => { throw new Error("recovery must be free and local"); });
+  const shots = [
+    { id: "shot-2", time: 1.4, start: 1, end: 2, text: "保留已识别文案" },
+    { id: "shot-1", start: 0, end: 1 },
+  ];
+  const frames = await recoverSourceFrames({ file: sourceFile(), shots });
+  assert.deepEqual(frames.map(({ id, time }) => ({ id, time })), [{ id: "shot-2", time: 1.4 }, { id: "shot-1", time: .5 }]);
+  assert.equal(frames[0].text, "保留已识别文案");
+  assert.ok(frames.every(frame => frame.frame.startsWith("data:image/jpeg;base64,")));
+  assert.deepEqual(browser.videos[0].seeks, [1.4, .5], "must visit only saved positions instead of scanning the video");
+  assert.equal(browser.requests.length, 0);
+  assert.equal(browser.videos[0].src, "");
+  assert.equal(browser.revoked.length, 1);
+  assert.equal(shots[0].frame, undefined, "saved evidence is not mutated");
+});
+
+test("canceling free frame recovery during a seek releases the decoder and skips remaining frames", async t => {
+  const browser = browserHarness(t, () => { throw new Error("recovery must not call a model"); });
+  await assert.rejects(recoverSourceFrames({
+    file: sourceFile(), shots: [{ id: "shot-1", time: .5 }, { id: "shot-2", time: 1.5 }],
+    valid: () => !browser.videos.some(video => video.seeks.length > 0),
+  }), { name: "AbortError" });
+  assert.deepEqual(browser.videos[0].seeks, [.5]);
+  assert.equal(browser.requests.length, 0);
   assert.equal(browser.videos[0].src, "");
   assert.equal(browser.revoked.length, 1);
 });

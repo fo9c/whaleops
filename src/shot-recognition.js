@@ -96,6 +96,45 @@ export async function inspectSourceVideo(file, options = {}) {
   }
 }
 
+// Recover only previously identified evidence positions. This deliberately does
+// not scan for new cuts or make ASR/visual model calls after an archive failure.
+export async function recoverSourceFrames({ file, shots, valid, signal }) {
+  if (!Array.isArray(shots)) throw new Error("缺少需要恢复的镜头位置");
+  if (!shots.length) return [];
+  const scope = recognitionScope({ valid, signal });
+  let decoder;
+  try {
+    decoder = await openSourceVideo(file, scope, true);
+    const { video, source } = decoder;
+    const scale = Math.min(1, 720 / source.width, 720 / source.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(2, Math.round(source.width * scale));
+    canvas.height = Math.max(2, Math.round(source.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("当前环境无法恢复镜头画面");
+    const frames = [];
+    for (const shot of shots) {
+      scope.check();
+      const hasTime = shot?.time != null && Number.isFinite(Number(shot.time));
+      const hasInterval = shot?.start != null && shot?.end != null
+        && Number.isFinite(Number(shot.start)) && Number.isFinite(Number(shot.end))
+        && Number(shot.start) >= 0 && Number(shot.end) > Number(shot.start)
+        && Number(shot.end) <= source.duration + .03;
+      if (!hasTime && !hasInterval) throw new Error("已保存的镜头缺少有效时间位置，请重新上传正确的原视频");
+      const time = hasTime ? Number(shot.time) : representativeFrameTime(Number(shot.start), Number(shot.end), source.duration);
+      if (time < 0 || time > source.duration + .03) throw new Error("原视频与已保存的镜头时间不一致，请重新上传正确的原视频");
+      await waitForSeek(video, time, scope);
+      scope.check();
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      frames.push({ ...shot, time, frame: canvas.toDataURL("image/jpeg", .78) });
+    }
+    return frames;
+  } finally {
+    decoder?.dispose();
+    scope.dispose();
+  }
+}
+
 function waitForSeek(video, time, scope) {
   const target = Math.max(0, Math.min(video.duration - .03, time));
   return waitForVideo(video, "seeked", () => video.readyState >= 2 && Math.abs(video.currentTime - target) < .025, scope, () => { video.currentTime = target; });

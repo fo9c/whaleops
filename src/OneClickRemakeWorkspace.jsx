@@ -1,410 +1,449 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Check, CheckCircle2, ChevronDown, CircleAlert, Clock3, Copy, Film, Image,
-  LoaderCircle, RefreshCw, Sparkles, Trash2, UploadCloud, UserRound, Video, WandSparkles,
-} from "lucide-react";
-import {
-  apiRequest, apiUrl, createClientId, deleteLongVideoProject, fetchAuthenticatedMedia,
-  getLongVideoProjects, saveLongVideoProject, updateLongVideoProject,
-  uploadBinary, uploadLongVideoProjectMedia,
-} from "./api.js";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Copy, FileText, Film, History, ImagePlus, Layers3, LoaderCircle, Plus, RefreshCw, ScanLine, Settings2, Sparkles, Trash2, TriangleAlert, UploadCloud, Video, X } from "lucide-react";
+import { apiRequest, apiUrl, createClientId, deleteLongVideoProject, fetchAuthenticatedMedia, getLongVideoProjects, getProvider, saveLongVideoProject, updateLongVideoProject, uploadLongVideoProjectMedia } from "./api.js";
+import { useMediaUrl } from "./AssetLibrary.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
+import { CreditCost, estimateCreditCost, useCreditPricing } from "./credit-preview.jsx";
+import { inspectSourceVideo, recognizeSourceVideo, recoverSourceFrames } from "./shot-recognition.js";
+import { shotAnalysisCallCount } from "./shot-timeline.js";
+import { REMAKE_VERSION, generationPrompt, generationReferences, hasReplacementChanges, outputRatio, replacementChanges, replacementSignature, revisionForStorage } from "./one-click-remake.js";
 import "./one-click-remake.css";
 
-const WORKFLOW_TYPE = "one-click-remake";
-const REPLACEMENT_TYPES = [
-  { id: "person", label: "人物 / 模特", icon: UserRound, hint: "替换人物身份、服装和整体形象" },
-  { id: "product", label: "产品", icon: Image, hint: "替换商品外观、材质和品牌特征" },
-  { id: "scene", label: "场景", icon: Film, hint: "替换空间、环境、光线和氛围" },
+const STAGES = ["识别原片", "替换内容", "设置与生成"];
+const PIPELINE = [
+  ["scanning", "检测镜头变化", "根据真实切镜定位内容画面"],
+  ["keyframes", "提取逐镜证据", "为每个镜头保留代表画面"],
+  ["transcribing", "识别原片文案", "语音转写与真实时间码对齐"],
+  ["analyzing", "分析画面与文字", "人物、商品、场景、动作与字幕"],
+  ["synthesizing", "整理仿制提示词", "合并主要片段，保留原片节奏"],
 ];
-const MODE_OPTIONS = [
-  { id: "keep", label: "不替换" },
-  { id: "upload", label: "上传素材" },
-  { id: "random", label: "随机重设计" },
+const RATIOS = [
+  { id: "adaptive", label: "跟随原片", hint: "保留原视频画幅" },
+  { id: "9:16", label: "竖屏短视频", hint: "9:16 · 手机全屏" },
+  { id: "16:9", label: "横屏视频", hint: "16:9 · 桌面与大屏" },
+  { id: "1:1", label: "方形画面", hint: "1:1 · 商品展示" },
+  { id: "4:3", label: "经典横向", hint: "4:3" },
+  { id: "3:4", label: "经典竖向", hint: "3:4" },
 ];
-const RATIO_OPTIONS = [
-  { id: "adaptive", label: "跟随原片", hint: "按原视频画幅生成" },
-  { id: "9:16", label: "竖屏", hint: "手机全屏" },
-  { id: "16:9", label: "横屏", hint: "桌面与大屏" },
-  { id: "1:1", label: "方形", hint: "商品与信息流" },
+const QUALITIES = [
+  { id: "480P", label: "快速预览", hint: "480P · 验证画面" },
+  { id: "720P", label: "标准画质", hint: "720P · 日常推荐" },
+  { id: "1080P", label: "高清输出", hint: "1080P · 保留细节" },
+];
+const MODELS = [
+  { id: "wan3.0-video", label: "Wan 3.0", hint: "标准版本" },
+  { id: "wan3.0-video-prime", label: "Wan 3.0 Prime", hint: "加速生成" },
 ];
 
 function normalizeProject(value = {}) {
+  const modern = value.workflowVersion === REMAKE_VERSION;
+  const analysis = modern ? value.analysis : null;
   return {
-    ...value,
-    id: String(value.id || createClientId()),
-    workflowType: WORKFLOW_TYPE,
-    title: String(value.title || value.source?.name || "一键做同款").replace(/\.[^.]+$/, ""),
-    status: String(value.status || "draft"),
-    createdAt: value.createdAt || new Date().toISOString(),
-    updatedAt: value.updatedAt || value.createdAt || new Date().toISOString(),
-    source: value.source || null,
-    materials: Array.isArray(value.materials) ? value.materials : [],
-    keyframeIds: Array.isArray(value.keyframeIds) ? value.keyframeIds : [],
-    replacementModes: { person: "keep", product: "keep", scene: "keep", ...(value.replacementModes || {}) },
-    replacementMaterialIds: { ...(value.replacementMaterialIds || {}) },
-    productBrief: String(value.productBrief || ""),
-    transcript: String(value.transcript || ""),
-    copyText: String(value.copyText || ""),
-    settings: { ratio: "adaptive", quality: "720P", audio: true, ...(value.settings || {}) },
-    analysis: value.analysis || null,
-    videoRunId: value.videoRunId || null,
-    videoTaskId: value.videoTaskId || null,
-    videoUrl: value.videoUrl || null,
-    errorMessage: String(value.errorMessage || ""),
+    ...value, id: value.id || createClientId(), workflowType: "one-click-remake",
+    title: value.title || value.source?.name || "新同款", createdAt: value.createdAt || new Date().toISOString(),
+    status: value.status || "draft", stage: modern ? Math.min(3, Math.max(1, Number(value.stage) || 1)) : value.videoRunId ? 3 : 1,
+    materials: value.materials || [], keyframeIds: value.keyframeIds || [], analysis,
+    legacyAnalysis: value.legacyAnalysis || (modern ? null : value.analysis),
+    transcript: String(value.transcript || ""), basePrompt: modern ? value.basePrompt || analysis?.replicaPrompt || "" : "",
+    finalPrompt: String(value.finalPrompt || ""), errorMessage: value.errorMessage || "",
+    changes: { product: { enabled: false, description: "", materialId: "", ...value.changes?.product }, copy: { enabled: false, topic: "", productName: "", text: value.transcript || "", ...value.changes?.copy } },
+    settings: { ratio: "adaptive", quality: "720P", audio: true, model: "wan3.0-video", duration: Math.min(30, Math.max(2, Math.round(value.source?.duration || 10))), ...value.settings },
   };
 }
-
-function projectPayload(project) {
-  const replacer = (key, value) => ["previewUrl", "file", "dataUrl"].includes(key) ? undefined : value;
-  return JSON.parse(JSON.stringify(project, replacer));
+function safePayload(project) {
+  return JSON.parse(JSON.stringify(project, (key, value) => ["previewUrl", "file", "frame", "dataUrl"].includes(key) ? undefined : value));
 }
-
-function formatDate(value) {
-  const date = new Date(value || "");
-  return Number.isNaN(date.getTime()) ? "刚刚" : date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+function statusLabel(project) {
+  return ({ draft: "待识别", analyzing: "识别中", review: "待修改", ready: "待生成", submitting: "提交待确认", generating: "生成中", completed: "已完成", failed: "未完成" })[project.status] || "待继续";
 }
-
-function formatDuration(value) {
-  const seconds = Math.max(0, Number(value) || 0);
-  return `${seconds.toFixed(seconds % 1 ? 1 : 0)} 秒`;
-}
-
-function readVideo(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const video = document.createElement("video");
-    const cleanup = () => { URL.revokeObjectURL(url); video.removeAttribute("src"); video.load(); };
-    const timer = window.setTimeout(() => { cleanup(); reject(new Error("读取视频信息超时")); }, 10_000);
-    video.preload = "metadata";
-    video.onloadedmetadata = () => {
-      window.clearTimeout(timer);
-      const result = { duration: Number(video.duration) || 0, width: video.videoWidth || 0, height: video.videoHeight || 0 };
-      cleanup();
-      resolve(result);
-    };
-    video.onerror = () => { window.clearTimeout(timer); cleanup(); reject(new Error("无法读取该视频")); };
-    video.src = url;
-  });
-}
-
-function canvasBlob(canvas) {
-  return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("关键帧生成失败")), "image/jpeg", 0.84));
-}
-
-async function extractKeyframes(file, metadata, count = 5) {
-  const url = URL.createObjectURL(file);
-  const video = document.createElement("video");
-  video.muted = true;
-  video.preload = "auto";
-  video.src = url;
-  await new Promise((resolve, reject) => {
-    video.onloadeddata = resolve;
-    video.onerror = () => reject(new Error("无法读取视频画面"));
-  });
-  const duration = metadata.duration;
-  const times = Array.from({ length: count }, (_, index) => Math.max(0, Math.min(duration - 0.08, duration * ((index + 0.5) / count))));
-  const scale = Math.min(1, 720 / Math.max(metadata.width, metadata.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(2, Math.round(metadata.width * scale));
-  canvas.height = Math.max(2, Math.round(metadata.height * scale));
-  const context = canvas.getContext("2d", { alpha: false });
-  const frames = [];
-  try {
-    for (let index = 0; index < times.length; index += 1) {
-      const time = times[index];
-      await new Promise((resolve, reject) => {
-        const timer = window.setTimeout(() => reject(new Error("关键帧定位超时")), 8_000);
-        video.onseeked = () => { window.clearTimeout(timer); resolve(); };
-        video.currentTime = time;
-      });
-      context.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const blob = await canvasBlob(canvas);
-      frames.push({ id: `keyframe-${index + 1}`, time: Number(time.toFixed(2)), blob, name: `关键帧-${index + 1}.jpg`, mimeType: "image/jpeg", previewUrl: URL.createObjectURL(blob) });
-    }
-    return frames;
-  } finally {
-    URL.revokeObjectURL(url);
-    video.removeAttribute("src");
-    video.load();
-  }
-}
-
-async function blobToDataUrl(blob) {
+function seconds(time) { return `${Math.round((Number(time) || 0) * 10) / 10} 秒`; }
+function dateLabel(time) { return new Date(time).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }); }
+async function imageData(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(new Error("无法读取参考图像"));
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("图片读取失败，请重新上传"));
     reader.readAsDataURL(blob);
   });
 }
-
-function statusLabel(status) {
-  return ({ draft: "准备素材", analyzing: "拆解中", review: "待审核", generating: "生成中", completed: "已完成", failed: "未完成" })[status] || status;
+function frameFile(frame) {
+  const [header, data] = frame.frame.split(",");
+  const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
+  return new File([bytes], `${frame.id}.jpg`, { type: header.includes("jpeg") ? "image/jpeg" : "image/png" });
+}
+function ArchivedImage({ item, alt }) {
+  const url = useMediaUrl(item?.mediaPath ? apiUrl(item.mediaPath) : "", Boolean(item?.mediaPath));
+  return url ? <img src={url} alt={alt}/> : <span className="remake-missing">原图未归档</span>;
+}
+function Choice({ label, value, options, onChange, ratio = false, disabled }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef(null);
+  const selected = options.find(item => item.id === value) || options[0];
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = event => { if (!root.current?.contains(event.target) || event.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", dismiss);
+    return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", dismiss); };
+  }, [open]);
+  return <div className="remake-choice" ref={root}>
+    <button type="button" disabled={disabled} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{ratio ? <AspectRatioGlyph ratio={value}/> : <Settings2/>}<span><b>{selected.label}</b><small>{selected.hint}</small></span><ChevronDown/></button>
+    {open && <div className="remake-choice-menu" role="menu" aria-label={label}>{options.map(item => <button type="button" role="menuitemradio" aria-checked={item.id === value} key={item.id} onClick={() => { onChange(item.id); setOpen(false); }}>{ratio && <AspectRatioGlyph ratio={item.id}/>}<span><b>{item.label}</b><small>{item.hint}</small></span>{value === item.id && <Check/>}</button>)}</div>}
+  </div>;
 }
 
-function finalPrompt(project) {
-  const analysis = project.analysis || {};
-  const frames = project.keyframeIds.map((_, index) => `图${index + 1}`).join("、");
-  const uploaded = REPLACEMENT_TYPES.filter((item) => project.replacementModes[item.id] === "upload");
-  const random = REPLACEMENT_TYPES.filter((item) => project.replacementModes[item.id] === "random");
-  const replacementLines = [
-    ...uploaded.map((item, index) => `${item.label}使用图${project.keyframeIds.length + index + 1}作为唯一外观参考`),
-    ...random.map((item) => `${item.label}根据“${project.productBrief || "用户的新内容方向"}”重新设计，必须明显区别于原片`),
-  ];
-  const shots = Array.isArray(analysis.shots) ? analysis.shots.map((shot, index) => `${index + 1}. ${shot.start ?? ""}-${shot.end ?? ""}秒：${shot.purpose || "推进内容"}；${shot.visual || shot.action || "保持自然连续"}`).join("\n") : "保持原片的信息顺序、镜头长度和节奏关系。";
-  return `【任务】\n根据参考原片的关键帧与拆解结果，生成一条同节奏、不同内容的完整视频。不要逐帧复制原片，也不要继承需要被替换的主体身份。\n\n【原片参考】\n${frames || "关键帧"}仅用于理解原片的镜头顺序、构图、景别、场景功能和节奏，不是人物或商品身份来源。\n原片结构：${analysis.summary || "按已审核的镜头结构执行"}\n\n【替换策略】\n${replacementLines.length ? replacementLines.join("。\n") : "保留原片可见的人物、产品和场景关系，只调整内容表达。"}\n${project.productBrief ? `新内容/产品方向：${project.productBrief}` : ""}\n\n【镜头节奏】\n${shots}\n\n【口播与文字】\n使用以下审核后的文案自然表达，口型、动作和镜头节奏与内容匹配：\n“${project.copyText || project.transcript || "根据画面自然生成匹配内容"}”\n画面中不要复刻原片字幕，不生成乱码或无法确认的品牌文字。\n\n【连续性】\n主体身份、产品结构、服装、色彩和场景风格在全片保持一致。动作自然，镜头衔接顺畅，避免闪烁、变形、身份漂移、多余肢体和突变。\n\n【输出】\n画面比例：${project.settings.ratio === "adaptive" ? "跟随原片" : project.settings.ratio}；画质：${project.settings.quality}；时长：${Math.max(2, Math.min(30, Math.round(project.source?.duration || 10)))}秒；生成同步音频。`;
-}
-
-export function OneClickRemakeWorkspace({ notify }) {
+export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGeneration }) {
   const [projects, setProjects] = useState([]);
   const [project, setProject] = useState(null);
-  const [sourceFile, setSourceFile] = useState(null);
-  const [files, setFiles] = useState({});
-  const [busy, setBusy] = useState("");
+  const [provider, setProvider] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [showPrompt, setShowPrompt] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [progress, setProgress] = useState({ stage: "", value: 0 });
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [run, setRun] = useState(null);
+  const [previewFile, setPreviewFile] = useState(null);
+  const [localSourceUrl, setLocalSourceUrl] = useState("");
+  const current = useRef(null);
+  const files = useRef(new Map());
+  const taskLock = useRef(false);
+  const alive = useRef(true);
   const sourceInput = useRef(null);
-  const fileInputs = useRef({});
-  const objectUrls = useRef([]);
+  const productInput = useRef(null);
+  const videoRef = useRef(null);
   const persistChain = useRef(Promise.resolve());
-  const persistSequence = useRef(0);
+  const historyRef = useRef(null);
+  const pricing = useCreditPricing();
 
-  useEffect(() => {
-    let active = true;
-    getLongVideoProjects(100).then((result) => {
-      if (!active) return;
-      const list = (result.projects || []).filter((item) => item.workflowType === WORKFLOW_TYPE).map(normalizeProject);
-      setProjects(list);
-      if (list[0]) setProject(list[0]);
-    }).catch((error) => notify(`同款记录读取失败：${error.message}`)).finally(() => active && setLoading(false));
-    return () => { active = false; objectUrls.current.forEach((url) => URL.revokeObjectURL(url)); };
-  }, []);
-
+  function setCurrent(next) { current.current = next; setProject(next); }
+  function remember(next) {
+    setProjects(items => [next, ...items.filter(item => item.id !== next.id)].sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt)));
+  }
   async function persist(next, create = false) {
-    const sequence = ++persistSequence.current;
-    const normalized = normalizeProject({ ...next, updatedAt: new Date().toISOString() });
-    setProject(normalized);
-    setProjects((items) => [normalized, ...items.filter((item) => item.id !== normalized.id)].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)));
-    const request = () => create ? saveLongVideoProject(projectPayload(normalized)) : updateLongVideoProject(normalized.id, projectPayload(normalized));
-    const pending = persistChain.current.catch(() => {}).then(request);
-    persistChain.current = pending;
-    const response = await pending;
-    const saved = normalizeProject(response.project || normalized);
-    if (sequence === persistSequence.current) {
-      setProject(saved);
-      setProjects((items) => [saved, ...items.filter((item) => item.id !== saved.id)].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)));
-    }
-    return saved;
+    const snapshot = normalizeProject({ ...next, updatedAt: new Date().toISOString() });
+    if (current.current?.id === snapshot.id || create) setCurrent(snapshot);
+    remember(snapshot);
+    const write = () => create ? saveLongVideoProject(safePayload(snapshot)) : updateLongVideoProject(snapshot.id, safePayload(snapshot));
+    const request = persistChain.current.catch(() => {}).then(write);
+    persistChain.current = request;
+    await request;
+    return snapshot;
   }
-
-  async function mediaBlob(item) {
-    if (item?.id && files[item.id]) return files[item.id];
-    if (item?.mediaPath) return fetchAuthenticatedMedia(item.mediaPath);
-    throw new Error(`${item?.name || "素材"}没有可读取的本地归档`);
+  function edit(patch) {
+    const value = current.current;
+    if (!value || taskLock.current) return;
+    setCurrent(normalizeProject({ ...value, ...patch, errorMessage: "" }));
   }
-
-  async function handleSource(file) {
-    if (!file) return;
-    if (!/^video\//i.test(file.type)) return notify("请上传 MP4、MOV 或 WebM 视频");
-    if (file.size > 300 * 1024 * 1024) return notify("30秒原视频不能超过 300MB");
-    setBusy("正在读取原视频");
-    try {
-      const metadata = await readVideo(file);
-      if (metadata.duration < 2 || metadata.duration > 30.2) throw new Error(`原视频为 ${metadata.duration.toFixed(1)} 秒，一键做同款支持 2–30 秒`);
-      let next = normalizeProject({ id: createClientId(), title: file.name, status: "draft", source: { id: "source", name: file.name, mimeType: file.type || "video/mp4", size: file.size, ...metadata }, materials: [] });
-      next = await persist(next, true);
-      setSourceFile(file);
-      setFiles({ source: file });
-      setBusy("正在归档原视频");
-      const uploadedSource = await uploadLongVideoProjectMedia(next.id, file, { role: "source", mediaId: "source" });
-      next = normalizeProject({ ...next, ...uploadedSource.project, source: { ...next.source, ...uploadedSource.project?.source } });
-      setBusy("正在截取关键帧");
-      const frames = await extractKeyframes(file, metadata, 5);
-      const keyframeIds = [];
-      for (const frame of frames) {
-        objectUrls.current.push(frame.previewUrl);
-        const frameFile = new File([frame.blob], frame.name, { type: frame.mimeType });
-        setFiles((current) => ({ ...current, [frame.id]: frameFile }));
-        const result = await uploadLongVideoProjectMedia(next.id, frameFile, { role: "material", mediaId: frame.id });
-        const material = result.project?.materials?.find((item) => item.id === frame.id);
-        next = normalizeProject({ ...next, materials: [...next.materials.filter((item) => item.id !== frame.id), { ...material, id: frame.id, kind: "keyframe", time: frame.time, previewUrl: frame.previewUrl }] });
-        keyframeIds.push(frame.id);
+  function saveDraft() {
+    if (current.current && !taskLock.current) void persist(current.current).catch(error => notify?.(`保存失败：${error.message}`));
+  }
+  function changeSettings(patch) {
+    edit({ settings: { ...current.current.settings, ...patch }, promptOverride: null });
+    saveDraft();
+  }
+  function changeReplacement(type, patch) {
+    const value = current.current;
+    edit({ changes: { ...value.changes, [type]: { ...value.changes[type], ...patch } } });
+  }
+  async function withTask(label, callback, saveError = true) {
+    if (taskLock.current) return;
+    taskLock.current = true; setBusy(label);
+    try { await callback(); }
+    catch (error) {
+      if (alive.current) {
+        const value = current.current;
+        if (value && saveError) await persist({ ...value, errorMessage: error.message || "操作未完成，请重试", status: ["submitting", "generating"].includes(value.status) ? value.status : value.analysis ? "review" : "failed" }).catch(() => {});
+        notify?.(error.message || "操作未完成，请重试");
       }
-      next.keyframeIds = keyframeIds;
-      await persist(next);
-      notify("原视频已归档，并截取5张关键帧");
-    } catch (error) {
-      notify(error.message);
-    } finally { setBusy(""); }
+    } finally { taskLock.current = false; if (alive.current) setBusy(""); }
   }
-
-  function updateProject(patch) {
-    if (!project) return;
-    const next = normalizeProject({ ...project, ...patch });
-    setProject(next);
-    void persist(next).catch((error) => notify(`保存失败：${error.message}`));
-  }
-
-  async function handleReplacement(type, file) {
-    if (!file || !project) return;
-    if (!/^image\/(jpeg|png|webp|bmp)/i.test(file.type)) return notify("替换素材请上传图片");
-    if (file.size > 20 * 1024 * 1024) return notify("替换图片不能超过20MB");
-    setBusy(`正在归档${REPLACEMENT_TYPES.find((item) => item.id === type)?.label || "素材"}`);
-    try {
-      const id = `replace-${type}`;
-      setFiles((current) => ({ ...current, [id]: file }));
-      const result = await uploadLongVideoProjectMedia(project.id, file, { role: "material", mediaId: id });
-      const modes = { ...project.replacementModes, [type]: "upload" };
-      const ids = { ...project.replacementMaterialIds, [type]: id };
-      await persist({ ...project, ...result.project, replacementModes: modes, replacementMaterialIds: ids });
-      notify("替换素材已归档");
-    } catch (error) { notify(error.message); } finally { setBusy(""); }
-  }
-
-  async function extractTranscript() {
-    if (!project?.source) return notify("请先上传原视频");
-    setBusy("正在提交原片文案识别");
-    try {
-      const blob = sourceFile || await mediaBlob(project.source);
-      const file = sourceFile || new File([blob], project.source.name || "原视频.mp4", { type: project.source.mimeType || blob.type || "video/mp4" });
-      let result = await uploadBinary("/api/audio/transcriptions", file, {
-        "Content-Type": file.type || "video/mp4",
-        "X-Audio-Model": encodeURIComponent("qwen-audio-3.0-asr-flash-filetrans"),
-        "X-Audio-Mode": "media",
-        "X-Audio-Name": encodeURIComponent(file.name),
-        "X-Audio-Size": String(file.size),
-        "X-Audio-Duration-Ms": String(Math.round((project.source.duration || 0) * 1000)),
-        "X-Audio-Parameters": encodeURIComponent(JSON.stringify({ language: "zh" })),
-      });
-      let run = result.run;
-      const deadline = Date.now() + 10 * 60 * 1000;
-      while (["queued", "running"].includes(run.taskStatus)) {
-        if (Date.now() >= deadline) throw new Error("原片文案识别仍在处理中，请稍后从本条记录继续查询");
-        setBusy(run.taskStatus === "queued" ? "文案识别排队中" : "正在识别原片文案");
-        await new Promise((resolve) => window.setTimeout(resolve, 5000));
-        run = await apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(run.id)}/refresh`, { method: "POST" });
-      }
-      if (run.taskStatus !== "completed") throw new Error(run.errorMessage || "原片文案识别未完成");
-      await persist({ ...project, transcript: run.transcriptText || "", copyText: project.copyText || run.transcriptText || "", transcriptionRunId: run.id });
-      notify("原片口播已经提取，可以继续修改");
-    } catch (error) { notify(error.message); } finally { setBusy(""); }
-  }
-
-  const missingUploads = useMemo(() => project ? REPLACEMENT_TYPES.some((item) => project.replacementModes[item.id] === "upload" && !project.replacementMaterialIds[item.id]) : false, [project]);
-
-  async function collectReferenceImages(current) {
-    const keyframes = current.keyframeIds.map((id) => current.materials.find((item) => item.id === id)).filter(Boolean);
-    const uploads = REPLACEMENT_TYPES.filter((item) => current.replacementModes[item.id] === "upload").map((item) => current.materials.find((entry) => entry.id === current.replacementMaterialIds[item.id])).filter(Boolean);
-    const items = [...keyframes, ...uploads];
-    return Promise.all(items.map(async (item) => ({ item, dataUrl: await blobToDataUrl(await mediaBlob(item)) })));
-  }
-
-  async function analyze() {
-    if (!project?.source || project.keyframeIds.length < 3) return notify("原视频关键帧尚未准备完成");
-    if (missingUploads) return notify("请选择并上传对应的替换素材");
-    if (!project.productBrief.trim() && !project.transcript.trim() && !project.copyText.trim()) return notify("请至少填写一句新产品/内容描述，或先提取原片文案");
-    setBusy("正在进行多模态拆解");
-    try {
-      const refs = await collectReferenceImages(project);
-      const result = await apiRequest("/api/one-click-remake/analyze", {
-        method: "POST",
-        body: JSON.stringify({
-          model: "qwen3.5-omni-flash",
-          source: { name: project.source.name, duration: project.source.duration, width: project.source.width, height: project.source.height },
-          frames: refs.slice(0, project.keyframeIds.length).map(({ item, dataUrl }) => ({ time: item.time, dataUrl })),
-          materials: refs.slice(project.keyframeIds.length).map(({ item, dataUrl }) => ({
-            role: REPLACEMENT_TYPES.find((type) => project.replacementMaterialIds[type.id] === item.id)?.id || "reference",
-            name: item.name,
-            dataUrl,
-          })),
-          replacementModes: project.replacementModes,
-          productBrief: project.productBrief,
-          transcript: project.transcript,
-          userCopy: project.copyText,
-        }),
-      });
-      await persist({ ...project, status: "review", analysis: result.result, copyText: project.copyText || result.result?.adaptedCopy || project.transcript });
-      notify("拆解完成，请审核镜头节奏和新文案");
-    } catch (error) {
-      await persist({ ...project, status: "failed", errorMessage: error.message }).catch(() => {});
-      notify(error.message);
-    } finally { setBusy(""); }
-  }
-
-  async function generate() {
-    if (!project?.analysis) return notify("请先完成并审核视频拆解");
-    setBusy("正在准备生成素材");
-    try {
-      const refs = await collectReferenceImages(project);
-      const duration = Math.max(2, Math.min(30, Math.round(project.source.duration || 10)));
-      setBusy("正在创建真实视频任务");
-      const result = await apiRequest("/api/videos/tasks", {
-        method: "POST",
-        body: JSON.stringify({
-          mode: "one-click-remake", model: "wan3.0-video", region: "cn-beijing", prompt: finalPrompt(project),
-          media: refs.map(({ item, dataUrl }) => ({ type: "reference_image", url: dataUrl, name: item.name, size: item.size, mimeType: item.mimeType || "image/jpeg" })),
-          resolution: project.settings.quality, ratio: project.settings.ratio, duration: String(duration), smartDuration: false,
-          audio: true, promptExtend: false, watermark: false, seed: "", extraParameters: "",
-        }),
-      });
-      const next = await persist({ ...project, status: "generating", videoRunId: result.run.id, videoTaskId: result.run.taskId, errorMessage: "" });
-      setProject(next);
-      notify("同款视频任务已创建，系统会持续查询结果");
-    } catch (error) {
-      await persist({ ...project, status: "failed", errorMessage: error.message }).catch(() => {});
-      notify(error.message);
-    } finally { setBusy(""); }
-  }
-
   useEffect(() => {
-    if (!project?.videoRunId || project.status !== "generating") return undefined;
-    let disposed = false;
-    let running = false;
-    const refresh = async () => {
-      if (running) return;
-      running = true;
-      try {
-        const run = await apiRequest(`/api/video-runs/${encodeURIComponent(project.videoRunId)}/refresh`, { method: "POST" });
-        if (disposed) return;
-        if (run.taskStatus === "SUCCEEDED" && run.videoUrl) await persist({ ...project, status: "completed", videoUrl: run.videoUrl, videoTaskId: run.taskId });
-        else if (["FAILED", "CANCELED", "UNKNOWN", "SUBMIT_FAILED"].includes(run.taskStatus)) await persist({ ...project, status: "failed", errorMessage: run.errorMessage || `任务状态：${run.taskStatus}` });
-      } catch (error) { if (!disposed) notify(`任务状态查询失败：${error.message}`); } finally { running = false; }
-    };
-    refresh();
-    const timer = window.setInterval(refresh, 15_000);
-    return () => { disposed = true; window.clearInterval(timer); };
-  }, [project?.videoRunId, project?.status]);
+    alive.current = true;
+    getLongVideoProjects(100).then(result => {
+      if (alive.current) setProjects((result.projects || []).filter(item => item.workflowType === "one-click-remake").map(normalizeProject));
+    }).catch(error => notify?.(`读取记录失败：${error.message}`)).finally(() => alive.current && setLoading(false));
+    getProvider().then(value => alive.current && setProvider(value)).catch(() => alive.current && setProvider({ hasApiKey: false }));
+    return () => { alive.current = false; };
+  }, []);
+  useEffect(() => {
+    if (!previewFile) { setLocalSourceUrl(""); return; }
+    const url = URL.createObjectURL(previewFile); setLocalSourceUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [previewFile]);
+  useEffect(() => {
+    if (!historyOpen) return;
+    const dismiss = event => { if (!historyRef.current?.contains(event.target) || event.key === "Escape") setHistoryOpen(false); };
+    document.addEventListener("pointerdown", dismiss); document.addEventListener("keydown", dismiss);
+    return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", dismiss); };
+  }, [historyOpen]);
 
-  async function removeProject(item) {
-    if (!window.confirm(`确定删除“${item.title}”吗？本地归档的原片和关键帧会一并移除。`)) return;
-    try {
-      await deleteLongVideoProject(item.id);
-      const next = projects.filter((entry) => entry.id !== item.id);
-      setProjects(next);
-      setProject(next[0] || null);
-      notify("同款记录已删除");
-    } catch (error) { notify(error.message); }
+  const archivedSource = useMediaUrl(project?.source?.mediaPath ? apiUrl(project.source.mediaPath) : "", Boolean(project?.source?.mediaPath));
+  const sourceUrl = localSourceUrl || archivedSource;
+  const resultUrl = useMediaUrl(run?.videoUrl || project?.videoUrl || "", Boolean((run?.videoUrl || project?.videoUrl || "").startsWith("/api/")));
+  const stage = project?.stage || 1;
+  const analyzing = PIPELINE.some(([key]) => key === progress.stage) && Boolean(busy);
+  const estimate = estimateCreditCost(pricing, "model.audio.transcribe", { durationMs: (project?.source?.duration || 0) * 1000 }).points
+    + estimateCreditCost(pricing, "model.text.generate").points * shotAnalysisCallCount(project?.keyframeIds?.length || Math.max(1, Math.ceil((project?.source?.duration || 0) / 2)));
+
+  async function loadRecord(item) {
+    if (taskLock.current) return;
+    await persistChain.current.catch(() => {});
+    setCurrent(normalizeProject(item)); setPreviewFile(files.current.get(`${item.id}:source`) || null);
+    setRun(null); setHistoryOpen(false); setConfirmDelete(false); setProgress({ stage: "", value: 0 });
+  }
+  async function startNew() {
+    if (taskLock.current) return;
+    await persistChain.current.catch(() => {});
+    setCurrent(null); setRun(null); setPreviewFile(null); setConfirmDelete(false); setHistoryOpen(false); setProgress({ stage: "", value: 0 });
+  }
+  async function mediaBlob(item, record = current.current) {
+    const cached = files.current.get(`${record.id}:${item?.id}`);
+    if (cached) return cached;
+    if (item?.mediaPath) return fetchAuthenticatedMedia(item.mediaPath);
+    throw new Error(`${item?.name || "素材"}的原文件不可用，请重新上传`);
+  }
+  async function uploadSource(file) {
+    if (!file) return;
+    if (!file.type.startsWith("video/")) return notify?.("请选择 MP4、MOV 或 WebM 视频");
+    if (file.size > 150 * 1024 * 1024) return notify?.("原视频不能超过 150MB");
+    await withTask("正在读取并保存原视频", async () => {
+      const metadata = await inspectSourceVideo(file);
+      if (metadata.duration < 2 || metadata.duration > 30) throw new Error(`原视频为 ${seconds(metadata.duration)}，当前同款生成支持 2–30 秒`);
+      const next = normalizeProject({ workflowVersion: REMAKE_VERSION, title: file.name, source: { id: "source", name: file.name, mimeType: file.type, size: file.size, ...metadata } });
+      files.current.set(`${next.id}:source`, file); setPreviewFile(file); setRun(null); setProgress({ stage: "", value: 0 });
+      await persist(next, true);
+      const result = await uploadLongVideoProjectMedia(next.id, file, { role: "source", mediaId: "source" });
+      await persist({ ...next, source: { ...next.source, ...result.project.source } });
+    }, false);
+  }
+  async function recognize() {
+    if (!current.current?.source) return;
+    await withTask("正在识别原片", async () => {
+      let value = current.current;
+      const providerValue = await getProvider(); setProvider(providerValue);
+      if (!providerValue.hasApiKey) throw new Error("请先在设置中配置模型服务");
+      const blob = await mediaBlob(value.source, value);
+      const file = new File([blob], value.source.name, { type: value.source.mimeType || blob.type });
+      if (!value.source.mediaPath) {
+        const archive = await uploadLongVideoProjectMedia(value.id, file, { role: "source", mediaId: "source" });
+        value = { ...value, source: { ...value.source, ...archive.project.source } };
+      }
+      await persist({ ...value, status: "analyzing", errorMessage: "" });
+      const result = await recognizeSourceVideo({ file, source: value.source, model: providerValue.defaultModel, valid: () => alive.current,
+        onProgress: (key, percent) => { if (alive.current) setProgress({ stage: key, value: percent }); },
+      });
+      if (!alive.current) return;
+      if (!result.analysis?.replicaPrompt?.trim() || !result.analysis?.sections?.length) throw new Error("识别未返回完整提示词，请重新识别");
+      value = { ...value, workflowVersion: REMAKE_VERSION, status: "review", stage: 1, analysis: result.analysis,
+        basePrompt: result.analysis.replicaPrompt, finalPrompt: "", promptOverride: null, revision: null, revisionSignature: "", transcript: result.transcript,
+        transcriptSegments: result.transcriptSegments, transcriptionRunId: result.transcriptionRunId,
+        warning: result.warning, scanRate: result.scanRate, shots: result.shots.map(({ frame, ...shot }) => shot), keyframeIds: result.shots.map(shot => shot.id),
+        changes: { product: { enabled: false, description: "", materialId: "" }, copy: { enabled: false, text: result.transcript, topic: "", productName: "" } }, errorMessage: "",
+      };
+      for (const frame of result.shots) files.current.set(`${value.id}:${frame.id}`, frameFile(frame));
+      value.materials = [...value.materials.filter(item => !item.id.startsWith("shot-")), ...result.shots.map(({ frame, ...item }) => ({ ...item, kind: "keyframe", name: `${item.id}.jpg`, mimeType: "image/jpeg" }))];
+      // Save the paid result before archiving, so disk errors never force a new model call.
+      await persist(value);
+      setProgress({ stage: "archiving", value: 0 }); setBusy("正在保存镜头证据");
+      for (let i = 0; i < result.shots.length; i += 1) {
+        const shot = result.shots[i];
+        const uploaded = await uploadLongVideoProjectMedia(value.id, files.current.get(`${value.id}:${shot.id}`), { role: "material", mediaId: shot.id });
+        const material = { ...value.materials.find(item => item.id === shot.id), ...uploaded.media };
+        value = { ...value, materials: value.materials.map(item => item.id === shot.id ? material : item) };
+        await persist(value);
+        setProgress({ stage: "archiving", value: Math.round((i + 1) / result.shots.length * 100) });
+      }
+      setProgress({ stage: "completed", value: 100 }); notify?.(`已识别 ${result.shots.length} 个镜头，可继续选择替换内容`);
+    });
+  }
+  async function uploadProduct(file) {
+    if (!file || !current.current) return;
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 10 * 1024 * 1024) return notify?.("请上传 10MB 以内的 JPG、PNG 或 WEBP 图片");
+    await withTask("正在保存产品素材", async () => {
+      const value = current.current, id = `product-${createClientId()}`;
+      const response = await uploadLongVideoProjectMedia(value.id, file, { role: "material", mediaId: id });
+      files.current.set(`${value.id}:${id}`, file);
+      await persist({ ...value, materials: [...value.materials, response.media], changes: { ...value.changes, product: { ...value.changes.product, enabled: true, materialId: id } } });
+    });
+  }
+  async function advance() {
+    const value = current.current;
+    if (!value?.analysis || !value.basePrompt.trim()) return notify?.("请先识别并确认原片提示词");
+    await withTask("正在保存", async () => {
+      if (value.stage === 1) { await persist({ ...value, stage: 2 }); return; }
+      const signature = replacementSignature(value);
+      if (hasReplacementChanges(value) && signature !== value.revisionSignature) {
+        setBusy("正在根据修改更新提示词");
+        const changes = replacementChanges(value);
+        if (changes.product.enabled) {
+          if (!changes.product.description && !changes.product.materialId) throw new Error("请上传目标产品图片或填写产品描述");
+          if (changes.product.materialId) {
+            const material = value.materials.find(item => item.id === changes.product.materialId);
+            changes.product.image = { name: material?.name, dataUrl: await imageData(await mediaBlob(material, value)) };
+          }
+        }
+        const response = await apiRequest("/api/one-click-remake/revise", { method: "POST", timeoutMs: 240_000, body: JSON.stringify({
+          model: provider?.defaultModel, source: value.source, analysis: value.analysis, prompt: value.basePrompt, transcript: value.transcript, changes,
+        }) });
+        if (!response.prompt?.trim()) throw new Error("模型未返回修改后的提示词，请重试");
+        await persist({ ...value, stage: 3, status: "ready", finalPrompt: response.prompt, promptOverride: null, revision: revisionForStorage(response), revisionSignature: signature, errorMessage: "" });
+      } else {
+        await persist({ ...value, stage: 3, status: "ready", finalPrompt: hasReplacementChanges(value) ? value.finalPrompt : value.basePrompt,
+          revision: hasReplacementChanges(value) ? value.revision : null, revisionSignature: signature, promptOverride: null, errorMessage: "" });
+      }
+    });
+  }
+  async function generate() {
+    let value = current.current;
+    if (!value?.analysis || !value.finalPrompt || ["submitting", "generating", "completed"].includes(value.status)) return;
+    if (value.revisionSignature !== replacementSignature(value)) return notify?.("内容已更改，请返回第二步更新提示词");
+    await withTask("正在准备生成素材", async () => {
+      let refs = generationReferences(value);
+      if (!refs.some(item => item.purpose === "source")) throw new Error("原片镜头证据缺失，请返回第一步重新识别");
+      const unarchived = refs.filter(item => item.purpose === "source" && !item.mediaPath);
+      if (unarchived.length) {
+        setBusy("正在从原片恢复镜头证据");
+        const missing = unarchived.filter(item => !files.current.has(`${value.id}:${item.id}`));
+        if (missing.length) {
+          const source = await mediaBlob(value.source, value);
+          const recovered = await recoverSourceFrames({ file: source, shots: missing, valid: () => alive.current });
+          for (const frame of recovered) files.current.set(`${value.id}:${frame.id}`, frameFile(frame));
+        }
+        for (const item of unarchived) {
+          const uploaded = await uploadLongVideoProjectMedia(value.id, files.current.get(`${value.id}:${item.id}`), { role: "material", mediaId: item.id });
+          value = { ...value, materials: value.materials.map(material => material.id === item.id ? { ...material, ...uploaded.media } : material) };
+          await persist(value);
+        }
+        refs = generationReferences(value);
+      }
+      const media = await Promise.all(refs.map(async item => ({ type: "reference_image", name: item.name, size: item.size,
+        mimeType: item.mimeType || "image/jpeg", url: await imageData(await mediaBlob(item, value)) })));
+      const prompt = (value.promptOverride ?? generationPrompt(value)).trim();
+      if (!prompt || prompt.length > 20000) throw new Error("视频提示词需为 1–20000 字，请在右侧精简后重试");
+      setBusy("正在创建视频任务");
+      // Persist before the billable request: a lost response or reload must not
+      // silently re-enable submission and create a second paid video task.
+      await persist({ ...value, status: "submitting", submissionStartedAt: new Date().toISOString(), submittedPrompt: prompt, errorMessage: "" });
+      let response;
+      try {
+        response = await apiRequest("/api/videos/tasks", { method: "POST", timeoutMs: 180_000, body: JSON.stringify({
+          mode: "one-click-remake", model: value.settings.model, region: "cn-beijing", prompt, media,
+          ratio: outputRatio(value), resolution: value.settings.quality, duration: String(value.settings.duration), smartDuration: false,
+          audio: value.settings.audio, promptExtend: false, watermark: false, seed: "", extraParameters: "",
+        }) });
+      } catch (error) {
+        if (error.status >= 400 && error.status < 500 && error.status !== 408) {
+          await persist({ ...value, status: "ready", errorMessage: error.message });
+          throw error;
+        }
+        throw new Error("提交结果暂时无法确认，已暂停重复生成。请到视频模型调用核对任务，避免重复扣费。");
+      }
+      if (!response.run?.id) throw new Error("没有取得视频任务编号，请在视频模型调用中核对任务后再重试");
+      setRun(response.run);
+      await persist({ ...value, status: "generating", stage: 3, submittedPrompt: prompt, videoRunId: response.run.id,
+        videoTaskId: response.run.taskId, videoUrl: "", errorMessage: "", generations: [...(value.generations || []), { runId: response.run.id, prompt, settings: value.settings, createdAt: new Date().toISOString() }] });
+      notify?.("视频任务已创建，可以稍后从同款记录继续查看");
+    });
+  }
+  useEffect(() => {
+    if (!project?.videoRunId) { setRun(null); return; }
+    let disposed = false;
+    apiRequest(`/api/video-runs/${encodeURIComponent(project.videoRunId)}`).then(value => { if (!disposed) setRun(value); }).catch(() => {});
+    return () => { disposed = true; };
+  }, [project?.id, project?.videoRunId]);
+  const pendingIds = projects.filter(item => item.status === "generating" && item.videoRunId).map(item => `${item.id}:${item.videoRunId}`).join("|");
+  const recordsRef = useRef(projects); recordsRef.current = projects;
+  useEffect(() => {
+    if (!pendingIds) return;
+    let disposed = false, refreshing = false;
+    const refresh = async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        for (const item of recordsRef.current.filter(entry => entry.status === "generating" && entry.videoRunId)) {
+          const value = await apiRequest(`/api/video-runs/${encodeURIComponent(item.videoRunId)}/refresh`, { method: "POST", timeoutMs: 20_000 }).catch(() => null);
+          if (disposed || !value) continue;
+          if (current.current?.id === item.id) setRun(value);
+          let patch;
+          if (value.taskStatus === "SUCCEEDED" && value.videoUrl) patch = { status: "completed", videoUrl: value.videoUrl, errorMessage: "" };
+          else if (["FAILED", "CANCELED", "UNKNOWN", "SUBMIT_FAILED"].includes(value.taskStatus)) patch = { status: "failed", errorMessage: value.errorMessage || "视频任务未完成" };
+          if (patch) {
+            const latest = current.current?.id === item.id ? current.current : recordsRef.current.find(entry => entry.id === item.id);
+            if (latest?.videoRunId === item.videoRunId) await persist({ ...latest, ...patch }).catch(() => {});
+          }
+        }
+      } finally { refreshing = false; }
+    };
+    void refresh(); const timer = window.setInterval(refresh, 15_000);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, [pendingIds]);
+  async function remove() {
+    await withTask("正在删除记录", async () => {
+      const value = current.current;
+      await persistChain.current.catch(() => {}); await deleteLongVideoProject(value.id);
+      setProjects(items => items.filter(item => item.id !== value.id));
+      for (const key of files.current.keys()) if (key.startsWith(`${value.id}:`)) files.current.delete(key);
+      setCurrent(null); setPreviewFile(null); setRun(null); setConfirmDelete(false);
+      notify?.("制作记录和归档输入已删除，生成作品仍保留在资产库");
+    });
   }
 
-  const frames = project?.keyframeIds.map((id) => project.materials.find((item) => item.id === id)).filter(Boolean) || [];
-  return <div className="ocr-workspace">
-    <aside className="ocr-history">
-      <header><span><Sparkles/></span><div><b>一键做同款</b><small>{projects.length} 条真实记录</small></div></header>
-      <button type="button" className="ocr-new" onClick={() => { setProject(null); setSourceFile(null); setFiles({}); }}>＋ 新建同款</button>
-      <div>{loading ? <p>正在读取记录…</p> : projects.length ? projects.map((item) => <button type="button" className={project?.id === item.id ? "active" : ""} key={item.id} onClick={() => setProject(item)}><Film/><span><b>{item.title}</b><small>{formatDate(item.updatedAt)} · {item.source?.duration ? formatDuration(item.source.duration) : "等待原片"}</small></span><em>{statusLabel(item.status)}</em></button>) : <p>上传一条爆款视频开始制作</p>}</div>
+  const target = project?.materials.find(item => item.id === project.changes.product.materialId);
+  const resultMode = stage === 3 && (["submitting", "generating", "completed"].includes(project?.status) || Boolean(project?.videoRunId && project?.status === "failed"));
+  const submitted = ["submitting", "generating", "completed"].includes(project?.status);
+  const prompt = stage === 3 ? project?.promptOverride ?? generationPrompt(project) : project?.basePrompt;
+  const sections = project?.revision && stage === 3 ? project.revision.sections : project?.analysis?.sections;
+  const warnings = [...new Set([project?.warning, ...(project?.analysis?.evidenceWarnings || [])].filter(Boolean))];
+
+  return <section className="remake-workspace" aria-label="一键做同款工作区">
+    <aside className="remake-input">
+      <nav className="remake-steps" aria-label="同款制作步骤">{STAGES.map((label, index) => <button type="button" key={label} className={stage === index + 1 ? "active" : stage > index + 1 ? "done" : ""} aria-current={stage === index + 1 ? "step" : undefined} disabled={Boolean(busy) || submitted || index + 1 > stage} onClick={() => { if (project) { edit({ stage: index + 1 }); saveDraft(); } }}><i>{stage > index + 1 ? <Check/> : index + 1}</i><span>{label}</span></button>)}</nav>
+      <header className="remake-input-title"><span>{stage === 1 ? <Video/> : stage === 2 ? <RefreshCw/> : <Settings2/>}</span><div><h2>{stage === 1 ? "原视频" : stage === 2 ? "是否需要替换内容？" : "常用输出"}</h2><p>{stage === 1 ? "识别镜头、文案与原片节奏" : stage === 2 ? "两项可以分别选择，也可以全部保留" : "确认提示词和参数后生成"}</p></div></header>
+      <div className="remake-input-scroll">
+        {stage === 1 && <>
+          <input ref={sourceInput} hidden type="file" accept="video/mp4,video/quicktime,video/webm" onChange={event => { uploadSource(event.target.files?.[0]); event.target.value = ""; }}/>
+          {sourceUrl ? <div className="remake-source-player"><video ref={videoRef} src={sourceUrl} controls playsInline preload="metadata"/><div><span title={project.source.name}>{project.source.name}</span><small>{seconds(project.source.duration)}</small></div><button type="button" disabled={Boolean(busy)} onClick={() => sourceInput.current?.click()}><UploadCloud/>重新上传</button></div> : <button type="button" className="remake-upload" disabled={Boolean(busy)} onClick={() => sourceInput.current?.click()} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy) uploadSource(event.dataTransfer.files?.[0]); }}><UploadCloud/><b>{project?.source ? "重新上传原视频" : "上传需要仿制的视频"}</b><small>MP4、MOV、WebM · 2–30 秒 · 最大 150MB</small></button>}
+          <div className="remake-pipeline">{PIPELINE.map(([key, title, detail], index) => <div key={key} className={progress.stage === key && busy ? "active" : project?.analysis && !analyzing ? "done" : ""}><i>{progress.stage === key && busy ? <LoaderCircle className="rotating"/> : project?.analysis && !analyzing ? <Check/> : index + 1}</i><span><b>{title}</b><small>{detail}{progress.stage === key && busy ? ` · ${progress.value}%` : ""}</small></span></div>)}</div>
+          {project?.legacyAnalysis && !project.analysis && <p className="remake-note">这条记录使用旧版拆解。原素材和生成结果仍保留；重新识别后可进入新的替换流程。</p>}
+          {project?.status === "analyzing" && !busy && <p className="remake-note">上次识别未完成，请重新识别。</p>}
+          {provider?.hasApiKey === false && <button type="button" className="remake-link" onClick={openSettings}>前往设置配置模型服务</button>}
+        </>}
+        {stage === 2 && <>
+          <section className="remake-replacement"><label className="remake-toggle"><ImagePlus/><span><b>内容 / 产品</b><small>提供目标图片或产品描述</small></span><input type="checkbox" aria-label="替换内容产品" checked={project.changes.product.enabled} disabled={Boolean(busy)} onChange={event => { changeReplacement("product", { enabled: event.target.checked }); saveDraft(); }}/></label>
+            {project.changes.product.enabled && <div className="remake-replacement-body"><input ref={productInput} hidden type="file" accept="image/jpeg,image/png,image/webp" onChange={event => { uploadProduct(event.target.files?.[0]); event.target.value = ""; }}/><button type="button" className={`remake-upload remake-product ${target ? "has-image" : ""}`} disabled={Boolean(busy)} onClick={() => productInput.current?.click()} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy) uploadProduct(event.dataTransfer.files?.[0]); }}>{target ? <><ArchivedImage item={target} alt="目标产品素材"/><small>点击更换图片</small></> : <><ImagePlus/><b>上传目标产品图片</b><small>JPG、PNG、WEBP · 最大 10MB</small></>}</button>{target && <button type="button" className="remake-link" disabled={Boolean(busy)} onClick={() => { changeReplacement("product", { materialId: "" }); saveDraft(); }}><X/>移除本次图片</button>}<label className="remake-field"><span>产品描述 <small>可选</small></span><textarea aria-label="产品描述" disabled={Boolean(busy)} value={project.changes.product.description} onChange={event => changeReplacement("product", { description: event.target.value })} onBlur={saveDraft} maxLength={2000} placeholder="例如：换成这款银色保温杯，保留原片的使用场景和演示节奏"/></label></div>}
+          </section>
+          <section className="remake-replacement"><label className="remake-toggle"><FileText/><span><b>视频文案</b><small>更换主题、产品名称或修改原文案</small></span><input type="checkbox" aria-label="替换视频文案" checked={project.changes.copy.enabled} disabled={Boolean(busy)} onChange={event => { changeReplacement("copy", { enabled: event.target.checked }); saveDraft(); }}/></label>
+            {project.changes.copy.enabled && <div className="remake-replacement-body"><label className="remake-field"><span>新的主题 <small>可选</small></span><input aria-label="新的主题" disabled={Boolean(busy)} value={project.changes.copy.topic} onChange={event => changeReplacement("copy", { topic: event.target.value })} onBlur={saveDraft} maxLength={500} placeholder="例如：从便携保温改为办公室健康饮水"/></label><label className="remake-field"><span>产品名称 <small>可选</small></span><input aria-label="产品名称" disabled={Boolean(busy)} value={project.changes.copy.productName} onChange={event => changeReplacement("copy", { productName: event.target.value })} onBlur={saveDraft} maxLength={200} placeholder="输入这次使用的产品名称"/></label><label className="remake-field"><span>视频文案 <small>已填入原文案，可直接修改</small></span><textarea className="remake-copy-editor" aria-label="修改视频文案" disabled={Boolean(busy)} value={project.changes.copy.text} onChange={event => changeReplacement("copy", { text: event.target.value })} onBlur={saveDraft} maxLength={12000} placeholder="原片没有识别到口播，可在这里填写新文案"/></label><p className="remake-note">只填写主题或产品名时，AI 会沿用原片节奏改写。直接修改文案时，以你填写的文字为准。</p></div>}
+          </section>
+          {!hasReplacementChanges(project) && <p className="remake-note">保留原片内容，直接使用第一步确认的提示词。</p>}
+        </>}
+        {stage === 3 && <>
+          {project.analysis ? <><div className="remake-output-choices"><Choice label="生成模型" value={project.settings.model} options={MODELS} disabled={Boolean(busy) || submitted} onChange={model => changeSettings({ model })}/><Choice label="视频画面比例" value={project.settings.ratio} options={RATIOS} ratio disabled={Boolean(busy) || submitted} onChange={ratio => changeSettings({ ratio })}/><Choice label="视频画质" value={project.settings.quality} options={QUALITIES} disabled={Boolean(busy) || submitted} onChange={quality => changeSettings({ quality })}/></div>
+          <label className="remake-duration"><span><b>视频时长</b><output>{project.settings.duration} 秒</output></span><input type="range" aria-label="视频时长" min="2" max="30" step="1" disabled={Boolean(busy) || submitted} value={project.settings.duration} onChange={event => changeSettings({ duration: Number(event.target.value) })}/><span className="remake-duration-marks"><small>2 秒</small><small>15 秒</small><small>30 秒</small></span></label><p className="remake-note">原片 {seconds(project.source?.duration)}；改变输出参数会重新整理最终提示词。</p>
+          <label className="remake-toggle remake-audio"><span><b>同步音频</b><small>根据审核后的文案生成声音</small></span><input type="checkbox" role="switch" checked={project.settings.audio} disabled={Boolean(busy) || submitted} onChange={event => changeSettings({ audio: event.target.checked })}/></label><div className="remake-checklist"><Check/><span>{generationReferences(project).filter(item => item.purpose === "source").length} 张原片画面参考{target && project.changes.product.enabled ? " + 1 张目标产品图" : ""}</span></div><p className="remake-note">识别时分析全部镜头；生成时结合审核后的提示词与主要画面参考。</p></> : <p className="remake-note">这是旧版制作记录，生成结果可继续查看。重新识别原片后可使用新的制作流程。</p>}
+          {project.videoRunId && <p className="remake-note">{statusLabel(project)}{project.videoTaskId ? ` · ${project.videoTaskId}` : ""}</p>}
+        </>}
+        {project?.errorMessage && <div className="remake-error" role="alert"><TriangleAlert/><span>{project.errorMessage}</span></div>}
+      </div>
+      <footer className="remake-submit">
+        {stage === 1 ? <>{project?.analysis && <button type="button" className="remake-secondary" disabled={Boolean(busy)} onClick={recognize}><RefreshCw/>重新识别</button>}<button type="button" className="remake-primary" disabled={!project?.source || Boolean(busy)} onClick={project?.analysis ? advance : recognize}>{busy ? <LoaderCircle className="rotating"/> : project?.analysis ? <ArrowRight/> : <ScanLine/>}<span><b>{busy ? (PIPELINE.find(([key]) => key === progress.stage)?.[1] || busy) : project?.analysis ? "下一步：选择替换内容" : "识别并生成提示词"}</b>{!project?.analysis && !busy && <small>预计 {estimate.toFixed(2)} 积分 · 按实际识别结算</small>}</span></button></> : stage === 2 ? <><button type="button" className="remake-secondary" disabled={Boolean(busy)} onClick={() => { edit({ stage: 1 }); saveDraft(); }}><ArrowLeft/>返回</button><button type="button" className="remake-primary" disabled={Boolean(busy)} onClick={advance}>{busy ? <LoaderCircle className="rotating"/> : <ArrowRight/>}<span><b>{busy || (hasReplacementChanges(project) ? "更新提示词并继续" : "不替换，进入生成设置")}</b>{hasReplacementChanges(project) && !busy && <CreditCost action="model.text.generate"/>}</span></button></> : <><button type="button" className="remake-secondary" disabled={Boolean(busy) || ["submitting", "generating"].includes(project?.status)} onClick={() => { edit({ stage: project.analysis ? 2 : 1, status: project.analysis ? "review" : "draft" }); saveDraft(); }}><ArrowLeft/>返回修改</button><button type="button" className="remake-primary" disabled={Boolean(busy) || submitted || !project?.analysis || !project?.finalPrompt} onClick={generate}>{busy || project?.status === "generating" ? <LoaderCircle className="rotating"/> : <Video/>}<span><b>{busy || (project?.status === "submitting" ? "提交待确认" : project?.status === "completed" ? "视频已完成" : project?.status === "generating" ? "视频生成中" : "确认并生成视频")}</b>{!busy && !submitted && <CreditCost action="model.video.generate" details={{ model: project.settings.model, duration: project.settings.duration, resolution: project.settings.quality }}/>}</span></button></>}
+      </footer>
     </aside>
-    <section className="ocr-main">
-      <div className="ocr-stage-rail"><span className={!project || project.status === "draft" ? "active" : "done"}><i>1</i>上传与替换</span><span className={project?.status === "review" ? "active" : ["generating", "completed"].includes(project?.status) ? "done" : ""}><i>2</i>拆解审核</span><span className={["generating", "completed"].includes(project?.status) ? "active" : ""}><i>3</i>生成结果</span></div>
-      {!project || ["draft", "failed"].includes(project.status) && !project.analysis ? <div className="ocr-create-grid">
-        <div className="ocr-create-scroll">
-          <section className="ocr-card"><header><Video/><div><b>爆款原视频</b><small>真实读取并截取5张关键帧 · 最长30秒</small></div></header><button type="button" className="ocr-source" onClick={() => sourceInput.current?.click()}>{project?.source ? <><Video/><span><b>{project.source.name}</b><small>{formatDuration(project.source.duration)} · {project.source.width}×{project.source.height}</small></span><em>重新上传</em></> : <><UploadCloud/><span><b>拖入或点击上传原视频</b><small>MP4、MOV、WebM · 2–30秒 · 不超过300MB</small></span></>}</button><input ref={sourceInput} className="sr-only" type="file" accept="video/mp4,video/quicktime,video/webm" onChange={(event) => { handleSource(event.target.files?.[0]); event.target.value = ""; }}/>{frames.length > 0 && <div className="ocr-frame-strip">{frames.map((frame, index) => <figure key={frame.id}><img src={frame.previewUrl || apiUrl(frame.mediaPath)} alt={`关键帧${index + 1}`}/><figcaption>{frame.time?.toFixed?.(1) || "—"}s</figcaption></figure>)}</div>}</section>
-          {project && <section className="ocr-card"><header><RefreshCw/><div><b>选择替换内容</b><small>三类可以独立选择，不要求全部替换</small></div></header><div className="ocr-replacement-list">{REPLACEMENT_TYPES.map((item) => { const Icon = item.icon; const mode = project.replacementModes[item.id]; return <article key={item.id}><div className="ocr-replacement-title"><Icon/><span><b>{item.label}</b><small>{item.hint}</small></span></div><div className="ocr-mode-row">{MODE_OPTIONS.map((option) => <button type="button" className={mode === option.id ? "active" : ""} key={option.id} onClick={() => updateProject({ replacementModes: { ...project.replacementModes, [item.id]: option.id } })}>{mode === option.id && <Check/>}{option.label}</button>)}</div>{mode === "upload" && <><button type="button" className="ocr-material-upload" onClick={() => fileInputs.current[item.id]?.click()}><UploadCloud/>{project.replacementMaterialIds[item.id] ? "更换已上传素材" : `上传${item.label}素材`}</button><input ref={(node) => { fileInputs.current[item.id] = node; }} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" onChange={(event) => { handleReplacement(item.id, event.target.files?.[0]); event.target.value = ""; }}/></>}</article>; })}</div></section>}
-          {project && <section className="ocr-card"><header><WandSparkles/><div><b>新内容与口播</b><small>可提取原片文案，也可以直接填写新产品和新文案</small></div></header><label className="ocr-field"><span>一句话描述您的产品或新内容</span><textarea value={project.productBrief} onChange={(event) => setProject(normalizeProject({ ...project, productBrief: event.target.value }))} onBlur={() => persist(project).catch((error) => notify(error.message))} placeholder="例如：儿童蕾丝袜源头工厂，面料柔软，支持批发和定制" maxLength={1000}/></label><div className="ocr-copy-head"><span>口播文案</span><button type="button" onClick={extractTranscript} disabled={Boolean(busy)}><Copy/>提取原片文案</button></div><textarea className="ocr-copy-input" value={project.copyText} onChange={(event) => setProject(normalizeProject({ ...project, copyText: event.target.value }))} onBlur={() => persist(project).catch((error) => notify(error.message))} placeholder="可以留空后由AI根据产品描述生成；也可以粘贴并修改自己的口播稿" maxLength={4000}/></section>}
-          {project && <section className="ocr-card ocr-output"><header><Film/><div><b>常用输出</b><small>实际参数会直接进入视频任务</small></div></header><div className="ocr-ratio-row">{RATIO_OPTIONS.map((item) => <button type="button" className={project.settings.ratio === item.id ? "active" : ""} key={item.id} onClick={() => updateProject({ settings: { ...project.settings, ratio: item.id } })}><AspectRatioGlyph ratio={item.id}/><span><b>{item.label}</b><small>{item.id === "adaptive" ? item.hint : item.id}</small></span></button>)}</div><div className="ocr-quality-row"><button type="button" className={project.settings.quality === "720P" ? "active" : ""} onClick={() => updateProject({ settings: { ...project.settings, quality: "720P" } })}>标准画质 · 720P</button><button type="button" className={project.settings.quality === "1080P" ? "active" : ""} onClick={() => updateProject({ settings: { ...project.settings, quality: "1080P" } })}>高清输出 · 1080P</button></div></section>}
-        </div>
-        <aside className="ocr-submit-card"><Sparkles/><h2>快速拆解成同款方案</h2><p>关键帧会交给多模态模型识别镜头结构、画面文字、人物/产品/场景职责和节奏，再生成适配新内容的口播稿。</p><div><span><Check/>不是演示数据</span><span><Check/>拆解后必须人工审核</span><span><Check/>确认后才调用视频模型</span></div><button type="button" disabled={!project?.source || project.keyframeIds.length < 3 || missingUploads || Boolean(busy)} onClick={analyze}>{busy ? <><LoaderCircle className="rotating"/>{busy}</> : <><WandSparkles/>拆解并生成方案</>}</button>{project?.errorMessage && <small className="ocr-error">{project.errorMessage}</small>}</aside>
-      </div> : project?.status === "review" ? <div className="ocr-review-grid"><section className="ocr-card ocr-review"><header><Film/><div><b>镜头与节奏审核</b><small>AI读取真实关键帧后生成，可以在生产前返回修改</small></div></header><div className="ocr-analysis-summary"><b>{project.analysis?.videoType || "视频结构"}</b><p>{project.analysis?.summary}</p></div><div className="ocr-shot-list">{(project.analysis?.shots || []).map((shot, index) => <article key={`${shot.start}-${index}`}><span>{String(index + 1).padStart(2, "0")}</span><div><b>{shot.purpose || "镜头节点"}</b><small>{shot.start ?? "—"}–{shot.end ?? "—"}s · {shot.scene || "场景待确认"}</small><p>{shot.visual || shot.action}</p></div></article>)}</div><label className="ocr-field"><span>审核后的口播文案</span><textarea value={project.copyText} onChange={(event) => setProject(normalizeProject({ ...project, copyText: event.target.value }))} onBlur={() => persist(project).catch((error) => notify(error.message))} maxLength={4000}/></label><button type="button" className="ocr-prompt-toggle" onClick={() => setShowPrompt((value) => !value)}>{showPrompt ? "收起最终提示词" : "查看最终提示词"}<ChevronDown/></button>{showPrompt && <pre className="ocr-prompt">{finalPrompt(project)}</pre>}<div className="ocr-review-actions"><button type="button" onClick={() => updateProject({ status: "draft", analysis: null })}>返回修改素材</button><button type="button" className="primary" disabled={Boolean(busy)} onClick={generate}>{busy ? <><LoaderCircle className="rotating"/>{busy}</> : <><Video/>确认方案并生成视频</>}</button></div></section><aside className="ocr-card ocr-evidence"><b>真实关键帧证据</b><div>{frames.map((frame, index) => <figure key={frame.id}><img src={frame.previewUrl || apiUrl(frame.mediaPath)} alt={`原片关键帧${index + 1}`}/><figcaption>图{index + 1} · {Number(frame.time || 0).toFixed(1)}s</figcaption></figure>)}</div></aside></div> : <div className="ocr-result"><section className="ocr-card"><header>{project.status === "completed" ? <CheckCircle2/> : project.status === "failed" ? <CircleAlert/> : <LoaderCircle className="rotating"/>}<div><b>{project.status === "completed" ? "同款视频已完成" : project.status === "failed" ? "视频任务未完成" : "正在生成同款视频"}</b><small>{project.videoTaskId ? `任务 ${project.videoTaskId}` : "等待模型任务"}</small></div></header>{project.status === "completed" && project.videoUrl ? <video src={project.videoUrl} controls autoPlay muted playsInline/> : project.status === "failed" ? <div className="ocr-result-state"><CircleAlert/><p>{project.errorMessage || "请检查模型设置和素材后重试"}</p><button type="button" onClick={() => updateProject({ status: "review", errorMessage: "" })}>返回方案审核</button></div> : <div className="ocr-result-state"><LoaderCircle className="rotating"/><p>Wan 3.0 正在生成，页面会每15秒查询一次真实状态。</p></div>}<footer><button type="button" onClick={() => { navigator.clipboard.writeText(finalPrompt(project)); notify("最终提示词已复制"); }}><Copy/>复制提示词</button><button type="button" className="danger" onClick={() => removeProject(project)}><Trash2/>删除记录</button></footer></section></div>}
-    </section>
-  </div>;
+    <article className="remake-output">
+      <header><div className="remake-output-heading"><span><Sparkles/></span><div><h2>{resultMode ? "同款视频" : stage === 3 ? "最终提示词" : "仿制提示词"}</h2><p>{project?.analysis ? `${project.keyframeIds.length} 个镜头证据 · ${project.analysis.sections.length} 个主要片段` : "等待原片识别结果"}</p></div></div><div className="remake-header-actions"><div className="remake-history" ref={historyRef}><button type="button" disabled={Boolean(busy)} aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}><History/>同款记录{projects.length ? <small>{projects.length}</small> : null}<ChevronDown/></button>{historyOpen && <div className="remake-history-menu"><button type="button" onClick={startNew}><Plus/>制作新同款</button>{loading ? <p>正在读取记录…</p> : !projects.length ? <p>上传原视频后自动保存记录</p> : projects.map(item => <button type="button" key={item.id} className={project?.id === item.id ? "active" : ""} onClick={() => loadRecord(item)}><Film/><span><b>{item.title}</b><small>{dateLabel(item.updatedAt || item.createdAt)} · {statusLabel(item)}</small></span></button>)}</div>}</div><button type="button" aria-label="删除同款记录" title="删除记录" disabled={!project || Boolean(busy)} onClick={() => setConfirmDelete(!confirmDelete)}><Trash2/></button></div></header>
+      {confirmDelete && <div className="remake-delete-confirm" role="alert"><p>删除“{project.title}”的制作记录和归档输入？生成作品会保留在资产库；已提交的模型任务不会因此取消。</p><div><button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(false)}>取消</button><button type="button" disabled={Boolean(busy)} onClick={remove}>{busy || "确认删除"}</button></div></div>}
+      <div className="remake-result-scroll">
+        {resultMode ? <section className="remake-result-video">{project.status === "submitting" && !busy ? <div className="remake-empty"><span><TriangleAlert/></span><h3>提交状态待确认</h3><p>为避免重复扣费，已暂停再次提交。请到视频模型调用核对是否已经创建任务。</p><button type="button" className="remake-link" onClick={openVideoGeneration}>查看视频模型调用</button></div> : project.status === "completed" && resultUrl ? <video src={resultUrl} controls autoPlay muted playsInline/> : <div className="remake-empty"><span>{project.status === "failed" ? <TriangleAlert/> : <LoaderCircle className="rotating"/>}</span><h3>{project.status === "failed" ? "视频任务未完成" : "视频正在生成"}</h3><p>{project.status === "failed" ? project.errorMessage : "任务已保存，可以离开页面后从同款记录继续查看。"}</p></div>}{project.submittedPrompt && <details className="remake-evidence"><summary>本次生成提示词</summary><pre>{project.submittedPrompt}</pre></details>}</section> : !project?.analysis ? <div className="remake-empty"><span>{busy ? <LoaderCircle className="rotating"/> : <Layers3/>}</span><h3>{busy || "上传视频后开始识别"}</h3><p>先识别原片镜头与文案，再按需替换产品或主题，最后确认提示词并生成视频。</p></div> : <>
+          {stage === 2 && <section className="remake-report-card"><header><FileText/><h3>原视频文案</h3></header><p className="remake-transcript">{project.transcript || "未识别到完整口播，可在左侧自行填写新文案。"}</p></section>}
+          {stage === 3 && project.revision?.changeSummary && <section className="remake-report-card remake-summary"><header><Check/><h3>本次修改</h3></header><p>{Array.isArray(project.revision.changeSummary) ? project.revision.changeSummary.join("；") : project.revision.changeSummary}</p></section>}
+          <section className="remake-report-card remake-prompt"><header><h3>{stage === 3 ? "确认本次生成提示词" : "完整仿制提示词"}</h3><button type="button" onClick={async () => { try { await navigator.clipboard.writeText(prompt || ""); notify?.("提示词已复制"); } catch { notify?.("复制失败，请手动选择文字"); } }}><Copy/>复制</button></header>{stage === 3 ? <textarea aria-label="最终生成提示词" value={prompt} disabled={Boolean(busy)} onChange={event => edit({ promptOverride: event.target.value })} onBlur={saveDraft}/> : <pre>{prompt}</pre>}</section>
+          <details className="remake-evidence" open={stage === 1 ? true : undefined}><summary><Layers3/>原片结构与镜头证据</summary><p>{project.analysis.summary}</p>{(sections || []).map(section => {
+            const frame = project.materials.find(item => section.shotIds?.includes(item.id));
+            return <div className="remake-section" key={section.id}><button type="button" disabled={!sourceUrl || stage !== 1} aria-label={`跳转至 ${seconds(section.start)}`} onClick={() => { if (videoRef.current) { videoRef.current.currentTime = section.start; videoRef.current.play().catch(() => {}); } }}>{frame ? <ArchivedImage item={frame} alt={`${section.title}镜头画面`}/> : <Film/>}</button><div><header><b>{section.title}</b><small>{seconds(section.start)}–{seconds(section.end)}</small></header><p>{section.visual || section.prompt}</p>{section.spokenText && <q>{section.spokenText}</q>}</div></div>;
+          })}<details className="remake-all-shots"><summary>全部逐镜证据 · {project.keyframeIds.length} 张</summary><div>{project.keyframeIds.map(id => { const item = project.materials.find(media => media.id === id); return <figure key={id}><ArchivedImage item={item} alt={`${id}关键帧`}/><figcaption>{seconds(item?.time)}</figcaption></figure>; })}</div></details></details>
+          {warnings.length > 0 && <details className="remake-evidence remake-warning"><summary><TriangleAlert/>识别说明</summary>{warnings.map(warning => <p key={warning}>{warning}</p>)}</details>}
+        </>}
+      </div>
+    </article>
+  </section>;
 }

@@ -17,7 +17,6 @@ import { CharacterLibrary, MaterialLibrary } from "./CollectionLibraries.jsx";
 import { SettingsPage } from "./SettingsPage.jsx";
 import { DataCollection } from "./DataCollection.jsx";
 import { DigitalHumanWorkspace } from "./DigitalHumanWorkspace.jsx";
-import { LongVideoImitationWorkspace } from "./LongVideoImitationWorkspace.jsx";
 import { OneClickRemakeWorkspace } from "./OneClickRemakeWorkspace.jsx";
 import { ShotTimelineWorkspace } from "./ShotTimelineWorkspace.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
@@ -94,22 +93,6 @@ const TOOL_GUIDES = {
       ["01", "上传两项素材", "上传原视频作为动作、镜头和节奏参考，再上传一张替换素材图。"],
       ["02", "确认常用输出", "选择画面比例、画质、输出时长和音频来源；原视频会先读取时长并校验限制。"],
       ["03", "生成并检查结果", "提交后创建真实 Wan 3.0 异步任务；生成完成后在右侧播放、检查并重试。"],
-    ],
-  },
-  "one-click-remake": {
-    title: "一键做同款使用指南",
-    steps: [
-      ["01", "上传爆款原片并选择替换项", "上传2–30秒原视频；人物、产品和场景可分别选择保留、上传新素材或随机重设计。"],
-      ["02", "真实拆解并审核方案", "系统截取关键帧，可选提取原片口播，再由多模态模型分析镜头结构、节奏和新内容文案。"],
-      ["03", "确认后生成成片", "员工审核镜头和文案后才创建真实 Wan 3.0 任务；原片、素材、方案和结果会保存到记录。"],
-    ],
-  },
-  "long-video": {
-    title: "长视频仿创使用指南",
-    steps: [
-      ["01", "上传参考与目标素材", "上传原视频、需要替换的人物或商品素材，并补充希望保留的剧情和节奏。"],
-      ["02", "审核剧情与仿创方案", "系统先判断一镜到底或多镜头结构，拆出节奏节点；确认前不会开始视频生成。"],
-      ["03", "分段生成并合成", "按审核后的方案生成连续片段或镜头片段，失败时可单独重试，最后合成成片。"],
     ],
   },
   "data-collect": {
@@ -193,13 +176,12 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
           <button className={activeTool === "image-call" ? "active" : ""} aria-label="图像模型调用" title="图像模型调用" onClick={() => setActiveTool("image-call")}><Code2/><span>图像模型调用</span></button>
           <button className={activeTool === "image-decompose" ? "active" : ""} aria-label="图片拆解" title="图片拆解" onClick={() => setActiveTool("image-decompose")}><ScanSearch/><span>图片拆解</span></button>
         </div>}
-        <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "digital-human" || activeTool === "replicate" || activeTool === "one-click-remake" || activeTool === "long-video" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
+        <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "digital-human" || activeTool === "replicate" || activeTool === "one-click-remake" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && videoOpen && <div className="nav-children">
           <button className={activeTool === "generate" ? "active" : ""} aria-label="视频模型调用" title="视频模型调用" onClick={() => setActiveTool("generate")}><Code2/><span>视频模型调用</span></button>
           <button className={activeTool === "digital-human" ? "active" : ""} aria-label="数字人口播" title="数字人口播" onClick={() => setActiveTool("digital-human")}><Mic2/><span>数字人口播</span></button>
           <button className={activeTool === "replicate" ? "active" : ""} aria-label="视频内容替换" title="视频内容替换" onClick={() => setActiveTool("replicate")}><RefreshCw/><span>视频内容替换</span></button>
           <button className={activeTool === "one-click-remake" ? "active" : ""} aria-label="一键做同款" title="一键做同款" onClick={() => setActiveTool("one-click-remake")}><WandSparkles/><span>一键做同款</span></button>
-          <button className={activeTool === "long-video" ? "active" : ""} aria-label="长视频仿创" title="长视频仿创" onClick={() => setActiveTool("long-video")}><Scissors/><span>长视频仿创</span></button>
         </div>}
         <button className={`nav-item nav-section ${activeTool === "data-collect" ? "section-active" : ""}`} aria-label="数据工具" title="数据工具" aria-expanded={expanded && dataOpen} onClick={() => toggleSection(setDataOpen)}><Database/><span>数据工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && dataOpen && <div className="nav-children">
@@ -900,7 +882,7 @@ function GuideModal({ guide, close }) {
 const WORKSPACE_TOOL_IDS = new Set([
   "assets", "materials", "characters", "text-chat", "audio-transcription",
   "image-call", "image-decompose", "generate", "digital-human", "replicate", "one-click-remake",
-  "long-video", "data-collect", "settings",
+  "data-collect", "settings",
   "shot-timeline-test",
 ]);
 
@@ -1006,18 +988,14 @@ function WorkspaceApp({ currentUser, onLogout }) {
         ? ["视频工具 · Developer Playground", "视频模型调用", "直接调用 Wan 3.0 原生异步 API，支持全模态输入、常用生产参数、任务轮询与本地资产归档。"]
         : isReplicate
           ? ["视频工具 · 内容替换", "视频内容替换", "上传原视频与替换素材，按原片动作和节奏生成真实替换视频；参考视频限制 1–15 秒。"]
-        : isOneClickRemake
-          ? ["视频工具 · 爆款仿创", "一键做同款", "上传最长30秒爆款原片，拆解镜头和节奏，按需替换人物、产品与场景，审核后生成新视频。"]
-        : activeTool === "long-video"
-          ? ["视频工具 · 业务流程", "长视频仿创", "分析原视频的剧情结构和表达节奏，替换主体与素材，审核方案后分段生成并合成成片。"]
         : isDigitalHuman
           ? ["视频工具 · 业务流程", "数字人口播", "上传人物图与口播稿，系统自动整理演绎规则并生成分镜；审核确认后进入视频生产。"]
         : ["视频工具 · 复刻工作台", "爆款视频复刻", "上传参考视频，智能拆解镜头并替换素材，一键生成同款视频。"];
 
   return <div className="app-shell">
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={setActiveTool} dataMode={dataMode} setDataMode={setDataMode} currentUser={currentUser} onLogout={onLogout}/>
-    <main className={`main-shell${isData ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}`}>
-      {!isShotTimelineTest && !isData && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
+    <main className={`main-shell${isData ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}${isOneClickRemake ? " one-click-remake-main" : ""}`}>
+      {!isShotTimelineTest && !isData && !isOneClickRemake && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
       {visitedTools.has("text-chat") && <WorkspaceRoute active={isText}><TextWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("audio-transcription") && <WorkspaceRoute active={isAudioTranscription}><AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
@@ -1031,8 +1009,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
       {visitedTools.has("generate") && <WorkspaceRoute active={isGenerate}><VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
       {visitedTools.has("digital-human") && <WorkspaceRoute active={isDigitalHuman}><DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("replicate") && <WorkspaceRoute active={isReplicate}><VideoReplacementErrorBoundary notify={notify}/></WorkspaceRoute>}
-      {visitedTools.has("one-click-remake") && <WorkspaceRoute active={isOneClickRemake}><OneClickRemakeWorkspace notify={notify}/></WorkspaceRoute>}
-      {visitedTools.has("long-video") && <WorkspaceRoute active={activeTool === "long-video"}><LongVideoImitationWorkspace notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("one-click-remake") && <WorkspaceRoute active={isOneClickRemake}><OneClickRemakeWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openVideoGeneration={() => setActiveTool("generate")}/></WorkspaceRoute>}
       {!WORKSPACE_TOOL_IDS.has(activeTool) && <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">

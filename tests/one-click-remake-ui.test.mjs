@@ -1,0 +1,294 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import react from "@vitejs/plugin-react";
+import puppeteer from "puppeteer-core";
+import { createServer } from "vite";
+
+// This is an explicitly isolated UI fixture. It never imports the application
+// backend or opens its database. All API and model responses exist only in this
+// test's memory; the browser still performs real video decoding and cut detection.
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const browserPath = [process.env.JINGYU_TEST_BROWSER,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+  "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome",
+].filter(Boolean).find(candidate => fs.existsSync(candidate));
+const transcript = "原片开场。原片产品介绍。原片行动号召。";
+const spoken = ["原片开场。", "原片产品介绍。", "原片行动号召。"];
+const basePrompt = "生成一条总时长 6秒、画幅比例 16:9 的仿制视频。\n【0秒–1秒】开场展示，口播：原片开场。\n【1秒–3秒】产品演示，口播：原片产品介绍。\n【3秒–6秒】效果收束，口播：原片行动号召。";
+const revisedPrompt = basePrompt.replace("原片产品介绍。", "银色保温杯让饮水更方便。");
+
+async function bodyBytes(request) {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+function fixtureApi() {
+  const projects = new Map(), media = new Map(), calls = [], unexpected = [];
+  const state = { failVideoSubmit: false };
+  const run = { id: "fixture-video-run", taskId: "fixture-video-task", taskStatus: "RUNNING", videoUrl: "" };
+  const middleware = async (request, response, next) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    if (!url.pathname.startsWith("/api/")) return next();
+    const route = url.pathname, method = request.method;
+    const bytes = await bodyBytes(request);
+    const json = request.headers["content-type"]?.includes("application/json") && bytes.length ? JSON.parse(bytes.toString()) : null;
+    calls.push({ route, method, json, headers: request.headers, byteLength: bytes.length });
+    const send = (value, status = 200) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(value)); };
+    if (route === "/api/auth/session") return send({ authenticated: true, user: { id: "fixture-user", name: "UI 测试", role: "admin", status: "admin" } });
+    if (route === "/api/settings/provider") return send({ hasApiKey: true, defaultModel: "fixture-visual-model" });
+    if (route === "/api/credits/pricing") return send({ pricing: [] });
+    if (route === "/api/tool-templates/audio-transcription") return send({ tool: { modelGroups: [{ models: [{ id: "fixture-asr", transport: "bailian-filetrans", supportsVideo: true }] }] } });
+    if (route === "/api/audio/transcriptions") return send({ run: { id: "fixture-asr-run", taskStatus: "completed", transcriptText: transcript, segments: [
+      { start: 0, end: 1, text: spoken[0] }, { start: 1, end: 3, text: spoken[1] }, { start: 3, end: 6, text: spoken[2] },
+    ] } });
+    if (route === "/api/shot-timeline/analyze") return send({ replicaPrompt: basePrompt, summary: "测试片的真实非等距三镜头", sections: json.shots.map((shot, i) => ({
+      id: `section-${i + 1}`, title: ["开场", "演示", "收束"][i] || "镜头", start: shot.start, end: shot.end,
+      shotIds: [shot.id], visual: "测试片实际提取的彩色画面", spokenText: shot.transcript,
+    })), evidenceWarnings: [] });
+    if (route === "/api/one-click-remake/revise") return send({ prompt: revisedPrompt, sections: json.analysis.sections, changeSummary: ["替换目标产品", "调整主题和口播"], model: "fixture-visual-model", usage: { prompt_tokens: 64, completion_tokens: 32, total_tokens: 96 }, providerCallCount: 1, latencyMs: 20, requestId: "fixture-revision-request" });
+    if (route === "/api/videos/tasks") {
+      calls.at(-1).submissionStatuses = [...projects.values()].map(project => ({ id: project.id, status: project.status }));
+      return state.failVideoSubmit ? send({ error: "Fixture: uncertain upstream submission response" }, 500) : send({ run });
+    }
+    if (route.startsWith("/api/video-runs/")) return send(run);
+    if (route === "/api/long-video/projects" && method === "GET") return send({ projects: [...projects.values()] });
+    if (route === "/api/long-video/projects" && method === "POST") { projects.set(json.id, json); return send({ project: json }, 201); }
+    const upload = route.match(/^\/api\/long-video\/projects\/([^/]+)\/upload$/);
+    if (upload) {
+      const id = decodeURIComponent(upload[1]), project = projects.get(id);
+      const role = decodeURIComponent(request.headers["x-long-video-role"] || "source");
+      const mediaId = decodeURIComponent(request.headers["x-long-video-media-id"] || "source");
+      const mediaPath = `/api/fixture-media/${id}/${mediaId}`;
+      const item = { id: mediaId, name: decodeURIComponent(request.headers["x-upload-name"] || "fixture"), mimeType: request.headers["content-type"], size: bytes.length, mediaPath };
+      media.set(mediaPath, { bytes, type: item.mimeType });
+      if (role === "source") project.source = { ...project.source, ...item };
+      else project.materials = [...project.materials.filter(value => value.id !== mediaId), item];
+      projects.set(id, project);
+      return send({ project, media: item });
+    }
+    const projectRoute = route.match(/^\/api\/long-video\/projects\/([^/]+)$/);
+    if (projectRoute && method === "PUT") { projects.set(decodeURIComponent(projectRoute[1]), json); return send({ project: json }); }
+    if (projectRoute && method === "DELETE") { projects.delete(decodeURIComponent(projectRoute[1])); return send({ deleted: true }); }
+    if (media.has(route)) {
+      const value = media.get(route);
+      response.writeHead(200, { "content-type": value.type, "content-length": value.bytes.length });
+      return response.end(value.bytes);
+    }
+    unexpected.push(`${method} ${route}`);
+    return send({ error: "Unregistered UI fixture API; real backend calls are forbidden" }, 501);
+  };
+  return { middleware, projects, media, calls, unexpected, state };
+}
+
+async function clickText(page, text, scope = ".remake-workspace") {
+  await page.waitForFunction((scope, text) => [...document.querySelectorAll(`${scope} button`)].some(button => button.textContent.includes(text) && !button.disabled), {}, scope, text);
+  const buttons = await page.$$(`${scope} button`);
+  for (const button of buttons) {
+    if (await button.evaluate((node, value) => node.textContent.includes(value) && !node.disabled, text)) { await button.click(); return; }
+    await button.dispose();
+  }
+  throw new Error(`Button not found: ${text}`);
+}
+
+async function inputText(page, label, value) {
+  const selector = `[aria-label="${label}"]`;
+  const input = await page.waitForSelector(selector);
+  await input.focus();
+  await input.evaluate(node => node.select());
+  await page.keyboard.press("Backspace");
+  await input.type(value);
+  await page.keyboard.press("Tab");
+}
+
+async function waitStage(page, stage) {
+  await page.waitForFunction(stage => document.querySelector('.remake-steps button[aria-current="step"]')?.textContent.includes(stage)
+    && !document.querySelector(".remake-submit .remake-primary")?.disabled, {}, stage);
+}
+
+async function snapshot(page, name) {
+  if (!process.env.JINGYU_TEST_ARTIFACT_DIR) return;
+  fs.mkdirSync(process.env.JINGYU_TEST_ARTIFACT_DIR, { recursive: true });
+  await page.screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, `${name}.png`), fullPage: true });
+}
+
+test("one-click remake real browser: decode first, revise only changes, generate and recover history", { skip: !browserPath, timeout: 120000 }, async context => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-remake-ui-"));
+  let browser, vite;
+  context.after(async () => {
+    await browser?.close();
+    await vite?.close();
+    fs.rmSync(scratch, { recursive: true, force: true });
+  });
+  const videoFile = path.join(scratch, "fixture-three-unequal-shots.mp4");
+  const productFile = path.join(scratch, "fixture-product.png");
+  execFileSync(process.env.JINGYU_TEST_FFMPEG || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=160x90:r=24:d=1", "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=24:d=2", "-f", "lavfi", "-i", "color=c=white:s=160x90:r=24:d=3", "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[out]", "-map", "[out]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", videoFile]);
+  fs.writeFileSync(productFile, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64"));
+  const fixture = fixtureApi();
+  vite = await createServer({ root, configFile: false, cacheDir: path.join(scratch, "node_modules", ".vite"), plugins: [react(), { name: "isolated-remake-api", configureServer(server) { server.middlewares.use((req, res, next) => { fixture.middleware(req, res, next).catch(error => { res.statusCode = 500; res.end(JSON.stringify({ error: error.message })); }); }); } }], server: { host: "127.0.0.1", port: 0, strictPort: true, hmr: false, watch: null }, logLevel: "error" });
+  await new Promise((resolve, reject) => { vite.httpServer.once("error", reject); vite.httpServer.listen(0, "127.0.0.1", resolve); });
+  const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
+  browser = await puppeteer.launch({ executablePath: browserPath, headless: true, userDataDir: path.join(scratch, "browser"), args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--disable-component-update"] });
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1440, height: 1000 });
+  const errors = [], blocked = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.setRequestInterception(true);
+  page.on("request", request => {
+    const url = request.url();
+    if (url.startsWith(origin) || /^(blob:|data:)/.test(url)) void request.continue();
+    else { blocked.push(url); void request.abort(); }
+  });
+  await page.evaluateOnNewDocument(() => sessionStorage.setItem("yingyan.workspace-session.fixture-user", JSON.stringify({ activeTool: "one-click-remake", dataMode: "resolver" })));
+  await page.goto(origin, { waitUntil: "networkidle0" });
+  await page.waitForSelector(".remake-workspace");
+  assert.equal(await page.$('[aria-label="长视频仿创"]'), null);
+  assert.equal(await page.$(".page-header"), null);
+  assert.equal(await page.$$eval("button", nodes => nodes.some(node => node.textContent.trim() === "使用指南")), false);
+
+  await (await page.$('.remake-input input[type="file"]')).uploadFile(videoFile);
+  await page.waitForFunction(() => document.querySelector(".remake-source-player video") && !document.querySelector(".remake-submit .remake-primary").disabled);
+  assert.equal(fixture.projects.size, 1);
+  assert.equal(fixture.calls.filter(call => /transcriptions$|analyze$|revise$|tasks$/.test(call.route)).length, 0, "upload must not invoke any analysis or generation");
+  assert.equal(fixture.media.size, 1, "upload archives source only, without extracting frames");
+  await clickText(page, "识别并生成提示词");
+  await clickText(page, "下一步：选择替换内容");
+  await waitStage(page, "替换内容");
+  const visualCall = fixture.calls.find(call => call.route === "/api/shot-timeline/analyze");
+  assert.ok(visualCall);
+  assert.equal(visualCall.json.shots.length, 3, "actual browser cut detector must find the three unequal shots");
+  assert.deepEqual(visualCall.json.shots.map(shot => [shot.start, shot.end]), [[0, 1], [1, 3], [3, 6]]);
+  assert.deepEqual(visualCall.json.shots.map(shot => shot.transcript), spoken);
+  assert.ok(visualCall.json.shots.every(shot => shot.frame.startsWith("data:image/jpeg;base64,") && shot.frame.length > 500));
+  assert.equal(fixture.calls.filter(call => call.route === "/api/audio/transcriptions").length, 1);
+  assert.equal(fixture.media.size, 4, "source plus real extracted frames are archived");
+
+  await page.click('[aria-label="替换视频文案"]');
+  assert.equal(await page.$eval('[aria-label="修改视频文案"]', node => node.value), transcript, "original transcript is prefilled");
+  await clickText(page, "不替换，进入生成设置");
+  await waitStage(page, "设置与生成");
+  assert.equal(fixture.calls.filter(call => call.route.endsWith("/revise")).length, 0, "unchanged prefilled copy skips revision");
+  assert.match(await page.$eval('[aria-label="最终生成提示词"]', node => node.value), /原片产品介绍/);
+  await clickText(page, "返回修改");
+  await waitStage(page, "替换内容");
+  await page.click('[aria-label="替换内容产品"]');
+  await (await page.$('.remake-replacement-body input[type="file"]')).uploadFile(productFile);
+  await page.waitForFunction(() => document.querySelector('img[alt="目标产品素材"]')?.complete && !document.querySelector(".remake-submit .remake-primary").disabled);
+  await inputText(page, "产品描述", "银色保温杯，保持原片演示节奏");
+  await inputText(page, "新的主题", "办公室健康饮水");
+  await inputText(page, "产品名称", "鲸鱼保温杯");
+  await inputText(page, "修改视频文案", "银色保温杯让饮水更方便。");
+  await page.$eval(".remake-input-scroll", element => { element.scrollTop = 0; });
+  await snapshot(page, "remake-step-2-desktop");
+  await page.setViewport({ width: 820, height: 1100 });
+  await snapshot(page, "remake-step-2-narrow");
+  await page.setViewport({ width: 1440, height: 1000 });
+  await clickText(page, "更新提示词并继续");
+  await waitStage(page, "设置与生成");
+  const revision = fixture.calls.filter(call => call.route.endsWith("/revise"));
+  assert.equal(revision.length, 1);
+  assert.equal(revision[0].json.prompt, basePrompt);
+  assert.equal(revision[0].json.transcript, transcript);
+  assert.equal(revision[0].json.changes.product.description, "银色保温杯，保持原片演示节奏");
+  assert.match(revision[0].json.changes.product.image.dataUrl, /^data:image\/png;base64,/);
+  assert.deepEqual(revision[0].json.changes.copy, { enabled: true, topic: "办公室健康饮水", productName: "鲸鱼保温杯", text: "银色保温杯让饮水更方便。" });
+  await clickText(page, "返回修改");
+  await clickText(page, "更新提示词并继续");
+  await waitStage(page, "设置与生成");
+  assert.equal(fixture.calls.filter(call => call.route.endsWith("/revise")).length, 1, "same approved changes reuse revised prompt");
+
+  await page.click('[aria-label="生成模型"]');
+  await clickText(page, "Wan 3.0 Prime", ".remake-choice-menu");
+  await page.click('[aria-label="视频画面比例"]');
+  await clickText(page, "竖屏短视频", ".remake-choice-menu");
+  await page.click('[aria-label="视频画质"]');
+  await clickText(page, "高清输出", ".remake-choice-menu");
+  await page.click('[aria-label="视频时长"]');
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 10; i += 1) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Tab");
+  await page.click('.remake-audio input[role="switch"]');
+  const generatedPrompt = await page.$eval('[aria-label="最终生成提示词"]', node => node.value);
+  assert.match(generatedPrompt, /12秒/);
+  assert.match(generatedPrompt, /9:16/);
+  assert.match(generatedPrompt, /1080P/);
+  assert.match(generatedPrompt, /银色保温杯让饮水更方便/);
+  const finalPrompt = `${generatedPrompt}\n人工确认：杯子始终居中。`;
+  await inputText(page, "最终生成提示词", "");
+  assert.equal(await page.$eval('[aria-label="最终生成提示词"]', node => node.value), "", "clearing the editor must not restore generated text");
+  await clickText(page, "确认并生成视频");
+  await page.waitForFunction(() => document.querySelector(".remake-error")?.textContent.includes("视频提示词"));
+  assert.equal(fixture.calls.filter(call => call.route === "/api/videos/tasks").length, 0, "empty prompt must fail before any video submission");
+  await inputText(page, "最终生成提示词", finalPrompt);
+  const labelPositions = await page.$$eval(".remake-choice > button", buttons => buttons.map(button => button.querySelector("span:not(.aspect-ratio-glyph)").getBoundingClientRect().left));
+  assert.ok(Math.max(...labelPositions) - Math.min(...labelPositions) <= 1, "ratio glyph and other output icons must use the same label alignment");
+  await snapshot(page, "remake-step-3-desktop");
+  for (const width of [1000, 900]) {
+    await page.setViewport({ width, height: 1100 });
+    await page.$eval(".main-shell", element => { element.scrollTop = 0; });
+    await snapshot(page, `remake-step-3-${width === 900 ? "narrow" : "1000px"}`);
+    const layout = await page.$eval(".remake-output", element => ({ right: element.getBoundingClientRect().right, overflow: getComputedStyle(document.querySelector(".main-shell")).overflowY }));
+    context.diagnostic(`${width} px viewport: output right edge ${layout.right.toFixed(1)} px`);
+    assert.ok(layout.right <= width, "narrow workspace must keep output and record actions inside the viewport");
+    if (width === 900) assert.equal(layout.overflow, "auto", "stacked workspace must scroll to both panels");
+  }
+  await page.setViewport({ width: 1440, height: 1000 });
+  await clickText(page, "确认并生成视频");
+  await page.waitForFunction(() => document.querySelector(".remake-result-video")?.textContent.includes("视频正在生成"));
+  await page.waitForFunction(() => document.querySelector(".remake-submit .remake-primary b")?.textContent === "视频生成中");
+  const task = fixture.calls.find(call => call.route === "/api/videos/tasks");
+  assert.equal(task.json.prompt, finalPrompt);
+  assert.equal(task.json.model, "wan3.0-video-prime");
+  assert.equal(task.json.ratio, "9:16");
+  assert.equal(task.json.resolution, "1080P");
+  assert.equal(task.json.duration, "12");
+  assert.equal(task.json.audio, false);
+  assert.equal(task.json.media.length, 4);
+  assert.ok(task.json.media.every(item => item.type === "reference_image"), "source video is analyzed rather than resubmitted as a duration-limiting video reference");
+  assert.equal(task.json.media[0].name, "fixture-product.png");
+  assert.equal(task.submissionStatuses[0].status, "submitting", "a durable submitting marker must exist before the billable request");
+  assert.equal([...fixture.projects.values()][0].submittedPrompt, finalPrompt);
+
+  await page.reload({ waitUntil: "networkidle0" });
+  await page.waitForSelector(".remake-workspace");
+  assert.equal(await page.$(".remake-result-video"), null, "history does not automatically select a record");
+  await clickText(page, "同款记录");
+  await clickText(page, "fixture-three-unequal-shots.mp4", ".remake-history-menu");
+  await page.waitForFunction(() => document.querySelector(".remake-result-video")?.textContent.includes("视频正在生成"));
+  assert.equal(await page.$eval(".remake-result-video pre", node => node.textContent), finalPrompt);
+  assert.equal(fixture.calls.filter(call => call.route === "/api/videos/tasks").length, 1, "restoring history never re-submits generation");
+
+  // A second, explicitly seeded fixture checks an uncertain provider response.
+  // Its media remain inside the same in-memory test archive, never user data.
+  const uncertain = structuredClone([...fixture.projects.values()][0]);
+  Object.assign(uncertain, { id: "fixture-uncertain", title: "fixture-uncertain-submit", status: "ready", stage: 3, videoRunId: "", videoTaskId: "", videoUrl: "", errorMessage: "", generations: [] });
+  fixture.projects.set(uncertain.id, uncertain);
+  fixture.state.failVideoSubmit = true;
+  await page.reload({ waitUntil: "networkidle0" });
+  await clickText(page, "同款记录");
+  await clickText(page, "fixture-uncertain-submit", ".remake-history-menu");
+  await waitStage(page, "设置与生成");
+  await clickText(page, "确认并生成视频");
+  await page.waitForFunction(() => document.querySelector(".remake-result-video h3")?.textContent === "提交状态待确认");
+  assert.equal(fixture.projects.get(uncertain.id).status, "submitting");
+  assert.equal(await page.$eval(".remake-submit .remake-primary", button => button.disabled), true);
+  assert.equal(fixture.calls.filter(call => call.route === "/api/videos/tasks").length, 2);
+  await page.reload({ waitUntil: "networkidle0" });
+  await clickText(page, "同款记录");
+  await clickText(page, "fixture-uncertain-submit", ".remake-history-menu");
+  await page.waitForFunction(() => document.querySelector(".remake-result-video h3")?.textContent === "提交状态待确认");
+  assert.equal(await page.$eval(".remake-submit .remake-primary", button => button.disabled), true);
+  assert.equal(await page.$eval(".remake-submit .remake-secondary", button => button.disabled), true);
+  assert.equal(fixture.projects.get(uncertain.id).status, "submitting");
+  assert.equal(fixture.calls.filter(call => call.route === "/api/videos/tasks").length, 2, "an uncertain response and reload never enable a duplicate paid submission");
+  assert.equal(await page.$$eval(".remake-result-video button", buttons => buttons.some(button => button.textContent.includes("查看视频模型调用"))), true);
+  assert.deepEqual(fixture.unexpected, []);
+  assert.deepEqual(blocked, []);
+  assert.deepEqual(errors, []);
+});

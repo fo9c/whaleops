@@ -113,6 +113,7 @@ import {
 import { assetDownloadName, attachmentDisposition } from "./download-name.mjs";
 import { calculateCreditCost, publicCreditPricing, CREDIT_PRICING_VERSION, CREDIT_PRICING_SOURCE } from "./credit-pricing.mjs";
 import { buildTimedReplicaPrompt, enforceNoVisibleTextNegative, normalizeChineseVisualPrompt } from "./shot-timeline-prompt.mjs";
+import { normalizeRemakeRevision, REMAKE_REVISION_SYSTEM, remakeRevisionModelPrompt, finalizeRemakeRevision } from "./one-click-remake-revision.mjs";
 
 const webDataCollector = createWebDataCollector({ dataDirectory: storageInfo.dataDirectory });
 const xiaohongshuWebCollector = createXiaohongshuWebCollector({ dataDirectory: storageInfo.dataDirectory });
@@ -2401,12 +2402,12 @@ async function uploadVideoAsset(request) {
 
 async function uploadLongVideoProjectMedia(request, project, ownerUserId) {
   const role = decodeUploadHeader(request.headers["x-long-video-role"], "source").trim().toLowerCase();
-  if (!["source", "material"].includes(role)) throw apiError("长视频素材类型不受支持", 400, "LONG_VIDEO_MEDIA_ROLE_INVALID");
+  if (!["source", "material"].includes(role)) throw apiError("制作素材类型不受支持", 400, "LONG_VIDEO_MEDIA_ROLE_INVALID");
   const name = decodeUploadHeader(request.headers["x-upload-name"], "upload.bin").slice(-240);
   const mimeType = String(request.headers["content-type"] || "application/octet-stream").split(";")[0].trim();
   const maxBytes = role === "source" ? 500 * 1024 * 1024 : 100 * 1024 * 1024;
   const declaredSize = Number(request.headers["x-upload-size"]) || Number(request.headers["content-length"]) || 0;
-  if (declaredSize > maxBytes) throw apiError(`长视频${role === "source" ? "参考视频" : "目标素材"}不能超过 ${Math.round(maxBytes / 1024 / 1024)}MB`, 400, "LONG_VIDEO_MEDIA_TOO_LARGE");
+  if (declaredSize > maxBytes) throw apiError(`${role === "source" ? "参考视频" : "目标素材"}不能超过 ${Math.round(maxBytes / 1024 / 1024)}MB`, 400, "LONG_VIDEO_MEDIA_TOO_LARGE");
   if (role === "source" && !/^video\//i.test(mimeType)) throw apiError("参考视频必须是视频文件", 400, "LONG_VIDEO_SOURCE_TYPE_INVALID");
   const { temporaryPath, receivedBytes } = await writeUploadToTemporaryFile(request, maxBytes, {
     directory: storageInfo.longVideoDirectory,
@@ -2418,7 +2419,7 @@ async function uploadLongVideoProjectMedia(request, project, ownerUserId) {
     fs.renameSync(temporaryPath, finalPath);
     fs.chmodSync(finalPath, 0o600);
     const current = getLongVideoProject(project.id, ownerUserId);
-    if (!current) throw apiError("长视频仿创项目不存在", 404, "LONG_VIDEO_PROJECT_NOT_FOUND");
+    if (!current) throw apiError("制作记录不存在", 404, "LONG_VIDEO_PROJECT_NOT_FOUND");
     const { id, ownerUserId: _owner, createdAt: _created, updatedAt: _updated, ...record } = current;
     const media = {
       id: decodeUploadHeader(request.headers["x-long-video-media-id"], crypto.randomUUID()).slice(0, 120),
@@ -2437,7 +2438,10 @@ async function uploadLongVideoProjectMedia(request, project, ownerUserId) {
     } else {
       const materials = Array.isArray(record.materials) ? record.materials.filter((item) => item?.id !== media.id) : [];
       materials.push(media);
-      record.materials = materials.slice(-20);
+      if (record.workflowType === "one-click-remake") {
+        if (materials.length > 200) throw apiError("制作记录素材过多，请删除不再使用的素材后重试", 400, "REMAKE_MEDIA_LIMIT");
+        record.materials = materials;
+      } else record.materials = materials.slice(-20);
     }
     const updated = updateLongVideoProject(project.id, ownerUserId, record);
     return { project: updated, media: role === "source" ? updated?.source : updated?.materials?.find((item) => item.id === media.id) };
@@ -2930,6 +2934,35 @@ async function analyzeShotTimelinePrompt(input, context) {
   };
 }
 
+async function reviseOneClickRemake(rawInput, context, onPrepared, onCallStart) {
+  const input = normalizeRemakeRevision(rawInput);
+  const model = input.model || getProvider().defaultModel || "qwen3.8-flash";
+  onPrepared?.(input, model);
+  if (!input.hasChanges) return {
+    prompt: input.prompt, sections: input.sections, copyText: input.transcript,
+    changeSummary: [], model, usage: null, providerCallCount: 0, latencyMs: 0, requestId: null,
+  };
+  const image = input.changes.product?.image;
+  const completion = await completeChat({
+    conversationId: null,
+    model,
+    systemPrompt: REMAKE_REVISION_SYSTEM,
+    prompt: remakeRevisionModelPrompt(input),
+    attachments: image ? [{ kind: "image", ...image }] : [],
+    temperature: "0.1",
+    maxTokens: "6500",
+    thinking: "off",
+    responseFormat: "json_object",
+    history: [],
+  }, context.session.user.id, { persistConversation: false, onCallStart });
+  const parsed = parseModelJson(completion.answer, "同款提示词修改");
+  return {
+    ...finalizeRemakeRevision(input, parsed),
+    model, usage: completion.usage, providerCallCount: 1,
+    latencyMs: completion.latencyMs, requestId: completion.requestId,
+  };
+}
+
 async function streamChat(input, response, ownerUserId = null, { onCallStart = null } = {}) {
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
@@ -3162,6 +3195,7 @@ function routeAction(request, url) {
   if (url.pathname === "/api/videos/tasks") return "model.video.generate";
   if (url.pathname === "/api/video-replacement/analyze") return "model.text.video_replacement_analyze";
   if (url.pathname === "/api/one-click-remake/analyze") return "model.text.one_click_remake_analyze";
+  if (url.pathname === "/api/one-click-remake/revise") return "model.text.one_click_remake_revise";
   if (url.pathname === "/api/shot-timeline/analyze") return "video.prompt.analyze";
   if (url.pathname === "/api/chat" || url.pathname === "/api/chat/stream") return "model.text.generate";
   if (url.pathname === "/api/audio/transcriptions") return "model.audio.transcribe";
@@ -3385,16 +3419,16 @@ function assertBreakdownPayload(body, kind) {
 }
 
 function assertLongVideoProjectPayload(body) {
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("长视频仿创项目数据格式不正确");
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("制作记录数据格式不正确");
   const inspect = (value, depth = 0) => {
     if (depth > 8 || value == null) return;
     if (typeof value === "string") {
-      if (value.length > 120_000 || /^data:/i.test(value)) throw new Error("长视频项目不能包含内联文件数据");
+      if (value.length > 120_000 || /^data:/i.test(value)) throw new Error("制作记录不能包含内联文件数据");
       return;
     }
     if (Array.isArray(value)) return value.slice(0, 200).forEach((item) => inspect(item, depth + 1));
     if (typeof value === "object") return Object.entries(value).slice(0, 240).forEach(([key, item]) => {
-      if (/token|cookie|authorization|api.?key|secret/i.test(key)) throw new Error("长视频项目包含受限字段");
+      if (/token|cookie|authorization|api.?key|secret/i.test(key)) throw new Error("制作记录包含受限字段");
       inspect(item, depth + 1);
     });
   };
@@ -3944,7 +3978,7 @@ export async function handleApi(request, response) {
       const id = decodeURIComponent(longVideoProjectMatch[1]);
       let body = {};
       const current = getLongVideoProject(id, context.session.user.id);
-      if (!current) return json(response, 404, { error: "长视频仿创项目不存在" });
+      if (!current) return json(response, 404, { error: "制作记录不存在" });
       const project = await audited(context, {
         action: "long_video.project.update",
         targetType: "long_video_project",
@@ -3962,7 +3996,7 @@ export async function handleApi(request, response) {
     const longVideoUploadMatch = url.pathname.match(/^\/api\/long-video\/projects\/([^/]+)\/upload$/);
     if (request.method === "POST" && longVideoUploadMatch) {
       const id = decodeURIComponent(longVideoUploadMatch[1]);
-      const project = requireOwnedRecord(context, getLongVideoProject(id, context.session.user.id), "长视频仿创项目");
+      const project = requireOwnedRecord(context, getLongVideoProject(id, context.session.user.id), "制作记录");
       const result = await audited(context, {
         action: "long_video.project.media.upload",
         targetType: "long_video_project",
@@ -3979,17 +4013,17 @@ export async function handleApi(request, response) {
 
     const longVideoMediaMatch = url.pathname.match(/^\/api\/long-video\/projects\/([^/]+)\/media\/([^/]+)$/);
     if (request.method === "GET" && longVideoMediaMatch) {
-      const project = requireOwnedRecord(context, getLongVideoProject(decodeURIComponent(longVideoMediaMatch[1]), context.session.user.id), "长视频仿创项目");
+      const project = requireOwnedRecord(context, getLongVideoProject(decodeURIComponent(longVideoMediaMatch[1]), context.session.user.id), "制作记录");
       const mediaId = decodeURIComponent(longVideoMediaMatch[2]);
       const media = mediaId === "source"
         ? project.source
         : (project.materials || []).find((item) => item?.id === mediaId);
-      return sendLibraryMedia(request, response, media, storageInfo.longVideoDirectory, "长视频素材");
+      return sendLibraryMedia(request, response, media, storageInfo.longVideoDirectory, "制作素材");
     }
 
     if (request.method === "DELETE" && longVideoProjectMatch) {
       const id = decodeURIComponent(longVideoProjectMatch[1]);
-      const current = requireOwnedRecord(context, getLongVideoProject(id, context.session.user.id), "长视频仿创项目");
+      const current = requireOwnedRecord(context, getLongVideoProject(id, context.session.user.id), "制作记录");
       await audited(context, {
         action: "long_video.project.delete",
         targetType: "long_video_project",
@@ -3997,7 +4031,7 @@ export async function handleApi(request, response) {
         details: () => ({ title: current.title || "", billableCall: false }),
       }, async () => {
         if (!deleteLongVideoProject(id, context.session.user.id)?.deleted) {
-          const error = new Error("长视频仿创项目不存在");
+          const error = new Error("制作记录不存在");
           error.statusCode = 404;
           throw error;
         }
@@ -5017,6 +5051,43 @@ export async function handleApi(request, response) {
         });
       });
       return json(response, 200, result);
+    }
+    if (request.method === "POST" && url.pathname === "/api/one-click-remake/revise") {
+      const operationId = crypto.randomUUID();
+      let prepared = null;
+      let model = null;
+      let providerCallAttempted = false;
+      const revisionAudit = () => ({
+        operationId, model,
+        sourceDuration: prepared?.source.duration || null,
+        sectionCount: prepared?.sections.length || 0,
+        productChanged: Boolean(prepared?.changes.product),
+        copyChanged: Boolean(prepared?.changes.copy),
+        manualCopy: Boolean(prepared?.changes.copy?.manual),
+        productDescriptionLength: prepared?.changes.product?.description.length || 0,
+        copyLength: prepared?.changes.copy?.text.length || 0,
+        references: prepared?.changes.product?.image ? [{ name: prepared.changes.product.image.name, type: prepared.changes.product.image.type, size: prepared.changes.product.image.size }] : [],
+      });
+      const result = await audited(context, {
+        action: "model.text.one_click_remake_revise",
+        targetType: "one_click_remake_revision",
+        targetId: operationId,
+        details: (created) => ({
+          ...revisionAudit(), phase: "finished", providerCallAttempted, billableCall: providerCallAttempted,
+          providerCallCount: created?.providerCallCount || (providerCallAttempted ? 1 : 0),
+          usage: created?.usage || null, latencyMs: created?.latencyMs || null, requestId: created?.requestId || null,
+        }),
+      }, async () => {
+        const body = await readBody(request, { limitBytes: 16 * 1024 * 1024 });
+        return reviseOneClickRemake(body, context, (input, selectedModel) => {
+          prepared = input;
+          model = selectedModel;
+        }, () => {
+          recordModelCallStart(context, "model.text.generate", operationId, "one_click_remake_revision", revisionAudit());
+          providerCallAttempted = true;
+        });
+      });
+      return json(response, 200, { ...result, operationId });
     }
     if (request.method === "POST" && url.pathname === "/api/shot-timeline/analyze") {
       let body = {};
