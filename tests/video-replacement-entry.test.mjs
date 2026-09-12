@@ -34,6 +34,13 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   await page.goto(origin);
   await page.waitForSelector('.replacement-inspiration');
   assert.equal(await page.$('.page-header'), null);
+  for (const ratio of ['3:4', '9:16', '16:9', '4:3', '1:1']) {
+    await page.click('.replacement-preset-field [aria-label="画面比例"]');
+    await page.evaluate(ratio => [...document.querySelectorAll('.replacement-preset-menu button')].find(n => n.querySelector('b')?.textContent === ratio).click(), ratio);
+    const dimensions = await page.$eval('.replacement-preset-field .ratio-popover-trigger .aspect-ratio-glyph svg', n => { const r = n.getBoundingClientRect(); return [r.width, r.height]; });
+    const [w, h] = ratio.split(':').map(Number);
+    assert.ok(Math.abs(dimensions[0] / dimensions[1] - w / h) < .01, `${ratio} glyph must retain its real ratio`);
+  }
   await page.type('.replacement-instruction-card textarea', '保留测试草稿');
   assert.equal(await page.$$eval('.replacement-type-switch button', nodes => nodes.map(n => n.textContent).join(',')), '人物,产品,场景');
   await page.click('.replacement-type-switch button:nth-child(3)');

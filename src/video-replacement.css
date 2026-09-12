@@ -93,11 +93,12 @@
 .replacement-popover-options > .replacement-preset-field { min-width: 0; min-height: 48px; }
 .replacement-preset-field .image-popover-trigger { min-height: 48px; padding: 7px 8px; background: #fff; border-color: #e4e7eb; border-radius: 7px; }
 .replacement-preset-field .image-popover-trigger:hover, .replacement-preset-field .image-popover-trigger[aria-expanded="true"] { background: #f6f8ff; border-color: #aebee7; box-shadow: none; }
-.replacement-preset-field .image-popover-trigger > span { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.replacement-preset-field .image-popover-trigger > span:not(.aspect-ratio-glyph) { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .replacement-preset-field .image-popover-trigger b { overflow: hidden; color: #45515f; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .replacement-preset-field .image-popover-trigger small { overflow: hidden; color: #8993a0; font-size: 8.5px; text-overflow: ellipsis; white-space: nowrap; }
 .replacement-preset-field .image-popover-trigger > svg { width: 13px; flex: 0 0 13px; }
-.replacement-preset-field .ratio-popover-trigger > .aspect-ratio-glyph { width: 23px; height: 23px; flex: 0 0 23px; }
+.replacement-preset-field .ratio-popover-trigger > .aspect-ratio-glyph { width: 34px; height: 34px; flex: 0 0 34px; display: grid; place-items: center; }
+.replacement-preset-field .aspect-ratio-glyph > svg { flex-shrink: 0; transform: none; }
 .replacement-preset-menu { width: min(300px, calc(100vw - 54px)); z-index: 30; }
 .replacement-preset-menu button { min-height: 43px; }
 .replacement-preset-menu button > span { min-width: 0; }
