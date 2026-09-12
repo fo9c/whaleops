@@ -46,9 +46,12 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   await page.click('.replacement-type-switch button:nth-child(3)');
   if (process.env.JINGYU_TEST_SCREENSHOT) await (await page.$('.replacement-type-switch')).screenshot({ path: process.env.JINGYU_TEST_SCREENSHOT });
   assert.equal(await page.$eval('.replacement-type-switch button:nth-child(3)', n => n.getAttribute('aria-pressed')), 'true');
+  assert.equal(await page.$('.replacement-history'), null);
+  await page.click('[aria-controls="replacement-history-panel"]');
   await page.waitForSelector('.replacement-history-item');
   await page.click('.replacement-history-item');
   await page.waitForSelector('.replacement-run-detail');
+  assert.equal(await page.$('.replacement-history'), null);
   const nav = async title => page.evaluate(title => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === title)?.click(), title);
   await nav('视频内容替换');
   await page.waitForSelector('.replacement-inspiration');

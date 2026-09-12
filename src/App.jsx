@@ -170,6 +170,7 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
         <button className={`nav-item nav-section ${activeTool === "text-chat" || activeTool === "audio-transcription" ? "section-active" : ""}`} aria-label="文字工具" title="文字工具" aria-expanded={expanded && textOpen} onClick={() => toggleSection(setTextOpen)}><Type/><span>文字工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && textOpen && <div className="nav-children">
           <button className={activeTool === "text-chat" ? "active" : ""} aria-label="文本模型调用" title="文本模型调用" onClick={() => setActiveTool("text-chat")}><Code2/><span>文本模型调用</span></button>
+          <button className={activeTool === "shot-timeline-test" ? "active" : ""} aria-label="视频识别提示词" title="视频识别提示词" onClick={() => setActiveTool("shot-timeline-test")}><ScanSearch/><span>视频识别提示词</span></button>
           <button className={activeTool === "audio-transcription" ? "active" : ""} aria-label="音频转文字" title="音频转文字" onClick={() => setActiveTool("audio-transcription")}><AudioLines/><span>音频转文字</span></button>
         </div>}
         <button className={`nav-item nav-section ${activeTool === "image-call" || activeTool === "image-decompose" ? "section-active" : ""}`} aria-label="图像工具" title="图像工具" aria-expanded={expanded && imageOpen} onClick={() => toggleSection(setImageOpen)}><Image/><span>图像工具</span><ChevronDown className="nav-tail"/></button>
@@ -435,8 +436,8 @@ function ReplacementPresetPopover({ type, value, onChange, sourceDimensions }) {
 }
 
 function VideoReplacementWorkspace({ notify, active, entryVersion }) {
-  const [sourceFile, setSourceFile] = useState(null);
   const [replacementType, setReplacementType] = useState("person");
+  const [sourceFile, setSourceFile] = useState(null);
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceDuration, setSourceDuration] = useState(0);
   const [sourceDimensions, setSourceDimensions] = useState(null);
@@ -451,6 +452,20 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
   const [showReplacementPrompt, setShowReplacementPrompt] = useState(false);
   const [ratio, setRatio] = useState("adaptive");
   const [quality, setQuality] = useState("标准 · 720P");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const historyPanelRef = useRef(null);
+  const historyButtonRef = useRef(null);
+  useEffect(() => {
+    if (!historyOpen) return;
+    const close = event => {
+      if (event.type === "keydown") { if (event.key === "Escape") { setHistoryOpen(false); historyButtonRef.current?.focus(); } }
+      else if (!historyPanelRef.current?.contains(event.target) && !historyButtonRef.current?.contains(event.target)) setHistoryOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", close); };
+  }, [historyOpen]);
+  useEffect(() => { setHistoryOpen(false); }, [active, entryVersion]);
   const [duration, setDuration] = useState("跟随原片（≤15s）");
   const [audio, setAudio] = useState(true);
   const [status, setStatus] = useState("ready");
@@ -617,8 +632,8 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
     setReplacementAnalysisBusy(true);
     setReplacementAnalysisError("");
     try {
-      const result = await apiRequest("/api/video-replacement/analyze", {
           replacementType,
+      const result = await apiRequest("/api/video-replacement/analyze", {
         method: "POST",
         body: JSON.stringify({
           model: "qwen3.8-flash",
@@ -680,8 +695,9 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
       notify(`替换任务已创建 · ${result.run.taskId || "等待任务状态"}`);
     } catch (error) {
       setStatus("failed"); setSubmissionError(error.message || "视频替换任务创建失败"); notify(error.message);
-    } finally { setBusy(false); setSubmissionStage(""); }
+    setHistoryOpen(false);
     setResultView("result");
+    } finally { setBusy(false); setSubmissionStage(""); }
   }
 
   async function selectHistoryRun(historyRun) {
@@ -744,8 +760,9 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
       <footer className="replacement-submit"><button type="button" className="primary" disabled={!sourceFile || !replacementFile || !sourceDuration || Boolean(sourceError) || busy || status === "queued"} onClick={submit}>{busy ? <><i className="spinner"/>{submissionStage || "正在准备素材"}</> : status === "queued" ? <><i className="spinner"/>替换任务处理中</> : <><Sparkles/>开始替换</>}</button><small>{status === "completed" ? "真实视频已生成，可在右侧播放" : status === "failed" ? "任务未完成，请查看右侧错误并重试" : sourceError ? "请更换符合时长限制的原视频" : "提交后会创建真实异步视频任务"}</small></footer>
     </aside>
     <main className="video-replacement-result">
-      <header><div><span>{resultView === "inspiration" ? <Sparkles/> : <Video/>}</span><div><h2>{resultView === "inspiration" ? "灵感" : "替换预览"}</h2><p>{resultView === "inspiration" ? "查看真实视频内容替换效果" : status === "completed" ? "真实视频已生成" : status === "failed" ? "任务未完成，可查看错误并重试" : run ? "异步任务已提交，正在查询状态" : "选择历史记录，或直接上传素材开始新的替换"}</p></div></div><div className="replacement-result-actions"><button type="button" className={resultView === "inspiration" ? "active" : ""} onClick={openInspiration}><Sparkles/>灵感</button><button type="button" className="danger" disabled={!run?.id || deleting} onClick={deleteSelectedRun}>{deleting ? <i className="spinner"/> : <Trash2/>}{deleting ? "正在删除" : "删除记录"}</button></div></header>
-      {(historyRuns.length > 0 || historyLoading) && <section className="replacement-history" aria-label="视频内容替换历史记录">
+      <header><div><span>{resultView === "inspiration" ? <Sparkles/> : <Video/>}</span><div><h2>{resultView === "inspiration" ? "灵感" : "替换预览"}</h2><p>{resultView === "inspiration" ? "查看真实视频内容替换效果" : status === "completed" ? "真实视频已生成" : status === "failed" ? "任务未完成，可查看错误并重试" : run ? "异步任务已提交，正在查询状态" : "选择历史记录，或直接上传素材开始新的替换"}</p></div></div><div className="replacement-result-actions"><button ref={historyButtonRef} type="button" aria-expanded={historyOpen} aria-controls="replacement-history-panel" onClick={() => setHistoryOpen(value => !value)}><List/>替换记录<span className="replacement-history-count">{historyRuns.length}</span></button><button type="button" className={resultView === "inspiration" ? "active" : ""} onClick={openInspiration}><Sparkles/>灵感</button><button type="button" className="danger" disabled={!run?.id || deleting} onClick={deleteSelectedRun}>{deleting ? <i className="spinner"/> : <Trash2/>}{deleting ? "正在删除" : "删除记录"}</button></div></header>
+      {historyOpen && <section ref={historyPanelRef} id="replacement-history-panel" className="replacement-history replacement-history-popover" aria-label="视频内容替换历史记录">
+        {!historyRuns.length && <p>{historyLoading ? "正在加载记录…" : "暂无替换记录"}</p>}
         <div className="replacement-history-row"><div className="replacement-history-head"><div><b>替换记录</b><span>{historyRuns.length}</span></div></div><div className="replacement-history-list">
           {historyRuns.map((historyRun) => {
             const historyStatus = replacementVisualStatus(historyRun);
@@ -896,11 +913,11 @@ function readWorkspaceSession(userId) {
     return { activeTool: "generate", dataMode: "resolver" };
   }
 }
-
 function WorkspaceApp({ currentUser, onLogout }) {
   const [initialSession] = useState(() => readWorkspaceSession(currentUser?.id));
   const [expanded, setExpanded] = useState(true);
   const [activeTool, setActiveTool] = useState(initialSession.activeTool);
+
 function WorkspaceRoute({ active, children }) {
   return <div className="workspace-route" style={{ display: active ? "contents" : "none" }} aria-hidden={!active}>{children}</div>;
 }
