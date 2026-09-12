@@ -2749,6 +2749,13 @@ function VideoBreakdown({ notify, currentUser }) {
   }, [breakdownSourceName, facts, segments, transcript, transcriptSource]);
   const insightOverview = breakdownInsights?.overview || {};
   const insightReplication = breakdownInsights?.replication || {};
+  const coreKernel = [
+    breakdownInsights?.modelAnalysis?.overview?.coreKernel,
+    facts?.breakdownInsights?.modelAnalysis?.overview?.coreKernel,
+    breakdownInsights?.analysisSource === "asr+text-model" ? insightOverview.coreKernel : "",
+    segments.length ? segments.map((segment) => segment.title).filter(Boolean).join(" → ") : "",
+    "等待 AI 深度解析生成最小内核",
+  ].map((value) => String(value || "").trim()).find(Boolean);
   const semanticTimelineReady = segments.length > 0
     && segments.every((segment) => String(segment?.boundarySource || "").startsWith("asr+semantic"));
 
@@ -2783,6 +2790,10 @@ function VideoBreakdown({ notify, currentUser }) {
       </header>
       {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>{file ? "视频已准备" : "等待视频素材"}</h3><p>{file ? "上传不会自动切分画面。点击左侧“AI 深度解析”后，系统才会统一进行关键帧提取、带时间戳口播识别与语义板块分析。" : "上传一个本地视频，系统只会读取基础时长与画面尺寸。"}</p></div> : <div className="breakdown-result-scroll">
         <section className="breakdown-insight-report" aria-label="视频拆解报告">
+          <section className="breakdown-core-card" aria-label="最小内核">
+            <span>最小内核</span>
+            <p>{coreKernel}</p>
+          </section>
           <section className="breakdown-overview breakdown-script-result" aria-label="完整脚本与文案">
             <header><div><AudioLines/><b>完整脚本 / 文案</b></div><small>{transcript ? `${transcriptSourceLabel(transcriptSource)} · ${transcript.length} 字` : "等待口播识别"}</small></header>
             {transcript ? <>

@@ -574,8 +574,11 @@
 .knowledge-library-empty h3 { margin: 13px 0 5px; color: #4b5664; font-size: 14px; }
 .knowledge-library-empty p { margin: 0; font-size: 10px; }
 
-/* Report cards use the confirmed four-block reading order. */
+/* Report cards use the confirmed five-block reading order. */
 .breakdown-insight-report { margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
+.breakdown-core-card { min-width: 0; padding: 17px 18px; color: #fff; background: #3153a3; border: 1px solid #294890; border-radius: 9px; box-shadow: 0 5px 16px rgba(49,83,163,.17); }
+.breakdown-core-card > span { display: block; color: rgba(255,255,255,.76); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+.breakdown-core-card > p { margin: 7px 0 0; color: #fff; font-size: 15px; font-weight: 730; line-height: 1.65; overflow-wrap: anywhere; }
 .breakdown-mechanism-card, .breakdown-strength-card { min-width: 0; padding: 14px 15px; background: #fff; border: 1px solid #dfe4ea; border-radius: 9px; }
 .breakdown-mechanism-card > header, .breakdown-strength-card > header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .breakdown-mechanism-card > header b, .breakdown-strength-card > header b { color: #384454; font-size: 13px; font-weight: 750; }
@@ -651,6 +654,8 @@
   .breakdown-strength-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
+  .breakdown-core-card { padding: 14px 15px; }
+  .breakdown-core-card > p { font-size: 13px; }
   .breakdown-keep-lines { grid-template-columns: 1fr; }
   .breakdown-result-head-meta > b { display: none; }
   .breakdown-history-menu > summary > span { display: none; }
