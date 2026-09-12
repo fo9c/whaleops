@@ -261,6 +261,10 @@ function replacementFormatTime(value) {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+  const media = Array.isArray(run?.inputMedia) ? run.inputMedia : [];
+  const source = media.find(item => item.type === "reference_video")?.name;
+  const target = media.find(item => item.type === "reference_image")?.name;
+  if (source || target) return [source, target].filter(Boolean).join(" → ");
     hour12: false,
   });
 }
@@ -364,6 +368,16 @@ function ReplacementInspiration() {
           <figure><img className="replacement-inspiration-person" src="./assets/characters/gu-heng-brand-business.png" alt="目标人物素材"/><figcaption>目标素材 · 人物身份与外观</figcaption></figure>
         </div>
         <div className="replacement-inspiration-arrow"><ChevronDown/></div>
+function ReplacementHistoryThumbnail({ run }) {
+  const item = run.inputMedia?.find(media => media.type === "reference_image");
+  const url = useReplacementInputMediaUrl(item);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [url]);
+  return <span className="replacement-history-thumbnail">
+    {url && !failed ? <img src={url} alt="替换素材" loading="lazy" onError={() => setFailed(true)}/> : <><Image/><small>素材无预览</small></>}
+  </span>;
+}
+
         <figure className="replacement-inspiration-output"><video src="./assets/inspiration/character-swap-dance-result.mp4" controls muted preload="metadata" playsInline/><figcaption>替换效果 · 舞蹈动作结果</figcaption></figure>
       </article></div>
   </div>;
@@ -447,6 +461,11 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
   const [replacementError, setReplacementError] = useState("");
   const [replacementInstruction, setReplacementInstruction] = useState("");
   const [replacementAnalysis, setReplacementAnalysis] = useState(null);
+  const [duration, setDuration] = useState("跟随原片（≤15s）");
+  const [audio, setAudio] = useState(true);
+  const [status, setStatus] = useState("ready");
+  const [run, setRun] = useState(null);
+  const [historyRuns, setHistoryRuns] = useState([]);
   const [replacementAnalysisBusy, setReplacementAnalysisBusy] = useState(false);
   const [replacementAnalysisError, setReplacementAnalysisError] = useState("");
   const [showReplacementPrompt, setShowReplacementPrompt] = useState(false);
@@ -466,11 +485,6 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
     return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", close); };
   }, [historyOpen]);
   useEffect(() => { setHistoryOpen(false); }, [active, entryVersion]);
-  const [duration, setDuration] = useState("跟随原片（≤15s）");
-  const [audio, setAudio] = useState(true);
-  const [status, setStatus] = useState("ready");
-  const [run, setRun] = useState(null);
-  const [historyRuns, setHistoryRuns] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [submissionStage, setSubmissionStage] = useState("");
@@ -770,8 +784,8 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
             const historyDuration = historyParameters.duration === -1 ? "智能时长" : `${historyParameters.duration || "—"}s`;
             const historyResolution = historyParameters.resolution || "720P";
             return <button type="button" key={historyRun.id} className={`replacement-history-item ${run?.id === historyRun.id ? "active" : ""}`} onClick={() => selectHistoryRun(historyRun)}>
-              <span className={`replacement-history-status ${historyStatus}`} aria-hidden="true">{historyStatus === "completed" ? <CheckCircle2/> : historyStatus === "failed" ? <TriangleAlert/> : <RefreshCw className="rotating"/>}</span>
-              <span className="replacement-history-copy"><b title={historyRun.prompt || "视频内容替换"}>{replacementRunTitle(historyRun)}</b><small>{replacementFormatTime(historyRun.createdAt)} · {replacementRatioLabel(historyParameters.ratio)} · {historyResolution} · {historyDuration}</small></span>
+              <ReplacementHistoryThumbnail run={historyRun}/>
+              <span className="replacement-history-copy"><b title={replacementRunTitle(historyRun)}>{replacementRunTitle(historyRun)}</b><small>{replacementFormatTime(historyRun.createdAt)} · {replacementRatioLabel(historyParameters.ratio)} · {historyResolution} · {historyDuration}</small><small className="replacement-history-id">记录 {historyRun.id.slice(-8)}</small></span>
               <em className={historyStatus}>{replacementStatusLabel(historyRun)}</em>
             </button>;
           })}

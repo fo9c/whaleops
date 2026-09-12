@@ -12,7 +12,10 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   let browser, vite;
   t.after(async () => { await browser?.close(); await vite?.close(); fs.rmSync(scratch, { recursive: true, force: true }); });
   let refreshes = 0;
-  const run = { id: 'fixture-run', mode: 'replacement', taskStatus: 'RUNNING', prompt: '替换素材测试', parameters: {}, createdAt: new Date().toISOString() };
+  const run = { id: 'fixture-run', mode: 'replacement', taskStatus: 'RUNNING', prompt: '替换素材测试', parameters: {}, createdAt: new Date().toISOString(), inputMedia: [
+    { type: 'reference_video', name: '原视频测试.mp4' },
+    { type: 'reference_image', name: '目标产品.png', url: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="40" height="40"%3E%3Crect width="40" height="40" fill="blue"/%3E%3C/svg%3E' },
+  ] };
   vite = await createServer({ configFile: false, cacheDir: path.join(scratch, 'vite'), plugins: [react(), {
     name: 'isolated-api', configureServer(server) { server.middlewares.use((req, res, next) => {
       if (!req.url.startsWith('/api/')) return next();
@@ -49,6 +52,8 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   assert.equal(await page.$('.replacement-history'), null);
   await page.click('[aria-controls="replacement-history-panel"]');
   await page.waitForSelector('.replacement-history-item');
+  await page.waitForFunction(() => document.querySelector('.replacement-history-thumbnail img')?.naturalWidth > 0);
+  assert.match(await page.$eval('.replacement-history-copy b', n => n.textContent), /原视频测试.mp4 → 目标产品.png/);
   await page.click('.replacement-history-item');
   await page.waitForSelector('.replacement-run-detail');
   assert.equal(await page.$('.replacement-history'), null);
