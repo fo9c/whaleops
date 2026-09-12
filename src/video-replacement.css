@@ -1,7 +1,10 @@
 .main-shell.video-replacement-main { overflow-y: hidden; }
-.replacement-type-switch { display: flex; gap: 8px; margin-top: 10px; }
-.replacement-type-switch button { flex: 1; padding: 8px 12px; border: 1px solid #dce2ea; border-radius: 7px; background: #fff; color: #536174; font: inherit; cursor: pointer; }
-.replacement-type-switch button[aria-pressed="true"] { color: #2458cc; background: #edf3ff; border-color: #92aff0; }
+.replacement-type-switch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; margin-top: 12px; padding: 4px; background: #f0f2f5; border-radius: 9px; }
+.replacement-type-switch button { min-width: 0; height: 34px; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 6px; background: transparent; color: #758091; font-family: inherit; font-size: 12px; font-weight: 550; cursor: pointer; transition: background .16s ease, color .16s ease, box-shadow .16s ease; }
+.replacement-type-switch button:hover:not(:disabled) { color: #415c91; background: rgba(255,255,255,.55); }
+.replacement-type-switch button[aria-pressed="true"] { color: #315fd5; background: #fff; box-shadow: 0 1px 4px rgba(25,40,70,.1); font-weight: 650; }
+.replacement-type-switch button:focus-visible { outline: 2px solid #7194e8; outline-offset: 2px; }
+.replacement-type-switch button svg { width: 14px; height: 14px; flex: 0 0 14px; stroke-width: 1.8; }
 .replacement-type-switch button:disabled { opacity: .6; cursor: not-allowed; }
 .video-replacement-workspace { width: 100%; max-width: 1480px; height: 100%; min-height: 0; margin: 0 auto; display: grid; grid-template-columns: 430px minmax(0,1fr); gap: 14px; }
 .video-replacement-input, .video-replacement-result { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; background: rgba(255,255,255,.96); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }

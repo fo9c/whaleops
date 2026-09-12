@@ -37,6 +37,7 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   await page.type('.replacement-instruction-card textarea', '保留测试草稿');
   assert.equal(await page.$$eval('.replacement-type-switch button', nodes => nodes.map(n => n.textContent).join(',')), '人物,产品,场景');
   await page.click('.replacement-type-switch button:nth-child(3)');
+  if (process.env.JINGYU_TEST_SCREENSHOT) await (await page.$('.replacement-type-switch')).screenshot({ path: process.env.JINGYU_TEST_SCREENSHOT });
   assert.equal(await page.$eval('.replacement-type-switch button:nth-child(3)', n => n.getAttribute('aria-pressed')), 'true');
   await page.waitForSelector('.replacement-history-item');
   await page.click('.replacement-history-item');
