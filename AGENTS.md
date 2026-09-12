@@ -15,6 +15,8 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 
 ## Durable product design decisions
 
+- 视频内容替换的素材类型为人物、产品、场景三个互斥按钮，共用单图上传；各类模板及 AI 优化遵守对应替换范围，切换类型清除旧分析但保留素材。所有最终提示词禁止字幕、贴字、屏幕标题和继承原片字幕，口播仅通过音频呈现；真实产品包装标识不作为字幕移除。
+
 - 视频内容替换不显示页面顶部标题、说明和使用指南；每次进入（包括再次点击当前导航）默认展示已有灵感案例，不清空上传素材、草稿或任务。历史选择与提交才主动展示结果，后台任务刷新不得抢占灵感视图。
 
 - Keep one stable product shell across all current and future tools: global sidebar, page header, task-status pattern, typography, color, spacing, radii, and control language stay consistent.

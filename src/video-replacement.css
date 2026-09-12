@@ -1,4 +1,8 @@
 .main-shell.video-replacement-main { overflow-y: hidden; }
+.replacement-type-switch { display: flex; gap: 8px; margin-top: 10px; }
+.replacement-type-switch button { flex: 1; padding: 8px 12px; border: 1px solid #dce2ea; border-radius: 7px; background: #fff; color: #536174; font: inherit; cursor: pointer; }
+.replacement-type-switch button[aria-pressed="true"] { color: #2458cc; background: #edf3ff; border-color: #92aff0; }
+.replacement-type-switch button:disabled { opacity: .6; cursor: not-allowed; }
 .video-replacement-workspace { width: 100%; max-width: 1480px; height: 100%; min-height: 0; margin: 0 auto; display: grid; grid-template-columns: 430px minmax(0,1fr); gap: 14px; }
 .video-replacement-input, .video-replacement-result { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; background: rgba(255,255,255,.96); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
 .video-replacement-input { gap: 10px; overflow: hidden; background: transparent; border: 0; border-radius: 0; box-shadow: none; }

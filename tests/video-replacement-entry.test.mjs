@@ -35,6 +35,9 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   await page.waitForSelector('.replacement-inspiration');
   assert.equal(await page.$('.page-header'), null);
   await page.type('.replacement-instruction-card textarea', '保留测试草稿');
+  assert.equal(await page.$$eval('.replacement-type-switch button', nodes => nodes.map(n => n.textContent).join(',')), '人物,产品,场景');
+  await page.click('.replacement-type-switch button:nth-child(3)');
+  assert.equal(await page.$eval('.replacement-type-switch button:nth-child(3)', n => n.getAttribute('aria-pressed')), 'true');
   await page.waitForSelector('.replacement-history-item');
   await page.click('.replacement-history-item');
   await page.waitForSelector('.replacement-run-detail');
@@ -44,6 +47,7 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   await nav('首页'); await nav('视频内容替换');
   await page.waitForSelector('.replacement-inspiration');
   assert.equal(await page.$eval('.replacement-instruction-card textarea', n => n.value), '保留测试草稿');
+  assert.equal(await page.$eval('.replacement-type-switch button:nth-child(3)', n => n.getAttribute('aria-pressed')), 'true');
   const before = refreshes;
   await page.waitForFunction(() => !!document.querySelector('.replacement-inspiration'));
   await new Promise(resolve => setTimeout(resolve, 16000));
