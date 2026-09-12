@@ -20,6 +20,7 @@ import {
   History,
   Info,
   Link2,
+  ListTree,
   LoaderCircle,
   LockKeyhole,
   MessageCircle,
@@ -31,8 +32,11 @@ import {
   Share2,
   ShieldCheck,
   Sparkles,
+  Target,
   Trash2,
+  TrendingUp,
   UserRound,
+  Workflow,
   X,
 } from "lucide-react";
 import {
@@ -2791,7 +2795,7 @@ function VideoBreakdown({ notify, currentUser }) {
       {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>{file ? "视频已准备" : "等待视频素材"}</h3><p>{file ? "上传不会自动切分画面。点击左侧“AI 深度解析”后，系统才会统一进行关键帧提取、带时间戳口播识别与语义板块分析。" : "上传一个本地视频，系统只会读取基础时长与画面尺寸。"}</p></div> : <div className="breakdown-result-scroll">
         <section className="breakdown-insight-report" aria-label="视频拆解报告">
           <section className="breakdown-core-card" aria-label="最小内核">
-            <span>最小内核</span>
+            <header><Target/><b>最小内核</b></header>
             <p>{coreKernel}</p>
           </section>
           <section className="breakdown-overview breakdown-script-result" aria-label="完整脚本与文案">
@@ -2802,8 +2806,24 @@ function VideoBreakdown({ notify, currentUser }) {
               {transcriptSource !== "asr" && <small className="breakdown-grounding-note">当前尚未获得真实 ASR 时间戳；不会把固定秒数采样冒充口播板块。</small>}
             </> : <p className="breakdown-script-placeholder">语音识别完成后，这里将按原口播顺序展示完整脚本与逐句时间码。</p>}
           </section>
+          <section className="breakdown-strength-card">
+            <header><div><TrendingUp/><b>强成立爆款要点总览</b></div></header>
+            <div className="breakdown-strength-grid">
+              <article><span>脚本钩子</span><p>{breakdownInsightText(insightOverview.hook, "未识别到明确开场承诺")}</p></article>
+              <article><span>情绪驱动</span><p>{breakdownInsightText(insightOverview.emotionalDriver, "未识别到明确情绪驱动")}</p></article>
+              <article><span>转化机制</span><p>{breakdownInsightText(insightOverview.conversionMechanism, "未识别到明确转化机制")}</p></article>
+            </div>
+            <div className="breakdown-keep-lines">
+              <div><b>必须保留</b>{breakdownInsightLines(insightReplication.mustKeep, "未提取到明确要点").map((line, index) => <span key={`keep-${index}`}>{line}</span>)}</div>
+              <div><b>可替换 / 加分</b>{breakdownInsightLines([...(insightReplication.replaceable || []), ...(insightReplication.bonus || [])], "未提取到明确要点").map((line, index) => <span key={`replace-${index}`}>{line}</span>)}</div>
+            </div>
+          </section>
+          <article className="breakdown-mechanism-card">
+            <header><div><Workflow/><b>内核成立方式</b></div><small>为什么这条内容能成立</small></header>
+            <ol>{breakdownInsightLines(insightOverview.contentMechanism, "未提取到明确成立逻辑").map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}</ol>
+          </article>
           <section className="breakdown-story-analysis" aria-label="剧情结构解析">
-            <header><b>剧情结构解析</b><small>{segments.length} 个内容板块 · 点击时间轴联动视频与分镜</small></header>
+            <header><div><ListTree/><b>剧情结构解析</b></div><small>{segments.length} 个内容板块 · 点击时间轴联动视频与分镜</small></header>
             <nav className="breakdown-timeline-bar" aria-label="可点击的内容板块时间轴">{segments.map((segment) => <button type="button" className={highlightedSegmentId === segment.id ? "active" : ""} key={segment.id} style={{ flex: Math.max(.5, segment.end - segment.start) }} title={`播放 ${breakdownClock(segment.start)} – ${breakdownClock(segment.end)}`} onClick={() => focusSegment(segment)}><i>{segment.title}</i><small>{breakdownClock(segment.start)}–{breakdownClock(segment.end)}</small></button>)}</nav>
             <div className="breakdown-segment-list">{segments.map((segment, index) => {
               const signal = breakdownInsights?.segmentSignals?.[segment.id] || {};
@@ -2828,22 +2848,6 @@ function VideoBreakdown({ notify, currentUser }) {
               </article>;
             })}</div>
           </section>
-          <section className="breakdown-strength-card">
-            <header><b>强成立爆款要点总览</b></header>
-            <div className="breakdown-strength-grid">
-              <article><span>脚本钩子</span><p>{breakdownInsightText(insightOverview.hook, "未识别到明确开场承诺")}</p></article>
-              <article><span>情绪驱动</span><p>{breakdownInsightText(insightOverview.emotionalDriver, "未识别到明确情绪驱动")}</p></article>
-              <article><span>转化机制</span><p>{breakdownInsightText(insightOverview.conversionMechanism, "未识别到明确转化机制")}</p></article>
-            </div>
-            <div className="breakdown-keep-lines">
-              <div><b>必须保留</b>{breakdownInsightLines(insightReplication.mustKeep, "未提取到明确要点").map((line, index) => <span key={`keep-${index}`}>{line}</span>)}</div>
-              <div><b>可替换 / 加分</b>{breakdownInsightLines([...(insightReplication.replaceable || []), ...(insightReplication.bonus || [])], "未提取到明确要点").map((line, index) => <span key={`replace-${index}`}>{line}</span>)}</div>
-            </div>
-          </section>
-          <article className="breakdown-mechanism-card">
-            <header><b>内核成立方式</b><small>为什么这条内容能成立</small></header>
-            <ol>{breakdownInsightLines(insightOverview.contentMechanism, "未提取到明确成立逻辑").map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}</ol>
-          </article>
         </section>
       </div>}
     </main>

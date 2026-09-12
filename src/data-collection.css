@@ -472,7 +472,9 @@
 .breakdown-sync-state.degraded, .breakdown-sync-state.local { color: #85682b; background: #fff4d9; }
 .breakdown-result-scroll { min-height: 0; flex: 1; padding: 14px; overflow-y: auto; background: #f6f7f9; }
 .breakdown-story-analysis { min-width: 0; padding: 14px 15px 15px; background: #fff; border: 1px solid #dfe4ea; border-radius: 9px; }
-.breakdown-story-analysis > header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.breakdown-story-analysis > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.breakdown-story-analysis > header > div { display: inline-flex; align-items: center; gap: 8px; color: #3153a3; }
+.breakdown-story-analysis > header svg { width: 17px; height: 17px; }
 .breakdown-story-analysis > header b { color: #384454; font-size: 13px; font-weight: 750; }
 .breakdown-story-analysis > header small { color: #788598; font-size: 10px; line-height: 1.4; }
 .breakdown-timeline-bar { min-height: 48px; margin-top: 12px; padding: 4px; display: flex; gap: 3px; background: #edf0f4; border: 1px solid #e0e4e9; border-radius: 8px; }
@@ -576,11 +578,15 @@
 
 /* Report cards use the confirmed five-block reading order. */
 .breakdown-insight-report { margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
-.breakdown-core-card { min-width: 0; padding: 17px 18px; color: #fff; background: #3153a3; border: 1px solid #294890; border-radius: 9px; box-shadow: 0 5px 16px rgba(49,83,163,.17); }
-.breakdown-core-card > span { display: block; color: rgba(255,255,255,.76); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
-.breakdown-core-card > p { margin: 7px 0 0; color: #fff; font-size: 15px; font-weight: 730; line-height: 1.65; overflow-wrap: anywhere; }
+.breakdown-core-card { min-width: 0; padding: 16px 18px; background: rgba(74,112,207,.09); border: 1px solid #7f9fdf; border-radius: 9px; box-shadow: 0 4px 14px rgba(49,83,163,.08); }
+.breakdown-core-card > header { display: inline-flex; align-items: center; gap: 8px; color: #3153a3; }
+.breakdown-core-card > header svg { width: 18px; height: 18px; }
+.breakdown-core-card > header b { color: #294a98; font-size: 14px; font-weight: 760; }
+.breakdown-core-card > p { margin: 8px 0 0; color: #385386; font-size: 14px; font-weight: 680; line-height: 1.65; overflow-wrap: anywhere; }
 .breakdown-mechanism-card, .breakdown-strength-card { min-width: 0; padding: 14px 15px; background: #fff; border: 1px solid #dfe4ea; border-radius: 9px; }
-.breakdown-mechanism-card > header, .breakdown-strength-card > header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.breakdown-mechanism-card > header, .breakdown-strength-card > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.breakdown-mechanism-card > header > div, .breakdown-strength-card > header > div { display: inline-flex; align-items: center; gap: 8px; color: #3153a3; }
+.breakdown-mechanism-card > header svg, .breakdown-strength-card > header svg { width: 17px; height: 17px; }
 .breakdown-mechanism-card > header b, .breakdown-strength-card > header b { color: #384454; font-size: 13px; font-weight: 750; }
 .breakdown-mechanism-card > header small, .breakdown-strength-card > header small { color: #8b95a0; font-size: 10px; line-height: 1.4; }
 .breakdown-mechanism-card ol { margin: 10px 0 0; padding-left: 22px; color: #566273; }
