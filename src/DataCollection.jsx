@@ -574,6 +574,83 @@ function VideoResult({ result, onDownload, downloading, onDelete, deleting }) {
   </div>;
 }
 
+function DeleteRecordDialog({ dialog, deleting, onCancel, onConfirm }) {
+  const dialogRef = useRef(null);
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+  useEffect(() => {
+    if (!dialog) return undefined;
+    const background = [...document.querySelectorAll(".sidebar, .page-header, .data-input-panel, .data-result-panel")];
+    const previousState = background.map(element => ({
+      element,
+      inert: element.inert,
+      ariaHidden: element.getAttribute("aria-hidden"),
+    }));
+    background.forEach(element => {
+      element.inert = true;
+      element.setAttribute("aria-hidden", "true");
+    });
+    const focusTimer = requestAnimationFrame(() => dialogRef.current?.querySelector("[autofocus]")?.focus());
+    const handleKeys = event => {
+      if (event.key === "Escape" && !deleting) {
+        event.preventDefault();
+        cancelRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = [...(dialogRef.current?.querySelectorAll("button:not([disabled]), [tabindex]:not([tabindex='-1'])") || [])]
+        .filter(element => element.getClientRects().length > 0);
+      if (!focusable.length) {
+        event.preventDefault();
+        dialogRef.current?.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable.at(-1);
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeys);
+    return () => {
+      cancelAnimationFrame(focusTimer);
+      document.removeEventListener("keydown", handleKeys);
+      previousState.forEach(({ element, inert, ariaHidden }) => {
+        element.inert = inert;
+        if (ariaHidden == null) element.removeAttribute("aria-hidden");
+        else element.setAttribute("aria-hidden", ariaHidden);
+      });
+    };
+  }, [dialog, deleting]);
+  if (!dialog) return null;
+  return <div className="data-modal-backdrop data-confirm-backdrop" role="presentation" onMouseDown={event => event.target === event.currentTarget && !deleting && onCancel()}>
+    <section ref={dialogRef} className="data-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="data-delete-title" aria-describedby="data-delete-description" tabIndex="-1">
+      <button className="data-dialog-close" type="button" aria-label="关闭删除确认" disabled={deleting} onClick={onCancel}><X /></button>
+      <div className="data-confirm-icon"><Trash2 /></div>
+      <div className="data-confirm-copy">
+        <h2 id="data-delete-title">删除采集记录</h2>
+        <p id="data-delete-description">确定删除这条采集记录吗？该记录独占的本地视频文件也会一并删除。</p>
+      </div>
+      <div className="data-confirm-target" title={dialog.title}>
+        <FileVideo2 />
+        <span><small>即将删除</small><b>{dialog.title}</b></span>
+      </div>
+      {dialog.error && <p className="data-confirm-error" role="alert"><AlertCircle />{dialog.error}</p>}
+      <footer>
+        <button type="button" className="secondary" disabled={deleting} onClick={onCancel}>取消</button>
+        <button type="button" className="danger" disabled={deleting} autoFocus onClick={onConfirm}>
+          {deleting ? <LoaderCircle className="data-spinner" /> : <Trash2 />}
+          {deleting ? "正在删除" : "确认删除"}
+        </button>
+      </footer>
+    </section>
+  </div>;
+}
+
 function LoginDialog({ dialog, onClose, onLogin, onRetry }) {
   const dialogRef = useRef(null);
   const closeRef = useRef(onClose);
@@ -2879,6 +2956,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
   const [loginAction, setLoginAction] = useState("");
   const [downloading, setDownloading] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteDialog, setDeleteDialog] = useState(null);
   const requestId = useRef(0);
   const loginPollId = useRef(0);
   const submitButtonRef = useRef(null);
@@ -3287,13 +3365,24 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
     }
   };
 
-  const deleteSelectedRecord = async () => {
+  const requestDeleteSelectedRecord = () => {
     const recordIndex = records.findIndex(record => record.id === selectedRecordId);
     if (recordIndex < 0 || deleting) return;
     const record = records[recordIndex];
     const title = normalizedResult(record.result, targetFromRecord(record), record.sourceUrl).title || "这条视频";
-    if (!window.confirm(`确定删除“${title}”的采集记录吗？\n该记录独占的本地视频文件也会一并删除。`)) return;
+    setDeleteDialog({ recordId: record.id, title, error: "" });
+  };
+
+  const confirmDeleteSelectedRecord = async () => {
+    if (!deleteDialog?.recordId || deleting) return;
+    const recordIndex = records.findIndex(record => record.id === deleteDialog.recordId);
+    if (recordIndex < 0) {
+      setDeleteDialog(null);
+      return;
+    }
+    const record = records[recordIndex];
     setDeleting(true);
+    setDeleteDialog(previous => previous ? { ...previous, error: "" } : previous);
     try {
       await deleteCollectorRecord(record.id);
       const remaining = records.filter(item => item.id !== record.id);
@@ -3311,9 +3400,12 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
         setLoginDialog(null);
         setStatus("idle");
       }
+      setDeleteDialog(null);
       notify?.("采集记录已删除");
     } catch (caught) {
-      notify?.(caught?.message || "删除采集记录失败");
+      const message = caught?.message || "删除采集记录失败";
+      setDeleteDialog(previous => previous ? { ...previous, error: message } : previous);
+      notify?.(message);
     } finally {
       setDeleting(false);
     }
@@ -3403,7 +3495,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
         {status === "idle" && <EmptyResult />}
         {processing && <ProgressResult status={status} platformLabel={(parsedTarget || recognition).platformLabel} />}
         {status === "error" && <ErrorResult error={error} retry={runExtraction} />}
-        {status === "result" && result && <VideoResult result={result} onDownload={downloadVideo} downloading={downloading} onDelete={deleteSelectedRecord} deleting={deleting} />}
+        {status === "result" && result && <VideoResult result={result} onDownload={downloadVideo} downloading={downloading} onDelete={requestDeleteSelectedRecord} deleting={deleting} />}
       </div>
     </section>
 
@@ -3412,6 +3504,12 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
       onClose={dismissLoginDialog}
       onLogin={startLogin}
       onRetry={openVerification}
+    />
+    <DeleteRecordDialog
+      dialog={deleteDialog}
+      deleting={deleting}
+      onCancel={() => !deleting && setDeleteDialog(null)}
+      onConfirm={confirmDeleteSelectedRecord}
     />
     </section>}
   </section>;

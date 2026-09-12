@@ -278,6 +278,28 @@
 .data-login-dialog footer button.primary { width: auto; height: 38px; color: #fff; background: var(--brand-500); border: 1px solid var(--brand-500); box-shadow: 0 6px 16px rgba(77,107,254,.16); }
 .data-login-dialog footer button.primary:hover { background: var(--brand-600); border-color: var(--brand-600); }
 .data-login-dialog footer button svg { width: 14px; }
+.data-confirm-dialog { width: min(100%,440px); max-height: calc(100dvh - 48px); position: relative; padding: 24px; overflow-x: hidden; overflow-y: auto; display: grid; grid-template-columns: 46px minmax(0,1fr); gap: 0 14px; background: #fff; border: 1px solid rgba(218,223,230,.96); border-radius: 14px; box-shadow: 0 24px 80px rgba(20,27,39,.2); animation: data-dialog-in .2s cubic-bezier(.22,.8,.24,1); }
+.data-confirm-dialog .data-dialog-close:disabled { opacity: .45; cursor: not-allowed; }
+.data-confirm-icon { width: 46px; height: 46px; display: grid; place-items: center; color: #a34f4f; background: #fff4f4; border: 1px solid #efd8d8; border-radius: 12px; }
+.data-confirm-icon svg { width: 20px; }
+.data-confirm-copy { min-width: 0; padding-right: 28px; align-self: center; }
+.data-confirm-copy h2 { margin: 0 0 6px; color: #252c35; font-size: 18px; font-weight: 750; letter-spacing: -.025em; }
+.data-confirm-copy p { margin: 0; color: #68727f; font-size: 11.5px; line-height: 1.65; }
+.data-confirm-target { min-width: 0; margin-top: 18px; padding: 11px 12px; grid-column: 1 / -1; display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 10px; align-items: center; color: #647081; background: #f8f9fb; border: 1px solid #e3e7ec; border-radius: 9px; }
+.data-confirm-target > svg { width: 17px; justify-self: center; }
+.data-confirm-target span { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.data-confirm-target small { color: #8a939f; font-size: 10px; }
+.data-confirm-target b { overflow: hidden; color: #3d4652; font-size: 11.5px; font-weight: 690; text-overflow: ellipsis; white-space: nowrap; }
+.data-confirm-error { margin: 10px 0 0; padding: 9px 10px; grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 7px; color: #98464d; background: #fff5f5; border: 1px solid #edd3d5; border-radius: 8px; font-size: 10.5px; line-height: 1.5; }
+.data-confirm-error svg { width: 14px; min-width: 14px; margin-top: 1px; }
+.data-confirm-dialog footer { margin-top: 20px; grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 9px; }
+.data-confirm-dialog footer button { min-height: 38px; padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border-radius: 8px; cursor: pointer; font-size: 11px; font-weight: 690; }
+.data-confirm-dialog footer button.secondary { color: #59636f; background: #fff; border: 1px solid #dce1e7; }
+.data-confirm-dialog footer button.secondary:hover:not(:disabled) { background: #f7f8fa; }
+.data-confirm-dialog footer button.danger { color: #fff; background: #a34f4f; border: 1px solid #98454b; box-shadow: 0 6px 16px rgba(155,67,75,.16); }
+.data-confirm-dialog footer button.danger:hover:not(:disabled) { background: #913f46; border-color: #873941; }
+.data-confirm-dialog footer button:disabled { opacity: .58; cursor: not-allowed; }
+.data-confirm-dialog footer button svg { width: 14px; }
 .data-spinner { animation: data-spin .9s linear infinite; }
 
 @keyframes data-spin { to { transform: rotate(360deg); } }
@@ -330,6 +352,7 @@
   .data-login-dialog { padding: 24px 20px 20px; }
   .data-login-dialog footer { flex-direction: column-reverse; }
   .data-login-dialog footer button, .data-login-dialog footer button.primary { width: 100%; }
+  .data-confirm-dialog { width: min(100%,440px); padding: 22px 20px 20px; }
 }
 @media (max-width: 480px) {
   .data-panel-head, .data-result-head { min-height: 58px; padding-inline: 13px; }
@@ -343,10 +366,17 @@
   .data-media-badges { max-width: calc(100% - 22px); flex-wrap: wrap; }
   .data-login-dialog { max-height: calc(100dvh - 24px); padding: 22px 17px 18px; }
   .data-dialog-qr { width: 206px; height: 206px; }
+  .data-confirm-backdrop { padding: 12px; align-items: end; }
+  .data-confirm-dialog { width: 100%; max-height: calc(100dvh - 24px); padding: 20px 17px 16px; grid-template-columns: 42px minmax(0,1fr); gap: 0 12px; border-radius: 14px; }
+  .data-confirm-icon { width: 42px; height: 42px; }
+  .data-confirm-copy { padding-right: 24px; }
+  .data-confirm-copy h2 { font-size: 17px; }
+  .data-confirm-dialog footer { flex-direction: column-reverse; }
+  .data-confirm-dialog footer button { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .data-spinner { animation-duration: 1.8s; }
-  .data-modal-backdrop, .data-login-dialog { animation: none; }
+  .data-modal-backdrop, .data-login-dialog, .data-confirm-dialog { animation: none; }
   .data-submit-bar > button { transition: none; }
 }
 .data-collection-shell { width: 100%; max-width: 1480px; height: calc(100dvh - 118px); min-height: 0; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
