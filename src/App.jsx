@@ -65,7 +65,7 @@ const TOOL_GUIDES = {
     ],
   },
   "image-decompose": {
-    title: "图片拆解使用指南",
+    title: "图像提示词拆解使用指南",
     steps: [
       ["01", "上传普通图片或详情长图", "系统读取原始尺寸并自动判断是否为长图；详情长图会保留原始阅读顺序，不会压缩成一次识别。"],
       ["02", "选择分析类型与精度", "智能识别适合多数图片；商品详情长图会着重提取页面结构、文案、商品卖点和转化逻辑。"],
@@ -174,14 +174,14 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
         <button className={`nav-item nav-section ${activeTool === "image-call" || activeTool === "image-decompose" ? "section-active" : ""}`} aria-label="图像工具" title="图像工具" aria-expanded={expanded && imageOpen} onClick={() => toggleSection(setImageOpen)}><Image/><span>图像工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && imageOpen && <div className="nav-children">
           <button className={activeTool === "image-call" ? "active" : ""} aria-label="图像模型调用" title="图像模型调用" onClick={() => setActiveTool("image-call")}><Code2/><span>图像模型调用</span></button>
-          <button className={activeTool === "image-decompose" ? "active" : ""} aria-label="图片拆解" title="图片拆解" onClick={() => setActiveTool("image-decompose")}><ScanSearch/><span>图片拆解</span></button>
+          <button className={activeTool === "image-decompose" ? "active" : ""} aria-label="图像提示词拆解" title="图像提示词拆解" onClick={() => setActiveTool("image-decompose")}><ScanSearch/><span>图像提示词拆解</span></button>
         </div>}
         <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "digital-human" || activeTool === "replicate" || activeTool === "shot-timeline-test" || activeTool === "one-click-remake" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && videoOpen && <div className="nav-children">
           <button className={activeTool === "generate" ? "active" : ""} aria-label="视频模型调用" title="视频模型调用" onClick={() => setActiveTool("generate")}><Code2/><span>视频模型调用</span></button>
           <button className={activeTool === "digital-human" ? "active" : ""} aria-label="数字人口播" title="数字人口播" onClick={() => setActiveTool("digital-human")}><Mic2/><span>数字人口播</span></button>
           <button className={activeTool === "replicate" ? "active" : ""} aria-label="视频内容替换" title="视频内容替换" onClick={() => setActiveTool("replicate")}><RefreshCw/><span>视频内容替换</span></button>
-          <button className={activeTool === "shot-timeline-test" ? "active" : ""} aria-label="视频识别提示词" title="视频识别提示词" onClick={() => setActiveTool("shot-timeline-test")}><ScanSearch/><span>视频识别提示词</span></button>
+          <button className={activeTool === "shot-timeline-test" ? "active" : ""} aria-label="提示词拆解" title="提示词拆解" onClick={() => setActiveTool("shot-timeline-test")}><ScanSearch/><span>提示词拆解</span></button>
           <button className={activeTool === "one-click-remake" ? "active" : ""} aria-label="一键做同款" title="一键做同款" onClick={() => setActiveTool("one-click-remake")}><WandSparkles/><span>一键做同款</span></button>
         </div>}
         <button className={`nav-item nav-section ${activeTool === "data-collect" ? "section-active" : ""}`} aria-label="数据工具" title="数据工具" aria-expanded={expanded && dataOpen} onClick={() => toggleSection(setDataOpen)}><Database/><span>数据工具</span><ChevronDown className="nav-tail"/></button>
@@ -997,7 +997,7 @@ function WorkspaceRoute({ active, children }) {
     : isImage
       ? ["图像工具 · Developer Playground", "图像模型调用", "直接调用百炼原生图像 API，支持文生图、多参考图编辑、完整参数与请求审计。"]
     : isImageDecompose
-      ? ["图像工具 · 视觉分析", "图片拆解", "分析普通图片与电商详情长图，提取画面结构、商品卖点、文字内容和可复用生成提示词。"]
+      ? ["图像工具 · 视觉分析", "图像提示词拆解", "分析普通图片与电商详情长图，提取画面结构、商品卖点、文字内容和可复用生成提示词。"]
     : isAssets
       ? ["本地生产资产", "资产库", "统一浏览并保存所有图像与视频模型的历史输出。"]
     : isMaterials
