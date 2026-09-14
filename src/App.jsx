@@ -256,15 +256,15 @@ function replacementFormatTime(value) {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
-  const media = Array.isArray(run?.inputMedia) ? run.inputMedia : [];
-  const source = media.find(item => item.type === "reference_video")?.name;
-  const target = media.find(item => item.type === "reference_image")?.name;
-  if (source || target) return [source, target].filter(Boolean).join(" → ");
     hour12: false,
   });
 }
 
 function replacementRunTitle(run) {
+  const media = Array.isArray(run?.inputMedia) ? run.inputMedia : [];
+  const source = media.find(item => item.type === "reference_video")?.name;
+  const target = media.find(item => item.type === "reference_image")?.name;
+  if (source || target) return [source, target].filter(Boolean).join(" → ");
   const prompt = String(run?.prompt || "").trim();
   if (prompt) return prompt.length > 34 ? `${prompt.slice(0, 34)}…` : prompt;
   return "视频内容替换";
@@ -363,6 +363,11 @@ function ReplacementInspiration() {
           <figure><img className="replacement-inspiration-person" src="./assets/characters/gu-heng-brand-business.png" alt="目标人物素材"/><figcaption>目标素材 · 人物身份与外观</figcaption></figure>
         </div>
         <div className="replacement-inspiration-arrow"><ChevronDown/></div>
+        <figure className="replacement-inspiration-output"><video src="./assets/inspiration/character-swap-dance-result.mp4" controls muted preload="metadata" playsInline/><figcaption>替换效果 · 舞蹈动作结果</figcaption></figure>
+      </article></div>
+  </div>;
+}
+
 function ReplacementHistoryThumbnail({ run }) {
   const item = run.inputMedia?.find(media => media.type === "reference_image");
   const url = useReplacementInputMediaUrl(item);
@@ -371,11 +376,6 @@ function ReplacementHistoryThumbnail({ run }) {
   return <span className="replacement-history-thumbnail">
     {url && !failed ? <img src={url} alt="替换素材" loading="lazy" onError={() => setFailed(true)}/> : <><Image/><small>素材无预览</small></>}
   </span>;
-}
-
-        <figure className="replacement-inspiration-output"><video src="./assets/inspiration/character-swap-dance-result.mp4" controls muted preload="metadata" playsInline/><figcaption>替换效果 · 舞蹈动作结果</figcaption></figure>
-      </article></div>
-  </div>;
 }
 
 function ReplacementInputPreview({ run, sourceUrl, replacementUrl, sourceDuration, replacementFile }) {
@@ -445,27 +445,27 @@ function ReplacementPresetPopover({ type, value, onChange, sourceDimensions }) {
 }
 
 function VideoReplacementWorkspace({ notify, active, entryVersion }) {
-  const [replacementType, setReplacementType] = useState("person");
   const [sourceFile, setSourceFile] = useState(null);
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceDuration, setSourceDuration] = useState(0);
   const [sourceDimensions, setSourceDimensions] = useState(null);
   const [sourceError, setSourceError] = useState("");
+  const [replacementType, setReplacementType] = useState("person");
   const [replacementFile, setReplacementFile] = useState(null);
   const [replacementUrl, setReplacementUrl] = useState("");
   const [replacementError, setReplacementError] = useState("");
   const [replacementInstruction, setReplacementInstruction] = useState("");
   const [replacementAnalysis, setReplacementAnalysis] = useState(null);
-  const [duration, setDuration] = useState("跟随原片（≤15s）");
-  const [audio, setAudio] = useState(true);
-  const [status, setStatus] = useState("ready");
-  const [run, setRun] = useState(null);
-  const [historyRuns, setHistoryRuns] = useState([]);
   const [replacementAnalysisBusy, setReplacementAnalysisBusy] = useState(false);
   const [replacementAnalysisError, setReplacementAnalysisError] = useState("");
   const [showReplacementPrompt, setShowReplacementPrompt] = useState(false);
   const [ratio, setRatio] = useState("adaptive");
   const [quality, setQuality] = useState("标准 · 720P");
+  const [duration, setDuration] = useState("跟随原片（≤15s）");
+  const [audio, setAudio] = useState(true);
+  const [status, setStatus] = useState("ready");
+  const [run, setRun] = useState(null);
+  const [historyRuns, setHistoryRuns] = useState([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyPanelRef = useRef(null);
   const historyButtonRef = useRef(null);
@@ -641,12 +641,12 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
     setReplacementAnalysisBusy(true);
     setReplacementAnalysisError("");
     try {
-          replacementType,
       const result = await apiRequest("/api/video-replacement/analyze", {
         method: "POST",
         body: JSON.stringify({
           model: "qwen3.8-flash",
           instruction: replacementInstruction,
+          replacementType,
           source: { name: sourceFile?.name || "原视频", durationSeconds: sourceDuration || null, mimeType: sourceFile?.type || "video/mp4" },
           target: { name: replacementFile?.name || "替换素材", mimeType: replacementFile?.type || "image/png" },
         }),
@@ -706,13 +706,13 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
       notify(`替换任务已创建 · ${result.run.taskId || "等待任务状态"}`);
     } catch (error) {
       setStatus("failed"); setSubmissionError(error.message || "视频替换任务创建失败"); notify(error.message);
-    setHistoryOpen(false);
-    setResultView("result");
     } finally { setBusy(false); setSubmissionStage(""); }
   }
 
   async function selectHistoryRun(historyRun) {
     if (!historyRun?.id) return;
+    setHistoryOpen(false);
+    setResultView("result");
     setSubmissionError("");
     try {
       const detail = await apiRequest(`/api/video-runs/${encodeURIComponent(historyRun.id)}`);
@@ -924,15 +924,15 @@ function readWorkspaceSession(userId) {
     return { activeTool: "generate", dataMode: "resolver" };
   }
 }
-function WorkspaceApp({ currentUser, onLogout }) {
-  const [initialSession] = useState(() => readWorkspaceSession(currentUser?.id));
-  const [expanded, setExpanded] = useState(true);
-  const [activeTool, setActiveTool] = useState(initialSession.activeTool);
 
 function WorkspaceRoute({ active, children }) {
   return <div className="workspace-route" style={{ display: active ? "contents" : "none" }} aria-hidden={!active}>{children}</div>;
 }
 
+function WorkspaceApp({ currentUser, onLogout }) {
+  const [initialSession] = useState(() => readWorkspaceSession(currentUser?.id));
+  const [expanded, setExpanded] = useState(true);
+  const [activeTool, setActiveTool] = useState(initialSession.activeTool);
   const [replacementEntryVersion, setReplacementEntryVersion] = useState(0);
   function navigateTool(tool) {
     if (tool === "replicate") setReplacementEntryVersion(value => value + 1);
