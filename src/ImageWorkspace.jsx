@@ -19,6 +19,7 @@ import {
   List,
   LoaderCircle,
   RefreshCw,
+  Search,
   Settings2,
   Sparkles,
   UserRound,
@@ -27,8 +28,8 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { apiRequest, createClientId, fetchAuthenticatedMedia, getProvider } from "./api.js";
-import { AssetDetail, assetDownloadProps, useAssetMediaUrl } from "./AssetLibrary.jsx";
+import { apiRequest, apiUrl, createClientId, fetchAuthenticatedMedia, getProvider } from "./api.js";
+import { AssetDetail, assetDownloadProps, useAssetMediaUrl, useMediaUrl } from "./AssetLibrary.jsx";
 import { getStandardCharacterSource, STANDARD_CHARACTER_CATALOG } from "./CollectionLibraries.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost } from "./credit-preview.jsx";
@@ -83,6 +84,16 @@ function ImageGalleryAsset({ asset, onOpen, onAddToMaterials, materialState = "i
     <div className="image-gallery-preview"><button type="button" className="image-gallery-open" draggable={Boolean(source)} aria-label="查看图像详情，可拖到左侧作为参考图" title="点击查看详情，或拖到左侧作为参考图" onDragStart={startReferenceDrag} onDragEnd={(event) => event.currentTarget.classList.remove("dragging-reference")} onClick={() => onOpen(asset)}><img src={source || undefined} alt={asset.prompt || "模型生成图像"}/></button><span className="completed"><CircleCheck/>已完成</span><div className="image-gallery-actions"><a className="image-gallery-action image-gallery-download" {...assetDownloadProps(asset)} href={source || undefined} aria-disabled={!source} aria-label="下载原始图像" title="下载原始图像"><Download/></a><button type="button" className={`image-gallery-action image-gallery-material ${materialState === "added" ? "added" : ""}`} disabled={!onAddToMaterials || materialState === "adding" || materialState === "added"} aria-label={materialState === "added" ? "已添加到素材库" : "添加到素材库"} title={materialState === "added" ? "已添加到素材库" : "添加到素材库"} onClick={() => onAddToMaterials?.(asset)}>{materialState === "adding" ? <LoaderCircle className="rotating"/> : materialState === "added" ? <Check/> : <FolderPlus/>}</button></div></div>
     <footer><div><b>{asset.prompt || asset.title || "未命名图像"}</b><small>{asset.model} · {formatTime(asset.createdAt)}</small></div><button type="button" aria-label="查看详情" onClick={() => onOpen(asset)}><ChevronRight/></button></footer>
   </article>;
+}
+
+function LibraryReferencePreview({ item, kind }) {
+  const builtInSource = kind === "character" ? getStandardCharacterSource(item) : "";
+  const rawSource = item.mediaPath ? apiUrl(item.mediaPath) : builtInSource;
+  const source = useMediaUrl(rawSource, Boolean(item.mediaPath));
+  const FallbackIcon = kind === "character" ? UserRound : ImageIcon;
+  return <span className={`image-library-picker-thumb ${kind}`}>
+    {source ? <img src={source} alt="" loading="lazy"/> : rawSource ? <LoaderCircle className="rotating"/> : <FallbackIcon/>}
+  </span>;
 }
 
 const STABLE_IMAGE_MODELS = [
@@ -278,7 +289,10 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   const [prompt, setPrompt] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
   const [references, setReferences] = useState([]);
-  const [referenceSource, setReferenceSource] = useState("local");
+  const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
+  const [libraryPickerTab, setLibraryPickerTab] = useState("materials");
+  const [libraryQuery, setLibraryQuery] = useState("");
+  const [libraryAddingId, setLibraryAddingId] = useState("");
   const [libraryMaterials, setLibraryMaterials] = useState([]);
   const [libraryCharacters, setLibraryCharacters] = useState([]);
   const [libraryLoading, setLibraryLoading] = useState(false);
@@ -332,6 +346,9 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   const normalizedSize = normalizeSize(size);
   const selectedAspect = ASPECT_PRESETS.find((preset) => preset.id === aspectPreset);
   const selectedResolution = RESOLUTION_PRESETS.find((preset) => preset.id === resolutionPreset);
+  const normalizedLibraryQuery = libraryQuery.trim().toLocaleLowerCase("zh-CN");
+  const visibleLibraryMaterials = normalizedLibraryQuery ? libraryMaterials.filter((item) => `${item.title || ""} ${item.originalName || ""}`.toLocaleLowerCase("zh-CN").includes(normalizedLibraryQuery)) : libraryMaterials;
+  const visibleLibraryCharacters = normalizedLibraryQuery ? libraryCharacters.filter((item) => `${item.name || ""} ${item.category || ""} ${item.description || ""}`.toLocaleLowerCase("zh-CN").includes(normalizedLibraryQuery)) : libraryCharacters;
   const localAssetCount = assets.filter((asset) => asset.isLocal).length;
   const imageModels = getImageModels(models);
   const modelGroups = [
@@ -482,6 +499,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     inputScroll.current?.scrollTo({ top: 0, behavior: "auto" });
     setPresetMenu(null);
     setModelMenuOpen(false);
+    setLibraryPickerOpen(false);
   }, [inputStage]);
 
   useEffect(() => {
@@ -493,6 +511,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       if (event.key === "Escape") {
         setPresetMenu(null);
         setModelMenuOpen(false);
+        setLibraryPickerOpen(false);
       }
     }
     document.addEventListener("pointerdown", closePresetMenu);
@@ -600,9 +619,19 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     }
   }
 
-  async function addLibraryReference(item, kind = "material") {
-    if (!item || references.length >= 3) {
-      notify(references.length >= 3 ? "参考图最多 3 张，请先移除一张" : "无法读取该参考图");
+  async function toggleLibraryReference(item, kind = "material") {
+    if (!item) {
+      notify("无法读取该参考图");
+      return;
+    }
+    const selected = references.some((entry) => entry.libraryId === item.id && entry.libraryKind === kind);
+    if (selected) {
+      setReferences((current) => current.filter((entry) => entry.libraryId !== item.id || entry.libraryKind !== kind));
+      notify(`已从本次参考图移除${kind === "character" ? "角色" : "素材"}`);
+      return;
+    }
+    if (references.length >= 3) {
+      notify("参考图最多 3 张，请先移除一张");
       return;
     }
     const builtInSource = kind === "character" ? getStandardCharacterSource(item) : "";
@@ -611,10 +640,8 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       notify(`${item.name || item.title || "该角色"} 暂无可用的主参考图，请先上传图像`);
       return;
     }
-    if (references.some((entry) => entry.libraryId === item.id)) {
-      notify("这张参考图已经在当前调用中");
-      return;
-    }
+    const addingId = `${kind}:${item.id}`;
+    setLibraryAddingId(addingId);
     try {
       const blob = item.mediaPath
         ? await fetchAuthenticatedMedia(sourcePath)
@@ -632,6 +659,8 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       notify(`已从${kind === "character" ? "角色库" : "素材库"}加入参考图`);
     } catch (error) {
       notify(`无法读取${kind === "character" ? "角色" : "素材"}参考图：${error.message}`);
+    } finally {
+      setLibraryAddingId("");
     }
   }
 
@@ -886,24 +915,13 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
 
           <section className="text-input-card image-reference-card">
             <div className="text-card-title"><span><Images/></span><div><b>参考图像</b></div></div>
-            <div className="image-reference-source-tabs" role="tablist" aria-label="参考图来源">
-              <button type="button" role="tab" aria-selected={referenceSource === "local"} className={referenceSource === "local" ? "active" : ""} onClick={() => setReferenceSource("local")}><UploadCloud/>本地上传</button>
-              <button type="button" role="tab" aria-selected={referenceSource === "library"} className={referenceSource === "library" ? "active" : ""} onClick={() => setReferenceSource("library")}><FolderOpen/>从素材库选择</button>
+            <div className="image-reference-source-tabs" role="group" aria-label="参考图来源">
+              <button type="button" onClick={() => referenceInput.current?.click()}><UploadCloud/>本地上传</button>
+              <button type="button" className={libraryPickerOpen ? "active" : ""} aria-haspopup="dialog" aria-expanded={libraryPickerOpen} onClick={() => setLibraryPickerOpen(true)}><FolderOpen/>从素材库选择<ChevronRight/></button>
             </div>
-            {referenceSource === "local" ? <button type="button" className={`text-dropzone image-dropzone ${dragging ? "dragging" : ""}`} disabled={references.length >= 3} onClick={() => referenceInput.current?.click()} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={handleReferenceDrop}>
+            <button type="button" className={`text-dropzone image-dropzone ${dragging ? "dragging" : ""}`} disabled={references.length >= 3} onClick={() => referenceInput.current?.click()} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={handleReferenceDrop}>
               <UploadCloud/><b>{references.length >= 3 ? "已达到 3 张上限" : "拖入参考图、右侧作品或点击选择"}</b><small>支持 1–3 张 · 单张不超过 10MB</small>
-            </button> : <div className="image-reference-library-picker">
-              {libraryLoading ? <div className="image-reference-library-empty"><LoaderCircle className="rotating"/><span>正在读取素材库和角色库…</span></div> : <>
-                <div className="image-reference-library-heading"><span><b>图像素材</b><small>仅显示可作为参考的已上传图像</small></span><em>{libraryMaterials.length} 项</em></div>
-                <div className="image-reference-library-grid">{libraryMaterials.map((item) => <button type="button" key={`material-${item.id}`} disabled={references.length >= 3} onClick={() => addLibraryReference(item, "material")}><span><ImageIcon/></span><b title={item.title || item.originalName}>{item.title || item.originalName || "未命名图像"}</b><small>素材库</small></button>)}{!libraryMaterials.length && <p>还没有可用图像素材</p>}</div>
-                <div className="image-reference-library-heading"><span><b>角色库人物</b><small>选择人物主参考图用于图像编辑</small></span><em>{libraryCharacters.length} 项</em></div>
-                <div className="image-reference-library-grid">{libraryCharacters.map((item) => {
-                  const builtInSource = getStandardCharacterSource(item);
-                  const source = item.mediaPath ? apiUrl(item.mediaPath) : builtInSource;
-                  return <button type="button" key={`character-${item.id}`} disabled={references.length >= 3 || !source} onClick={() => addLibraryReference(item, "character")}><span>{source ? <img src={source} alt=""/> : <UserRound/>}</span><b title={item.name}>{item.name || "未命名角色"}</b><small>{source ? item.category || "角色库" : "待上传参考图"}</small></button>;
-                })}{!libraryCharacters.length && <p>还没有可用角色</p>}</div>
-              </>}
-            </div>}
+            </button>
             <input ref={referenceInput} className="sr-only" type="file" multiple accept="image/*" onChange={(event) => { addReferences(event.target.files); event.target.value = ""; }}/>
             {references.length > 0 && <div className="image-reference-grid">{references.map((item, index) => <article key={item.id}><img src={item.dataUrl} alt={`参考图 ${index + 1}`}/><span>{index + 1}</span><button type="button" aria-label={`移除 ${item.name}`} onClick={() => setReferences((items) => items.filter((entry) => entry.id !== item.id))}><X/></button><footer><b>{item.name}</b><small>{formatBytes(item.size)}</small></footer></article>)}</div>}
             <div className={`image-mode-note ${references.length ? "editing" : ""}`}><FileImage/><span><b>{references.length ? `图像编辑 · ${references.length} 张参考图` : "文生图 · 无参考图"}</b><small>上传参考图后自动切换为图像编辑模式</small></span></div>
@@ -993,6 +1011,33 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       </div>
       <footer className="text-workspace-footer developer-footer image-workspace-footer"><span><Database/>历史索引保存在 SQLite，原图会自动尝试本地归档</span><b>{localAssetCount}/{assets.length} 已本地保存</b></footer>
     </section>
+    {libraryPickerOpen && <div className="image-library-picker-backdrop" onMouseDown={() => setLibraryPickerOpen(false)}>
+      <section className="image-library-picker-dialog" role="dialog" aria-modal="true" aria-label="选择参考图像" onMouseDown={(event) => event.stopPropagation()}>
+        <header><div><span><FolderOpen/></span><div><h2>选择参考图像</h2><p>从素材库或角色库直接加入本次图像调用</p></div></div><button type="button" aria-label="关闭素材选择" onClick={() => setLibraryPickerOpen(false)}><X/></button></header>
+        <div className="image-library-picker-toolbar">
+          <div role="tablist" aria-label="参考图分类"><button type="button" role="tab" aria-selected={libraryPickerTab === "materials"} className={libraryPickerTab === "materials" ? "active" : ""} onClick={() => setLibraryPickerTab("materials")}><Images/>图像素材<small>{libraryMaterials.length}</small></button><button type="button" role="tab" aria-selected={libraryPickerTab === "characters"} className={libraryPickerTab === "characters" ? "active" : ""} onClick={() => setLibraryPickerTab("characters")}><UserRound/>人物角色<small>{libraryCharacters.length}</small></button></div>
+          <label><Search/><input value={libraryQuery} onChange={(event) => setLibraryQuery(event.target.value)} placeholder={libraryPickerTab === "materials" ? "搜索素材名称" : "搜索人物或分类"}/>{libraryQuery && <button type="button" aria-label="清空搜索" onClick={() => setLibraryQuery("")}><X/></button>}</label>
+        </div>
+        <div className="image-library-picker-status"><span>已选 <b>{references.length}</b> / 3 张</span><small>{references.length >= 3 ? "已达到参考图上限，请先移除已有图片" : "点击卡片即可加入，可连续选择"}</small></div>
+        <div className="image-library-picker-content">
+          {libraryLoading ? <div className="image-library-picker-empty"><LoaderCircle className="rotating"/><b>正在读取素材库与角色库</b></div> : <div className="image-library-picker-grid">
+            {(libraryPickerTab === "materials" ? visibleLibraryMaterials : visibleLibraryCharacters).map((item) => {
+              const kind = libraryPickerTab === "materials" ? "material" : "character";
+              const selected = references.some((entry) => entry.libraryId === item.id && entry.libraryKind === kind);
+              const available = kind === "material" ? Boolean(item.mediaPath) : Boolean(item.mediaPath || getStandardCharacterSource(item));
+              const adding = libraryAddingId === `${kind}:${item.id}`;
+              const name = kind === "material" ? item.title || item.originalName || "未命名图像" : item.name || "未命名角色";
+              const meta = kind === "material" ? "素材库图像" : item.category || "角色库人物";
+              return <button type="button" className={selected ? "selected" : ""} disabled={Boolean(libraryAddingId) || (!selected && references.length >= 3) || !available} aria-pressed={selected} onClick={() => toggleLibraryReference(item, kind)} key={`${kind}-${item.id}`}>
+                <LibraryReferencePreview item={item} kind={kind}/><span className="image-library-picker-item-copy"><b title={name}>{name}</b><small>{available ? meta : "暂无可用参考图"}</small></span><i className={selected ? "selected" : adding ? "adding" : ""}>{adding ? <LoaderCircle className="rotating"/> : selected ? <X/> : <FolderPlus/>}{adding ? "正在加入" : selected ? "再次点击移除" : "加入参考图"}</i>
+              </button>;
+            })}
+            {!(libraryPickerTab === "materials" ? visibleLibraryMaterials : visibleLibraryCharacters).length && <div className="image-library-picker-empty"><Search/><b>{libraryQuery ? "没有匹配结果" : libraryPickerTab === "materials" ? "还没有可用图像素材" : "还没有可用人物角色"}</b><small>{libraryQuery ? "换个关键词再试试" : "可先前往对应资料库添加内容"}</small></div>}
+          </div>}
+        </div>
+        <footer><span><CircleHelp/>加入后会作为图像编辑参考，不会移动或删除资料库原文件</span><button type="button" onClick={() => setLibraryPickerOpen(false)}>完成</button></footer>
+      </section>
+    </div>}
     <AssetDetail asset={detailAsset} run={detailRun} notify={notify} onDelete={deleteDetailAsset} onRecreate={recreateImage} onAddToMaterials={addToMaterials} materialState={detailAsset ? materialStates[detailAsset.id] : "idle"} onClose={() => setDetailAsset(null)}/>
   </div>;
 }
