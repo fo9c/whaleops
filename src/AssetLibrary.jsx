@@ -23,7 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { apiRequest, apiUrl, fetchAuthenticatedMedia, usesHeaderAuthTransport } from "./api.js";
-import { assetDownloadName } from "../server/download-name.mjs";
+import { startAssetDownload } from "./asset-download.js";
 
 const ASSET_TIME_FILTERS = [
   { id: "all", label: "全部时间" },
@@ -77,27 +77,18 @@ export function mediaSource(asset) {
   return asset?.isLocal ? apiUrl(`/api/assets/${encodeURIComponent(asset.id)}/media`) : asset?.mediaUrl;
 }
 
-export function assetDownloadProps(asset) {
-  const filename = assetDownloadName(asset);
-  const href = asset?.id ? apiUrl(`/api/assets/${encodeURIComponent(asset.id)}/download`) : "";
+export function assetDownloadProps(asset, notify) {
   return {
     href: mediaSource(asset),
-    download: filename,
+    download: true,
     onClick: async (event) => {
       event.preventDefault();
-      if (!href) return;
-      const link = document.createElement("a");
-      if (usesHeaderAuthTransport()) {
-        const blob = await fetchAuthenticatedMedia(href);
-        const objectUrl = URL.createObjectURL(blob);
-        link.href = objectUrl;
-        link.download = filename;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
-        return;
+      try {
+        const started = await startAssetDownload(asset);
+        if (!started) notify?.("暂时无法下载：作品文件不可用");
+      } catch (error) {
+        notify?.(error?.message || "下载失败，请稍后重试");
       }
-      link.href = href;
-      link.click();
     },
   };
 }
@@ -240,7 +231,7 @@ export function AssetDetail({ asset, run, onClose, onDelete, onRecreate, onAddTo
             <img className="asset-detail-foreground" src={resolvedAssetSource || undefined} alt={asset.title || "图像资产"}/>
           </>}
           <div className="asset-detail-media-actions">
-            <a className="asset-detail-media-action asset-detail-download" {...assetDownloadProps(asset)} href={resolvedAssetSource || undefined} aria-disabled={!resolvedAssetSource} aria-label={`下载${asset.kind === "video" ? "视频" : "图像"}`} title="下载原始文件"><Download/></a>
+            <a className="asset-detail-media-action asset-detail-download" {...assetDownloadProps(asset, notify)} href={resolvedAssetSource || undefined} aria-disabled={!resolvedAssetSource} aria-label={`下载${asset.kind === "video" ? "视频" : "图像"}`} title="下载原始文件"><Download/></a>
             {onAddToMaterials && <button type="button" className={`asset-detail-media-action asset-detail-material ${materialState === "added" ? "added" : ""}`} disabled={materialState === "adding" || materialState === "added"} aria-label={materialState === "added" ? "已添加到素材库" : "添加到素材库"} title={materialState === "added" ? "已添加到素材库" : "添加到素材库"} onClick={() => onAddToMaterials(asset)}>{materialState === "adding" ? <LoaderCircle className="rotating"/> : materialState === "added" ? <Check/> : <FolderPlus/>}</button>}
           </div>
         </div>
