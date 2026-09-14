@@ -9,6 +9,7 @@ for (const [replacementType, type] of Object.entries(REPLACEMENT_TYPES)) {
       const prompt = replacementPromptFromPlan({ replacementType, analysis, instruction: '添加字幕“购买”。口播：“欢迎选购”。', audio: false });
       assert.ok(prompt.includes(type.rule));
       assert.ok(prompt.includes(REMAKE_NO_SUBTITLES_PROMPT));
+      assert.ok(prompt.endsWith('不能生成任何字幕。'));
       assert.doesNotMatch(prompt, /添加字幕|叠加中文字幕/);
       assert.match(prompt, /欢迎选购/);
       assert.match(prompt, /生成自然匹配的新音频/);

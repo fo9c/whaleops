@@ -1,5 +1,11 @@
 import { enforceRemakeNoSubtitles } from './remake-prompt-policy.mjs';
 
+export const REPLACEMENT_SUBTITLE_BAN = '不能生成任何字幕。';
+export function enforceReplacementNoSubtitles(prompt) {
+  const cleaned = enforceRemakeNoSubtitles(String(prompt || '').split(REPLACEMENT_SUBTITLE_BAN).join('').trim());
+  return cleaned ? `${cleaned}\n${REPLACEMENT_SUBTITLE_BAN}` : '';
+}
+
 export const REPLACEMENT_TYPES = {
   person: { label: '人物', rule: '仅替换视频1中的人物身份与外观，以图1的脸型、五官、发型、服装为准。保持原视频动作、表情节奏、产品、背景场景与镜头运动，注意肢体、遮挡和人物一致性。' },
   product: { label: '产品', rule: '仅替换视频1中的目标产品，以图1的形状、颜色、材质、包装和真实品牌标识为准。保持原人物身份、动作、背景和镜头，正确适配手持接触、产品尺寸、透视、反光与阴影。' },
@@ -11,7 +17,7 @@ export function replacementTypeRule(type) {
 export function replacementPromptFromPlan({ replacementType = 'person', instruction = '', analysis = null, ratio = 'adaptive', audio = true } = {}) {
   const type = replacementTypeRule(replacementType);
   const list = value => Array.isArray(value) ? value.join('、') : '';
-  return enforceRemakeNoSubtitles(`【任务】
+  return enforceReplacementNoSubtitles(`【任务】
 视频内容替换：替换${type.label}。图1为目标${type.label}参考，视频1为原视频。
 【替换边界】
 ${type.rule}

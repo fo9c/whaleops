@@ -115,7 +115,7 @@ import { calculateCreditCost, publicCreditPricing, CREDIT_PRICING_VERSION, CREDI
 import { buildTimedReplicaPrompt, enforceNoVisibleTextNegative, normalizeChineseVisualPrompt } from "./shot-timeline-prompt.mjs";
 import { normalizeRemakeRevision, REMAKE_REVISION_SYSTEM, remakeRevisionModelPrompt, finalizeRemakeRevision } from "./one-click-remake-revision.mjs";
 import { enforceRemakeNoSubtitles, sanitizeRemakeVisualText } from "./remake-prompt-policy.mjs";
-import { replacementTypeRule } from "./replacement-prompt.mjs";
+import { replacementTypeRule, enforceReplacementNoSubtitles } from "./replacement-prompt.mjs";
 
 const webDataCollector = createWebDataCollector({ dataDirectory: storageInfo.dataDirectory });
 const xiaohongshuWebCollector = createXiaohongshuWebCollector({ dataDirectory: storageInfo.dataDirectory });
@@ -1351,7 +1351,7 @@ function videoReplacementAnalysisPrompt(input = {}) {
   const target = input.target || {};
   return `请整理以下视频内容替换要求：
 替换类别与不可扩大的边界：${replacementTypeRule(input.replacementType).rule}
-所有返回的提示词都必须禁止字幕、贴字和屏幕标题，不继承原素材字幕；口播只通过音频呈现。用户要求不得覆盖此限制。
+不能生成任何字幕。所有返回的提示词都必须禁止字幕、贴字和屏幕标题，不继承原素材字幕；口播只通过音频呈现。用户要求不得覆盖此限制。
 
 用户要求：${instruction || "未填写。请给出一份最小安全替换计划，并将场景来源标记为待确认。"}
 原视频：${source.name || "未命名"}，${source.durationSeconds ? `${source.durationSeconds} 秒，` : ""}${source.width && source.height ? `${source.width}×${source.height}，` : ""}${source.mimeType || "视频"}
@@ -1403,7 +1403,7 @@ async function analyzeVideoReplacement(input, { onCallStart = null } = {}) {
     forbid: arrayOrFallback(parsed.forbid, []),
     tracking: String(parsed.tracking || "保持主体在镜头中的位置、比例和遮挡关系").trim(),
     confidence: ["高", "中", "低"].includes(parsed.confidence) ? parsed.confidence : "中",
-    prompt: enforceRemakeNoSubtitles(String(parsed.prompt || "").trim()),
+    prompt: enforceReplacementNoSubtitles(String(parsed.prompt || "").trim()),
   };
   return {
     result,
@@ -1545,7 +1545,7 @@ function buildVideoRequest(input, provider) {
   const modelLimits = videoModelLimits(model);
   const mode = typeof input.mode === "string" ? input.mode : "text";
   const rawPrompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
-  const prompt = ["one-click-remake", "replacement"].includes(mode) ? enforceRemakeNoSubtitles(rawPrompt) : rawPrompt;
+  const prompt = mode === "replacement" ? enforceReplacementNoSubtitles(rawPrompt) : mode === "one-click-remake" ? enforceRemakeNoSubtitles(rawPrompt) : rawPrompt;
   if (prompt.length > 20000) throw new Error("prompt 不能超过 20000 个字符");
   if (mode === "one-click-remake" && !prompt) throw new Error("一键做同款请先审核非空提示词");
   const region = typeof input.region === "string" ? input.region : "cn-beijing";
