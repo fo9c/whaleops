@@ -226,8 +226,8 @@
 .replacement-media-section-head > span { flex: 0 0 auto; padding: 4px 7px; color: #5270bd; background: #edf2ff; border-radius: 5px; font-size: 8.5px; font-weight: 700; }
 .replacement-input-preview-grid { display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr); align-items: center; gap: 8px; margin-top: 10px; }
 .replacement-input-preview-grid figure { min-width: 0; margin: 0; }
-.replacement-preview-stage { width: 100%; aspect-ratio: 16 / 9; overflow: hidden; display: grid; place-items: center; background: #10151d; border: 1px solid #dfe4eb; border-radius: 8px; }
-.replacement-preview-stage video, .replacement-preview-stage img { width: 100%; height: 100%; display: block; object-fit: contain; }
+.replacement-preview-stage { position: relative; width: 100%; height: clamp(190px, 30vh, 300px); min-height: 0; overflow: hidden; display: grid; place-items: center; background: #10151d; border: 1px solid #dfe4eb; border-radius: 8px; }
+.replacement-preview-stage video, .replacement-preview-stage img { position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; min-height: 0; max-width: 100%; max-height: 100%; display: block; object-fit: contain; object-position: center; }
 .replacement-preview-image-stage { background: #f7f8fa; }
 .replacement-preview-missing { min-height: 100%; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; color: #8c96a3; text-align: center; }
 .replacement-preview-missing svg { width: 20px; height: 20px; color: #aeb7c3; }
@@ -247,7 +247,7 @@
   .replacement-run-detail { padding: 13px 12px 20px; }
   .replacement-input-preview-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .replacement-preview-arrow { height: 17px; transform: rotate(90deg); }
-  .replacement-preview-stage { aspect-ratio: 16 / 9; }
+  .replacement-preview-stage { height: 240px; }
 }
 
 @media (max-width: 900px) { .main-shell.video-replacement-main { overflow-y: auto; } .video-replacement-workspace { height: auto; min-height: 760px; grid-template-columns: 1fr; } .video-replacement-input { min-height: 650px; } }

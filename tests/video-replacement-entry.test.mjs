@@ -56,6 +56,17 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   assert.match(await page.$eval('.replacement-history-copy b', n => n.textContent), /原视频测试.mp4 → 目标产品.png/);
   await page.click('.replacement-history-item');
   await page.waitForSelector('.replacement-run-detail');
+  for (const [width, height] of [[1080, 1920], [1920, 1080], [800, 800]]) {
+    await page.$eval('.replacement-preview-stage img', (img, dimensions) => {
+      img.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${dimensions[0]}" height="${dimensions[1]}"><rect width="100%" height="100%" fill="blue"/></svg>`);
+    }, [width, height]);
+    await page.waitForFunction(width => document.querySelector('.replacement-preview-stage img')?.naturalWidth === width, {}, width);
+    const fitted = await page.$eval('.replacement-preview-stage img', img => {
+      const media = img.getBoundingClientRect(), stage = img.parentElement.getBoundingClientRect();
+      return getComputedStyle(img).objectFit === 'contain' && media.width <= stage.width && media.height <= stage.height && media.top >= stage.top && media.bottom <= stage.bottom;
+    });
+    assert.ok(fitted, `${width}x${height} preview fits fully inside its stage`);
+  }
   assert.equal(await page.$('.replacement-history'), null);
   const nav = async title => page.evaluate(title => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === title)?.click(), title);
   await nav('视频内容替换');
