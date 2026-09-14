@@ -2762,6 +2762,10 @@ function VideoBreakdown({ notify, currentUser }) {
 
   return <section className="video-breakdown-workspace">
     <aside className="video-breakdown-input">
+      <header className="breakdown-intro-card">
+        <div><span><Scissors/></span><div><h2>爆款视频拆解</h2><p>上传视频，深度识别文案与剧情结构</p></div></div>
+        <small>AI 深度解析</small>
+      </header>
       <section className="breakdown-card">
         {file && source ? <div className={`breakdown-upload-preview ${dragging ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
           <video ref={videoRef} className="breakdown-source-video" src={source} controls preload="metadata" onLoadedMetadata={() => { void readMetadata(); }}/>
