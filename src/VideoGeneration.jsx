@@ -795,7 +795,7 @@ export function VideoGeneration({ notify, openAssets }) {
                 <div className="video-duration-markers" aria-hidden="true">{durationMarkers.map((marker) => <i key={marker} style={{ left: `${((marker - 2) / Math.max(1, maxDuration - 2)) * 100}%` }}><em/><small>{marker}s</small></i>)}</div>
               </div>
             </div>
-            <div className="video-basic-audio"><ToggleParameter label="同步音频" checked={audio} onChange={setAudio} hint="同时生成画面声音"/><p>Wan 3.0 帧率固定为 30 fps；当前接口不提供独立帧率或批量生成数量参数。</p></div>
+            <div className="video-basic-audio"><ToggleParameter label="生成声音" checked={audio} onChange={setAudio} hint="开启生成声音，关闭生成无声视频"/><p>Wan 3.0 帧率固定为 30 fps；当前接口不提供独立帧率或批量生成数量参数。</p></div>
           </section>
         </div>}
 
