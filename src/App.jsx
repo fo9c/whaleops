@@ -694,6 +694,8 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
       if (!result.run) throw new Error("视频任务创建成功但未返回任务记录");
       localPreviewRunIdRef.current = result.run.id;
       adoptRun(result.run, false);
+      setResultView("result");
+      setHistoryOpen(false);
       mergeHistoryRun(result.run);
       const archivedInputs = Array.isArray(result.run.inputMedia) ? result.run.inputMedia : [];
       if (archivedInputs.length < 2 || archivedInputs.some((item) => !item.archived || !item.mediaPath)) {
@@ -1020,8 +1022,8 @@ function WorkspaceRoute({ active, children }) {
 
   return <div className="app-shell">
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={navigateTool} dataMode={dataMode} setDataMode={setDataMode} currentUser={currentUser} onLogout={onLogout}/>
-    <main className={`main-shell${isData ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}${isOneClickRemake ? " one-click-remake-main" : ""}${isReplicate ? " video-replacement-main" : ""}`}>
-      {!isReplicate && !isShotTimelineTest && !isData && !isOneClickRemake && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
+    <main className={`main-shell${isData ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}${isOneClickRemake ? " one-click-remake-main" : ""}${isReplicate ? " video-replacement-main" : ""}${isDigitalHuman ? " digital-human-main" : ""}`}>
+      {!isDigitalHuman && !isReplicate && !isShotTimelineTest && !isData && !isOneClickRemake && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
       {visitedTools.has("text-chat") && <WorkspaceRoute active={isText}><TextWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("audio-transcription") && <WorkspaceRoute active={isAudioTranscription}><AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}

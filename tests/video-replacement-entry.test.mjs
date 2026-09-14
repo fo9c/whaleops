@@ -81,4 +81,8 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   assert.ok(refreshes > before, 'background polling continues');
   assert.ok(await page.$('.replacement-inspiration'), 'polling does not steal the view');
   assert.deepEqual(errors, []);
+  await nav('数字人口播');
+  await page.waitForSelector('.dh-intro-card', { visible: true });
+  assert.equal(await page.$('.page-header'), null);
+  assert.match(await page.$eval('.dh-intro-card', n => n.textContent), /数字人口播/);
 });
