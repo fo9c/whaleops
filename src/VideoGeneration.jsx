@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { videoRecreationMode } from "./video-recreation-mode.js";
 import {
   ArrowUp, Archive, Check, ChevronDown, CircleCheck, CircleHelp, Clock3, Code2, Copy, Database, FileAudio, FileImage,
   FileText, Film, FolderArchive, HardDrive, LoaderCircle, Maximize2,
@@ -47,10 +48,10 @@ const REGIONS = [
   ["us-east-1", "弗吉尼亚"],
 ];
 const MODES = [
+  { id: "reference", label: "全模态参考", short: "参考图片、视频或音频", icon: WandSparkles },
   { id: "text", label: "文生视频", short: "只输入文字描述", icon: Sparkles },
   { id: "first", label: "首帧生视频", short: "让一张首帧图动起来", icon: FileImage },
   { id: "first-last", label: "首尾帧", short: "指定开始与结束画面", icon: Film },
-  { id: "reference", label: "全模态参考", short: "参考图片、视频或音频", icon: WandSparkles },
   { id: "edit", label: "视频编辑", short: "按提示修改已有视频", icon: Video },
   { id: "extend", label: "视频延长", short: "自然延续已有视频", icon: RefreshCw },
   { id: "document", label: "内容文件", short: "上传文档后生成视频", icon: FileText },
@@ -293,11 +294,11 @@ export function VideoGeneration({ notify, openAssets }) {
   const [refreshing, setRefreshing] = useState(false);
   const [uploadingIds, setUploadingIds] = useState(new Set());
   const [inputStage, setInputStage] = useState("basic");
-  const [mode, setMode] = useState("text");
+  const [mode, setMode] = useState("reference");
   const [model, setModel] = useState("wan3.0-video");
   const [region, setRegion] = useState("cn-beijing");
   const [prompt, setPrompt] = useState(QUICK_PROMPT);
-  const [media, setMedia] = useState([]);
+  const [media, setMedia] = useState(() => initialMedia("reference"));
   const [resolution, setResolution] = useState("720P");
   const [ratio, setRatio] = useState("adaptive");
   const [duration, setDuration] = useState("5");
@@ -638,7 +639,8 @@ export function VideoGeneration({ notify, openAssets }) {
   async function openRun(id, { closeDetail = false } = {}) {
     try {
       const run = await apiRequest(`/api/video-runs/${encodeURIComponent(id)}`);
-      setLastRun(run); setSelectedRunId(run.id); setMode(run.mode); setModel(run.model);
+      const restoredMode = videoRecreationMode(run);
+      setLastRun(run); setSelectedRunId(run.id); setMode(restoredMode); setModel(run.model);
       setRegion(run.region); setPrompt(run.prompt || "");
       const restored = (run.inputMedia || []).map((item) => ({
         ...makeMedia(item.type),
@@ -646,7 +648,7 @@ export function VideoGeneration({ notify, openAssets }) {
         url: "",
         validationError: item.mediaPath ? "" : "历史原文件未归档，请重新上传",
       }));
-      setMedia(restored.length ? restored : initialMedia(run.mode));
+      setMedia(restored.length ? restored : initialMedia(restoredMode));
       setResolution(run.parameters?.resolution || "720P"); setRatio(run.parameters?.ratio || "adaptive");
       setSmartDuration(run.parameters?.duration === -1); setDuration(run.parameters?.duration === -1 ? "5" : String(run.parameters?.duration || 5));
       setAudio(run.parameters?.audio ?? true); setPromptExtend(run.parameters?.prompt_extend ?? true);
