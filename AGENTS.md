@@ -15,6 +15,8 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 
 ## Durable product design decisions
 
+- 视频生成的提示词卡片不显示“填入基础商品视频测试提示词”快捷按钮，保留输入框与字数统计。
+
 - 图像、视频模型工具的对外名称分别使用“图像生成”“视频生成”，同步导航、页面标题及指南名称，不改变内部路由与调用逻辑。
 
 - 视频工具中的提示词拆解入口统一命名为“视频提示词拆解”，与“图像提示词拆解”区分。

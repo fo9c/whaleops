@@ -779,7 +779,6 @@ export function VideoGeneration({ notify, openAssets }) {
             <div className="text-card-title"><span><Video/></span><div><b>视频提示词</b></div></div>
             <textarea value={prompt} maxLength={20000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述主体、动作、镜头、光线、声音或编辑 / 延长意图；可按“图1 / 视频1 / 音频1”引用素材…"/>
             <div className="text-count video-prompt-count"><b>{prompt.length} / 20000</b></div>
-            <div className="quick-prompt-row"><button type="button" onClick={() => setPrompt(QUICK_PROMPT)}>填入基础商品视频测试提示词</button></div>
           </section>
 
           <section className="text-input-card video-output-card video-popover-card" ref={(node) => { popoverRoots.current.output = node; }}>
