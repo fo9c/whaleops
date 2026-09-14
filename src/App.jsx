@@ -57,7 +57,7 @@ const TOOL_GUIDES = {
     ],
   },
   "image-call": {
-    title: "图像模型调用指南",
+    title: "图像生成指南",
     steps: [
       ["01", "确定比例、画质与提示词", "在基础参数中先选择画面比例和画质，再描述主体、场景、风格及需要保留的细节。"],
       ["02", "按需添加参考图", "不上传参考图时执行文生图；可直接上传 1–3 张参考图进行编辑或融合，无需先存入资产库。"],
@@ -73,7 +73,7 @@ const TOOL_GUIDES = {
     ],
   },
   generate: {
-    title: "视频模型调用指南",
+    title: "视频生成指南",
     steps: [
       ["01", "选择调用模式", "根据任务选择文生视频、首帧、首尾帧、多模态参考、视频编辑、延长或内容文件模式。"],
       ["02", "上传材料并设置输出", "按当前模式上传必需材料，在基础参数中设置比例、画质、时长和音频；模型版本与兼容字段位于高级参数。"],
@@ -173,12 +173,12 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
         </div>}
         <button className={`nav-item nav-section ${activeTool === "image-call" || activeTool === "image-decompose" ? "section-active" : ""}`} aria-label="图像工具" title="图像工具" aria-expanded={expanded && imageOpen} onClick={() => toggleSection(setImageOpen)}><Image/><span>图像工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && imageOpen && <div className="nav-children">
-          <button className={activeTool === "image-call" ? "active" : ""} aria-label="图像模型调用" title="图像模型调用" onClick={() => setActiveTool("image-call")}><Code2/><span>图像模型调用</span></button>
+          <button className={activeTool === "image-call" ? "active" : ""} aria-label="图像生成" title="图像生成" onClick={() => setActiveTool("image-call")}><Code2/><span>图像生成</span></button>
           <button className={activeTool === "image-decompose" ? "active" : ""} aria-label="图像提示词拆解" title="图像提示词拆解" onClick={() => setActiveTool("image-decompose")}><ScanSearch/><span>图像提示词拆解</span></button>
         </div>}
         <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "digital-human" || activeTool === "replicate" || activeTool === "shot-timeline-test" || activeTool === "one-click-remake" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && videoOpen && <div className="nav-children">
-          <button className={activeTool === "generate" ? "active" : ""} aria-label="视频模型调用" title="视频模型调用" onClick={() => setActiveTool("generate")}><Code2/><span>视频模型调用</span></button>
+          <button className={activeTool === "generate" ? "active" : ""} aria-label="视频生成" title="视频生成" onClick={() => setActiveTool("generate")}><Code2/><span>视频生成</span></button>
           <button className={activeTool === "digital-human" ? "active" : ""} aria-label="数字人口播" title="数字人口播" onClick={() => setActiveTool("digital-human")}><Mic2/><span>数字人口播</span></button>
           <button className={activeTool === "replicate" ? "active" : ""} aria-label="视频内容替换" title="视频内容替换" onClick={() => setActiveTool("replicate")}><RefreshCw/><span>视频内容替换</span></button>
           <button className={activeTool === "shot-timeline-test" ? "active" : ""} aria-label="视频提示词拆解" title="视频提示词拆解" onClick={() => setActiveTool("shot-timeline-test")}><ScanSearch/><span>视频提示词拆解</span></button>
@@ -997,7 +997,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
     : isAudioTranscription
       ? ["文字工具 · Speech API", "音频转文字", "按当前服务商模板调用语音识别 API，支持音频与视频音轨转写、模型分类和本地运行记录。"]
     : isImage
-      ? ["图像工具 · Developer Playground", "图像模型调用", "直接调用百炼原生图像 API，支持文生图、多参考图编辑、完整参数与请求审计。"]
+      ? ["图像工具 · Developer Playground", "图像生成", "直接调用百炼原生图像 API，支持文生图、多参考图编辑、完整参数与请求审计。"]
     : isImageDecompose
       ? ["图像工具 · 视觉分析", "图像提示词拆解", "分析普通图片与电商详情长图，提取画面结构、商品卖点、文字内容和可复用生成提示词。"]
     : isAssets
@@ -1013,7 +1013,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
     : isSettings
       ? ["应用设置 · 本地模式", "设置", "统一管理模型服务商、API Key、默认模型和本地数据。"]
       : isGenerate
-        ? ["视频工具 · Developer Playground", "视频模型调用", "直接调用 Wan 3.0 原生异步 API，支持全模态输入、常用生产参数、任务轮询与本地资产归档。"]
+        ? ["视频工具 · Developer Playground", "视频生成", "直接调用 Wan 3.0 原生异步 API，支持全模态输入、常用生产参数、任务轮询与本地资产归档。"]
         : isReplicate
           ? ["视频工具 · 内容替换", "视频内容替换", "上传原视频与替换素材，按原片动作和节奏生成真实替换视频；参考视频限制 1–15 秒。"]
         : isDigitalHuman
