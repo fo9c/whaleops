@@ -15,6 +15,8 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 
 ## Durable product design decisions
 
+- 视频工具中的提示词拆解入口统一命名为“视频提示词拆解”，与“图像提示词拆解”区分。
+
 - 视频参考素材的独立“更换”按钮在图片下方占满卡片宽度，图标与文字居中，避免窄小左对齐按钮。
 
 - 视频模型调用的参考图片缩略图完整居中显示；点击图片打开大图预览，单独“更换”按钮才打开文件选择，删除独立。大图支持关闭按钮与 Escape，不裁切原图。
