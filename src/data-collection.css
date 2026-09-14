@@ -385,8 +385,17 @@
 .main-shell.data-collection-main .data-collection-shell { height: 100%; }
 
 .video-breakdown-workspace { min-height: 0; flex: 1; display: grid; grid-template-columns: 330px minmax(0,1fr); gap: 12px; }
-.video-breakdown-input, .video-breakdown-result { min-width: 0; min-height: 0; overflow: hidden; background: #fff; border: 1px solid var(--border); border-radius: 11px; box-shadow: var(--shadow); }
-.breakdown-card { height: 100%; padding: 15px; overflow-y: auto; background: #fff; }
+.video-breakdown-input, .video-breakdown-result { min-width: 0; min-height: 0; overflow: hidden; }
+.video-breakdown-input { display: flex; flex-direction: column; gap: 10px; }
+.video-breakdown-result, .breakdown-card, .breakdown-intro-card { background: #fff; border: 1px solid var(--border); border-radius: 11px; box-shadow: var(--shadow); }
+.breakdown-intro-card { min-height: 66px; padding: 0 14px; flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.breakdown-intro-card > div { min-width: 0; display: flex; align-items: center; gap: 10px; }
+.breakdown-intro-card > div > span { width: 36px; height: 36px; flex: 0 0 36px; display: grid; place-items: center; color: #4265c6; background: #eef3ff; border: 1px solid #dce5fa; border-radius: 10px; }
+.breakdown-intro-card > div > span svg { width: 19px; height: 19px; }
+.breakdown-intro-card h2 { margin: 0; color: #282f38; font-size: 14px; font-weight: 730; }
+.breakdown-intro-card p { margin: 4px 0 0; overflow: hidden; color: #7d8795; font-size: 10.5px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.breakdown-intro-card small { padding: 5px 8px; flex: 0 0 auto; color: #58709f; background: #f0f4ff; border-radius: 6px; font-size: 9px; font-weight: 680; white-space: nowrap; }
+.breakdown-card { min-height: 0; flex: 1; padding: 15px; overflow-y: auto; }
 .breakdown-card > header, .breakdown-result-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .breakdown-card > header > div, .breakdown-result-head > div { min-width: 0; display: flex; align-items: center; gap: 9px; }
 .breakdown-card > header > div > span, .breakdown-result-head > div > span { width: 32px; height: 32px; flex: 0 0 32px; display: grid; place-items: center; color: #3f5daa; background: #eff3ff; border: 1px solid #dce4fb; border-radius: 8px; }
@@ -610,6 +619,8 @@
   .breakdown-strength-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
+  .breakdown-intro-card p { white-space: normal; }
+  .breakdown-intro-card small { display: none; }
   .breakdown-core-card { padding: 14px 15px; }
   .breakdown-core-card > p { font-size: 13px; }
   .breakdown-keep-lines { grid-template-columns: 1fr; }
