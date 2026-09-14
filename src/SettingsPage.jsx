@@ -28,7 +28,7 @@ const CREDIT_LABELS = {
   "model.audio.transcribe": "音频 / 视频转写",
   "model.audio.realtime.start": "实时听写",
   "model.image.generate": "图像生成",
-  "model.image.decompose": "图片拆解",
+  "model.image.decompose": "图像提示词拆解",
   "model.video.generate": "视频生成",
 };
 

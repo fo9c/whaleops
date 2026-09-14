@@ -12,7 +12,7 @@ const DEFAULT_CREDIT_PRICING_RULES = {
   "model.audio.transcribe": { basePoints: 0.1, perMinutePoints: 0.1, description: "音频/视频转写，按分钟计费并设最低值", models: {} },
   "model.audio.realtime.start": { basePoints: 0.1, perMinutePoints: 0.1, description: "实时听写，结束时长按分钟计费", models: {} },
   "model.image.generate": { basePoints: 1, qualityMultipliers: { "1K": 1, "2K": 2, auto: 1 }, description: "图像生成，按输出张数与画质档位计费", models: {} },
-  "model.image.decompose": { perProviderCallPoints: 0.5, description: "图片拆解，每次视觉模型调用计费", models: {} },
+  "model.image.decompose": { perProviderCallPoints: 0.5, description: "图像提示词拆解，每次视觉模型调用计费", models: {} },
   "model.video.generate": { perSecondPoints: 0.2, qualityMultipliers: { "720P": 1, "1080P": 2, "2K": 3 }, description: "视频生成，按输出秒数与分辨率计费", models: {} },
 };
 
