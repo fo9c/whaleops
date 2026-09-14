@@ -465,9 +465,6 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
               placeholder="输入要直接发送给模型的问题或测试内容…"
             />
             <div className="text-count"><span>⌘ / Ctrl + Enter 调用</span><b>{prompt.length}/8000</b></div>
-            <div className="quick-prompt-row" aria-label="基础测试问题">
-              {QUICK_PROMPTS.map((item) => <button type="button" key={item} onClick={() => setPrompt(item)}>{item}</button>)}
-            </div>
           </section>
 
         </div>}
@@ -576,14 +573,21 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
         </div>}
         <div className="text-messages" ref={messageViewport}>
           {messages.length === 0 ? <div className="text-empty-state developer-empty">
-            <div className="text-empty-icon"><Code2/></div>
-            <span>BARE CHAT COMPLETION</span>
-            <h3>最基础的文本模型调用</h3>
-            <p>当前请求只包含左侧可见的系统消息、历史消息、你的用户消息和明确设置的参数。系统消息可编辑或清空，不会再追加任何隐藏角色、语气或篇幅要求。</p>
-            <div className="request-anatomy">
-              <span><b>{systemPrompt.trim() ? 1 : 0}</b> visible system message</span><span><b>OFF</b> thinking by default</span><span><b>SQL</b> messages + run metrics</span>
-            </div>
-            <div className="text-capabilities"><span><Check/>直接参数</span><span><Check/>Thinking 兼容</span><span><Check/>运行数据入库</span></div>
+            <div className="text-empty-icon"><MessageSquareText/></div>
+            <h3>开始一次文本调用</h3>
+            <p>输入用户消息，或使用下面的示例快速开始。</p>
+            <button
+              type="button"
+              className="text-empty-quick-prompt"
+              onClick={() => {
+                setInputStage("basic");
+                setPrompt(QUICK_PROMPTS[0]);
+              }}
+            >
+              <Sparkles/>
+              <span>{QUICK_PROMPTS[0]}</span>
+              <ChevronRight/>
+            </button>
           </div> : <div className="text-message-list">
             {messages.map((message, index) => <Message key={message.id || `${message.role}-${index}`} message={message}/>) }
             {sending && streamInfo.chunks === 0 && <div className="stream-waiting"><LoaderCircle className="rotating"/>等待首个 Token…</div>}
