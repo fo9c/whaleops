@@ -159,6 +159,7 @@ function ToggleParameter({ label, checked, onChange, hint }) {
 }
 
 function DirectMediaTile({ item, index, canRemove, uploading, onRemove, onSelectFile, referenceName, inputRef, currentModel }) {
+  const previewDialog = useRef(null);
   const config = MEDIA_TYPES[item.type] || MEDIA_TYPES.file;
   const Icon = config.icon;
   const hasValue = typeof item.url === "string" && Boolean(item.url.trim());
@@ -169,13 +170,18 @@ function DirectMediaTile({ item, index, canRemove, uploading, onRemove, onSelect
   const itemError = item.validationError || boundModelError || item.uploadError;
   const durationLabel = Number.isFinite(item.durationSeconds) ? `${item.durationSeconds.toFixed(1)}s` : "";
   return <article className={`video-direct-media-tile ${hasValue ? "has-value" : "empty"} ${itemError ? "has-error" : ""}`}>
-    <button type="button" disabled={uploading} onClick={() => onSelectFile()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onSelectFile(event.dataTransfer.files?.[0]); }} aria-label={item.url ? `更换${config.label} ${index + 1}` : `上传${config.label} ${index + 1}`}>
+    <button type="button" disabled={uploading} onClick={() => showImage ? previewDialog.current?.showModal() : onSelectFile()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onSelectFile(event.dataTransfer.files?.[0]); }} aria-label={showImage ? `放大预览${config.label} ${index + 1}` : item.url ? `更换${config.label} ${index + 1}` : `上传${config.label} ${index + 1}`}>
       {showImage ? <img src={item.url} alt={`${config.label} ${index + 1}`}/> : <span>{uploading ? <LoaderCircle className="rotating"/> : <Icon/>}<b>{uploading ? "正在读取并上传" : item.validationError || boundModelError ? "素材不符合当前模型" : item.uploadError ? "上传失败，点击重试" : config.label}</b><small title={itemError || item.name || "拖入文件或点击选择"}>{itemError || item.name || "拖入文件或点击选择"}</small></span>}
-      {hasValue && <i><UploadCloud/>更换</i>}
+      {hasValue && <i>{showImage ? "点击放大预览" : "点击更换"}</i>}
     </button>
     <em>{referenceName || index + 1}</em>
     {canRemove && <button type="button" className="video-direct-media-remove" aria-label={`移除${config.label} ${index + 1}`} onClick={onRemove}><X/></button>}
     {item.name && <footer><b title={item.name}>{item.name}</b><small>{[durationLabel, formatBytes(item.size)].filter(Boolean).join(" · ")}</small></footer>}
+    {showImage && <button type="button" className="video-reference-replace" disabled={uploading} onClick={() => onSelectFile()} aria-label={`更换${config.label} ${index + 1}`}><UploadCloud/>更换</button>}
+    {showImage && <dialog ref={previewDialog} className="video-reference-lightbox" aria-label="参考图片放大预览" onClick={event => { if (event.target === event.currentTarget) previewDialog.current.close(); }}>
+      <header><b>{item.name || "参考图片"}</b><button type="button" aria-label="关闭图片预览" onClick={() => previewDialog.current.close()}><X/></button></header>
+      <img src={item.url} alt={item.name || "参考图片完整预览"}/>
+    </dialog>}
     <input ref={inputRef} className="sr-only" type="file" accept={config.accept} onChange={(event) => { onSelectFile(event.target.files?.[0]); event.target.value = ""; }}/>
   </article>;
 }

@@ -61,7 +61,16 @@
 .video-direct-media-tile.has-error > button:first-child { color: #945858; background: #fff8f8; border-color: #dfbcbc; }
 .video-direct-media-tile.has-error > button:first-child > span svg, .video-direct-media-tile.has-error > button:first-child > span b { color: #945858; }
 .video-direct-media-tile.has-error > button:first-child > span small { color: #a56f6f; white-space: normal; }
-.video-direct-media-tile img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.video-direct-media-tile > button:first-child > img { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; display: block; object-fit: contain; object-position: center; }
+.video-reference-replace { margin-top: 7px; padding: 5px 9px; display: inline-flex; align-items: center; gap: 5px; border: 1px solid #dbe2ed; border-radius: 6px; background: #fff; color: #526da5; font-size: 11px; cursor: pointer; }
+.video-reference-replace svg { width: 13px; height: 13px; }
+.video-reference-lightbox { width: min(1000px, 92vw); max-width: 92vw; height: min(850px, 90dvh); max-height: 90dvh; padding: 16px; border: 1px solid #dce2ec; border-radius: 14px; background: #f4f6f9; box-shadow: 0 24px 80px #10182844; }
+.video-reference-lightbox::backdrop { background: #11182799; }
+.video-reference-lightbox > header { height: 36px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.video-reference-lightbox > header b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
+.video-reference-lightbox > header button { flex-shrink: 0; display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 6px; cursor: pointer; }
+.video-reference-lightbox > header svg { width: 18px; height: 18px; }
+.video-reference-lightbox > img { width: 100%; height: calc(100% - 36px); display: block; object-fit: contain; }
 .video-direct-media-tile > button:first-child > span { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; }
 .video-direct-media-tile > button:first-child > span svg { width: 20px; height: 20px; flex: 0 0 20px; display: block; align-self: center; color: #7485af; }
 .video-direct-media-tile > button:first-child > span b { color: #526071; font-size: 10.5px; }

@@ -85,4 +85,18 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   await page.waitForSelector('.dh-intro-card', { visible: true });
   assert.equal(await page.$('.page-header'), null);
   assert.match(await page.$eval('.dh-intro-card', n => n.textContent), /数字人口播/);
+  await nav('视频模型调用');
+  const picture = path.join(scratch, 'preview.png');
+  fs.writeFileSync(picture, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'));
+  const upload = await page.waitForSelector('input[type="file"][multiple]');
+  await upload.uploadFile(picture);
+  await page.waitForSelector('.video-direct-media-tile img');
+  await page.click('.video-direct-media-tile > button:first-child');
+  await page.waitForSelector('.video-reference-lightbox[open]');
+  assert.equal(await page.$eval('.video-direct-media-tile > button:first-child img', img => getComputedStyle(img).objectFit), 'contain');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('.video-reference-lightbox[open]'));
+  const chooser = page.waitForFileChooser();
+  await page.click('.video-reference-replace');
+  await (await chooser).cancel();
 });
