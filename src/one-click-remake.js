@@ -7,9 +7,10 @@ export function remakeAnalysisForUse(analysis) {
   if (!analysis) return analysis;
   return {
     ...analysis,
+    evidenceWarnings: Array.isArray(analysis.evidenceWarnings) ? analysis.evidenceWarnings.filter(item => typeof item === 'string') : [],
     ...(analysis.replicaPrompt != null ? { replicaPrompt: enforceRemakeNoSubtitles(analysis.replicaPrompt) } : {}),
     ...(analysis.prompt != null ? { prompt: enforceRemakeNoSubtitles(analysis.prompt) } : {}),
-    sections: (analysis.sections || []).map((section, index) => ({
+    sections: (Array.isArray(analysis.sections) ? analysis.sections : []).filter(section => section && typeof section === 'object').map((section, index) => ({
       ...section,
       title: sanitizeRemakeVisualText(section.title) || `片段 ${index + 1}`,
       visual: sanitizeRemakeVisualText(section.visual),

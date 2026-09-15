@@ -43,7 +43,7 @@ function normalizeProject(value = {}) {
     ...value, id: value.id || createClientId(), workflowType: "one-click-remake",
     title: value.title || value.source?.name || "新同款", createdAt: value.createdAt || new Date().toISOString(),
     status: value.status || "draft", stage: modern ? Math.min(3, Math.max(1, Number(value.stage) || 1)) : value.videoRunId ? 3 : 1,
-    materials: value.materials || [], keyframeIds: value.keyframeIds || [], analysis,
+    materials: Array.isArray(value.materials) ? value.materials.filter(item => item && typeof item === "object") : [], keyframeIds: Array.isArray(value.keyframeIds) ? value.keyframeIds.filter(id => typeof id === "string") : [], analysis,
     legacyAnalysis: value.legacyAnalysis || (modern ? null : value.analysis),
     transcript: String(value.transcript || ""), basePrompt: modern ? enforceRemakeNoSubtitles(value.basePrompt || analysis?.replicaPrompt || "") : "",
     finalPrompt: enforceRemakeNoSubtitles(value.finalPrompt), revision: revisionForStorage(value.revision), errorMessage: value.errorMessage || "",
@@ -117,6 +117,8 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   const videoRef = useRef(null);
   const persistChain = useRef(Promise.resolve());
   const historyRef = useRef(null);
+  const navigationVersion = useRef(0);
+  const deletedIds = useRef(new Set());
   const pricing = useCreditPricing();
 
   function setCurrent(next) { current.current = next; setProject(next); }
@@ -124,6 +126,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     setProjects(items => [next, ...items.filter(item => item.id !== next.id)].sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt)));
   }
   async function persist(next, create = false) {
+    if (deletedIds.current.has(next.id)) return next;
     const snapshot = normalizeProject({ ...next, updatedAt: new Date().toISOString() });
     if (current.current?.id === snapshot.id || create) setCurrent(snapshot);
     remember(snapshot);
@@ -192,7 +195,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   }, [historyOpen]);
 
   const archivedSource = useMediaUrl(project?.source?.mediaPath ? apiUrl(project.source.mediaPath) : "", Boolean(project?.source?.mediaPath));
-  const sourceUrl = localSourceUrl || archivedSource;
+  const sourceUrl = project?.source ? localSourceUrl || archivedSource : "";
   const resultUrl = useMediaUrl(run?.videoUrl || project?.videoUrl || "", Boolean((run?.videoUrl || project?.videoUrl || "").startsWith("/api/")));
   const stage = project?.stage || 1;
   const analyzing = PIPELINE.some(([key]) => key === progress.stage) && Boolean(busy);
@@ -201,13 +204,17 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
 
   async function loadRecord(item) {
     if (taskLock.current) return;
+    const version = ++navigationVersion.current;
     await persistChain.current.catch(() => {});
+    if (!alive.current || version !== navigationVersion.current || taskLock.current || deletedIds.current.has(item.id)) return;
     setCurrent(normalizeProject({ ...item, promptOverride: item.promptOverride == null ? null : enforceRemakeNoSubtitles(item.promptOverride) })); setPreviewFile(files.current.get(`${item.id}:source`) || null);
     setRun(null); setHistoryOpen(false); setConfirmDelete(false); setProgress({ stage: "", value: 0 });
   }
   async function startNew() {
     if (taskLock.current) return;
+    const version = ++navigationVersion.current;
     await persistChain.current.catch(() => {});
+    if (!alive.current || version !== navigationVersion.current || taskLock.current) return;
     setCurrent(null); setRun(null); setPreviewFile(null); setConfirmDelete(false); setHistoryOpen(false); setProgress({ stage: "", value: 0 });
   }
   async function mediaBlob(item, record = current.current) {
@@ -392,9 +399,14 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     return () => { disposed = true; window.clearInterval(timer); };
   }, [pendingIds]);
   async function remove() {
+    if (!current.current || taskLock.current) return;
+    ++navigationVersion.current;
     await withTask("正在删除记录", async () => {
       const value = current.current;
+      deletedIds.current.add(value.id);
+      try {
       await persistChain.current.catch(() => {}); await deleteLongVideoProject(value.id);
+      } catch (error) { deletedIds.current.delete(value.id); throw error; }
       setProjects(items => items.filter(item => item.id !== value.id));
       for (const key of files.current.keys()) if (key.startsWith(`${value.id}:`)) files.current.delete(key);
       setCurrent(null); setPreviewFile(null); setRun(null); setConfirmDelete(false);
@@ -445,7 +457,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     </aside>
     <article className="remake-output">
       <header><div className="remake-output-heading"><span><Sparkles/></span><div><h2>{resultMode ? "同款视频" : stage === 3 ? "最终提示词" : "仿制提示词"}</h2><p>{project?.analysis ? `${project.keyframeIds.length} 个镜头证据 · ${project.analysis.sections.length} 个主要片段` : "等待原片识别结果"}</p></div></div><div className="remake-header-actions"><div className="remake-history" ref={historyRef}><button type="button" disabled={Boolean(busy)} aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}><History/>同款记录{projects.length ? <small>{projects.length}</small> : null}<ChevronDown/></button>{historyOpen && <div className="remake-history-menu"><button type="button" onClick={startNew}><Plus/>制作新同款</button>{loading ? <p>正在读取记录…</p> : !projects.length ? <p>上传原视频后自动保存记录</p> : projects.map(item => <button type="button" key={item.id} className={project?.id === item.id ? "active" : ""} onClick={() => loadRecord(item)}><Film/><span><b>{item.title}</b><small>{dateLabel(item.updatedAt || item.createdAt)} · {statusLabel(item)}</small></span></button>)}</div>}</div><button type="button" aria-label="删除同款记录" title="删除记录" disabled={!project || Boolean(busy)} onClick={() => setConfirmDelete(!confirmDelete)}><Trash2/></button></div></header>
-      {confirmDelete && <div className="remake-delete-confirm" role="alert"><p>删除“{project.title}”的制作记录和归档输入？生成作品会保留在资产库；已提交的模型任务不会因此取消。</p><div><button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(false)}>取消</button><button type="button" disabled={Boolean(busy)} onClick={remove}>{busy || "确认删除"}</button></div></div>}
+      {confirmDelete && project && <div className="remake-delete-confirm" role="alert"><p>删除“{project.title}”的制作记录和归档输入？生成作品会保留在资产库；已提交的模型任务不会因此取消。</p><div><button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(false)}>取消</button><button type="button" disabled={Boolean(busy)} onClick={remove}>{busy || "确认删除"}</button></div></div>}
       <div className="remake-result-scroll">
         {resultMode ? <section className="remake-result-video">{project.status === "submitting" && !busy ? <div className="remake-empty"><span><TriangleAlert/></span><h3>提交状态待确认</h3><p>为避免重复扣费，已暂停再次提交。请到视频模型调用核对是否已经创建任务。</p><button type="button" className="remake-link" onClick={openVideoGeneration}>查看视频模型调用</button></div> : project.status === "completed" && resultUrl ? <video src={resultUrl} controls autoPlay muted playsInline/> : <div className="remake-empty"><span>{project.status === "failed" ? <TriangleAlert/> : <LoaderCircle className="rotating"/>}</span><h3>{project.status === "failed" ? "视频任务未完成" : "视频正在生成"}</h3><p>{project.status === "failed" ? project.errorMessage : "任务已保存，可以离开页面后从同款记录继续查看。"}</p></div>}{project.submittedPrompt && <details className="remake-evidence"><summary>本次生成提示词</summary><pre>{project.submittedPrompt}</pre></details>}</section> : !project?.analysis ? <div className="remake-empty"><span>{busy ? <LoaderCircle className="rotating"/> : <Layers3/>}</span><h3>{busy || "上传视频后开始识别"}</h3><p>先识别原片镜头与文案，再按需替换产品或主题，最后确认提示词并生成视频。</p></div> : <>
           {stage === 2 && <section className="remake-report-card"><header><FileText/><h3>原视频文案</h3></header><p className="remake-transcript">{project.transcript || "未识别到完整口播，可在左侧自行填写新文案。"}</p></section>}
