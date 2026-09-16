@@ -41,6 +41,7 @@ import {
   deleteCharacter,
   deleteDigitalHumanRecord,
   deleteVideoBreakdownRecord,
+  listDeletedVideoBreakdownRecordIds,
   deleteLongVideoProject,
   deleteImageRun,
   deleteMaterial,
@@ -3979,7 +3980,7 @@ export async function handleApi(request, response) {
     }
 
     if (request.method === "GET" && url.pathname === "/api/video-breakdown/records") {
-      return json(response, 200, { records: listVideoBreakdownRecords(historyOwnerUserId(context, url), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)) });
+      return json(response, 200, { records: listVideoBreakdownRecords(historyOwnerUserId(context, url), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)), deletedRecordIds: listDeletedVideoBreakdownRecordIds(context.session.user.id) });
     }
 
     if (request.method === "GET" && url.pathname === "/api/one-click-remake/inspiration") {
@@ -4095,15 +4096,17 @@ export async function handleApi(request, response) {
     const breakdownRecordMatch = url.pathname.match(/^\/api\/video-breakdown\/records\/([^/]+)$/);
     if (request.method === "DELETE" && breakdownRecordMatch) {
       const id = decodeURIComponent(breakdownRecordMatch[1]);
-      const current = getVideoBreakdownRecord(id, context.session.user.id);
+      // Only this explicit delete gains administrator scope. Editing, analysis
+      // and other history families retain their existing owner-only rules.
+      const current = getVideoBreakdownRecord(id, context.session.user.role === "admin" ? null : context.session.user.id);
       if (!current) { const error = new Error("拆解记录不存在"); error.statusCode = 404; throw error; }
       await audited(context, {
         action: "data_collection.breakdown.record.delete",
         targetType: "video_breakdown_record",
         targetId: id,
-        details: () => ({ sourceName: current.sourceName || "", billableCall: false }),
+        details: () => ({ sourceName: current.sourceName || "", ownerUserId: current.ownerUserId, administratorDelete: current.ownerUserId !== context.session.user.id, billableCall: false }),
       }, async () => {
-        if (!deleteVideoBreakdownRecord(id, context.session.user.id)?.deleted) {
+        if (!deleteVideoBreakdownRecord(id, current.ownerUserId)?.deleted) {
           const error = new Error("拆解记录不存在");
           error.statusCode = 404;
           throw error;

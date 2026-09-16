@@ -1905,7 +1905,7 @@ function VideoBreakdown({ notify, currentUser }) {
       setAnalysisStage("idle");
       setAnalysisError("");
     }
-    const localRecords = readBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY);
+    let localRecords = readBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY);
     if (ownerChanged) {
       // Repoint refs synchronously as soon as the identity changes. React
       // state effects run after paint; without this guard an in-flight
@@ -1917,6 +1917,9 @@ function VideoBreakdown({ notify, currentUser }) {
       try {
         const recordPayload = await getVideoBreakdownRecords(100);
         if (!active) return;
+        const deletedIds = new Set(recordPayload?.deletedRecordIds || []);
+        localRecords = localRecords.filter(item => !deletedIds.has(item.id));
+        writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, localRecords);
         let serverRecords = Array.isArray(recordPayload?.records) ? recordPayload.records : [];
         let migrationRateLimited = false;
 
@@ -2233,6 +2236,15 @@ function VideoBreakdown({ notify, currentUser }) {
         setPersistenceState("server");
         return persisted;
       } catch (error) {
+        if (error?.code === "BREAKDOWN_RECORD_DELETED" || Number(error?.status) === 410) {
+          if (ownerKeyRef.current !== recordOwnerKey) return null;
+          analysisTokenRef.current += 1; scanTokenRef.current += 1; restoreTokenRef.current += 1;
+          const next = historyRef.current.filter(item => item.id !== localRecord.id);
+          historyRef.current = next; setHistory(next);
+          writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, next);
+          setAnalysisStage("failed"); setAnalysisError("这条拆解记录已被删除，请重新上传后创建新的解析。");
+          return null;
+        }
         setPersistenceState((current) => current === "server" ? "degraded" : current);
         if (!quiet) notify?.(`拆解结果已保存在本机，但云端记录暂时不可用：${breakdownErrorMessage(error, "请求失败")}`);
         return null;
@@ -2375,8 +2387,10 @@ function VideoBreakdown({ notify, currentUser }) {
 
   async function deleteCurrentRecord() {
     const record = historyRef.current.find((item) => item.id === selectedHistoryId);
-    if (!record || record.viewerReadOnly || deletingRecord) return;
-    if (!window.confirm(`确定删除“${record.sourceName || "这条拆解记录"}”？该记录及本地缓存的原视频将一并删除。`)) return;
+    if (!record || (record.viewerReadOnly && currentUser?.role !== "admin") || deletingRecord) return;
+    const foreignRecord = Boolean(record.viewerReadOnly);
+    const ownerNotice = foreignRecord ? `这是 ${record.ownerDisplayName || "其他用户"} 的记录。` : "";
+    if (!window.confirm(`确定删除“${record.sourceName || "这条拆解记录"}”？${ownerNotice}仅删除拆解记录${foreignRecord ? "" : "和当前浏览器缓存"}，保留服务器原视频归档、模型调用与审计记录。`)) return;
     setDeletingRecord(true);
     analysisTokenRef.current += 1;
     scanTokenRef.current += 1;
@@ -2393,7 +2407,9 @@ function VideoBreakdown({ notify, currentUser }) {
       historyRef.current = next;
       setHistory(next);
       writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, next);
-      await Promise.all(breakdownMediaKeyCandidates(record.stableKey, currentUser?.id).flatMap((key) => [
+      // A foreign record can have the same source key as an administrator's
+      // own video. Do not clear another record's browser media by that key.
+      if (!foreignRecord) await Promise.all(breakdownMediaKeyCandidates(record.stableKey, currentUser?.id).flatMap((key) => [
         deleteCachedBreakdownVideo(key),
         deleteCachedBreakdownFrames(key, record.segments),
       ]));
@@ -2799,7 +2815,7 @@ function VideoBreakdown({ notify, currentUser }) {
             <summary><History/><span>拆解记录</span><small>{history.length}</small><ChevronDown/></summary>
             <nav aria-label="爆款视频拆解记录">{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={(event) => { openHistory(record); event.currentTarget.closest("details")?.removeAttribute("open"); }}><b title={record.sourceName}>{record.sourceName}</b><small>{record.ownerDisplayName ? `${record.ownerDisplayName} · ` : ""}{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</nav>
           </details>}
-          {selectedHistoryRecord && !selectedHistoryRecord.viewerReadOnly && <button type="button" className="breakdown-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}
+          {selectedHistoryRecord && (!selectedHistoryRecord.viewerReadOnly || currentUser?.role === "admin") && <button type="button" className="breakdown-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}
         </div>
       </header>
       {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>{file ? "视频已准备" : "等待视频素材"}</h3><p>{file ? "上传不会自动切分画面。点击左侧“AI 深度解析”后，系统才会统一进行关键帧提取、带时间戳口播识别与语义板块分析。" : "上传一个本地视频，系统只会读取基础时长与画面尺寸。"}</p></div> : <div className="breakdown-result-scroll">

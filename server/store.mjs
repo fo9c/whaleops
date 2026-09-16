@@ -323,6 +323,13 @@ database.exec(`
   CREATE INDEX IF NOT EXISTS idx_video_breakdown_owner_updated
   ON video_breakdown_records(owner_user_id, updated_at DESC);
 
+  CREATE TABLE IF NOT EXISTS deleted_video_breakdown_records (
+    id TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    deleted_at TEXT NOT NULL,
+    PRIMARY KEY (owner_user_id, id)
+  );
+
   CREATE TABLE IF NOT EXISTS long_video_projects (
     id TEXT PRIMARY KEY,
     owner_user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
@@ -2010,8 +2017,12 @@ export function getVideoBreakdownRecord(id, ownerUserId) {
   return mapBreakdownRecord(database.prepare(`
     SELECT ${BREAKDOWN_COLUMNS}
     FROM video_breakdown_records
-    WHERE id = ? AND owner_user_id = ?
-  `).get(id, ownerUserId));
+    WHERE id = ? AND (? IS NULL OR owner_user_id = ?)
+  `).get(id, ownerUserId, ownerUserId));
+}
+
+export function listDeletedVideoBreakdownRecordIds(ownerUserId) {
+  return database.prepare("SELECT id FROM deleted_video_breakdown_records WHERE owner_user_id = ?").all(ownerUserId).map(row => row.id);
 }
 
 export function saveVideoBreakdownRecord(input = {}) {
@@ -2039,6 +2050,12 @@ export function saveVideoBreakdownRecord(input = {}) {
     asrRunId,
   } = input;
   let normalizedKey = String(stableKey || `${sourceName}:${sourceByteSize}`).slice(0, 512);
+  // A different browser may still have a snapshot or an in-flight analysis.
+  // Never revive a deleted record through background migration/save. A fresh
+  // explicit analysis uses a new id and can reuse the same source video.
+  if (database.prepare("SELECT 1 FROM deleted_video_breakdown_records WHERE owner_user_id = ? AND id = ?").get(ownerUserId, id)) {
+    throw Object.assign(new Error("该拆解记录已删除，请重新上传后创建新的解析"), { statusCode: 410, code: "BREAKDOWN_RECORD_DELETED" });
+  }
   const now = new Date().toISOString();
   const selectExisting = () => database.prepare(`
     SELECT id, stable_key AS existingStableKey, created_at AS createdAt,
@@ -2171,13 +2188,16 @@ export function saveVideoBreakdownRecord(input = {}) {
 }
 
 export function deleteVideoBreakdownRecord(id, ownerUserId) {
+  if (!ownerUserId) return null;
   const record = getVideoBreakdownRecord(id, ownerUserId);
   if (!record) return null;
-  const deleted = database.prepare(`
-    DELETE FROM video_breakdown_records
-    WHERE id = ? AND owner_user_id = ?
-  `).run(id, ownerUserId).changes > 0;
-  return { deleted, record };
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const deleted = database.prepare("DELETE FROM video_breakdown_records WHERE id = ? AND owner_user_id = ?").run(id, record.ownerUserId).changes > 0;
+    if (deleted) database.prepare("INSERT OR IGNORE INTO deleted_video_breakdown_records (id, owner_user_id, deleted_at) VALUES (?, ?, ?)").run(id, record.ownerUserId, new Date().toISOString());
+    database.exec("COMMIT");
+    return { deleted, record };
+  } catch (error) { database.exec("ROLLBACK"); throw error; }
 }
 
 function sanitizeLongVideoValue(value, depth = 0) {

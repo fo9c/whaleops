@@ -453,8 +453,9 @@
 .breakdown-transcript > small { display: block; margin-top: 6px; color: #9a7b48; font-size: 8.5px; line-height: 1.45; }
 .breakdown-transcript.asr > small { color: #6f8290; }
 .video-breakdown-result { display: flex; flex-direction: column; }
-.breakdown-result-head { min-height: 62px; padding: 0 14px; position: relative; z-index: 4; overflow: visible; flex: 0 0 auto; border-bottom: 1px solid #e6e9ed; }
-.breakdown-result-head-meta { min-width: 0; display: flex !important; align-items: center; gap: 6px !important; }
+.breakdown-result-head { min-height: 62px; padding: 12px 14px; position: relative; z-index: 4; overflow: visible; flex: 0 0 auto; flex-wrap: wrap; border-bottom: 1px solid #e6e9ed; }
+.breakdown-result-head > div:first-child { flex: 1 1 240px; }
+.breakdown-result-head-meta { min-width: 0; max-width: 100%; flex: 0 0 auto; margin-left: auto; display: flex !important; align-items: center; flex-wrap: wrap; gap: 6px !important; }
 .breakdown-result-head-meta::before { display: none; }
 .breakdown-result-head-meta > b { padding: 3px 7px; color: #4c648f; background: #eef3ff; border-radius: 5px; font-size: 9px; font-weight: 680; white-space: nowrap; }
 .breakdown-delete-record { min-height: 27px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; color: #9b4f58; background: #fff; border: 1px solid #e4c9cd; border-radius: 6px; cursor: pointer; font-size: 9px; font-weight: 680; white-space: nowrap; }

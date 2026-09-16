@@ -257,4 +257,43 @@ test("workspace conversations are isolated by the authenticated user session", a
   assert.equal(continueOther.response.status, 403);
   assert.equal(continueOther.payload.code, "OWNER_REQUIRED");
   assert.equal(store.getConversation(bobConversation.id).messages.length, 2);
+
+  // Breakdown deletion is the one explicit cross-account mutation permitted
+  // to administrators. Other history writes above remain owner-only.
+  const breakdownRoute = `/api/video-breakdown/records/${foreign.breakdown.id}`;
+  const originalBreakdown = store.getVideoBreakdownRecord(foreign.breakdown.id, foreign.ownerUserId);
+  const originalAudio = store.getAudioTranscriptionRun(foreign.audio.id);
+  const originalAssets = store.listAssetsBySource('image', 'alice-shared-image-run');
+  const anonymousDelete = await jsonRequest(baseUrl, breakdownRoute, { method: 'DELETE' });
+  assert.equal(anonymousDelete.response.status, 401);
+  for (const suffix of ['', `?ownerUserId=${foreign.ownerUserId}`, '?ownerUserId=all&role=admin']) {
+    const denied = await jsonRequest(baseUrl, `${breakdownRoute}${suffix}`, { cookie: aliceCookie, method: 'DELETE' });
+    assert.equal(denied.response.status, 404, 'members cannot impersonate the target owner or admin');
+  }
+  assert.deepEqual(store.getVideoBreakdownRecord(foreign.breakdown.id, foreign.ownerUserId), originalBreakdown);
+  const adminEdit = await jsonRequest(baseUrl, breakdownRoute, { cookie: adminCookie, method: 'PUT', body: { ...originalBreakdown, transcript: 'must not overwrite' } });
+  assert.equal(adminEdit.response.status, 404, 'delete permission does not enable editing another account');
+  const deleted = await jsonRequest(baseUrl, breakdownRoute, { cookie: adminCookie, method: 'DELETE' });
+  assert.equal(deleted.response.status, 200);
+  assert.equal(store.getVideoBreakdownRecord(foreign.breakdown.id, foreign.ownerUserId), null);
+  assert.ok(store.getVideoBreakdownRecord(fixtures[1].breakdown.id, owners[1]), 'same source key in another account survives');
+  assert.deepEqual(store.getAudioTranscriptionRun(foreign.audio.id), originalAudio);
+  assert.deepEqual(fs.readFileSync(path.join(store.storageInfo.audioInputsDirectory, originalAudio.sourceLocalFile)), sharedBytes, 'server source archive survives');
+  assert.deepEqual(store.listAssetsBySource('image', 'alice-shared-image-run'), originalAssets);
+  const event = store.listAuditEvents({ action: 'data_collection.breakdown.record.delete', outcome: 'success' }).find(item => item.targetId === foreign.breakdown.id);
+  assert.equal(event.actorUserId, 'admin');
+  assert.equal(event.details.ownerUserId, foreign.ownerUserId);
+  assert.equal(event.details.administratorDelete, true);
+  assert.equal(event.details.billableCall, false);
+  const bobAfterDelete = await jsonRequest(baseUrl, '/api/video-breakdown/records', { cookie: bobCookie });
+  assert.ok(bobAfterDelete.payload.deletedRecordIds.includes(foreign.breakdown.id));
+  assert.ok(!bobAfterDelete.payload.records.some(record => record.id === foreign.breakdown.id));
+  const staleSave = await jsonRequest(baseUrl, '/api/video-breakdown/records', { cookie: bobCookie, method: 'POST', body: originalBreakdown });
+  assert.equal(staleSave.response.status, 410, 'old browser cache or late model completion cannot restore a deleted record');
+  assert.equal(staleSave.payload.code, 'BREAKDOWN_RECORD_DELETED');
+  const freshSave = await jsonRequest(baseUrl, '/api/video-breakdown/records', { cookie: bobCookie, method: 'POST', body: { ...originalBreakdown, id: 'new-explicit-analysis' } });
+  assert.equal(freshSave.response.status, 201, 'new explicit analysis may reuse the source');
+  const ownDelete = await jsonRequest(baseUrl, `/api/video-breakdown/records/${fixtures[1].breakdown.id}`, { cookie: aliceCookie, method: 'DELETE' });
+  assert.equal(ownDelete.response.status, 200, 'members can still delete their own records');
+  assert.equal((await jsonRequest(baseUrl, breakdownRoute, { cookie: adminCookie, method: 'DELETE' })).response.status, 404, 'repeat deletion is harmless');
 });
