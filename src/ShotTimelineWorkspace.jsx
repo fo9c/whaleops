@@ -1,13 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, AudioLines, Check, ChevronDown, Clipboard, Eye, FileVideo2, Images, Layers3, LoaderCircle, ScanLine, Sparkles, Upload, Video, X } from "lucide-react";
+import { AlertTriangle, AudioLines, ChevronDown, Clipboard, Eye, FileVideo2, Images, Layers3, LoaderCircle, ScanLine, Sparkles, Upload, Video, X } from "lucide-react";
 import { apiRequest, getProvider } from "./api.js";
 import { estimateCreditCost, useCreditPricing } from "./credit-preview.jsx";
 import { formatTimelineTime, selectTimelineAsrModel, shotAnalysisCallCount } from "./shot-timeline.js";
 import { recognizeSourceVideo } from "./shot-recognition.js";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
+import { RecognitionPipeline } from "./RecognitionPipeline.jsx";
 import "./shot-timeline.css";
 
 const MAX_BYTES = 150 * 1024 * 1024;
+const PIPELINE = [
+  ["scanning", "真实镜头检测", "逐次比较相邻画面变化"],
+  ["keyframes", "逐镜关键帧", "每个镜头至少提取 1 张代表画面"],
+  ["transcribing", "时间码语音", "保留原话，不平均分配无时间码全文"],
+  ["analyzing", "视觉与 OCR", "人物、商品、动作、场景、构图、字幕"],
+  ["synthesizing", "大片段提示词", "按语义合并为 3–5 个主要片段"],
+];
 
 const STEP_LABELS = {
   scanning: "扫描画面变化，定位真实切镜点",
@@ -139,6 +147,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
   };
 
   const busy = !["idle", "completed", "failed"].includes(status);
+  const completedStepCount = status === "completed" ? PIPELINE.length : Math.max(0, PIPELINE.findIndex(([key]) => key === status));
   return <section className="shot-test-workspace video-business-workspace">
     <div className="shot-test-create-column">
       <VideoWorkspaceHeading as="header" intro icon={Video} title="视频提示词拆解" description="上传原视频，识别镜头与口播并生成提示词"/>
@@ -153,21 +162,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
           <div><span><FileVideo2/><p><b title={file.name}>{file.name}</b><small>{duration ? `${duration.toFixed(2)} 秒 · ${dimensions.width}×${dimensions.height}` : "正在读取视频"}</small></p></span><button type="button" title="更换视频" onClick={() => inputRef.current?.click()}><X/></button></div>
         </div>}
 
-        <section className="shot-pipeline-card">
-          <header><b>识别链路</b><small>不是平均切分</small></header>
-          {[
-            ["scanning", "真实镜头检测", "逐次比较相邻画面变化"],
-            ["keyframes", "逐镜关键帧", "每个镜头至少提取 1 张代表画面"],
-            ["transcribing", "时间码语音", "保留原话，不平均分配无时间码全文"],
-            ["analyzing", "视觉与 OCR", "人物、商品、动作、场景、构图、字幕"],
-            ["synthesizing", "大片段提示词", "按语义合并为 3–5 个主要片段"],
-          ].map(([key, title, detail], index) => {
-            const order = ["scanning", "keyframes", "transcribing", "analyzing", "synthesizing", "completed"];
-            const done = order.indexOf(status) > order.indexOf(key);
-            const active = status === key;
-            return <div className={active ? "active" : done ? "done" : ""} key={key}><i>{done ? <Check/> : active ? <LoaderCircle className="shot-spinner"/> : index + 1}</i><span><b>{title}</b><small>{active ? `${detail} · ${progress}%` : detail}</small></span></div>;
-          })}
-        </section>
+        <RecognitionPipeline steps={PIPELINE} activeStep={status} completedSteps={PIPELINE.slice(0, completedStepCount).map(([key]) => key)} progress={progress}/>
 
         {!provider?.hasApiKey && <button type="button" className="shot-provider-warning" onClick={openSettings}><AudioLines/><span><b>需要先配置模型服务</b><small>该功能会真实调用 ASR 与多模态文本模型</small></span></button>}
         {warning && <div className="shot-warning"><AlertTriangle/>{warning}</div>}

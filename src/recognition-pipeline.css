@@ -1,0 +1,22 @@
+.recognition-pipeline {
+  min-width: 0; margin: 16px 0 0; padding: 0; border: 0; border-radius: 0;
+  background: transparent; box-shadow: none; font-family: inherit; line-height: 1.5;
+}
+.recognition-pipeline-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 8px; }
+.recognition-pipeline-header h3 { margin: 0; color: #2d333b; font-size: 15px; font-weight: 700; line-height: 1.5; }
+.recognition-pipeline-header > small { color: #8993a0; font-size: 12px; font-weight: 400; line-height: 1.5; }
+.recognition-pipeline-steps { margin: 0; padding: 0; list-style: none; }
+.recognition-pipeline-step { position: relative; min-width: 0; min-height: 54px; padding: 8px 0; display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: center; gap: 12px; }
+.recognition-pipeline-step::before { position: absolute; top: 0; bottom: 0; left: 12px; width: 1px; background: #e4e8ee; content: ""; }
+.recognition-pipeline-step:first-child::before { top: 50%; }
+.recognition-pipeline-step:last-child::before { bottom: 50%; }
+.recognition-pipeline-marker { position: relative; z-index: 1; width: 26px; height: 26px; display: grid; place-items: center; color: #8993a0; background: #fff; border: 1px solid #dee4ec; border-radius: 50%; font-size: 12px; font-weight: 500; line-height: 1; }
+.recognition-pipeline .recognition-pipeline-marker > svg { width: 14px; height: 14px; }
+.recognition-pipeline-copy { display: flex; min-width: 0; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.recognition-pipeline-title { color: #5b6573; font-size: 14px; font-weight: 600; line-height: 21px; }
+.recognition-pipeline-detail { color: #8993a0; font-size: 12px; font-weight: 400; line-height: 18px; }
+.recognition-pipeline-step:is([data-state="active"], [data-state="done"]) .recognition-pipeline-marker { color: #fff; background: var(--brand-600); border-color: var(--brand-600); }
+.recognition-pipeline-step[data-state="active"] .recognition-pipeline-title { color: var(--brand-600); }
+.recognition-pipeline-spinner { animation: recognition-pipeline-spin .85s linear infinite; transform-origin: center; }
+@keyframes recognition-pipeline-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .recognition-pipeline-spinner { animation: none; } }

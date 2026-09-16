@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, Copy, FileText, Film, Histor
 import { apiRequest, apiUrl, createClientId, deleteLongVideoProject, fetchAuthenticatedMedia, getLongVideoProjects, getProvider, saveLongVideoProject, updateLongVideoProject, uploadLongVideoProjectMedia } from "./api.js";
 import { useMediaUrl } from "./AssetLibrary.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
+import { RecognitionPipeline } from "./RecognitionPipeline.jsx";
 import { RemakeVideoComparison } from "./RemakeVideoComparison.jsx";
 import { RemakeInspiration } from "./RemakeInspiration.jsx";
 import { ArchivedRemakeImage as ArchivedImage, RemakeSavedInputs, RemakeSavedEvidence } from "./RemakeSavedProcess.jsx";
@@ -508,7 +509,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
         {stage === 1 && <>
           <input ref={sourceInput} hidden type="file" accept="video/mp4,video/quicktime,video/webm" onChange={event => { uploadSource(event.target.files?.[0]); event.target.value = ""; }}/>
           {sourceUrl ? <div className="remake-source-player"><video ref={videoRef} src={sourceUrl} controls playsInline preload="metadata"/><div><span title={project.source.name}>{project.source.name}</span><small>{seconds(project.source.duration)}</small></div><button type="button" disabled={Boolean(busy)} onClick={() => sourceInput.current?.click()}><UploadCloud/>重新上传</button></div> : <button type="button" className="remake-upload" disabled={Boolean(busy)} onClick={() => sourceInput.current?.click()} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy) uploadSource(event.dataTransfer.files?.[0]); }}><UploadCloud/><b>{project?.source ? "重新上传原视频" : "上传需要仿制的视频"}</b><small>MP4、MOV、WebM · 2–30 秒 · 最大 150MB</small></button>}
-          <div className="remake-pipeline">{PIPELINE.map(([key, title, detail], index) => <div key={key} className={progress.stage === key && busy ? "active" : project?.analysis && !analyzing ? "done" : ""}><i>{progress.stage === key && busy ? <LoaderCircle className="rotating"/> : project?.analysis && !analyzing ? <Check/> : index + 1}</i><span><b>{title}</b><small>{detail}{progress.stage === key && busy ? ` · ${progress.value}%` : ""}</small></span></div>)}</div>
+          <RecognitionPipeline steps={PIPELINE} activeStep={busy ? progress.stage : ""} completedSteps={project?.analysis && !analyzing ? PIPELINE.map(([key]) => key) : []} progress={progress.value}/>
           {project?.legacyAnalysis && !project.analysis && <p className="remake-note">这条记录使用旧版拆解。原素材和生成结果仍保留；重新识别后可进入新的替换流程。</p>}
           {project?.status === "analyzing" && !busy && <p className="remake-note">上次识别未完成，请重新识别。</p>}
           {provider?.hasApiKey === false && <button type="button" className="remake-link" onClick={openSettings}>前往设置配置模型服务</button>}

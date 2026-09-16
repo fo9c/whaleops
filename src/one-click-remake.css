@@ -47,16 +47,6 @@
 .remake-source-player>div span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .remake-source-player small { white-space: nowrap; font-size: 11px; }
 .remake-source-player>button { display: flex; width: 100%; align-items: center; justify-content: center; gap: 7px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; color: #475467; background: #fff; font-size: 12px; }
-.remake-pipeline { padding: 20px 4px 4px; }
-.remake-pipeline>div { position: relative; display: flex; gap: 12px; align-items: center; min-height: 53px; }
-.remake-pipeline>div:not(:last-child)::after { position: absolute; left: 12px; bottom: -7px; width: 1px; height: 17px; background: #e4e8ee; content: ''; }
-.remake-pipeline i { display: grid; place-items: center; width: 25px; height: 25px; flex: 0 0 25px; border: 1px solid #dee4ec; background: #fff; border-radius: 50%; color: #909aaa; font: 11px/1 inherit; font-style: normal; }
-.remake-pipeline i svg { width: 13px; height: 13px; }
-.remake-pipeline span { display: flex; flex-direction: column; gap: 3px; }
-.remake-pipeline b { color: #5b6573; font-size: 13px; }
-.remake-pipeline small { color: #959dab; font-size: 11px; }
-.remake-pipeline .active i, .remake-pipeline .done i { background: var(--brand-600); color: #fff; border-color: var(--brand-600); }
-.remake-pipeline .active b { color: var(--brand-600); }
 .remake-note { color: #8a929e; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .remake-link { display: inline-flex; align-items: center; gap: 5px; border: 0; padding: 7px 0; background: transparent; color: var(--brand-600); font-size: 12px !important; }
 .remake-replacement { padding: 12px 0 18px; border-bottom: 1px solid #e8ecf2; }

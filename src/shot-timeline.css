@@ -28,20 +28,6 @@
 .shot-video-card p small { color: var(--muted); font-size: 11px; }
 .shot-video-card button { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 8px; background: #fff; cursor: pointer; }
 .shot-video-card button svg { width: 14px; }
-.shot-pipeline-card { margin-top: 12px; padding: 13px; background: #fafbfc; border: 1px solid #e8ebf0; border-radius: 11px; }
-.shot-pipeline-card > header { margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; }
-.shot-pipeline-card > header b { font-size: 12px; }
-.shot-pipeline-card > header small { color: var(--brand-700); font-size: 11px; }
-.shot-pipeline-card > div { min-height: 42px; display: flex; align-items: center; gap: 10px; color: #8b94a1; position: relative; }
-.shot-pipeline-card > div:not(:last-child)::after { content: ""; width: 1px; height: 14px; position: absolute; left: 12px; bottom: -7px; background: #dce1e8; }
-.shot-pipeline-card > div > i { width: 25px; height: 25px; display: grid; place-items: center; flex: 0 0 25px; border: 1px solid #d9dfe7; border-radius: 50%; background: #fff; font-size: 10px; font-style: normal; }
-.shot-pipeline-card > div > i svg { width: 12px; height: 12px; }
-.shot-pipeline-card > div > span { display: flex; flex-direction: column; gap: 2px; }
-.shot-pipeline-card > div b { color: #5b6573; font-size: 12px; }
-.shot-pipeline-card > div small { font-size: 11px; }
-.shot-pipeline-card > div.active > i, .shot-pipeline-card > div.done > i { color: #fff; background: var(--brand-600); border-color: var(--brand-600); }
-.shot-pipeline-card > div.active b { color: var(--brand-700); }
-.shot-pipeline-card > div.done { color: #6f7885; }
 .shot-provider-warning, .shot-warning { margin-top: 10px; padding: 10px 11px; display: flex; align-items: center; gap: 9px; text-align: left; color: #8a5b09; background: #fff9ed; border: 1px solid #f2dfb9; border-radius: 10px; }
 .shot-provider-warning { width: 100%; cursor: pointer; }
 .shot-provider-warning svg, .shot-warning svg { width: 17px; flex: 0 0 17px; }
