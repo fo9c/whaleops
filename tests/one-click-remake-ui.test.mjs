@@ -446,6 +446,28 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.deepEqual(fixture.projects.get(turbo.id),savedRecord,'stage, status, settings and timestamps stay unchanged');
 
   await clickText(page,'原片对比',turboScope);
+  // The workspace's later `font: inherit` reset must not enlarge the review
+  // controls or reintroduce a native browser slider.
+  const reviewStyles = await page.$eval(`${turboScope} .remake-video-review`, review => {
+    const controls = [...review.querySelectorAll('.remake-result-view button, .remake-compare-transport button, .remake-compare-audio select')];
+    const sliderStyle = getComputedStyle(review.querySelector('.remake-compare-progress'));
+    return {
+      family: getComputedStyle(document.body).fontFamily,
+      controls: controls.map(node => {
+        const style = getComputedStyle(node);
+        return { font: style.fontFamily, size: style.fontSize, weight: style.fontWeight, height: node.getBoundingClientRect().height, toggle: !!node.closest('.remake-result-view') };
+      }),
+      slider: { appearance: sliderStyle.appearance, border: sliderStyle.borderTopWidth, height: sliderStyle.height },
+    };
+  });
+  assert.equal(reviewStyles.controls.length,5);
+  for (const control of reviewStyles.controls) {
+    assert.equal(control.font,reviewStyles.family,'review controls use the same system font as the shell');
+    assert.equal(control.size,'13px');
+    assert.equal(control.weight,'600');
+    assert.equal(control.height,control.toggle ? 30 : 34);
+  }
+  assert.deepEqual(reviewStyles.slider,{appearance:'none',border:'0px',height:'20px'});
   await clickText(page,'同步播放',turboScope);
   await page.waitForFunction(() => [...document.querySelectorAll('.remake-compare-stage video')].every(v=>!v.paused && v.currentTime > .4));
   const playback = await page.$$eval('.remake-compare-stage video', videos=>videos.map(v=>({time:v.currentTime,muted:v.muted,fit:getComputedStyle(v).objectFit})));
@@ -462,6 +484,7 @@ test("one-click remake real browser: decode first, revise only changes, generate
   for(let i=0;i<20;i++) await page.keyboard.press('ArrowRight');
   assert.equal(await slider.evaluate(n => document.activeElement === n), true, 'seeking must not disable the slider and steal focus');
   await page.waitForFunction(()=>[...document.querySelectorAll('.remake-compare-stage video')].every(v=>Math.abs(v.currentTime-2)<.15));
+  assert.ok(Math.abs(await slider.evaluate(n=>parseFloat(n.style.getPropertyValue('--playback-progress'))) - 100 / 3) < .1,'the blue progress track follows synchronized seeking');
   await snapshot(page,'remake-turbo-video-comparison');
   await clickText(page,'同步播放',turboScope);
   await page.click('[aria-label="一键做同款"]');
@@ -471,6 +494,10 @@ test("one-click remake real browser: decode first, revise only changes, generate
   await page.$eval('.remake-video-review', n => n.scrollIntoView({block:'start'}));
   await snapshot(page,'remake-turbo-video-comparison-narrow');
   assert.ok(await page.$eval('.remake-video-review',n=>n.getBoundingClientRect().right<=innerWidth));
+  assert.ok(await page.$eval('.remake-video-review',review=>[...review.querySelectorAll('button, select, input, output')].every(node=>{
+    const bounds=node.getBoundingClientRect(),parent=review.getBoundingClientRect();
+    return bounds.left>=parent.left && bounds.right<=parent.right;
+  })),'comparison controls remain inside their card on narrow screens');
   await clickText(page,'仅看成片',turboScope);
   assert.equal(await page.$('.remake-compare-stage'),null);
   await clickText(page,'替换内容',`${turboScope} .remake-steps`);
