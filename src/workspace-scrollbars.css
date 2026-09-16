@@ -1,0 +1,31 @@
+/* Keep every left-side tool column scrollable without a persistent visual rail. */
+.app-shell :is(
+  .text-input-scroll,
+  .audio-input-scroll,
+  .decompose-input-scroll,
+  .data-input-body,
+  .breakdown-card,
+  .remake-input-scroll,
+  .replacement-scroll,
+  .dh-create-scroll,
+  .shot-input-scroll
+) {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.app-shell :is(
+  .text-input-scroll,
+  .audio-input-scroll,
+  .decompose-input-scroll,
+  .data-input-body,
+  .breakdown-card,
+  .remake-input-scroll,
+  .replacement-scroll,
+  .dh-create-scroll,
+  .shot-input-scroll
+)::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}

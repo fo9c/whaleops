@@ -114,7 +114,7 @@ function verifyPipeline(actual, expected, width) {
   actual.steps.forEach((step, index) => {
     assert.equal(step.title, expected[index][1], 'existing workflow step titles are preserved');
     assert.equal(step.detail, expected[index][2], 'existing evidence explanation is preserved');
-    assert.equal(step.titleFont, '14px');
+    assert.equal(step.titleFont, '13px');
     assert.equal(step.detailFont, '12px');
     assert.ok(step.height >= 54 && parseFloat(step.minHeight) >= 54);
     assert.equal(step.marker.width, 26);

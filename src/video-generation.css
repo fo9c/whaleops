@@ -389,6 +389,8 @@
 
 @media (max-width: 680px) {
   .video-mode-grid, .video-main-parameters, .video-toggle-grid, .video-capability-grid, .video-task-state > div, .video-assets-grid, .video-basic-audio, .video-output-presets { grid-template-columns: 1fr; }
+  .video-basic-audio { grid-template-columns: minmax(0,1fr); }
+  .video-basic-audio > * { min-width: 0; }
   .video-mode-grid > button:last-child:nth-child(odd) { grid-column: auto; }
   .video-duration-control > header { align-items: flex-start; flex-direction: column; }
   .video-empty-state { padding: 26px 20px 32px; }

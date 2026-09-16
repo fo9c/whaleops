@@ -86,6 +86,7 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 - 视频内容替换的要求输入区不再提供手动“AI 优化提示词”按钮，显示不可点击的“已启用 AI 优化”状态；实际提交继续由固定模板自动整理替换边界、素材职责、音频与无字幕约束，不因状态文案额外发起文本模型调用或增加积分消耗。
 
 - Keep one stable product shell across all current and future tools: global sidebar, page header, task-status pattern, typography, color, spacing, radii, and control language stay consistent.
+- 全站功能页采用统一的语义排版层级，但统一不等于所有文字同号：页面标题、功能标题、正文、小标题/控件、简介和元数据必须保留清晰主次；技术参数名、参数提示与输入值使用更紧凑的独立层级，避免长字段挤压换行。各功能左侧输入工作区保留滚轮和触控滚动，但隐藏可见滚动条；右侧结果、弹层、下拉菜单和长文本内部滚动条不随之隐藏。
 - Individual tools replace only the functional workspace: their inputs, settings, preview, timeline, and result states may differ without redesigning the entire application.
 - Use selected direction 3 as the visual source of truth: cold white and silver surfaces, near-black typography and primary actions, restrained cobalt-blue selection states, sparse borders, compact professional density, and no decorative purple AI gradients.
 - This is an internal employee production tool, not a chatbot or consumer inspiration gallery. Prioritize selection, input, upload, task status, preview, and output.

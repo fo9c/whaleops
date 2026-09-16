@@ -1,0 +1,768 @@
+/*
+ * Shared semantic typography for every production workspace.
+ *
+ * Keep this file last in the stylesheet order. It intentionally maps named
+ * component roles instead of styling bare h1/h2/p/small elements, so media
+ * overlays, code, timestamps and compact status badges can remain dense.
+ */
+:root {
+  --type-page-title: 24px;
+  --type-dialog-title: 18px;
+  --type-empty-title: 16px;
+  --type-feature-title: 15px;
+  --type-body: 14px;
+  --type-section-title: 13px;
+  --type-control: 13px;
+  --type-description: 12px;
+  --type-meta: 11px;
+  --type-technical-label: 11.5px;
+  --type-technical-hint: 10.5px;
+  --type-body-leading: 1.7;
+  --type-description-leading: 1.55;
+}
+
+/* Product shell and shared guidance dialog. */
+.app-shell .page-header h1,
+.admin-app .admin-page-heading h1 {
+  font-size: var(--type-page-title);
+  line-height: 1.25;
+}
+
+.app-shell .page-header p,
+.admin-app .admin-page-heading p {
+  font-size: var(--type-description);
+  line-height: var(--type-description-leading);
+}
+
+.app-shell .header-actions > button:not(.icon-button),
+.app-shell .modal button,
+.app-shell .toast {
+  font-size: var(--type-control);
+}
+
+.app-shell .modal h2 { font-size: var(--type-dialog-title); }
+.app-shell .prompt-editor-dialog h2 { font-size: var(--type-dialog-title); }
+.app-shell .prompt-editor-dialog p { font-size: var(--type-description); }
+.app-shell .guide-list b { font-size: var(--type-section-title); }
+.app-shell .guide-list small {
+  font-size: var(--type-description);
+  line-height: var(--type-description-leading);
+}
+
+/* Text, image and video model tools. */
+.app-shell .model-result-heading h2,
+.app-shell .developer-playground .text-card-title b {
+  font-size: var(--type-feature-title);
+  line-height: 1.45;
+}
+
+.app-shell .model-result-summary,
+.app-shell .developer-playground .text-card-title small,
+.app-shell .developer-empty > p,
+.app-shell .image-empty-heading p,
+.app-shell .video-empty-heading p,
+.app-shell .video-assets-empty p,
+.app-shell .video-loading-state p,
+.app-shell .video-error-state p,
+.app-shell .video-task-state p {
+  font-size: var(--type-description);
+  line-height: var(--type-description-leading);
+}
+
+.app-shell .text-input-stage-tabs button,
+.app-shell .developer-playground .text-submit-footer > button,
+.app-shell .model-result-header .model-result-actions button,
+.app-shell .developer-head-actions button,
+.app-shell .advanced-parameter-toggle,
+.app-shell .text-model-category-tabs button,
+.app-shell .image-reference-source-tabs button,
+.app-shell .image-model-category-tabs button,
+.app-shell .video-reference-add-row button,
+.app-shell .video-media-actions > button,
+.app-shell .video-add-media,
+.app-shell .video-asset-card > footer button,
+.app-shell .video-assets-empty button,
+.app-shell .video-error-state > button,
+.app-shell .video-result-view > footer a {
+  font-size: var(--type-control);
+}
+
+.app-shell .developer-playground .prompt-card textarea,
+.app-shell .developer-playground .system-card textarea,
+.app-shell .developer-playground .text-message .message-content,
+.app-shell .image-negative-field textarea,
+.app-shell .image-extra-field textarea {
+  font-size: var(--type-body);
+  line-height: var(--type-body-leading);
+}
+
+.app-shell .developer-playground .text-dropzone b,
+.app-shell .developer-playground .text-files p b,
+.app-shell .text-model-field-label b,
+.app-shell .image-model-field-label b,
+.app-shell .text-model-popover-trigger b,
+.app-shell .text-model-menu-list b,
+.app-shell .image-model-menu-list b,
+.app-shell .video-mode-grid b,
+.app-shell .video-media-item > header b,
+.app-shell .video-media-preview b,
+.app-shell .image-mode-note b,
+.app-shell .image-gallery-card > footer b,
+.app-shell .video-asset-card > footer b,
+.app-shell .video-pending-visual > b,
+.app-shell .image-pending-visual b,
+.app-shell .image-endpoint-summary b,
+.app-shell .video-endpoint-summary b,
+.app-shell .video-task-state article b,
+.app-shell .video-result-view > footer b {
+  font-size: var(--type-section-title);
+}
+
+.app-shell .developer-playground .text-dropzone small,
+.app-shell .text-model-field-label small,
+.app-shell .image-model-field-label small,
+.app-shell .text-model-menu-list small,
+.app-shell .image-model-menu-list small,
+.app-shell .video-mode-grid small,
+.app-shell .video-media-preview small,
+.app-shell .video-media-actions > small,
+.app-shell .image-mode-note small,
+.app-shell .image-pending-visual small,
+.app-shell .image-endpoint-summary small,
+.app-shell .video-endpoint-summary small,
+.app-shell .video-pending-visual > small,
+.app-shell .video-failure-info > header p,
+.app-shell .video-failure-poster small,
+.app-shell .video-result-view header p {
+  font-size: var(--type-description);
+  line-height: var(--type-description-leading);
+}
+
+.app-shell .developer-playground .text-count,
+.app-shell .developer-playground .text-files p small,
+.app-shell .developer-playground .text-message header small,
+.app-shell .developer-playground .text-message-files span,
+.app-shell .developer-playground .text-submit-footer > small,
+.app-shell .submit-credit-cost,
+.app-shell .developer-footer,
+.app-shell .model-capability-row span,
+.app-shell .text-model-popover-trigger small,
+.app-shell .text-model-menu-list code,
+.app-shell .image-model-menu-list code,
+.app-shell .image-gallery-card > footer small,
+.app-shell .video-asset-card > footer small,
+.app-shell .video-result-view > footer small,
+.app-shell .video-task-state article span {
+  font-size: var(--type-meta);
+}
+
+.app-shell .image-popover-trigger i { font-size: var(--type-description); }
+.app-shell .image-popover-trigger small { font-size: var(--type-meta); }
+
+.app-shell .developer-options > .model-field { font-size: var(--type-control); }
+
+/* Technical parameter rows stay one step denser than ordinary body copy. */
+.app-shell .developer-parameter > span,
+.app-shell .stop-field > span { gap: 4px; }
+
+.app-shell .developer-options .model-field > span code,
+.app-shell .developer-parameter code,
+.app-shell .stop-field code,
+.app-shell .image-negative-field code,
+.app-shell .image-extra-field code,
+.app-shell .image-toggle-parameter code,
+.app-shell .video-model-selector > span > b {
+  font-size: var(--type-technical-label);
+}
+
+.app-shell .developer-parameter > input,
+.app-shell .developer-parameter > select,
+.app-shell .stop-field > input,
+.app-shell .image-model-field input,
+.app-shell .video-options-card .model-field input,
+.app-shell .image-negative-field textarea,
+.app-shell .image-extra-field textarea {
+  font-size: var(--type-description);
+}
+
+.app-shell .developer-parameter > span small,
+.app-shell .stop-field > span small,
+.app-shell .advanced-parameter-body .developer-parameter > span small,
+.app-shell .developer-options .model-field > span small,
+.app-shell .image-model-field > span > small,
+.app-shell .video-model-selector > span > small,
+.app-shell .image-negative-field small,
+.app-shell .image-extra-field small,
+.app-shell .image-toggle-parameter small {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  font-size: var(--type-technical-hint);
+  line-height: 1.4;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-shell .parameter-compatibility-note {
+  font-size: var(--type-description);
+  line-height: var(--type-description-leading);
+}
+
+.app-shell .parameter-reference p,
+.app-shell .parameter-reference a { font-size: var(--type-meta); }
+.app-shell .parameter-reference code { font-size: 10.5px; }
+
+.app-shell .developer-playground .text-history-strip > span,
+.app-shell .audio-history-strip > span { font-size: var(--type-description); }
+.app-shell .developer-playground .text-history-strip button b,
+.app-shell .audio-history-strip button b { font-size: var(--type-section-title); }
+.app-shell .developer-playground .text-history-strip button small,
+.app-shell .audio-history-strip button small { font-size: var(--type-meta); }
+
+.app-shell .developer-empty h3,
+.app-shell .image-empty-heading h3,
+.app-shell .video-empty-heading h3,
+.app-shell .video-assets-empty h3,
+.app-shell .video-loading-state h3,
+.app-shell .video-error-state h3,
+.app-shell .video-task-state h3 {
+  font-size: var(--type-empty-title);
+  line-height: 1.4;
+}
+
+.app-shell .developer-playground .text-message header b { font-size: var(--type-section-title); }
+.app-shell .video-history-strip button b { font-size: var(--type-section-title) !important; }
+.app-shell .video-history-strip button small { font-size: var(--type-meta) !important; }
+.app-shell .video-failure-info > header h2,
+.app-shell .video-result-view h3 { font-size: var(--type-feature-title); }
+
+/* Audio transcription. */
+.app-shell .audio-input-card > header b,
+.app-shell .audio-result-head h2 { font-size: var(--type-feature-title); }
+
+.app-shell .audio-mode-grid b,
+.app-shell .audio-dropzone b,
+.app-shell .audio-source-file b,
+.app-shell .audio-model-trigger b,
+.app-shell .audio-model-options b,
+.app-shell .audio-realtime-visual b,
+.app-shell .audio-provider-field > span b,
+.app-shell .audio-adapter-card p b,
+.app-shell .audio-transcript-result > header b,
+.app-shell .audio-error-copy b,
+.app-shell .audio-pending-copy b,
+.app-shell .audio-run-metrics b,
+.app-shell .audio-segments h3 {
+  font-size: var(--type-section-title);
+}
+
+.app-shell .audio-mode-grid small,
+.app-shell .audio-dropzone small,
+.app-shell .audio-file-issue,
+.app-shell .audio-realtime-note,
+.app-shell .audio-realtime-visual small,
+.app-shell .audio-provider-field > span small,
+.app-shell .audio-adapter-card p span,
+.app-shell .audio-result-head small,
+.app-shell .audio-empty-state p,
+.app-shell .audio-processing p,
+.app-shell .audio-transcript-result > header small,
+.app-shell .audio-error-copy p,
+.app-shell .audio-pending-copy p {
+  font-size: var(--type-description);
+  line-height: var(--type-description-leading);
+}
+
+.app-shell .audio-model-groups button,
+.app-shell .audio-result-head > button,
+.app-shell .audio-transcript-result > header > button {
+  font-size: var(--type-control);
+}
+
+.app-shell .audio-realtime-live,
+.app-shell .audio-transcript-copy,
+.app-shell .audio-live-result > div {
+  font-size: var(--type-body);
+  line-height: var(--type-body-leading);
+}
+
+.app-shell .audio-empty-state h3,
+.app-shell .audio-processing h3 { font-size: var(--type-empty-title); }
+.app-shell .audio-empty-state > div span { font-size: var(--type-control); }
+.app-shell .audio-provider-field select,
+.app-shell .audio-provider-field input,
+.app-shell .audio-provider-field textarea,
+.app-shell .audio-segments p { font-size: var(--type-control); }
+.app-shell .audio-run-metrics small,
+.app-shell .audio-result-footer,
+.app-shell .audio-submit-footer > small { font-size: var(--type-meta); }
+
+.app-shell .audio-mode-grid small {
+  font-size: var(--type-meta);
+  line-height: 1.4;
+}
+
+/* Image prompt decomposition. */
+.app-shell .decompose-card h2,
+.app-shell .decompose-result-panel h2 { font-size: var(--type-feature-title); }
+
+.app-shell .decompose-dropzone b,
+.app-shell .decompose-source-card b,
+.app-shell .decompose-choice > button b,
+.app-shell .decompose-choice-menu button span,
+.app-shell .decompose-file-facts dd,
+.app-shell .decompose-empty > div b,
+.app-shell .decompose-report-card h3,
+.app-shell .decompose-prompt-card h3,
+.app-shell .decompose-structure-list b,
+.app-shell .decompose-evidence b {
+  font-size: var(--type-section-title);
+}
+
+.app-shell .decompose-dropzone small,
+.app-shell .decompose-source-card span,
+.app-shell .decompose-source-card small,
+.app-shell .decompose-choice > button small,
+.app-shell .decompose-choice-menu button small,
+.app-shell .decompose-cost-note,
+.app-shell .decompose-empty > p,
+.app-shell .decompose-empty > div small,
+.app-shell .decompose-report-summary p small,
+.app-shell .decompose-report-card header small,
+.app-shell .decompose-prompt-card > header small,
+.app-shell .decompose-structure-list span,
+.app-shell .decompose-evidence {
+  font-size: var(--type-description);
+  line-height: var(--type-description-leading);
+}
+
+.app-shell .decompose-report-summary p b,
+.app-shell .decompose-report-card > p,
+.app-shell .decompose-prompt-card > p {
+  font-size: var(--type-body);
+  line-height: var(--type-body-leading);
+}
+
+.app-shell .decompose-replace,
+.app-shell .decompose-input-panel > footer button,
+.app-shell .decompose-error button,
+.app-shell .decompose-copy { font-size: var(--type-control); }
+.app-shell .decompose-file-facts dt,
+.app-shell .decompose-result-panel > header span,
+.app-shell .decompose-result-panel > header small { font-size: var(--type-meta); }
+.app-shell .decompose-input-panel > footer small { font-size: var(--type-description); }
+.app-shell .decompose-empty h2,
+.app-shell .decompose-loading h2,
+.app-shell .decompose-error h2 { font-size: var(--type-empty-title); }
+
+/* Asset, material and character libraries. */
+.app-shell .asset-library-toolbar h2,
+.app-shell .collection-library-toolbar h2,
+.app-shell .asset-detail-info > header h2,
+.app-shell .collection-detail-info > header h2,
+.app-shell .character-create-dialog h2 {
+  font-size: var(--type-feature-title);
+}
+
+.app-shell .asset-library-toolbar p,
+.app-shell .collection-library-toolbar p,
+.app-shell .asset-detail-info > header p,
+.app-shell .collection-detail-info > header p,
+.app-shell .character-create-dialog p,
+.app-shell .asset-library-empty p,
+.app-shell .collection-empty p,
+.app-shell .collection-card-copy > span,
+.app-shell .character-upload-preview > small,
+.app-shell .character-source-hint,
+.app-shell .system-character-note {
+  font-size: var(--type-description);
+  line-height: var(--type-description-leading);
+}
+
+.app-shell .asset-library-toolbar input,
+.app-shell .asset-library-summary nav button,
+.app-shell .asset-time-filter select,
+.app-shell .collection-toolbar-actions input,
+.app-shell .collection-toolbar-actions > button,
+.app-shell .collection-filterbar nav button,
+.app-shell .collection-type-filter,
+.app-shell .collection-filterbar > label,
+.app-shell .collection-filterbar > label select,
+.app-shell .type-select-trigger,
+.app-shell .type-select-menu > button,
+.app-shell .asset-detail-actions button,
+.app-shell .collection-detail-primary > button,
+.app-shell .character-generate-button,
+.app-shell .character-create-dialog > footer button {
+  font-size: var(--type-control);
+}
+
+.app-shell .asset-library-copy b,
+.app-shell .collection-card-copy > b,
+.app-shell .asset-prompt-card > header span,
+.app-shell .asset-reference-card > header span,
+.app-shell .collection-editor label > span,
+.app-shell .character-create-fields label > span,
+.app-shell .character-upload-preview > b {
+  font-size: var(--type-section-title);
+}
+
+.app-shell .asset-library-copy span,
+.app-shell .asset-library-copy small,
+.app-shell .collection-card-copy footer small,
+.app-shell .collection-card-copy footer time,
+.app-shell .asset-library-footer,
+.app-shell .collection-library-footer,
+.app-shell .collection-facts dt,
+.app-shell .asset-facts dt {
+  font-size: var(--type-meta);
+}
+
+.app-shell .asset-prompt-card > p {
+  font-size: var(--type-body);
+  line-height: var(--type-body-leading);
+}
+
+.app-shell .collection-facts dd,
+.app-shell .asset-facts dd { font-size: var(--type-section-title); }
+.app-shell .asset-reference-card > header small,
+.app-shell .collection-editor label > small { font-size: var(--type-description); }
+.app-shell .asset-library-empty h3,
+.app-shell .collection-empty h3 { font-size: var(--type-empty-title); }
+
+/* Data collection and viral-video breakdown. */
+.app-shell .data-panel-head h2,
+.app-shell .data-result-head h2,
+.app-shell .breakdown-intro-card h2,
+.app-shell .breakdown-card h2,
+.app-shell .breakdown-result-head h2 {
+  font-size: var(--type-feature-title);
+}
+
+.app-shell .data-panel-head p,
+.app-shell .data-url-field > span small,
+.app-shell .data-url-feedback,
+.app-shell .data-recognition-head small,
+.app-shell .data-collector-mode-head small,
+.app-shell .data-collector-mode-switch small,
+.app-shell .data-collector-mode-card > p,
+.app-shell .data-submit-bar p,
+.app-shell .data-result-head > small,
+.app-shell .data-empty-result > p,
+.app-shell .data-progress-result > p,
+.app-shell .data-error-result > p,
+.app-shell .data-flow > span small,
+.app-shell .data-empty-note small,
+.app-shell .data-media-unavailable small,
+.app-shell .data-result-title p,
+.app-shell .data-author-card p,
+.app-shell .breakdown-intro-card p,
+.app-shell .breakdown-card p,
+.app-shell .breakdown-result-head p,
+.app-shell .breakdown-dropzone small,
+.app-shell .breakdown-local-note small,
+.app-shell .breakdown-ai-action > div small,
+.app-shell .breakdown-analysis-error,
+.app-shell .breakdown-story-analysis > header small,
+.app-shell .breakdown-empty > p,
+.app-shell .breakdown-mechanism-card > header small,
+.app-shell .breakdown-strength-card > header small,
+.app-shell .breakdown-script-result > header small {
+  font-size: var(--type-description);
+  line-height: var(--type-description-leading);
+}
+
+.app-shell .data-url-field > span label,
+.app-shell .data-recognition-head > span,
+.app-shell .data-recognition-card dd,
+.app-shell .data-collector-mode-head b,
+.app-shell .data-collector-mode-switch b,
+.app-shell .data-records-label span,
+.app-shell .data-record-copy b,
+.app-shell .data-media-unavailable b,
+.app-shell .data-result-description > span,
+.app-shell .data-author-card b,
+.app-shell .breakdown-dropzone b,
+.app-shell .breakdown-facts dd,
+.app-shell .breakdown-local-note b,
+.app-shell .breakdown-ai-action > div b,
+.app-shell .breakdown-transcript header b,
+.app-shell .breakdown-history-menu > nav b,
+.app-shell .breakdown-story-analysis > header b,
+.app-shell .breakdown-segment-main > header h3,
+.app-shell .breakdown-overview > header b,
+.app-shell .breakdown-overview-grid article > b,
+.app-shell .breakdown-mechanism-card > header b,
+.app-shell .breakdown-strength-card > header b,
+.app-shell .breakdown-script-result > header b {
+  font-size: var(--type-section-title);
+}
+
+.app-shell .data-url-field textarea,
+.app-shell .data-result-description p,
+.app-shell .breakdown-transcript > p,
+.app-shell .breakdown-segment-copy > p,
+.app-shell .breakdown-segment-purpose > p,
+.app-shell .breakdown-core-card > p,
+.app-shell .breakdown-mechanism-card li,
+.app-shell .breakdown-strength-grid article > p,
+.app-shell .breakdown-script-result > p {
+  font-size: var(--type-body);
+  line-height: var(--type-body-leading);
+}
+
+.app-shell .data-url-field > div > button,
+.app-shell .data-login-actions > button,
+.app-shell .data-submit-bar > button,
+.app-shell .data-error-result > button,
+.app-shell .data-result-actions button,
+.app-shell .breakdown-reupload,
+.app-shell .breakdown-analysis-mode-switch button,
+.app-shell .data-ai-breakdown-button,
+.app-shell .breakdown-delete-record,
+.app-shell .breakdown-history-menu > summary {
+  font-size: var(--type-control);
+}
+
+.app-shell .data-panel-head > small,
+.app-shell .data-login-state,
+.app-shell .data-recognition-card dt,
+.app-shell .data-content-id code,
+.app-shell .data-result-head > div > span,
+.app-shell .data-records-label small,
+.app-shell .data-record-copy small,
+.app-shell .data-records-loading,
+.app-shell .data-media-badges span,
+.app-shell .data-author-card small,
+.app-shell .data-author-card code,
+.app-shell .data-social-metrics dt,
+.app-shell .data-result-metrics dt,
+.app-shell .breakdown-intro-card small,
+.app-shell .breakdown-card > header em,
+.app-shell .breakdown-result-head > b,
+.app-shell .breakdown-facts dt,
+.app-shell .breakdown-transcript header span,
+.app-shell .breakdown-transcript > small,
+.app-shell .breakdown-result-head-meta > b,
+.app-shell .breakdown-history-menu > summary small,
+.app-shell .breakdown-history-menu > nav small,
+.app-shell .breakdown-sync-state,
+.app-shell .breakdown-timeline-bar small,
+.app-shell .breakdown-segment-index small,
+.app-shell .breakdown-segment-main > header span,
+.app-shell .breakdown-overview > header small,
+.app-shell .breakdown-overview-grid article > span,
+.app-shell .breakdown-overview-grid article > small,
+.app-shell .breakdown-grounding-note,
+.app-shell .breakdown-segment-facts span {
+  font-size: var(--type-meta);
+}
+
+.app-shell .breakdown-transcript-timeline time { font-size: var(--type-meta); }
+.app-shell .breakdown-segment-copy > span,
+.app-shell .breakdown-segment-purpose > span { font-size: var(--type-description); }
+
+.app-shell .data-empty-result h3,
+.app-shell .data-progress-result h3,
+.app-shell .data-error-result h3,
+.app-shell .breakdown-empty h3 { font-size: var(--type-empty-title); }
+.app-shell .data-flow > span b,
+.app-shell .data-empty-note b,
+.app-shell .data-progress-result li b { font-size: var(--type-section-title); }
+.app-shell .data-result-title h3,
+.app-shell .breakdown-core-card > header b { font-size: var(--type-feature-title); }
+.app-shell .breakdown-overview-grid article > p { font-size: var(--type-description); }
+.app-shell .breakdown-strength-grid article > span,
+.app-shell .breakdown-keep-lines > div > b { font-size: var(--type-description); }
+.app-shell .breakdown-keep-lines > div > span,
+.app-shell .breakdown-transcript-timeline span { font-size: var(--type-section-title); }
+
+/* Parsing cards need a visible title -> option -> explanation hierarchy. */
+.app-shell .data-collector-mode-head b { font-size: var(--type-body); }
+.app-shell .data-collector-mode-head small,
+.app-shell .data-login-state,
+.app-shell .data-collector-mode-switch small,
+.app-shell .data-progress-result li > span {
+  font-size: var(--type-meta);
+  line-height: 1.4;
+}
+.app-shell .data-collector-mode-switch b { font-size: var(--type-section-title); }
+.app-shell .data-collector-mode-card > p { font-size: var(--type-description); }
+.app-shell .data-login-actions > button { font-size: var(--type-description); }
+
+/* Tool dialogs and pickers follow the same title/body/control rhythm. */
+.app-shell .image-library-picker-dialog > header h2,
+.app-shell .data-login-dialog h2,
+.app-shell .data-confirm-copy h2 { font-size: var(--type-dialog-title); }
+.app-shell .image-library-picker-dialog > header p,
+.app-shell .data-login-dialog > p,
+.app-shell .data-confirm-copy p,
+.app-shell .asset-delete-confirm small,
+.app-shell .collection-delete-confirm small {
+  font-size: var(--type-description);
+  line-height: var(--type-description-leading);
+}
+.app-shell .image-library-picker-toolbar > div button,
+.app-shell .image-library-picker-toolbar input,
+.app-shell .image-library-picker-dialog > footer > button,
+.app-shell .data-login-dialog footer button,
+.app-shell .data-confirm-dialog footer button { font-size: var(--type-control); }
+.app-shell .image-library-picker-status small,
+.app-shell .data-confirm-target small { font-size: var(--type-meta); }
+
+/* Business-video tools share the same explicit hierarchy. */
+.app-shell .video-business-workspace {
+  --video-title-size: var(--type-feature-title);
+  --video-body-size: var(--type-body);
+  --video-control-size: var(--type-control);
+  --video-caption-size: var(--type-description);
+}
+
+.app-shell .video-business-workspace textarea { font-size: var(--type-body); }
+.app-shell .video-business-workspace button,
+.app-shell .video-business-workspace select { font-size: var(--type-control); }
+.app-shell .video-business-workspace :is(.dh-section-label b, .dh-record-copy b, .dh-review-card > header b, .dh-records-empty b, .replacement-card-title b, .replacement-dropzone b, .replacement-image-dropzone > span b, .replacement-targets b, .replacement-analysis-head b, .replacement-history-head b, .replacement-history-copy b, .replacement-video-result > div b, .replacement-media-section-head b, .replacement-input-preview figcaption b, .shot-pipeline-card > header b, .shot-pipeline-card > div b, .shot-video-card p b, .shot-summary header b, .shot-sections > article > header b, .shot-cost-card header b) {
+  font-size: var(--type-section-title);
+}
+.app-shell .video-business-workspace :is(.dh-record-copy > small, .dh-review-card > header small, .replacement-analysis-summary, .replacement-analysis dd, .replacement-analysis-footer > span, .replacement-history-copy small, .replacement-empty p, .replacement-success p, .replacement-run-warning small, .replacement-media-section-head small, .replacement-input-preview figcaption small, .shot-upload small, .shot-video-card p small, .shot-pipeline-card > header small, .shot-pipeline-card > div small, .shot-provider-warning small, .shot-warning, .shot-submit-area > div small, .shot-empty p, .shot-sections > header p, .shot-prompt-card header p, .shot-negative p, .shot-evidence-warning p, .shot-evidence > button small, .shot-cost-card footer) {
+  font-size: var(--type-description);
+  line-height: var(--type-description-leading);
+}
+.app-shell .video-business-workspace :is(.shot-summary p, .shot-sections dd, .dh-source-grid p, .dh-full-prompt) {
+  font-size: var(--type-body);
+  line-height: var(--type-body-leading);
+}
+.app-shell .video-business-workspace :is(.shot-sections > header h3, .shot-prompt-card h3) { font-size: var(--type-feature-title); }
+.app-shell .video-business-workspace :is(.shot-evidence-grid article header b, .shot-evidence-grid p, .shot-evidence-grid q, .shot-evidence-grid em) { font-size: var(--type-description); }
+.app-shell .video-business-workspace .shot-evidence-grid article header small { font-size: var(--type-meta); }
+
+/* Settings. */
+.app-shell .settings-nav-panel h2,
+.app-shell .settings-content-panel > header h2,
+.app-shell .provider-card-head h3,
+.app-shell .local-database-card h3,
+.app-shell .security-boundary-card h3,
+.app-shell .credit-panel h3 {
+  font-size: var(--type-feature-title);
+}
+
+.app-shell .settings-nav-panel > div:first-child p,
+.app-shell .settings-nav-panel nav button small,
+.app-shell .settings-local-note small,
+.app-shell .settings-content-panel > header p,
+.app-shell .provider-card-head p,
+.app-shell .provider-security-note small,
+.app-shell .provider-test-result small,
+.app-shell .local-database-card header p,
+.app-shell .local-policy-grid p,
+.app-shell .security-boundary-card p,
+.app-shell .credit-panel header p,
+.app-shell .credit-pricing-list b {
+  font-size: var(--type-description);
+  line-height: var(--type-description-leading);
+}
+
+.app-shell .settings-nav-panel > div:first-child > span,
+.app-shell .settings-content-panel > header > div > span {
+  font-size: var(--type-meta);
+}
+
+.app-shell .settings-nav-panel nav button b,
+.app-shell .settings-local-note b,
+.app-shell .provider-form label,
+.app-shell .provider-security-note b,
+.app-shell .provider-test-result b,
+.app-shell .local-path-row > span,
+.app-shell .local-policy-grid b,
+.app-shell .credit-ledger-row b,
+.app-shell .credit-pricing-list span {
+  font-size: var(--type-section-title);
+}
+
+.app-shell .settings-content-panel > header > button,
+.app-shell .provider-form input,
+.app-shell .provider-card > footer button,
+.app-shell .credit-redeem-form input,
+.app-shell .credit-redeem-form button,
+.app-shell .activation-form button,
+.app-shell .activation-form input {
+  font-size: var(--type-control);
+}
+
+.app-shell .settings-content-panel > header > div > span,
+.app-shell .provider-status,
+.app-shell .provider-card > footer > a,
+.app-shell .settings-summary-grid b,
+.app-shell .settings-summary-grid small,
+.app-shell .local-path-row code,
+.app-shell .local-path-row small,
+.app-shell .local-database-card header > b,
+.app-shell .local-stats-grid b,
+.app-shell .local-stats-grid small,
+.app-shell .credit-ledger-row small {
+  font-size: var(--type-meta);
+}
+
+/* Administrator console: readable without loosening table density. */
+.admin-app .admin-panel h2,
+.admin-app .admin-activation-builder h2,
+.admin-app .admin-modal h2,
+.admin-app .admin-drawer h2 { font-size: var(--type-feature-title); }
+
+.admin-app .admin-panel header p,
+.admin-app .admin-activation-builder p,
+.admin-app .admin-modal header p,
+.admin-app .admin-modal label small {
+  font-size: var(--type-description);
+  line-height: var(--type-description-leading);
+}
+
+.admin-app .admin-panel header button,
+.admin-app .admin-primary,
+.admin-app .admin-search input,
+.admin-app .admin-segments button,
+.admin-app .admin-category-filters button,
+.admin-app .admin-row-actions button,
+.admin-app .admin-modal footer button,
+.admin-app .admin-new-code > button {
+  font-size: var(--type-control);
+}
+
+.admin-app .admin-compact-row b,
+.admin-app .admin-account-cell b,
+.admin-app .admin-actor b,
+.admin-app .admin-audit-table td:nth-child(3) b,
+.admin-app .admin-audit-table td:nth-child(4) b,
+.admin-app .admin-modal label,
+.admin-app .admin-activation-builder label,
+.admin-app .admin-role-field legend,
+.admin-app .admin-role-field button b,
+.admin-app .admin-drawer-body section > b {
+  font-size: var(--type-section-title);
+}
+
+.admin-app .admin-compact-row small,
+.admin-app .admin-account-cell small,
+.admin-app .admin-audit-table td:nth-child(3) small,
+.admin-app .admin-audit-table td:nth-child(4) small,
+.admin-app .admin-role-field button small,
+.admin-app .admin-drawer dt {
+  font-size: var(--type-meta);
+}
+
+.admin-app .admin-table td,
+.admin-app .admin-drawer dd,
+.admin-app .admin-modal input,
+.admin-app .admin-activation-builder input { font-size: var(--type-description); }
+.admin-app .admin-table th,
+.admin-app .admin-table code,
+.admin-app .admin-pagination,
+.admin-app .admin-category,
+.admin-app .admin-status,
+.admin-app .admin-outcome { font-size: var(--type-meta); }
+
+@media (max-width: 720px) {
+  .app-shell .page-header h1,
+  .admin-app .admin-page-heading h1 { font-size: 21px; }
+}

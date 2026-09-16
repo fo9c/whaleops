@@ -27,10 +27,10 @@ const FALLBACK_TEMPLATE = {
 };
 
 const RECOGNITION_MODES = [
-  { id: "classic", label: "经典模式", description: "短音频 / 视频音轨，默认 qwen3-asr-flash", model: "qwen3-asr-flash" },
-  { id: "long", label: "长音频识别", description: "长录音异步转写，支持更大文件", model: "qwen-audio-3.0-asr-flash-filetrans" },
-  { id: "complex", label: "复杂环境音频", description: "音乐、环境声和复杂音轨", model: "qwen-audio-3.0-asr-flash" },
-  { id: "realtime", label: "实时流式", description: "麦克风实时听写与流式结果", model: "qwen3-asr-flash-realtime" },
+  { id: "classic", label: "经典模式", description: "短音频与视频音轨", model: "qwen3-asr-flash", inputMode: "media", icon: FileAudio },
+  { id: "long", label: "长音频识别", description: "长录音与大文件转写", model: "qwen-audio-3.0-asr-flash-filetrans", inputMode: "media", icon: Clock3 },
+  { id: "complex", label: "复杂环境音频", description: "音乐与环境声识别", model: "qwen-audio-3.0-asr-flash", inputMode: "media", icon: AudioLines },
+  { id: "realtime", label: "实时流式", description: "麦克风实时听写", model: "qwen3-asr-flash-realtime", inputMode: "audio", icon: Radio },
 ];
 
 function formatBytes(value) {
@@ -139,7 +139,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
   const [inputStage, setInputStage] = useState("basic");
   const [template, setTemplate] = useState(FALLBACK_TEMPLATE);
   const [provider, setProvider] = useState(null);
-  const [mode, setMode] = useState("audio");
+  const [mode, setMode] = useState("media");
   const [file, setFile] = useState(null);
   const [durationMs, setDurationMs] = useState(null);
   const [dragging, setDragging] = useState(false);
@@ -166,6 +166,12 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
   const acceptsFile = selectedModel?.acceptsFile !== false;
   const selectedMaxBytes = selectedModel?.maxBytes || template.tool.maxBytes;
   const selectedMaxDurationSeconds = selectedModel?.maxDurationSeconds || template.tool.maxDurationSeconds || null;
+
+  useEffect(() => {
+    const nextMode = isRealtime || selectedModel?.supportsVideo === false ? "audio" : "media";
+    setMode((current) => current === nextMode ? current : nextMode);
+  }, [isRealtime, selectedModel?.supportsVideo]);
+
   const fileIssue = useMemo(() => {
     if (!file || isRealtime) return "";
     if (file.size > selectedMaxBytes) return `文件超过当前模型的 ${Math.round(selectedMaxBytes / 1024 / 1024)}MB 上限`;
@@ -436,9 +442,13 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
           {!isRealtime && <section className="audio-input-card">
             <header><span><AudioLines/></span><b>识别模式</b></header>
             <div className="audio-mode-grid">
-              {RECOGNITION_MODES.map((item) => <button type="button" className={(selectedModel?.id === item.model || (item.id === "classic" && model === "qwen3-asr-flash")) ? "active" : ""} key={item.id} onClick={() => { setModel(item.model); setMode("audio"); setModelGroup(item.id === "long" ? "long" : item.id === "complex" ? "enhanced" : item.id === "realtime" ? "realtime" : "recommended"); if (item.id === "classic" && file?.type.startsWith("video/")) { setFile(null); setDurationMs(null); } }}>
-                {item.id === "audio" ? <FileAudio/> : <FileVideo/>}<span><b>{item.label}</b><small>{item.description}</small></span>{mode === item.id && <Check/>}
-              </button>)}
+              {RECOGNITION_MODES.map((item) => {
+                const Icon = item.icon;
+                const active = selectedModel?.id === item.model || (item.id === "classic" && model === "qwen3-asr-flash");
+                return <button type="button" className={active ? "active" : ""} aria-pressed={active} key={item.id} onClick={() => { setModel(item.model); setMode(item.inputMode); setModelGroup(item.id === "long" ? "long" : item.id === "complex" ? "enhanced" : item.id === "realtime" ? "realtime" : "recommended"); }}>
+                  <Icon/><span><b>{item.label}</b><small>{item.description}</small></span>{active && <Check/>}
+                </button>;
+              })}
             </div>
           </section>}
           {!isRealtime ? <section className="audio-input-card">

@@ -7,14 +7,14 @@
 .audio-input-card > header > span { width: 34px; height: 34px; display: grid; place-items: center; color: #4963a5; background: #eef2fb; border-radius: 9px; }
 .audio-input-card > header svg { width: 17px; }
 .audio-input-card > header b { color: #2d333b; font-size: 15px; font-weight: 730; }
-.audio-mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-.audio-mode-grid > button { min-width: 0; min-height: 66px; padding: 9px 10px; display: grid; grid-template-columns: 22px minmax(0,1fr) 15px; gap: 8px; align-items: center; color: #67717d; background: #fafbfc; border: 1px solid #e0e5ea; border-radius: 9px; cursor: pointer; text-align: left; }
+.audio-mode-grid { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 76px; gap: 9px; }
+.audio-mode-grid > button { min-width: 0; height: 100%; padding: 9px 10px; display: grid; grid-template-columns: 22px minmax(0,1fr) 15px; gap: 8px; align-items: center; color: #67717d; background: #fafbfc; border: 1px solid #e0e5ea; border-radius: 9px; cursor: pointer; text-align: left; }
 .audio-mode-grid > button:hover { border-color: #bdc9e8; background: #f7f9ff; }
 .audio-mode-grid > button.active { color: #315093; background: #eef3ff; border-color: #c9d5f4; box-shadow: inset 0 0 0 1px #dae3fa; }
 .audio-mode-grid > button > svg { width: 18px; margin: 0; justify-self: center; }
 .audio-mode-grid > button > span { min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
 .audio-mode-grid b { color: #384250; font-size: 11.5px; }
-.audio-mode-grid small { color: #87909c; font-size: 10px; line-height: 1.35; }
+.audio-mode-grid small { overflow: hidden; display: -webkit-box; color: #87909c; font-size: 10px; line-height: 1.4; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .audio-mode-grid > button > svg:last-child { width: 14px; color: #4164b4; }
 .audio-dropzone { width: 100%; min-height: 142px; padding: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; color: #697583; background: #fafbfc; border: 1px dashed #c7d0da; border-radius: 9px; cursor: pointer; }
 .audio-dropzone:hover, .audio-dropzone.dragging { color: #3e5d9f; background: #f5f8ff; border-color: #8da3dc; }

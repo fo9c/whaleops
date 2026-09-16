@@ -16,6 +16,8 @@ import "./credit-preview.css";
 import "./video-workspace.css";
 import "./prompt-editor.css";
 import "./model-tool-workspace.css";
+import "./typography-system.css";
+import "./workspace-scrollbars.css";
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>

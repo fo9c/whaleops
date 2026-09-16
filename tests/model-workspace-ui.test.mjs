@@ -39,17 +39,24 @@ async function layout(page) {
     const title = header.querySelector('h2');
     const summary = header.querySelector('.model-result-summary');
     const actions = header.querySelector('.model-result-actions');
+    const inputScroll = left.querySelector('.text-input-scroll');
     const rect = node => {
       const box = node.getBoundingClientRect();
       return { x: box.x, y: box.y, width: box.width, height: box.height, right: box.right, bottom: box.bottom };
     };
     const headerBox = rect(header);
+    const rootBox = rect(root);
     const outOfBounds = [...header.querySelectorAll('button, h2, .model-result-summary, .model-result-actions')].filter(node => {
       const box = rect(node);
       return box.width > 0 && (box.x < headerBox.x - 1 || box.right > headerBox.right + 1 || box.y < headerBox.y - 1 || box.bottom > headerBox.bottom + 1);
     }).map(node => ({ tag: node.tagName, className: node.className, text: node.textContent, ...rect(node) }));
+    const workspaceOutOfBounds = [...root.querySelectorAll('*')].filter(node => {
+      const box = rect(node);
+      return box.width > 0 && (box.x < rootBox.x - 1 || box.right > rootBox.right + 1);
+    }).slice(0, 12).map(node => ({ tag: node.tagName, className: node.className, text: node.textContent?.trim().slice(0, 80), ...rect(node), ownOverflow: node.scrollWidth - node.clientWidth }));
+    const videoAudio = root.querySelector('.video-basic-audio');
     return {
-      root: rect(root), left: rect(left), result: rect(result), header: headerBox,
+      root: rootBox, left: rect(left), result: rect(result), header: headerBox,
       summary: rect(summary), actions: rect(actions),
       titleText: title.textContent.trim(), titleFont: getComputedStyle(title).fontSize,
       summaryFont: getComputedStyle(summary).fontSize,
@@ -57,10 +64,15 @@ async function layout(page) {
       gap: parseFloat(getComputedStyle(root).columnGap),
       resultMinHeight: parseFloat(getComputedStyle(result).minHeight),
       resultContentWidth: result.clientWidth,
+      inputScrollbar: getComputedStyle(inputScroll).scrollbarWidth,
       headerOverflow: header.scrollWidth - header.clientWidth,
       actionsOverflow: actions.scrollWidth - actions.clientWidth,
       workspaceOverflow: root.scrollWidth - root.clientWidth,
-      outOfBounds,
+      outOfBounds, workspaceOutOfBounds,
+      videoAudio: videoAudio ? {
+        box: rect(videoAudio), grid: getComputedStyle(videoAudio).gridTemplateColumns,
+        parentBox: rect(videoAudio.parentElement), parentDisplay: getComputedStyle(videoAudio.parentElement).display,
+      } : null,
       viewportWidth: innerWidth,
     };
   });
@@ -76,6 +88,27 @@ async function changeStage(page, name) {
     [...root.querySelectorAll('.text-input-stage-tabs button')].find(node => node.textContent.includes(stage)).click();
   }, name);
   await settle(page);
+}
+
+async function parameterTypography(page) {
+  return page.evaluate(() => {
+    const root = [...document.querySelectorAll('.model-tool-workspace')].find(node => node.getBoundingClientRect().width > 0);
+    const rows = [...root.querySelectorAll('.developer-parameter')].filter(node => node.getBoundingClientRect().width > 0);
+    return rows.map(row => {
+      const label = row.querySelector(':scope > span');
+      const code = label?.querySelector('code');
+      const hint = label?.querySelector('small');
+      const field = row.querySelector(':scope > input, :scope > select');
+      return {
+        name: code?.textContent || '', hintText: hint?.textContent || '',
+        code: code ? getComputedStyle(code).fontSize : null,
+        hint: hint ? getComputedStyle(hint).fontSize : null,
+        hintWhiteSpace: hint ? getComputedStyle(hint).whiteSpace : null,
+        field: field ? getComputedStyle(field).fontSize : null,
+        labelOverflow: label ? label.scrollWidth - label.clientWidth : 0,
+      };
+    });
+  });
 }
 
 test('model tools keep unified columns and result headers across desktop and narrow viewports', { skip: !executablePath, timeout: 90000 }, async context => {
@@ -138,13 +171,14 @@ test('model tools keep unified columns and result headers across desktop and nar
       evidence.push({ width, tool: tool.name, stage: 'basic', ...basic });
       measurements.push(basic);
       assert.equal(basic.titleText, tool.title);
-      assert.equal(basic.titleFont, '16px', `${tool.name} result heading shares 16px type`);
+      assert.equal(basic.titleFont, '15px', `${tool.name} result heading shares 15px type`);
       assert.equal(basic.summaryFont, '12px', `${tool.name} metadata shares 12px type`);
+      assert.equal(basic.inputScrollbar, 'none', `${tool.name} input remains scrollable without a visible rail`);
       close(basic.gap, 14, `${width}px ${tool.name} workspace gap`);
       assert.ok(basic.root.x >= 0 && basic.root.right <= width + 1, `${tool.name} workspace remains inside the ${width}px viewport`);
       assert.ok(basic.headerOverflow <= 1, `${tool.name} header does not overflow at ${width}px`);
       assert.ok(basic.actionsOverflow <= 1, `${tool.name} header controls do not overflow at ${width}px`);
-      assert.ok(basic.workspaceOverflow <= 1, `${tool.name} workspace does not scroll horizontally at ${width}px`);
+      assert.ok(basic.workspaceOverflow <= 1, `${tool.name} workspace does not scroll horizontally at ${width}px: ${JSON.stringify({ out: basic.workspaceOutOfBounds, videoAudio: basic.videoAudio, root: basic.root, left: basic.left })}`);
       assert.deepEqual(basic.outOfBounds, [], `${tool.name} header content fits at ${width}px`);
       close(basic.header.height, basic.resultContentWidth <= 640 ? 92 : 64, `${width}px ${tool.name} header height responds to result column width`);
       if (desktop) {
@@ -170,6 +204,7 @@ test('model tools keep unified columns and result headers across desktop and nar
       }
       await changeStage(page, '高级参数');
       const advanced = await layout(page);
+      const parameterType = await parameterTypography(page);
       evidence.push({ width, tool: tool.name, stage: 'advanced', ...advanced });
       for (const property of ['x', 'y', 'width']) close(advanced.root[property], basic.root[property], `${tool.name} stage change preserves workspace ${property} at ${width}px`);
       for (const property of ['x', 'width']) {
@@ -182,7 +217,16 @@ test('model tools keep unified columns and result headers across desktop and nar
       }
       close(advanced.header.height, basic.header.height, `${tool.name} stage change preserves header height`);
       assert.deepEqual(advanced.outOfBounds, [], `${tool.name} advanced-stage header content fits`);
-      assert.ok(advanced.workspaceOverflow <= 1, `${tool.name} advanced stage does not cause horizontal overflow at ${width}px`);
+      assert.ok(advanced.workspaceOverflow <= 1, `${tool.name} advanced stage does not cause horizontal overflow at ${width}px: ${JSON.stringify(advanced.workspaceOutOfBounds)}`);
+      assert.equal(advanced.inputScrollbar, 'none', `${tool.name} advanced input hides its visual scrollbar`);
+      assert.ok(parameterType.length > 0, `${tool.name} advanced stage exposes technical parameters`);
+      for (const row of parameterType) {
+        assert.equal(row.code, '11.5px', `${tool.name} parameter names use the compact technical label size`);
+        assert.equal(row.hint, '10.5px', `${tool.name} parameter hints stay one level below labels`);
+        assert.equal(row.hintWhiteSpace, 'nowrap', `${tool.name} parameter hints do not wrap into tall labels`);
+        assert.equal(row.field, '12px', `${tool.name} technical inputs match their parameter names`);
+        assert.ok(row.labelOverflow <= 1, `${tool.name} ${row.name}/${row.hintText} technical label row fits without horizontal overflow (overflow ${row.labelOverflow}px at ${width}px)`);
+      }
       await changeStage(page, '基础参数');
     }
     const reference = measurements[0];
