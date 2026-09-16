@@ -4,6 +4,7 @@ import { apiRequest, getProvider } from "./api.js";
 import { estimateCreditCost, useCreditPricing } from "./credit-preview.jsx";
 import { formatTimelineTime, selectTimelineAsrModel, shotAnalysisCallCount } from "./shot-timeline.js";
 import { recognizeSourceVideo } from "./shot-recognition.js";
+import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import "./shot-timeline.css";
 
 const MAX_BYTES = 150 * 1024 * 1024;
@@ -138,9 +139,10 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
   };
 
   const busy = !["idle", "completed", "failed"].includes(status);
-  return <section className="shot-test-workspace">
+  return <section className="shot-test-workspace video-business-workspace">
+    <div className="shot-test-create-column">
+      <VideoWorkspaceHeading as="header" intro icon={Video} title="视频提示词拆解" description="上传原视频，识别镜头与口播并生成提示词"/>
     <article className="shot-test-input">
-      <header><span><Video/></span><div><h2>原视频</h2><p>真实切镜、时间码语音与逐镜画面证据</p></div></header>
       <div className="shot-input-scroll">
         <input ref={inputRef} type="file" accept="video/mp4,video/quicktime,video/webm" hidden onChange={event => selectFile(event.target.files?.[0])}/>
         {!file ? <button type="button" className="shot-upload" onClick={() => inputRef.current?.click()}><Upload/><b>上传需要仿制的视频</b><small>MP4、MOV、WebM · 最大 150MB</small></button> : <div className="shot-video-card">
@@ -175,6 +177,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
         <button type="button" className="shot-recognize" disabled={!file || !duration || busy || !provider?.hasApiKey} onClick={recognize}>{busy ? <LoaderCircle className="shot-spinner"/> : <ScanLine/>}<span><b>{busy ? STEP_LABELS[status] || "正在识别" : result ? "重新识别" : "识别并生成提示词"}</b><small>{busy ? "请保持当前页面打开" : "真实模型调用，会消耗积分"}</small></span></button>
       </div>
     </article>
+    </div>
 
     <article className="shot-test-output">
       <header><div><span><Sparkles/></span><div><h2>仿制提示词</h2><p>{result ? `${result.frameCount} 个镜头证据 · ${result.sections.length} 个大片段` : "等待完整识别结果"}</p></div></div><button type="button" disabled={!prompt} onClick={copyPrompt}><Clipboard/>复制完整提示词</button></header>

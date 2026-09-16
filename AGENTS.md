@@ -15,6 +15,8 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 
 ## Durable product design decisions
 
+- “视频提示词拆解”左上角使用独立的 `VideoWorkspaceHeading` 功能说明卡，标题为“视频提示词拆解”，与视频内容替换、数字人口播共用字体、图标、卡片尺寸及工作区栏宽和响应式断点；上传与识别操作置于下方独立面板，不重复显示原有“原视频”大标题，桌面保留内部滚动和固定提交区。
+
 - 连接用户正在使用的浏览器做验收时，Puppeteer `connect` 必须显式设置 `defaultViewport: null`，保留真实窗口尺寸；不得在用户标签页执行 `setViewport` 或留下 CDP 尺寸模拟。桌面、手机等视口矩阵只在独立无头浏览器中验证。真实页面验收结束前检查实际视口与窗口匹配、左右区域均可见；若此前测试遗留尺寸模拟，清除该模拟后复核。
 
 - 视频业务工具（一键做同款、视频内容替换、数字人口播）以一键做同款为共同视觉基准，通过 `VideoWorkspaceHeading` 与 `video-workspace.css` 共享标题、说明、图标、卡片、栏宽、间距与响应式断点。标题 15px、正文 14px、控件 13px、辅助文字至少 12px；数字人口播和视频内容替换左上角说明卡保持相同结构与尺寸。功能切换保持工作区边界、左右分栏及结果标题对齐，功能独有内容不改变全局布局规则。
