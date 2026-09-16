@@ -43,6 +43,36 @@ async function finishEditing(page, label) {
   assert.equal(await page.$eval(expand(label), node => document.activeElement === node), true, 'closing restores focus to the expand button');
 }
 
+async function openAnimatedEditor(page, label) {
+  const previousStarts = await page.evaluate(label => window.__promptEditorAnimations.filter(event => event.label === `${label}展开编辑` && !event.pseudoElement).length, label);
+  await page.click(expand(label));
+  await page.waitForSelector(dialog(label), { visible: true });
+  await page.waitForFunction((label, previous) => window.__promptEditorAnimations.filter(event => event.label === `${label}展开编辑` && !event.pseudoElement).length > previous, {}, label, previousStarts);
+  const motion = await page.$eval(dialog(label), node => {
+    const style = getComputedStyle(node);
+    const backdrop = getComputedStyle(node, '::backdrop');
+    const enter = node.getAnimations().find(animation => animation.animationName === 'prompt-editor-enter');
+    return {
+      name: style.animationName, duration: style.animationDuration,
+      backdropName: backdrop.animationName, backdropDuration: backdrop.animationDuration,
+      frames: enter?.effect.getKeyframes().map(frame => ({ opacity: frame.opacity, transform: frame.transform })),
+    };
+  });
+  assert.equal(motion.name, 'prompt-editor-enter');
+  assert.equal(motion.duration, '0.18s');
+  assert.equal(motion.backdropName, 'prompt-editor-backdrop-enter');
+  assert.equal(motion.backdropDuration, '0.16s');
+  assert.equal(motion.frames?.[0].opacity, '0');
+  assert.match(motion.frames?.[0].transform || '', /translateY\(6px\).*scale\(0\.99\)/);
+  assert.equal(motion.frames?.at(-1).opacity, '1');
+  assert.equal(motion.frames?.at(-1).transform, 'none');
+  // Every open, including repeated opens of the same dialog, must restart the
+  // animation. Measure geometry only after its real animation finishes.
+  await page.$eval(dialog(label), async node => {
+    await Promise.all(node.getAnimations({ subtree: true }).filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})));
+  });
+}
+
 test('prompt editors auto-grow and offer synchronized, keyboard-safe large editing across model tools', { skip: !executablePath, timeout: 90000 }, async context => {
   // Isolated browser + in-memory API fixture: no live session, SQLite, model
   // invocation or saved user prompt is accessed by this regression check.
@@ -98,6 +128,10 @@ test('prompt editors auto-grow and offer synchronized, keyboard-safe large editi
   });
   await page.evaluateOnNewDocument(() => {
     sessionStorage.setItem('yingyan.workspace-session.fixture-editor', JSON.stringify({ activeTool: 'text-chat', dataMode: 'resolver' }));
+    window.__promptEditorAnimations = [];
+    document.addEventListener('animationstart', event => {
+      if (event.target.matches?.('.prompt-editor-dialog')) window.__promptEditorAnimations.push({ label: event.target.getAttribute('aria-label'), name: event.animationName, pseudoElement: event.pseudoElement });
+    });
   });
   await page.goto(origin, { waitUntil: 'networkidle0' });
 
@@ -126,6 +160,7 @@ test('prompt editors auto-grow and offer synchronized, keyboard-safe large editi
       const action = button.getBoundingClientRect();
       const row = footer.getBoundingClientRect();
       const style = getComputedStyle(button);
+      const card = button.closest('.text-input-card');
       return {
         centerDifference: Math.abs(count.top + count.height / 2 - action.top - action.height / 2),
         leftInset: count.left - row.left,
@@ -138,6 +173,8 @@ test('prompt editors auto-grow and offer synchronized, keyboard-safe large editi
         shadow: style.boxShadow,
         hints: footer.querySelectorAll('.prompt-editor-hint').length,
         counter: counter.textContent.replace(/\s/g, ''),
+        cardBottomPadding: parseFloat(getComputedStyle(card).paddingBottom),
+        footerBottomGap: card.getBoundingClientRect().bottom - row.bottom,
       };
     });
     assert.ok(footerLayout.centerDifference <= 1, `${label} counter and expand action share one vertically centered row`);
@@ -145,6 +182,8 @@ test('prompt editors auto-grow and offer synchronized, keyboard-safe large editi
     assert.ok(Math.abs(footerLayout.rightInset) <= 1, `${label} expand action aligns with the footer's right edge`);
     assert.ok(footerLayout.height <= 24, `${label} keeps a compact footer no taller than 24px`);
     assert.ok(footerLayout.marginTop <= 6, `${label} footer stays close to the input`);
+    assert.equal(footerLayout.cardBottomPadding, 6, `${label} card trims excess blank space under its footer`);
+    assert.ok(footerLayout.footerBottomGap >= 0 && footerLayout.footerBottomGap <= 7, `${label} actual footer-to-card-bottom gap is at most 7px`);
     assert.deepEqual(footerLayout.borders, [0, 0, 0, 0], `${label} expand action has no framed border`);
     assert.equal(footerLayout.background, 'rgba(0, 0, 0, 0)', `${label} expand action has no filled background`);
     assert.equal(footerLayout.backgroundImage, 'none');
@@ -168,8 +207,7 @@ test('prompt editors auto-grow and offer synchronized, keyboard-safe large editi
     assert.ok(grown.scrollHeight > grown.clientHeight, `${label} keeps very long content scrollable`);
     assert.match(grown.overflowY, /auto|scroll/);
 
-    await page.click(expand(label));
-    await page.waitForSelector(dialog(label), { visible: true });
+    await openAnimatedEditor(page, label);
     assert.equal(await page.$eval(expanded(label), node => node.value), long);
     assert.equal(await page.$eval(expanded(label), node => document.activeElement === node), true, 'large editor receives focus');
     assert.equal(await page.$eval(dialog(label), node => node.tagName), 'DIALOG');
@@ -195,13 +233,13 @@ test('prompt editors auto-grow and offer synchronized, keyboard-safe large editi
     assert.equal(await page.$eval(inline(label), node => node.value), retained, 'Escape closes without dropping edits');
     assert.equal(await page.$eval(expand(label), node => document.activeElement === node), true);
 
-    await page.click(expand(label));
+    await openAnimatedEditor(page, label);
     await replaceText(page, expanded(label), `${label}完成编辑后的内容`);
     await finishEditing(page, label);
     await page.waitForFunction((selector, min) => document.querySelector(selector).getBoundingClientRect().height <= min + 8, {}, inline(label), minHeight);
     assert.equal(await page.$eval(inline(label), node => node.value), `${label}完成编辑后的内容`, 'shorter text shrinks inline field again');
 
-    await page.click(expand(label));
+    await openAnimatedEditor(page, label);
     await replaceText(page, expanded(label), `${label}点击外侧保留内容`);
     await page.mouse.click(2, 2);
     await page.waitForSelector(dialog(label), { hidden: true });
@@ -210,7 +248,7 @@ test('prompt editors auto-grow and offer synchronized, keyboard-safe large editi
       assert.equal(await page.$eval(inline(label), node => node.maxLength), -1, 'existing display-only text counters must not become new length restrictions');
     }
     if (label === '图像提示词') {
-      await page.click(expand(label));
+      await openAnimatedEditor(page, label);
       await page.$eval(expanded(label), node => {
         const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='), char => char.charCodeAt(0));
         const transfer = new DataTransfer();
@@ -224,7 +262,7 @@ test('prompt editors auto-grow and offer synchronized, keyboard-safe large editi
   }
 
   assert.equal(await page.$eval(inline('视频提示词'), node => node.maxLength), 20000);
-  await page.click(expand('视频提示词'));
+  await openAnimatedEditor(page, '视频提示词');
   assert.equal(await page.$eval(expanded('视频提示词'), node => node.maxLength), 20000);
   await replaceText(page, expanded('视频提示词'), '完整描述主体、镜头和光线。\n'.repeat(35));
   if (process.env.JINGYU_TEST_ARTIFACT_DIR) {
@@ -253,7 +291,7 @@ test('prompt editors auto-grow and offer synchronized, keyboard-safe large editi
 
   await replaceText(page, inline('视频提示词'), '切换功能前保留的短提示词');
   const visibleBeforeHide = await dimensions(page, inline('视频提示词'));
-  await page.click(expand('视频提示词'));
+  await openAnimatedEditor(page, '视频提示词');
   await replaceText(page, expanded('视频提示词'), '大窗口编辑后切换功能，内容继续保留');
   // A native modal intentionally blocks ordinary clicks outside it. Dispatch a
   // route change directly to exercise externally triggered navigation instead.
@@ -283,6 +321,24 @@ test('prompt editors auto-grow and offer synchronized, keyboard-safe large editi
   assert.equal(visibleAgain.width, visibleBeforeHide.width, 'returning to exactly the same width still recalculates height');
   assert.ok(visibleAgain.height <= 440 && visibleAgain.scrollHeight > visibleAgain.clientHeight, 'restored long prompt is bounded and scrollable');
   assert.equal(await page.$eval(inline('视频提示词'), node => node.value), hiddenUpdate);
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  await page.click(expand('视频提示词'));
+  await page.waitForSelector(dialog('视频提示词'), { visible: true });
+  const reduced = await page.$eval(dialog('视频提示词'), node => ({
+    dialog: getComputedStyle(node).animationName,
+    backdrop: getComputedStyle(node, '::backdrop').animationName,
+    animations: node.getAnimations({ subtree: true }).filter(animation => ['prompt-editor-enter', 'prompt-editor-backdrop-enter'].includes(animation.animationName)).length,
+  }));
+  assert.deepEqual(reduced, { dialog: 'none', backdrop: 'none', animations: 0 }, 'reduced-motion preference disables both entrance animations');
+  assert.equal(await page.$eval(expanded('视频提示词'), node => document.activeElement === node), true);
+  await replaceText(page, expanded('视频提示词'), '减少动态效果时编辑也保持实时同步');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(dialog('视频提示词'), { hidden: true });
+  assert.equal(await page.$eval(inline('视频提示词'), node => node.value), '减少动态效果时编辑也保持实时同步');
+  assert.equal(await page.$eval(expand('视频提示词'), node => document.activeElement === node), true, 'reduced motion preserves Escape and focus restoration');
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
+  await openAnimatedEditor(page, '视频提示词');
+  await finishEditing(page, '视频提示词');
   assert.deepEqual(writes, [], 'all editing, paste, navigation and resizing stays local');
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, []);
