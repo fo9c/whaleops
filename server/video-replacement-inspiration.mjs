@@ -91,7 +91,7 @@ export function readVideoReplacementInspirations(dataDirectory) {
         restored[role] = {
           localFile: file,
           mimeType: detected.mimeType,
-          mediaPath: `/api/video-replacement/inspirations/${type}/${role}`,
+          mediaPath: `/api/video-replacement/inspirations/${type}/${role}?v=${record.id}`,
         };
       }
       result.cases[type] = restored;

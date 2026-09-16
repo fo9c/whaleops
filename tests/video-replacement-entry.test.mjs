@@ -16,17 +16,22 @@ test('replacement entry shows inspiration without discarding drafts or polling t
     { type: 'reference_video', name: '原视频测试.mp4' },
     { type: 'reference_image', name: '目标产品.png', url: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="40" height="40"%3E%3Crect width="40" height="40" fill="blue"/%3E%3C/svg%3E' },
   ] };
+  const completed = { ...run, id: 'completed-run', taskStatus: 'SUCCEEDED', videoUrl: 'https://expired.invalid/result.mp4', archivedVideoUrl: '/assets/inspiration/character-swap-dance-result.mp4', inputMedia: [
+    { type: 'reference_video', name: '归档原片.mp4', url: '/assets/inspiration/character-swap-dance-source.mp4', mediaPath: '/assets/inspiration/character-swap-dance-source.mp4' },
+    run.inputMedia[1],
+  ] };
+  const legacy = { ...completed, id: 'legacy-run', inputMedia: [{ type: 'reference_video', name: '未归档原片.mp4' }] };
   vite = await createServer({ configFile: false, cacheDir: path.join(scratch, 'vite'), plugins: [react(), {
     name: 'isolated-api', configureServer(server) { server.middlewares.use((req, res, next) => {
       if (!req.url.startsWith('/api/')) return next();
       let value = {};
       if (req.url === '/api/auth/session') value = { authenticated: true, user: { id: 'fixture-user', name: 'Test', role: 'admin', status: 'admin' } };
-      if (req.url === '/api/video-runs') value = { runs: [run] };
+      if (req.url === '/api/video-runs') value = { runs: [run, completed, legacy] };
       if (req.url === '/api/video-replacement/inspirations') value = { inspirations: [
         { type: 'product', title: '车载香薰 · 产品替换', description: '产品案例', sourceUrl: '/assets/inspiration/character-swap-dance-source.mp4', targetUrl: '/assets/reference-tumbler.png', resultUrl: '/assets/inspiration/character-swap-dance-result.mp4', captions: { source: '产品原视频', target: '产品替换素材', result: '产品模仿视频' } },
         { type: 'scene', title: '室内口播 · 场景替换', description: '场景案例', sourceUrl: '/assets/inspiration/character-swap-dance-source.mp4', targetUrl: '/assets/model-tumbler.png', resultUrl: '/assets/inspiration/character-swap-dance-result.mp4', captions: { source: '场景原视频', target: '场景替换素材', result: '场景模仿视频' } },
       ] };
-      if (req.url.startsWith('/api/video-runs/')) { value = run; if (req.url.endsWith('/refresh')) refreshes++; }
+      if (req.url.startsWith('/api/video-runs/')) { value = req.url.includes(completed.id) ? completed : req.url.includes(legacy.id) ? legacy : run; if (req.url.endsWith('/refresh')) refreshes++; }
       res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(value));
     }); },
   }], server: { host: '127.0.0.1', port: 0, hmr: false }, logLevel: 'error' });
@@ -121,10 +126,51 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   assert.ok(refreshes > before, 'background polling continues');
   assert.ok(await page.$('.replacement-inspiration'), 'polling does not steal the view');
   assert.deepEqual(errors, []);
+  await page.setViewport({ width: 1440, height: 1000 });
+  await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect.getComputedTiming().iterations === Infinity));
+  const headingStyle = () => page.$$eval('.video-workspace-result-header .video-workspace-heading h2', nodes => {
+    const el = nodes.find(el => el.getBoundingClientRect().width > 0);
+    const style = getComputedStyle(el);
+    return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.color];
+  });
+  const workspaceBox = () => page.$$eval('.video-business-workspace', nodes => {
+    const el = nodes.find(el => el.getBoundingClientRect().width > 0);
+    const box = el.getBoundingClientRect();
+    return [box.x, box.y, box.width, getComputedStyle(el).gridTemplateColumns];
+  });
+  const introBox = () => page.$$eval('.video-workspace-intro', nodes => { const box = nodes.find(el => el.getBoundingClientRect().width > 0).getBoundingClientRect(); return [box.width, box.height]; });
+  const replacementHeading = await headingStyle(), replacementLayout = await workspaceBox(), replacementIntro = await introBox();
+  if (process.env.JINGYU_STYLE_SCREENSHOTS) await page.screenshot({ path: `${process.env.JINGYU_STYLE_SCREENSHOTS}-replacement.png` });
+  await page.click('[aria-controls="replacement-history-panel"]');
+  await page.evaluate(() => [...document.querySelectorAll('.replacement-history-item')].find(el => el.textContent.includes('归档原片.mp4') && !el.textContent.includes('未归档')).click());
+  await page.waitForSelector('.replacement-completed-result .remake-single-stage video');
+  assert.match(await page.$eval('.replacement-completed-result video', el => el.src), /character-swap-dance-result.mp4$/, 'completed records prefer the local result over expired upstream URLs');
+  await page.click('.replacement-completed-result .remake-result-view button:nth-child(2)');
+  await page.waitForFunction(() => [...document.querySelectorAll('.replacement-completed-result video')].length === 2 && [...document.querySelectorAll('.replacement-completed-result video')].every(el => el.readyState >= 2));
+  await page.select('.replacement-completed-result [aria-label="对比音频来源"]', 'mute');
+  await page.click('.replacement-completed-result .remake-compare-play');
+  await page.waitForFunction(() => [...document.querySelectorAll('.replacement-completed-result video')].every(el => el.currentTime > .1 && !el.paused));
+  await page.click('.replacement-completed-result .remake-compare-play');
+  assert.ok(await page.$$eval('.replacement-completed-result video', videos => videos.every(el => el.paused)));
+  if (process.env.JINGYU_STYLE_SCREENSHOTS) await page.screenshot({ path: `${process.env.JINGYU_STYLE_SCREENSHOTS}-record.png` });
+  await page.click('[aria-controls="replacement-history-panel"]');
+  await page.evaluate(() => [...document.querySelectorAll('.replacement-history-item')].find(el => el.textContent.includes('未归档原片.mp4')).click());
+  await page.waitForSelector('.replacement-completed-result .remake-compare-unavailable');
+  assert.ok(await page.$eval('.replacement-completed-result .remake-result-view button:nth-child(2)', el => el.disabled));
+  assert.equal(await page.$$eval('.replacement-completed-result video', videos => videos.length), 1, 'switching records clears the previous comparison');
+  await nav('一键做同款');
+  await page.waitForSelector('.remake-output', { visible: true });
+  assert.deepEqual(await headingStyle(), replacementHeading, 'business tools share result title typography');
+  assert.deepEqual(await workspaceBox(), replacementLayout, 'tool switching preserves workspace boundaries and columns');
+  if (process.env.JINGYU_STYLE_SCREENSHOTS) await page.screenshot({ path: `${process.env.JINGYU_STYLE_SCREENSHOTS}-remake.png` });
   await nav('数字人口播');
   await page.waitForSelector('.dh-intro-card', { visible: true });
   assert.equal(await page.$('.page-header'), null);
   assert.match(await page.$eval('.dh-intro-card', n => n.textContent), /数字人口播/);
+  assert.deepEqual(await headingStyle(), replacementHeading);
+  assert.deepEqual(await workspaceBox(), replacementLayout);
+  assert.deepEqual(await introBox(), replacementIntro, 'intro cards share dimensions');
+  if (process.env.JINGYU_STYLE_SCREENSHOTS) await page.screenshot({ path: `${process.env.JINGYU_STYLE_SCREENSHOTS}-digital-human.png` });
   await nav('视频生成');
   const picture = path.join(scratch, 'preview.png');
   fs.writeFileSync(picture, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'));
