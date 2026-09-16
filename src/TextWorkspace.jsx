@@ -177,6 +177,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   const [conversations, setConversations] = useState([]);
   const [conversationId, setConversationId] = useState(savedSession.conversationId || null);
   const [sending, setSending] = useState(false);
+  const readOnly = Boolean(conversationId && conversations.find(item => item.id === conversationId)?.viewerReadOnly);
   const [dragging, setDragging] = useState(false);
   const [streamInfo, setStreamInfo] = useState({ chunks: 0, firstTokenMs: null });
   const fileInput = useRef(null);
@@ -297,7 +298,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   }
 
   async function submit() {
-    if (!prompt.trim() || sending) return;
+    if (!prompt.trim() || sending || readOnly) return;
     if (!provider?.hasApiKey) {
       notify("请先在设置中配置服务商 API Key");
       openSettings();
@@ -410,7 +411,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   }
 
   async function removeConversation() {
-    if (!conversationId) return;
+    if (!conversationId || readOnly) return;
     const conversation = conversations.find((item) => item.id === conversationId);
     const confirmed = window.confirm(`确定删除对话“${conversation?.title || "当前对话"}”吗？\n消息和模型运行记录会一并从 SQLite 删除。`);
     if (!confirmed) return;
@@ -545,8 +546,8 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
         </div>}
       </div>
       <footer className="text-submit-footer">
-        <button type="button" disabled={!prompt.trim() || sending} onClick={submit}>
-          {sending ? <LoaderCircle className="rotating"/> : <Zap/>}<span className="submit-credit-label"><b>{sending ? "正在接收流式响应" : "开始流式调用"}</b><CreditCost action="model.text.generate" details={{ model }}/></span><ArrowUp/>
+        <button type="button" disabled={!prompt.trim() || sending || readOnly} onClick={submit}>
+          {sending ? <LoaderCircle className="rotating"/> : <Zap/>}<span className="submit-credit-label"><b>{readOnly ? "他人记录只读 · 请新建对话" : sending ? "正在接收流式响应" : "开始流式调用"}</b><CreditCost action="model.text.generate" details={{ model }}/></span><ArrowUp/>
         </button>
         <small><i className={provider?.hasApiKey ? "connected" : ""}/>{provider?.hasApiKey ? `${provider.name} · ${model}` : "服务商尚未配置"}</small>
       </footer>
@@ -557,17 +558,17 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
         <div className="developer-head-main">
           <h2>文本模型调用</h2>
         </div>
-        <div className="developer-head-actions"><button className="danger" type="button" disabled={!conversationId || sending} onClick={removeConversation}><Trash2/>删除对话</button><button type="button" onClick={newConversation}><Plus/>新对话</button></div>
+        <div className="developer-head-actions"><button className="danger" type="button" disabled={!conversationId || sending || readOnly} onClick={removeConversation}><Trash2/>删除对话</button><button type="button" onClick={newConversation}><Plus/>新对话</button></div>
       </header>
 
       <>
         {conversations.length > 0 && <div className="text-history-strip">
           <span><Clock3/>对话记录</span>
-          <div>{conversations.slice(0, 6).map((item) => {
+          <div>{conversations.map((item) => {
             const previewTitle = conversationPreviewTitle(item);
             return <button type="button" className={item.id === conversationId ? "active" : ""} key={item.id} onClick={() => openConversation(item.id)}>
               <b title={previewTitle}>{previewTitle}</b>
-              <small title={item.model || ""}>{item.model || "未知模型"}</small>
+              <small title={item.model || ""}>{item.ownerDisplayName ? `${item.ownerDisplayName} · ` : ""}{item.model || "未知模型"}</small>
             </button>;
           })}</div>
         </div>}

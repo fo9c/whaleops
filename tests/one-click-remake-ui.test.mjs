@@ -485,6 +485,28 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.match(await page.$eval(`${turboScope} .remake-steps [aria-current="step"]`,n=>n.textContent),/设置与生成/);
   assert.equal(fixture.calls.filter(c=>c.method!=='GET').length,writesBeforeReview);
   assert.deepEqual(fixture.projects.get(turbo.id),savedRecord);
+  // Administrator can inspect both original and Turbo records owned by a
+  // different member, including unfinished drafts. This must never save or
+  // resubmit the record, nor POST provider refreshes while merely reading it.
+  for (const [workflowType, label] of [["one-click-remake", "一键做同款"], ["one-click-remake-turbo", "一键做同款 Turbo"]]) {
+    const foreign = structuredClone(savedRecord);
+    Object.assign(foreign, { id: `foreign-${workflowType}`, workflowType, title: `成员历史-${label}`, ownerUserId: "member-other", ownerDisplayName: "成员乙", viewerReadOnly: true, status: "generating" });
+    fixture.projects.set(foreign.id, foreign);
+    const before = fixture.calls.filter(c => c.method !== "GET").length;
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.click(`[aria-label="${label}"]`);
+    const scope = workflowType === "one-click-remake" ? '[aria-label="一键做同款工作区"]' : '[aria-label="一键做同款 Turbo 工作区"]';
+    await clickText(page, "同款记录", scope);
+    await clickText(page, foreign.title, `${scope} .remake-history-menu`);
+    assert.equal(await page.$eval(`${scope} [aria-label="删除同款记录"]`, n => n.disabled), true);
+    for (const step of ["识别原片", "替换内容", "设置与生成"]) {
+      await clickText(page, step, `${scope} .remake-steps`);
+      assert.equal(await page.$$eval(`${scope} input, ${scope} textarea`, nodes => nodes.length), 0);
+      assert.match(await page.$eval(`${scope} .remake-input-title`, n => n.textContent), /只读查看/);
+    }
+    assert.equal(fixture.calls.filter(c => c.method !== "GET").length, before);
+    assert.deepEqual(fixture.projects.get(foreign.id), foreign);
+  }
   assert.deepEqual(fixture.unexpected, []);
   assert.deepEqual(blocked, []);
   assert.deepEqual(errors, []);

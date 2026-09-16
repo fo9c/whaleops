@@ -1720,10 +1720,18 @@ export function listCollectorRecords(ownerUserId, limit = 50) {
   return database.prepare(`
     SELECT ${COLLECTOR_RECORD_COLUMNS}
     FROM collector_records
-    WHERE owner_user_id = ?
+    WHERE (? IS NULL OR owner_user_id = ?)
     ORDER BY updated_at DESC
     LIMIT ?
-  `).all(ownerUserId, safeLimit).map(mapCollectorRecord);
+  `).all(ownerUserId, ownerUserId, safeLimit).map(mapCollectorRecord);
+}
+
+export function collectorRecordsForMedia(assetId, ownerUserId) {
+  if (!/^[a-f0-9]{64}$/.test(String(assetId))) return [];
+  return database.prepare(`
+    SELECT ${COLLECTOR_RECORD_COLUMNS} FROM collector_records
+    WHERE (? IS NULL OR owner_user_id = ?) AND instr(result_json, ?) > 0
+  `).all(ownerUserId, ownerUserId, assetId).map(mapCollectorRecord);
 }
 
 export function getCollectorRecord(id, ownerUserId) {
@@ -1992,10 +2000,10 @@ export function listVideoBreakdownRecords(ownerUserId, limit = 50) {
   return database.prepare(`
     SELECT ${BREAKDOWN_COLUMNS}
     FROM video_breakdown_records
-    WHERE owner_user_id = ?
+    WHERE (? IS NULL OR owner_user_id = ?)
     ORDER BY updated_at DESC
     LIMIT ?
-  `).all(ownerUserId, safeLimit).map(mapBreakdownRecord);
+  `).all(ownerUserId, ownerUserId, safeLimit).map(mapBreakdownRecord);
 }
 
 export function getVideoBreakdownRecord(id, ownerUserId) {
@@ -2219,18 +2227,18 @@ export function listLongVideoProjects(ownerUserId, limit = 50) {
   return database.prepare(`
     SELECT ${LONG_VIDEO_COLUMNS}
     FROM long_video_projects
-    WHERE owner_user_id = ?
+    WHERE (? IS NULL OR owner_user_id = ?)
     ORDER BY updated_at DESC
     LIMIT ?
-  `).all(ownerUserId, safeLimit).map(publicLongVideoProject);
+  `).all(ownerUserId, ownerUserId, safeLimit).map(publicLongVideoProject);
 }
 
 export function getLongVideoProject(id, ownerUserId) {
   return publicLongVideoProject(database.prepare(`
     SELECT ${LONG_VIDEO_COLUMNS}
     FROM long_video_projects
-    WHERE id = ? AND owner_user_id = ?
-  `).get(id, ownerUserId));
+    WHERE id = ? AND (? IS NULL OR owner_user_id = ?)
+  `).get(id, ownerUserId, ownerUserId));
 }
 
 export function createLongVideoProject({ id = crypto.randomUUID(), ownerUserId, record = {} }) {
@@ -2323,9 +2331,9 @@ function normalizeKnowledgeMetadata(metadata, sourceDuration = null) {
 export function listKnowledgeEntries(ownerUserId, { status = null, limit = 100 } = {}) {
   const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
   const normalizedStatus = ["review", "approved", "reconsider", "rejected"].includes(status) ? status : null;
-  const rows = normalizedStatus
-    ? database.prepare(`SELECT ${KNOWLEDGE_COLUMNS} FROM knowledge_entries WHERE owner_user_id = ? AND status = ? ORDER BY updated_at DESC LIMIT ?`).all(ownerUserId, normalizedStatus, safeLimit)
-    : database.prepare(`SELECT ${KNOWLEDGE_COLUMNS} FROM knowledge_entries WHERE owner_user_id = ? ORDER BY updated_at DESC LIMIT ?`).all(ownerUserId, safeLimit);
+  const rows = database.prepare(`SELECT ${KNOWLEDGE_COLUMNS} FROM knowledge_entries
+    WHERE (? IS NULL OR owner_user_id = ?) AND (? IS NULL OR status = ?)
+    ORDER BY updated_at DESC LIMIT ?`).all(ownerUserId, ownerUserId, normalizedStatus, normalizedStatus, safeLimit);
   return rows.map(mapKnowledgeEntry);
 }
 
@@ -2889,9 +2897,9 @@ export function listDigitalHumanRecords(ownerUserId) {
   return database.prepare(`
     SELECT ${DIGITAL_HUMAN_RECORD_COLUMNS}
     FROM digital_human_records
-    WHERE owner_user_id = ?
+    WHERE (? IS NULL OR owner_user_id = ?)
     ORDER BY updated_at DESC
-  `).all(ownerUserId).map(mapDigitalHumanRecord);
+  `).all(ownerUserId, ownerUserId).map(mapDigitalHumanRecord);
 }
 
 export function getDigitalHumanRecord(id) {

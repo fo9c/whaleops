@@ -59,7 +59,7 @@ function normalizeProject(value = {}) {
   return next;
 }
 function safePayload(project) {
-  return JSON.parse(JSON.stringify(project, (key, value) => ["previewUrl", "file", "frame", "dataUrl"].includes(key) ? undefined : value));
+  return JSON.parse(JSON.stringify(project, (key, value) => ["previewUrl", "file", "frame", "dataUrl", "viewerReadOnly", "ownerDisplayName"].includes(key) ? undefined : value));
 }
 function statusLabel(project) {
   return ({ draft: "待识别", analyzing: "识别中", review: "待修改", ready: "待生成", submitting: "提交待确认", generating: "生成中", completed: "已完成", failed: "未完成" })[project.status] || "待继续";
@@ -125,14 +125,14 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   const navigationVersion = useRef(0);
   const deletedIds = useRef(new Set());
   const pricing = useCreditPricing();
-  const readOnly = turbo && hasSubmittedRemake(project);
+  const readOnly = Boolean(project?.viewerReadOnly) || (turbo && hasSubmittedRemake(project));
 
   function setCurrent(next) { current.current = next; setProject(next); }
   function remember(next) {
     setProjects(items => [next, ...items.filter(item => item.id !== next.id)].sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt)));
   }
   async function persist(next, create = false) {
-    if (deletedIds.current.has(next.id)) return next;
+    if (next.viewerReadOnly || deletedIds.current.has(next.id)) return next;
     const snapshot = normalizeProject({ ...next, updatedAt: new Date().toISOString() });
     if (current.current?.id === snapshot.id || create) setCurrent(snapshot);
     remember(snapshot);
@@ -169,7 +169,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     edit({ changes: { ...value.changes, [type]: { ...value.changes[type], ...patch } } });
   }
   async function withTask(label, callback, saveError = true) {
-    if (taskLock.current) return;
+    if (taskLock.current || current.current?.viewerReadOnly) return;
     taskLock.current = true; setBusy(label);
     try { await callback(); }
     catch (error) {
@@ -457,7 +457,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
       refreshing = true;
       try {
         for (const item of recordsRef.current.filter(entry => entry.status === "generating" && entry.videoRunId)) {
-          const value = await apiRequest(`/api/video-runs/${encodeURIComponent(item.videoRunId)}/refresh`, { method: "POST", timeoutMs: 20_000 }).catch(() => null);
+          const value = await apiRequest(`/api/video-runs/${encodeURIComponent(item.videoRunId)}${item.viewerReadOnly ? "" : "/refresh"}`, { method: item.viewerReadOnly ? "GET" : "POST", timeoutMs: 20_000 }).catch(() => null);
           if (disposed || !value) continue;
           if (current.current?.id === item.id) setRun(value);
           let patch;
@@ -465,7 +465,10 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
           else if (["FAILED", "CANCELED", "UNKNOWN", "SUBMIT_FAILED"].includes(value.taskStatus)) patch = { status: "failed", errorMessage: value.errorMessage || "视频任务未完成" };
           if (patch) {
             const latest = current.current?.id === item.id ? current.current : recordsRef.current.find(entry => entry.id === item.id);
-            if (latest?.videoRunId === item.videoRunId) await persist({ ...latest, ...patch }).catch(() => {});
+            if (latest?.videoRunId === item.videoRunId) {
+              if (latest.viewerReadOnly) { const updated = { ...latest, ...patch }; remember(updated); if (current.current?.id === item.id) setCurrent(updated); }
+              else await persist({ ...latest, ...patch }).catch(() => {});
+            }
           }
         }
       } finally { refreshing = false; }
@@ -474,7 +477,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     return () => { disposed = true; window.clearInterval(timer); };
   }, [pendingIds]);
   async function remove() {
-    if (!current.current || taskLock.current) return;
+    if (!current.current || current.current.viewerReadOnly || taskLock.current) return;
     ++navigationVersion.current;
     await withTask("正在删除记录", async () => {
       const value = current.current;
@@ -541,7 +544,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
       </footer>
     </aside>
     <article className="remake-output">
-      <header><div className="remake-output-heading"><span><Sparkles/></span><div><h2>{resultMode ? "同款视频" : readOnly ? (stage === 1 ? "原片识别过程" : "替换内容与分镜") : stage === 3 ? "最终提示词" : "仿制提示词"}</h2><p>{project?.analysis ? `${project.keyframeIds.length} 个镜头证据 · ${project.analysis.sections.length} 个主要片段` : readOnly ? "查看这条记录已归档的内容" : "等待原片识别结果"}</p></div></div><div className="remake-header-actions"><div className="remake-history" ref={historyRef}><button type="button" disabled={Boolean(busy)} aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}><History/>同款记录{projects.length ? <small>{projects.length}</small> : null}<ChevronDown/></button>{historyOpen && <div className="remake-history-menu"><button type="button" onClick={startNew}><Plus/>制作新同款</button>{loading ? <p>正在读取记录…</p> : !projects.length ? <p>上传原视频后自动保存记录</p> : projects.map(item => <button type="button" key={item.id} className={project?.id === item.id ? "active" : ""} onClick={() => loadRecord(item)}><Film/><span><b>{item.title}</b><small>{dateLabel(item.updatedAt || item.createdAt)} · {statusLabel(item)}</small></span></button>)}</div>}</div><button type="button" aria-label="删除同款记录" title="删除记录" disabled={!project || Boolean(busy)} onClick={() => setConfirmDelete(!confirmDelete)}><Trash2/></button></div></header>
+      <header><div className="remake-output-heading"><span><Sparkles/></span><div><h2>{resultMode ? "同款视频" : readOnly ? (stage === 1 ? "原片识别过程" : "替换内容与分镜") : stage === 3 ? "最终提示词" : "仿制提示词"}</h2><p>{project?.analysis ? `${project.keyframeIds.length} 个镜头证据 · ${project.analysis.sections.length} 个主要片段` : readOnly ? "查看这条记录已归档的内容" : "等待原片识别结果"}</p></div></div><div className="remake-header-actions"><div className="remake-history" ref={historyRef}><button type="button" disabled={Boolean(busy)} aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}><History/>同款记录{projects.length ? <small>{projects.length}</small> : null}<ChevronDown/></button>{historyOpen && <div className="remake-history-menu"><button type="button" onClick={startNew}><Plus/>制作新同款</button>{loading ? <p>正在读取记录…</p> : !projects.length ? <p>上传原视频后自动保存记录</p> : projects.map(item => <button type="button" key={item.id} className={project?.id === item.id ? "active" : ""} onClick={() => loadRecord(item)}><Film/><span><b>{item.title}</b><small>{item.ownerDisplayName ? `${item.ownerDisplayName} · ` : ""}{dateLabel(item.updatedAt || item.createdAt)} · {statusLabel(item)}</small></span></button>)}</div>}</div><button type="button" aria-label="删除同款记录" title="删除记录" disabled={!project || project.viewerReadOnly || Boolean(busy)} onClick={() => setConfirmDelete(!confirmDelete)}><Trash2/></button></div></header>
       {confirmDelete && project && <div className="remake-delete-confirm" role="alert"><p>删除“{project.title}”的制作记录和归档输入？生成作品会保留在资产库；已提交的模型任务不会因此取消。</p><div><button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(false)}>取消</button><button type="button" disabled={Boolean(busy)} onClick={remove}>{busy || "确认删除"}</button></div></div>}
       <div className="remake-result-scroll" ref={resultScrollRef}>
         {readOnly && stage !== 3 && <RemakeSavedEvidence project={project} stage={stage} onPreview={setTurboPreview}/>}

@@ -176,4 +176,85 @@ test("workspace conversations are isolated by the authenticated user session", a
   assert.equal(bobDeleteSharedAsset.response.status, 403);
   assert.equal(bobDeleteSharedAsset.payload.code, "OWNER_REQUIRED");
   assert.equal(store.getAsset(sharedAsset.id)?.ownerUserId, aliceCreated.payload.user.id);
+
+  // Default administrator history is cross-account; member privacy and the
+  // original owner of every row survive. All fixtures use this temporary DB.
+  const owners = ["admin", aliceCreated.payload.user.id, bobCreated.payload.user.id];
+  const fixtures = owners.map((ownerUserId, index) => {
+    const sourceLocalFile = `admin-history-${index}.mp4`;
+    fs.writeFileSync(path.join(store.storageInfo.longVideoDirectory, sourceLocalFile), sharedBytes);
+    fs.writeFileSync(path.join(store.storageInfo.audioInputsDirectory, sourceLocalFile), sharedBytes);
+    fs.writeFileSync(path.join(store.storageInfo.digitalHumanDirectory, `${index}.png`), sharedBytes);
+    const audio = store.saveAudioTranscriptionRun({ ownerUserId, providerKey: "test", model: "test", mode: "file", taskStatus: "completed", sourceName: sourceLocalFile, sourceLocalFile, sourceMimeType: "video/mp4", transcriptText: `owner ${index}` });
+    const project = store.createLongVideoProject({ ownerUserId, record: { title: `owner ${index}`, workflowType: "one-click-remake-turbo", source: { localFile: sourceLocalFile, mimeType: "video/mp4" }, materials: [{ id: "frame", localFile: sourceLocalFile, mimeType: "video/mp4" }] } });
+    const breakdown = store.saveVideoBreakdownRecord({ ownerUserId, stableKey: "same-video.mp4:123:456", sourceName: "same-video.mp4", transcript: `owner ${index}`, asrRunId: audio.id });
+    const knowledge = store.saveKnowledgeEntry({ ownerUserId, title: `owner ${index}`, sourceRecordId: breakdown.id });
+    const digital = store.createDigitalHumanRecord({ id: `digital-history-${index}`, ownerUserId, record: { title: `owner ${index}`, status: "storyboarding", storyboardPrompt: "identical prompt across users" } });
+    store.setDigitalHumanAvatar(digital.id, { localFile: `${index}.png`, mimeType: "image/png", byteSize: sharedBytes.length });
+    const assetId = String(index + 1).repeat(64);
+    fs.mkdirSync(path.join(dataDirectory, "collector-media"), { recursive: true });
+    fs.writeFileSync(path.join(dataDirectory, "collector-media", `${assetId}.mp4`), sharedBytes);
+    const collector = store.saveCollectorRecord({ ownerUserId, platform: "douyin", contentId: `video-${index}`, sourceUrl: "https://example.invalid/video", canonicalUrl: "https://example.invalid/video", result: { localAsset: { id: assetId, localUrl: `/api/collector/media/${assetId}`, mimeType: "video/mp4" } } });
+    return { ownerUserId, project, audio, breakdown, knowledge, digital, collector, assetId };
+  });
+  store.saveImageRun({ id: "admin-only-storyboard", ownerUserId: "admin", model: "test", prompt: "identical prompt across users", mode: "generate", protocol: "test", resultImages: ["https://example.invalid/storyboard.png"] });
+  const families = [
+    ["/api/conversations", "conversations"],
+    ["/api/long-video/projects", "projects"],
+    ["/api/video-breakdown/records", "records"],
+    ["/api/video-breakdown/knowledge", "entries"],
+    ["/api/digital-human-records", "records"],
+    ["/api/audio-transcription-runs", "runs"],
+    ["/api/collector/records", "records"],
+  ];
+  for (const [route, field] of families) {
+    const all = await jsonRequest(baseUrl, route, { cookie: adminCookie });
+    assert.equal(all.response.status, 200, route);
+    assert.ok(all.payload[field].some(item => item.ownerUserId === owners[1]), route);
+    assert.ok(all.payload[field].some(item => item.ownerUserId === owners[2]), route);
+    for (const item of all.payload[field]) {
+      assert.equal(item.viewerReadOnly, item.ownerUserId !== "admin", route);
+      assert.ok(item.ownerDisplayName, route);
+    }
+    const aliceOnly = await jsonRequest(baseUrl, route, { cookie: aliceCookie });
+    assert.equal(aliceOnly.response.status, 200, route);
+    assert.ok(aliceOnly.payload[field].length, route);
+    assert.ok(aliceOnly.payload[field].every(item => item.ownerUserId === owners[1] && !item.viewerReadOnly), route);
+    const bypass = await jsonRequest(baseUrl, `${route}?ownerUserId=all`, { cookie: aliceCookie });
+    assert.equal(bypass.response.status, 403, route);
+    const adminMe = await jsonRequest(baseUrl, `${route}?ownerUserId=me`, { cookie: adminCookie });
+    assert.ok(adminMe.payload[field].every(item => item.ownerUserId === "admin"), route);
+    const anonymous = await jsonRequest(baseUrl, route);
+    assert.equal(anonymous.response.status, 401, route);
+  }
+  // Same prompt must never reconcile a member's storyboard with admin's image.
+  assert.equal(store.getDigitalHumanRecord(fixtures[1].digital.id).status, "storyboarding");
+  const foreign = fixtures[2];
+  for (const route of [
+    `/api/long-video/projects/${foreign.project.id}/media/source`,
+    `/api/long-video/projects/${foreign.project.id}/media/frame`,
+    `/api/audio-transcription-runs/${foreign.audio.id}/media`,
+    `/api/digital-human-records/${foreign.digital.id}/avatar`,
+    `/api/collector/media/${foreign.assetId}`,
+  ]) {
+    const adminMedia = await fetch(`${baseUrl}${route}`, { headers: { cookie: adminCookie } });
+    assert.equal(adminMedia.status, 200, route);
+    assert.deepEqual(Buffer.from(await adminMedia.arrayBuffer()), sharedBytes);
+    const memberMedia = await fetch(`${baseUrl}${route}`, { headers: { cookie: aliceCookie } });
+    assert.ok([403, 404].includes(memberMedia.status), route);
+    await memberMedia.arrayBuffer();
+  }
+  const originalProject = store.getLongVideoProject(foreign.project.id, foreign.ownerUserId);
+  for (const method of ["PUT", "DELETE"]) {
+    const denied = await jsonRequest(baseUrl, `/api/long-video/projects/${foreign.project.id}`, { cookie: adminCookie, method, body: method === "PUT" ? { title: "must not overwrite" } : null });
+    assert.equal(denied.response.status, 404);
+  }
+  assert.deepEqual(store.getLongVideoProject(foreign.project.id, foreign.ownerUserId), originalProject);
+  const adminConversation = await jsonRequest(baseUrl, `/api/conversations/${bobConversation.id}`, { cookie: adminCookie });
+  assert.equal(adminConversation.response.status, 200);
+  assert.equal(adminConversation.payload.viewerReadOnly, true);
+  const continueOther = await jsonRequest(baseUrl, "/api/chat/stream", { cookie: adminCookie, method: "POST", body: { conversationId: bobConversation.id, prompt: "must not reach a model" } });
+  assert.equal(continueOther.response.status, 403);
+  assert.equal(continueOther.payload.code, "OWNER_REQUIRED");
+  assert.equal(store.getConversation(bobConversation.id).messages.length, 2);
 });

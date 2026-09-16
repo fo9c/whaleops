@@ -31,6 +31,7 @@ import {
   createDeviceBoundUser,
   bindDeviceIdentity,
   collectorAssetReferenceCount,
+  collectorRecordsForMedia,
   createMaterial,
   deleteConversation,
   deleteCollectorRecord,
@@ -776,17 +777,32 @@ function requireExistingRecord(record, label = "记录") {
   return record;
 }
 
-function conversationOwnerUserId(context, url) {
+// Only authenticated administrator reads may omit the owner predicate. Writes
+// continue to use the actor's id / the existing mutation authorization rules.
+function historyOwnerUserId(context, url) {
   const requested = String(url.searchParams.get("ownerUserId") || url.searchParams.get("userId") || "").trim();
-  if (!requested || requested === "me" || requested === context.session.user.id) return context.session.user.id;
+  if (!requested) return context.session.user.role === "admin" ? null : context.session.user.id;
+  if (requested === "me" || requested === context.session.user.id) return context.session.user.id;
+  if (requested === "all" && context.session.user.role === "admin") return null;
   if (context.session.user.role === "admin") return requested;
-  throw apiError("无权读取其他用户的对话", 403, "OWNER_REQUIRED");
+  throw apiError("无权读取其他用户的记录", 403, "OWNER_REQUIRED");
+}
+
+function historyRecordView(context, record) {
+  if (!record) return record;
+  return {
+    ...record,
+    ownerDisplayName: getAppUser(record.ownerUserId)?.displayName || (record.ownerUserId ? `历史账号 ${record.ownerUserId.slice(0, 8)}` : "历史账号"),
+    viewerReadOnly: record.ownerUserId !== context.session.user.id,
+  };
 }
 
 function requireConversationWriteAccess(context, conversationId) {
   const id = String(conversationId || "").trim();
   if (!id) return null;
-  return requireOwnedRecord(context, getConversation(id), "对话");
+  const record = requireExistingRecord(getConversation(id), "对话");
+  if (record.ownerUserId !== context.session.user.id) throw apiError("不能续写其他用户的对话，请新建对话", 403, "OWNER_REQUIRED");
+  return record;
 }
 
 function sanitizeDigitalHumanRecord(input, id) {
@@ -836,7 +852,7 @@ function digitalHumanStoryboardUrl(asset) {
 }
 
 function reconcileDigitalHumanStoryboards(ownerUserId, records) {
-  const pending = records.filter((record) => record.status === "storyboarding" && record.storyboardPrompt);
+  const pending = records.filter((record) => record.ownerUserId === ownerUserId && record.status === "storyboarding" && record.storyboardPrompt);
   if (!pending.length) return records;
   const imageRuns = listImageRuns(ownerUserId);
   return records.map((record) => {
@@ -3953,16 +3969,16 @@ export async function handleApi(request, response) {
 
     if (request.method === "GET" && url.pathname === "/api/collector/records") {
       return json(response, 200, {
-        records: listCollectorRecords(context.session.user.id, url.searchParams.get("limit") || 50),
+        records: listCollectorRecords(historyOwnerUserId(context, url), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)),
       });
     }
 
     if (request.method === "GET" && url.pathname === "/api/video-breakdown/records") {
-      return json(response, 200, { records: listVideoBreakdownRecords(context.session.user.id, url.searchParams.get("limit") || 50) });
+      return json(response, 200, { records: listVideoBreakdownRecords(historyOwnerUserId(context, url), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)) });
     }
 
     if (request.method === "GET" && url.pathname === "/api/long-video/projects") {
-      return json(response, 200, { projects: listLongVideoProjects(context.session.user.id, url.searchParams.get("limit") || 50) });
+      return json(response, 200, { projects: listLongVideoProjects(historyOwnerUserId(context, url), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)) });
     }
 
     if (request.method === "POST" && url.pathname === "/api/long-video/projects") {
@@ -4020,7 +4036,7 @@ export async function handleApi(request, response) {
 
     const longVideoMediaMatch = url.pathname.match(/^\/api\/long-video\/projects\/([^/]+)\/media\/([^/]+)$/);
     if (request.method === "GET" && longVideoMediaMatch) {
-      const project = requireOwnedRecord(context, getLongVideoProject(decodeURIComponent(longVideoMediaMatch[1]), context.session.user.id), "制作记录");
+      const project = requireOwnedRecord(context, getLongVideoProject(decodeURIComponent(longVideoMediaMatch[1]), historyOwnerUserId(context, url)), "制作记录");
       const mediaId = decodeURIComponent(longVideoMediaMatch[2]);
       const media = mediaId === "source"
         ? project.source
@@ -4099,10 +4115,10 @@ export async function handleApi(request, response) {
 
     if (request.method === "GET" && url.pathname === "/api/video-breakdown/knowledge") {
       return json(response, 200, {
-        entries: listKnowledgeEntries(context.session.user.id, {
+        entries: listKnowledgeEntries(historyOwnerUserId(context, url), {
           status: url.searchParams.get("status") || null,
           limit: url.searchParams.get("limit") || 100,
-        }),
+        }).map(record => historyRecordView(context, record)),
       });
     }
 
@@ -4222,15 +4238,23 @@ export async function handleApi(request, response) {
 
     if (request.method === "GET" && /^\/api\/collector\/media\/[a-f0-9]{64}$/.test(url.pathname)) {
       const id = url.pathname.split("/").pop();
-      const media = webDataCollector.mediaForOwner(context.session.user.id, id)
+      let media = webDataCollector.mediaForOwner(context.session.user.id, id)
         || xiaohongshuWebCollector.mediaForOwner(context.session.user.id, id);
+      const mediaRecords = collectorRecordsForMedia(id, historyOwnerUserId(context, url));
+      if (!media && context.session.user.role === "admin") {
+        for (const record of mediaRecords) {
+          media = webDataCollector.mediaForOwner(record.ownerUserId, id)
+            || xiaohongshuWebCollector.mediaForOwner(record.ownerUserId, id);
+          if (media) break;
+        }
+      }
       // Electron archives the same verified bytes in its app-local collector
       // directory and historically returned a `yingyan-media://` URL. Map
       // that asset to the authenticated API only when the current user's
       // persisted record owns the exact asset id; never expose the bare media
       // directory or accept a caller-supplied path.
       const desktopRecord = !media
-        ? listCollectorRecords(context.session.user.id, 100).find((record) => (
+        ? mediaRecords.find((record) => (
           [record.result?.localAsset, record.result?.downloadAsset].some((asset) => (
             new RegExp(`^(?:yingyan-media://asset/${id}\\.(?:mp4|webm|mov)|/api/collector/media/${id})$`).test(String(asset?.localUrl || ""))
           ))
@@ -4387,7 +4411,7 @@ export async function handleApi(request, response) {
       return json(response, 200, publicAudioToolTemplate(provider, catalog));
     }
     if (request.method === "GET" && url.pathname === "/api/conversations") {
-      return json(response, 200, { conversations: listConversations(conversationOwnerUserId(context, url)) });
+      return json(response, 200, { conversations: listConversations(historyOwnerUserId(context, url)).map(record => historyRecordView(context, record)) });
     }
     if (request.method === "GET" && url.pathname === "/api/image-runs") {
       const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
@@ -4405,7 +4429,7 @@ export async function handleApi(request, response) {
       return json(response, 200, { runs: listVideoRuns(ownerUserId || null).map(publicVideoRun) });
     }
     if (request.method === "GET" && url.pathname === "/api/audio-transcription-runs") {
-      return json(response, 200, { runs: listAudioTranscriptionRuns(context.session.user.id).map(publicAudioTranscriptionRun) });
+      return json(response, 200, { runs: listAudioTranscriptionRuns(historyOwnerUserId(context, url)).map(publicAudioTranscriptionRun).map(record => historyRecordView(context, record)) });
     }
     if (request.method === "GET" && /^\/api\/audio-transcription-runs\/[^/]+\/media$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/")[3]);
@@ -4418,15 +4442,15 @@ export async function handleApi(request, response) {
     if (request.method === "GET" && /^\/api\/audio-transcription-runs\/[^/]+$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").pop());
       const run = requireOwnedRecord(context, getAudioTranscriptionRun(id), "音频转写记录");
-      return json(response, 200, publicAudioTranscriptionRun(run));
+      return json(response, 200, historyRecordView(context, publicAudioTranscriptionRun(run)));
     }
     if (request.method === "GET" && url.pathname === "/api/digital-human-records") {
       const records = reconcileDigitalHumanStoryboards(
         context.session.user.id,
-        listDigitalHumanRecords(context.session.user.id),
+        listDigitalHumanRecords(historyOwnerUserId(context, url)),
       );
       return json(response, 200, {
-        records: records.map(publicDigitalHumanRecord),
+        records: records.map(publicDigitalHumanRecord).map(record => historyRecordView(context, record)),
       });
     }
     if (request.method === "GET" && url.pathname === "/api/assets") {
@@ -5346,7 +5370,7 @@ export async function handleApi(request, response) {
     }
     if (request.method === "GET" && url.pathname.startsWith("/api/conversations/")) {
       const conversation = requireOwnedRecord(context, getConversation(decodeURIComponent(url.pathname.split("/").pop())), "对话");
-      return json(response, 200, conversation);
+      return json(response, 200, historyRecordView(context, conversation));
     }
     if (request.method === "POST" && url.pathname === "/api/chat/stream") {
       let body = {};

@@ -494,7 +494,7 @@ function RecordRail({ records, selectedRecordId, loading, onSelect }) {
                 </span>
                 <span className="data-record-copy">
                   <b title={item.title}>{item.title}</b>
-                  <small>{item.author.nickname} · {formatDate(record.updatedAt, true)}</small>
+                  <small>{record.ownerDisplayName ? `${record.ownerDisplayName} · ` : ""}{item.author.nickname} · {formatDate(record.updatedAt, true)}</small>
                 </span>
               </button>;
             })}
@@ -565,7 +565,7 @@ function VideoResult({ result, onDownload, downloading, onDelete, deleting }) {
           {downloading ? <LoaderCircle className="data-spinner" /> : <Download />}
           {downloading ? "正在保存" : "下载视频"}
         </button>
-        <button type="button" className="danger" disabled={deleting || downloading} onClick={onDelete}>
+        <button type="button" className="danger" disabled={deleting || downloading || !onDelete} onClick={onDelete}>
           {deleting ? <LoaderCircle className="data-spinner" /> : <Trash2 />}
           {deleting ? "删除中" : "删除记录"}
         </button>
@@ -993,7 +993,7 @@ function readBreakdownStorage(key, fallback = []) {
 }
 
 function writeBreakdownStorage(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+  try { localStorage.setItem(key, JSON.stringify(Array.isArray(value) ? value.filter(item => !item?.viewerReadOnly) : value)); } catch {}
 }
 
 function openBreakdownMediaDb() {
@@ -1239,6 +1239,12 @@ function breakdownRecordTimestamp(record) {
 }
 
 function mergeBreakdownThumbnails(records, localRecords) {
+  // The same upload may belong to several accounts. Never merge foreign
+  // histories into the administrator's local editable draft by stableKey.
+  if (records?.some(item => item?.viewerReadOnly)) return [
+    ...records.filter(item => item?.viewerReadOnly),
+    ...mergeBreakdownThumbnails(records.filter(item => !item?.viewerReadOnly), localRecords?.filter(item => !item?.viewerReadOnly)),
+  ];
   const serverRecords = Array.isArray(records) ? records.filter(Boolean) : [];
   const localItems = Array.isArray(localRecords) ? localRecords.filter(Boolean) : [];
   const grouped = new Map();
@@ -1643,10 +1649,10 @@ function VideoBreakdown({ notify, currentUser }) {
   ownerKeyRef.current = ownerKey;
 
   function markBreakdownLifecycle(record, lifecycle, analysisToken) {
-    if (!record || analysisToken !== analysisTokenRef.current || ownerKeyRef.current !== ownerKey) return null;
-    const current = historyRef.current.find((item) => item.id === record.id || item.stableKey === record.stableKey) || record;
+    if (!record || record.viewerReadOnly || analysisToken !== analysisTokenRef.current || ownerKeyRef.current !== ownerKey) return null;
+    const current = historyRef.current.find((item) => !item.viewerReadOnly && (item.id === record.id || item.stableKey === record.stableKey)) || record;
     const nextRecord = { ...current, ...lifecycle, updatedAt: new Date().toISOString() };
-    const next = [nextRecord, ...historyRef.current.filter((item) => item.id !== nextRecord.id && item.stableKey !== nextRecord.stableKey)].slice(0, 100);
+    const next = [nextRecord, ...historyRef.current.filter((item) => item.viewerReadOnly || (item.id !== nextRecord.id && item.stableKey !== nextRecord.stableKey))].slice(0, 100);
     historyRef.current = next;
     setHistory(next);
     writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, next);
@@ -1731,7 +1737,7 @@ function VideoBreakdown({ notify, currentUser }) {
     if (analysisToken !== analysisTokenRef.current || stableKey !== fileKeyRef.current) return false;
     segmentsRef.current = nextSegments;
     setSegments(nextSegments);
-    const nextHistory = historyRef.current.map((item) => item.stableKey === stableKey ? { ...item, segments: nextSegments } : item);
+    const nextHistory = historyRef.current.map((item) => (item.id === selectedHistoryId || (!selectedHistoryId && !item.viewerReadOnly && item.stableKey === stableKey)) ? { ...item, segments: nextSegments } : item);
     historyRef.current = nextHistory;
     setHistory(nextHistory);
     writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, nextHistory);
@@ -1770,6 +1776,7 @@ function VideoBreakdown({ notify, currentUser }) {
   // archived source video is restored first; only then do we start the normal
   // polling/summary effects with the current analysis generation token.
   async function restorePendingAsr(record, analysisToken) {
+    if (record?.viewerReadOnly) return null;
     const stage = breakdownRecordStage(record);
     const runId = String(record?.asrRunId || "").trim();
     if (!runId || !BREAKDOWN_PENDING_STAGES.has(stage)) return null;
@@ -1917,9 +1924,9 @@ function VideoBreakdown({ notify, currentUser }) {
         // idempotent. Also push a newer local snapshot back to the server;
         // otherwise an offline section edit would appear locally but
         // remain stale on the next device.
-        const serverByRecordKey = new Map(serverRecords.map((item) => [item?.stableKey, item]));
+        const serverByRecordKey = new Map(serverRecords.filter(item => !item.viewerReadOnly).map((item) => [item?.stableKey, item]));
         const recordsToSync = localRecords.filter((item) => {
-          if (!item?.stableKey) return false;
+          if (!item?.stableKey || item.viewerReadOnly) return false;
           const remote = serverByRecordKey.get(item.stableKey);
           return !remote || breakdownRecordTimestamp(item) > breakdownRecordTimestamp(remote);
         });
@@ -1931,7 +1938,7 @@ function VideoBreakdown({ notify, currentUser }) {
           );
           migrationRateLimited ||= migration.rateLimited;
           const syncedKeys = new Set(migration.items.map((item) => item?.stableKey));
-          serverRecords = [...migration.items, ...serverRecords.filter((item) => !syncedKeys.has(item?.stableKey))];
+          serverRecords = [...migration.items, ...serverRecords.filter((item) => item.viewerReadOnly || !syncedKeys.has(item?.stableKey))];
         }
 
         const mergedRecords = mergeBreakdownThumbnails(serverRecords, localRecords)
@@ -1966,7 +1973,7 @@ function VideoBreakdown({ notify, currentUser }) {
           metadataKeyRef.current = latest.stableKey || "";
           const restoreAnalysisToken = analysisTokenRef.current;
           void restorePendingAsr(latest, restoreAnalysisToken);
-          if (!BREAKDOWN_PENDING_STAGES.has(breakdownRecordStage(latest)) || !latest.asrRunId) void restoreCachedVideo(latest);
+          if (latest.viewerReadOnly || !BREAKDOWN_PENDING_STAGES.has(breakdownRecordStage(latest)) || !latest.asrRunId) void restoreCachedVideo(latest);
         }
         writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, mergeBreakdownThumbnails(mergedRecords, localRecords));
         setPersistenceState(migrationRateLimited ? "degraded" : "server");
@@ -2004,7 +2011,7 @@ function VideoBreakdown({ notify, currentUser }) {
           metadataKeyRef.current = latest.stableKey || "";
           const restoreAnalysisToken = analysisTokenRef.current;
           void restorePendingAsr(latest, restoreAnalysisToken);
-          if (!BREAKDOWN_PENDING_STAGES.has(breakdownRecordStage(latest)) || !latest.asrRunId) void restoreCachedVideo(latest);
+          if (latest.viewerReadOnly || !BREAKDOWN_PENDING_STAGES.has(breakdownRecordStage(latest)) || !latest.asrRunId) void restoreCachedVideo(latest);
         }
       }
     })();
@@ -2178,7 +2185,7 @@ function VideoBreakdown({ notify, currentUser }) {
   }
 
   function persistRecord(record, { quiet = false, select = true, analysisToken = null } = {}) {
-    if (!record) return Promise.resolve(null);
+    if (!record || record.viewerReadOnly) return Promise.resolve(null);
     const recordOwnerKey = ownerKey;
     const operation = async () => {
       if (ownerKeyRef.current !== recordOwnerKey) return null;
@@ -2192,7 +2199,7 @@ function VideoBreakdown({ notify, currentUser }) {
         // on tab close) restore the stale title/summary.  The durable server
         // id and stable key still win when a legacy client supplied a local
         // id that the server had to replace.
-        const currentLocal = historyRef.current.find((item) => item.id === localRecord.id || item.stableKey === localRecord.stableKey);
+        const currentLocal = historyRef.current.find((item) => !item.viewerReadOnly && (item.id === localRecord.id || item.stableKey === localRecord.stableKey));
         const localSnapshot = currentLocal && breakdownRecordTimestamp(currentLocal) >= breakdownRecordTimestamp(localRecord)
           ? currentLocal
           : localRecord;
@@ -2218,7 +2225,7 @@ function VideoBreakdown({ notify, currentUser }) {
         const tokenStillCurrent = ownerKeyRef.current === recordOwnerKey
           && (analysisToken == null || analysisToken === analysisTokenRef.current);
         if (!tokenStillCurrent) return persisted;
-        const next = [persisted, ...historyRef.current.filter((item) => item.id !== persisted.id && item.stableKey !== persisted.stableKey)].slice(0, 100);
+        const next = [persisted, ...historyRef.current.filter((item) => item.viewerReadOnly || (item.id !== persisted.id && item.stableKey !== persisted.stableKey))].slice(0, 100);
         historyRef.current = next;
         setHistory(next);
         writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, next);
@@ -2260,12 +2267,13 @@ function VideoBreakdown({ notify, currentUser }) {
   }
 
   async function persistAnalysisRecord(nextSegments, nextTranscript, nextTranscriptSource = "none", factsOverride = null, analysisToken = analysisTokenRef.current, transcriptSegmentsOverride = null, lifecycle = {}, modelInsightsOverride = undefined) {
+    if (historyRef.current.find(item => item.id === selectedHistoryId)?.viewerReadOnly) return null;
     const recordFacts = factsOverride || factsRef.current || facts;
     const currentFile = fileRef.current;
     if (!currentFile || !recordFacts) return;
     if (analysisToken !== analysisTokenRef.current) return null;
     const stableKey = breakdownStableKey(currentFile);
-    const existing = historyRef.current.find((item) => item.stableKey === stableKey);
+    const existing = historyRef.current.find((item) => !item.viewerReadOnly && item.stableKey === stableKey);
     const normalizedTranscriptSegments = normalizeTranscriptSegments(
       Array.isArray(transcriptSegmentsOverride)
         ? transcriptSegmentsOverride
@@ -2316,7 +2324,7 @@ function VideoBreakdown({ notify, currentUser }) {
       asrRunId: lifecycleValue("asrRunId", null),
     };
     void cacheBreakdownFrames(mediaKey(stableKey), nextSegments);
-    const next = [record, ...historyRef.current.filter((item) => item.id !== record.id && item.stableKey !== stableKey)].slice(0, 100);
+    const next = [record, ...historyRef.current.filter((item) => item.viewerReadOnly || (item.id !== record.id && item.stableKey !== stableKey))].slice(0, 100);
     historyRef.current = next;
     setHistory(next);
     writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, next);
@@ -2357,7 +2365,7 @@ function VideoBreakdown({ notify, currentUser }) {
     setSelectedHistoryId(record.id);
     setAnalysisStage(breakdownRecordStage(record));
     setAnalysisError("");
-    if (BREAKDOWN_PENDING_STAGES.has(breakdownRecordStage(record)) && record.asrRunId) {
+    if (!record.viewerReadOnly && BREAKDOWN_PENDING_STAGES.has(breakdownRecordStage(record)) && record.asrRunId) {
       void restorePendingAsr(record, nextAnalysisToken);
     } else {
       void restoreCachedVideo(record);
@@ -2367,7 +2375,7 @@ function VideoBreakdown({ notify, currentUser }) {
 
   async function deleteCurrentRecord() {
     const record = historyRef.current.find((item) => item.id === selectedHistoryId);
-    if (!record || deletingRecord) return;
+    if (!record || record.viewerReadOnly || deletingRecord) return;
     if (!window.confirm(`确定删除“${record.sourceName || "这条拆解记录"}”？该记录及本地缓存的原视频将一并删除。`)) return;
     setDeletingRecord(true);
     analysisTokenRef.current += 1;
@@ -2505,6 +2513,7 @@ function VideoBreakdown({ notify, currentUser }) {
   }
 
   async function startAiBreakdown() {
+    if (historyRef.current.find(item => item.id === selectedHistoryId)?.viewerReadOnly) return;
     const currentFile = fileRef.current;
     const currentVideo = videoRef.current;
     if (!currentFile || !facts || !currentVideo || scanning || ["uploading", "transcribing", "summarizing", "analyzing"].includes(analysisStage)) return;
@@ -2777,7 +2786,7 @@ function VideoBreakdown({ notify, currentUser }) {
         <input ref={inputRef} className="sr-only" type="file" accept="video/*" onChange={(event) => { chooseFile(event.target.files?.[0]); event.target.value = ""; }}/>
         {file && source && <button type="button" className="breakdown-reupload" disabled={analysisBusy} onClick={() => inputRef.current?.click()}><RefreshCw/>重新上传</button>}
         {facts && <dl className="breakdown-facts"><div><dt>时长</dt><dd>{breakdownClock(facts.duration)}</dd></div><div><dt>原始尺寸</dt><dd>{facts.width} × {facts.height}</dd></div><div><dt>关键帧</dt><dd>{scanning ? `${scanProgress}%` : segments.length ? `${segments.filter((item) => item.thumbnail).length} 张` : "待解析"}</dd></div></dl>}
-        <button type="button" className="data-ai-breakdown-button" disabled={!file || !facts || analysisBusy} onClick={startAiBreakdown}>{analysisBusy && !scanning ? <LoaderCircle className="data-spinner"/> : <Sparkles/>}<span className="submit-credit-label"><b>{scanning ? `正在提取关键帧 ${scanProgress}%` : analysisButtonLabel}</b>{provider?.hasApiKey && <CreditCostGroup items={[{ action: "model.audio.transcribe", details: { model: estimatedAsrModel.id, durationMs: facts ? facts.duration * 1000 : 0 } }, { action: "model.text.generate", details: { model: provider?.defaultModel || "qwen3.8-flash" } }]}/>}</span></button>
+        <button type="button" className="data-ai-breakdown-button" disabled={!file || !facts || analysisBusy || selectedHistoryRecord?.viewerReadOnly} onClick={startAiBreakdown}>{analysisBusy && !scanning ? <LoaderCircle className="data-spinner"/> : <Sparkles/>}<span className="submit-credit-label"><b>{selectedHistoryRecord?.viewerReadOnly ? "他人记录 · 只读查看" : scanning ? `正在提取关键帧 ${scanProgress}%` : analysisButtonLabel}</b>{provider?.hasApiKey && <CreditCostGroup items={[{ action: "model.audio.transcribe", details: { model: estimatedAsrModel.id, durationMs: facts ? facts.duration * 1000 : 0 } }, { action: "model.text.generate", details: { model: provider?.defaultModel || "qwen3.8-flash" } }]}/>}</span></button>
         {analysisError && <p className="breakdown-analysis-error"><AlertCircle/>{analysisError}</p>}
       </section>
     </aside>
@@ -2788,9 +2797,9 @@ function VideoBreakdown({ notify, currentUser }) {
           {segments.length > 0 && <b>{analysisStage === "ready" ? "拆解已完成" : analysisStage === "failed" ? "分析失败，可重试" : "解析中"}</b>}
           {history.length > 0 && <details className="breakdown-history-menu">
             <summary><History/><span>拆解记录</span><small>{history.length}</small><ChevronDown/></summary>
-            <nav aria-label="爆款视频拆解记录">{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={(event) => { openHistory(record); event.currentTarget.closest("details")?.removeAttribute("open"); }}><b title={record.sourceName}>{record.sourceName}</b><small>{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</nav>
+            <nav aria-label="爆款视频拆解记录">{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={(event) => { openHistory(record); event.currentTarget.closest("details")?.removeAttribute("open"); }}><b title={record.sourceName}>{record.sourceName}</b><small>{record.ownerDisplayName ? `${record.ownerDisplayName} · ` : ""}{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</nav>
           </details>}
-          {selectedHistoryRecord && <button type="button" className="breakdown-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}
+          {selectedHistoryRecord && !selectedHistoryRecord.viewerReadOnly && <button type="button" className="breakdown-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}
         </div>
       </header>
       {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>{file ? "视频已准备" : "等待视频素材"}</h3><p>{file ? "上传不会自动切分画面。点击左侧“AI 深度解析”后，系统才会统一进行关键帧提取、带时间戳口播识别与语义板块分析。" : "上传一个本地视频，系统只会读取基础时长与画面尺寸。"}</p></div> : <div className="breakdown-result-scroll">
@@ -3283,6 +3292,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
     const recordIndex = records.findIndex(record => record.id === selectedRecordId);
     if (recordIndex < 0 || deleting) return;
     const record = records[recordIndex];
+    if (record.viewerReadOnly) return;
     const title = normalizedResult(record.result, targetFromRecord(record), record.sourceUrl).title || "这条视频";
     setDeleteDialog({ recordId: record.id, title, error: "" });
   };
@@ -3295,6 +3305,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
       return;
     }
     const record = records[recordIndex];
+    if (record.viewerReadOnly) return;
     setDeleting(true);
     setDeleteDialog(previous => previous ? { ...previous, error: "" } : previous);
     try {
@@ -3409,7 +3420,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
         {status === "idle" && <EmptyResult />}
         {processing && <ProgressResult status={status} platformLabel={(parsedTarget || recognition).platformLabel} />}
         {status === "error" && <ErrorResult error={error} retry={runExtraction} />}
-        {status === "result" && result && <VideoResult result={result} onDownload={downloadVideo} downloading={downloading} onDelete={requestDeleteSelectedRecord} deleting={deleting} />}
+        {status === "result" && result && <VideoResult result={result} onDownload={downloadVideo} downloading={downloading} onDelete={records.find(item => item.id === selectedRecordId)?.viewerReadOnly ? null : requestDeleteSelectedRecord} deleting={deleting} />}
       </div>
     </section>
 

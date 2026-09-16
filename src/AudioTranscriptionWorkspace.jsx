@@ -178,7 +178,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
     Promise.all([
       getProvider(),
       apiRequest("/api/tool-templates/audio-transcription"),
-      apiRequest("/api/audio-transcription-runs?ownerUserId=me").catch(() => ({ runs: [] })),
+      apiRequest("/api/audio-transcription-runs").catch(() => ({ runs: [] })),
     ]).then(([providerData, templateData, history]) => {
       const nextTemplate = templateData?.tool ? templateData : FALLBACK_TEMPLATE;
       setProvider(providerData);
@@ -230,8 +230,8 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
     const refresh = async () => {
       const results = await Promise.all(pending.map(async (run) => {
         try {
-          const result = await apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(run.id)}/refresh`, { method: "POST" });
-          return { runId: run.id, run: result.run, error: null };
+          const result = await apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(run.id)}${run.viewerReadOnly ? "" : "/refresh"}`, { method: run.viewerReadOnly ? "GET" : "POST" });
+          return { runId: run.id, run: run.viewerReadOnly ? result : result.run, error: null };
         } catch (error) {
           return { runId: run.id, run: null, error: error.message };
         }
@@ -412,7 +412,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
   }
 
   async function removeRun() {
-    if (!selectedRun) return;
+    if (!selectedRun || selectedRun.viewerReadOnly) return;
     if (!window.confirm(`确定删除“${selectedRun.sourceName}”的转写记录吗？\n本地归档的源文件也会删除。`)) return;
     try {
       await apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(selectedRun.id)}`, { method: "DELETE" });
@@ -480,8 +480,8 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
     </aside>
 
     <section className="audio-result-panel">
-      <header className="audio-result-head"><div><h2>音频识别结果</h2><small>{runs.length} 条本地记录</small></div><button type="button" disabled={!selectedRun} onClick={removeRun}><Trash2/>删除记录</button></header>
-      {runs.length > 0 && <div className="audio-history-strip"><span><Clock3/>识别记录</span><div>{runs.slice(0, 8).map((run) => <button type="button" className={selectedRun?.id === run.id ? "active" : ""} key={run.id} onClick={() => setSelectedRun(run)}><b>{run.sourceName}</b><small>{run.model} · {formatDate(run.createdAt)}</small></button>)}</div></div>}
+      <header className="audio-result-head"><div><h2>音频识别结果</h2><small>{runs.length} 条本地记录</small></div><button type="button" disabled={!selectedRun || selectedRun.viewerReadOnly} onClick={removeRun}><Trash2/>删除记录</button></header>
+      {runs.length > 0 && <div className="audio-history-strip"><span><Clock3/>识别记录</span><div>{runs.map((run) => <button type="button" className={selectedRun?.id === run.id ? "active" : ""} key={run.id} onClick={() => setSelectedRun(run)}><b>{run.sourceName}</b><small>{run.ownerDisplayName ? `${run.ownerDisplayName} · ` : ""}{run.model} · {formatDate(run.createdAt)}</small></button>)}</div></div>}
       <div className="audio-result-scroll">
         {realtimeSession ? <div className="audio-live-result"><span className="audio-live-pulse"><Radio/></span><p><b>实时听写中</b><small>{model} · {formatDuration(realtimeSeconds * 1000)}</small></p><div>{realtimeTranscript || "正在聆听…"}</div></div> : submitting ? <div className="audio-processing"><span><LoaderCircle className="rotating"/></span><h3>正在处理音频</h3><p>文件会先安全归档；长音频任务提交后将在后台持续查询真实进度。</p></div> : selectedRun ? <article className={`audio-transcript-result ${selectedRun.taskStatus}`}>
           <header><div><span>{selectedRun.taskStatus === "completed" ? <CircleCheck/> : ["queued", "running"].includes(selectedRun.taskStatus) ? <LoaderCircle className="rotating"/> : <CircleHelp/>}</span><p><b>{statusLabel(selectedRun.taskStatus)}</b><small>{selectedRun.sourceName} · {formatDuration(selectedRun.sourceDurationMs)}</small></p></div>{selectedRun.transcriptText && <button type="button" onClick={() => { navigator.clipboard.writeText(selectedRun.transcriptText); notify("识别文本已复制"); }}><Copy/>复制文本</button>}</header>
