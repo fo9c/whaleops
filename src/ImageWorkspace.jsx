@@ -34,6 +34,7 @@ import { getStandardCharacterSource, STANDARD_CHARACTER_CATALOG } from "./Collec
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost } from "./credit-preview.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
+import { ModelResultHeader } from "./ModelResultHeader.jsx";
 
 const GENERATED_IMAGE_DRAG_TYPE = "application/x-yingyan-generated-image";
 const IMAGE_PENDING_STORAGE_KEY = "yingyan.image.pending-generations";
@@ -881,7 +882,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     }
   }
 
-  return <div className="text-tool-layout developer-playground image-playground">
+  return <div className="text-tool-layout developer-playground image-playground model-tool-workspace">
     <aside className="text-input-panel">
       <nav className="text-input-stage-tabs" aria-label="图像调用配置阶段">
         <button type="button" className={inputStage === "basic" ? "active" : ""} onClick={() => setInputStage("basic")}><span>1</span>基础参数</button>
@@ -996,10 +997,10 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     </aside>
 
     <section className="text-conversation-panel image-result-panel">
-      <header className="text-conversation-head developer-head image-history-head">
-        <div className="developer-head-main image-history-heading"><h2>历史生成作品</h2><small>{assets.length} 张图像 · {runs.length} 次调用{runningGenerations.length ? ` · ${runningGenerations.length} 项制作中` : ""}</small></div>
-        <div className="developer-head-actions image-history-actions"><div className="image-view-switcher" role="group" aria-label="作品查看方式"><button type="button" className={galleryView === "grid" ? "active" : ""} aria-pressed={galleryView === "grid"} onClick={() => setGalleryView("grid")}><Grid2X2/>四宫格</button><button type="button" className={galleryView === "list" ? "active" : ""} aria-pressed={galleryView === "list"} onClick={() => setGalleryView("list")}><List/>列表</button></div><button type="button" className="asset-library-link" onClick={openAssets}><FolderArchive/>资产库</button></div>
-      </header>
+      <ModelResultHeader title="图像记录" summary={`${assets.length} 张图像 · ${runs.length} 次调用${runningGenerations.length ? ` · ${runningGenerations.length} 项制作中` : ""}`}>
+        <div className="image-view-switcher" role="group" aria-label="作品查看方式"><button type="button" aria-label="四宫格" title="四宫格" className={galleryView === "grid" ? "active" : ""} aria-pressed={galleryView === "grid"} onClick={() => setGalleryView("grid")}><Grid2X2/><span className="model-action-label">四宫格</span></button><button type="button" aria-label="列表" title="列表" className={galleryView === "list" ? "active" : ""} aria-pressed={galleryView === "list"} onClick={() => setGalleryView("list")}><List/><span className="model-action-label">列表</span></button></div>
+        <button type="button" className="asset-library-link" aria-label="资产库" title="资产库" onClick={openAssets}><FolderArchive/><span className="model-action-label">资产库</span></button>
+      </ModelResultHeader>
 
       <div className="image-preview-surface">
         {(pendingGenerations.length || assets.length) ? <div className={`image-gallery-grid ${galleryView === "list" ? "list-view" : "grid-view"}`}>

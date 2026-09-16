@@ -1,0 +1,37 @@
+/* Shared shell for the three model tools; business workflows keep their own layout. */
+.text-tool-layout.developer-playground.model-tool-workspace {
+  --model-input-width: 430px;
+  grid-template-columns: var(--model-input-width) minmax(0, 1fr);
+  gap: 14px;
+}
+.model-result-header {
+  flex: 0 0 auto; min-width: 0; min-height: 64px; padding: 12px 16px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: #fff; border-bottom: 1px solid var(--border);
+}
+.model-result-heading { min-width: 0; display: flex; align-items: center; gap: 10px; }
+.model-result-heading h2 { flex: 0 0 auto; margin: 0; color: #2d333b; font-size: 16px; font-weight: 700; line-height: 24px; }
+.model-result-summary { min-width: 0; overflow: hidden; color: #8993a0; font-size: 12px; font-weight: 400; line-height: 18px; white-space: nowrap; text-overflow: ellipsis; }
+.model-result-header .model-result-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
+.model-result-header .model-result-actions button { min-height: 32px; padding: 0 9px; gap: 5px; font-family: inherit; font-size: 12px; font-weight: 500; line-height: 18px; }
+.model-result-actions button svg { width: 14px; height: 14px; flex: 0 0 14px; }
+.model-result-actions button.asset-library-link { color: #3857a0; background: #f5f7ff; border-color: #d7dff7; }
+.model-result-actions .image-view-switcher button { min-height: 26px; padding: 0 7px; color: #707985; background: transparent; border: 0; box-shadow: none; }
+.model-result-actions .image-view-switcher button:hover { color: #435a91; background: rgba(255,255,255,.58); }
+.model-result-actions .image-view-switcher button.active { color: #315093; background: #fff; box-shadow: 0 1px 4px rgba(27,34,48,.08); font-weight: 600; }
+@container (max-width: 640px) {
+  .model-result-header { min-height: 92px; padding: 10px 14px; flex-direction: column; align-items: stretch; gap: 8px; }
+  .model-result-header .model-result-actions { justify-content: flex-end; }
+}
+@container (max-width: 380px) {
+  .model-result-header { padding-inline: 12px; }
+  .model-result-actions .model-action-label { display: none; }
+  .model-result-header .model-result-actions button { width: 32px; padding: 0; justify-content: center; }
+}
+@media (max-width: 1180px) {
+  .text-tool-layout.developer-playground.model-tool-workspace { --model-input-width: 380px; }
+}
+@media (max-width: 900px) {
+  .text-tool-layout.developer-playground.model-tool-workspace { grid-template-columns: minmax(0, 1fr); }
+  .model-tool-workspace > .text-conversation-panel { height: 660px; min-height: 660px; }
+}

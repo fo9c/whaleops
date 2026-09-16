@@ -15,6 +15,7 @@ import "./data-collection.css";
 import "./credit-preview.css";
 import "./video-workspace.css";
 import "./prompt-editor.css";
+import "./model-tool-workspace.css";
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>

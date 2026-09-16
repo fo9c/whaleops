@@ -12,6 +12,7 @@ import { AssetDetail, useAssetMediaUrl } from "./AssetLibrary.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost } from "./credit-preview.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
+import { ModelResultHeader } from "./ModelResultHeader.jsx";
 
 function VideoAssetPreview({ asset, onOpen }) {
   const source = useAssetMediaUrl(asset);
@@ -751,7 +752,7 @@ export function VideoGeneration({ notify, openAssets }) {
   const orderedAssets = newestFirst(assets);
   const activeTaskCount = taskEntries.filter((run) => !PROBLEM_STATUSES.has(run.taskStatus)).length;
 
-  return <div className="text-tool-layout developer-playground video-playground">
+  return <div className="text-tool-layout developer-playground video-playground model-tool-workspace">
     <aside className="text-input-panel">
       <nav className="text-input-stage-tabs" aria-label="视频调用配置阶段">
         <button type="button" className={inputStage === "basic" ? "active" : ""} onClick={() => { setInputStage("basic"); setOpenMenu(null); }}><span>1</span>基础参数</button>
@@ -852,10 +853,9 @@ export function VideoGeneration({ notify, openAssets }) {
     </aside>
 
     <section className="text-conversation-panel video-result-panel">
-      <header className="video-assets-toolbar">
-        <div><h2>最近生成</h2><p>{assets.length} 个视频资产 · {runs.length} 次历史调用{activeTaskCount ? ` · ${activeTaskCount} 个生成中` : ""}</p></div>
-        <button type="button" onClick={openAssets}><FolderArchive/>全部资产</button>
-      </header>
+      <ModelResultHeader title="视频记录" summary={`${assets.length} 个视频 · ${runs.length} 次调用${activeTaskCount ? ` · ${activeTaskCount} 个生成中` : ""}`}>
+        <button type="button" className="asset-library-link" aria-label="资产库" title="资产库" onClick={openAssets}><FolderArchive/><span className="model-action-label">资产库</span></button>
+      </ModelResultHeader>
       <div className="video-assets-surface">
         {(taskEntries.length || assets.length) ? <div className="video-assets-grid">
           {taskEntries.map((run) => <VideoTaskPlaceholder run={run} refreshing={refreshing} onRefresh={refreshRun} onEdit={recreateRun} onViewDetails={openFailureDetails} key={run.id}/>)}

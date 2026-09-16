@@ -32,6 +32,7 @@ import { apiRequest, createClientId, getProvider, streamApiRequest } from "./api
 import { formatJsonResponse } from "./text-response-format.js";
 import { CreditCost } from "./credit-preview.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
+import { ModelResultHeader } from "./ModelResultHeader.jsx";
 
 const FALLBACK_MODELS = [
   { id: "qwen3.8-flash", ownedBy: "system", capabilities: { chat: true, thinking: "optional", vision: false } },
@@ -426,7 +427,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
     }
   }
 
-  return <div className="text-tool-layout developer-playground">
+  return <div className="text-tool-layout developer-playground model-tool-workspace">
     <aside className="text-input-panel">
       <nav className="text-input-stage-tabs" aria-label="输入配置阶段">
         <button type="button" className={inputStage === "basic" ? "active" : ""} onClick={() => setInputStage("basic")}><span>1</span>基础参数</button>
@@ -556,12 +557,10 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
     </aside>
 
     <section className="text-conversation-panel">
-      <header className="text-conversation-head developer-head">
-        <div className="developer-head-main">
-          <h2>文本模型调用</h2>
-        </div>
-        <div className="developer-head-actions"><button className="danger" type="button" disabled={!conversationId || sending || readOnly} onClick={removeConversation}><Trash2/>删除对话</button><button type="button" onClick={newConversation}><Plus/>新对话</button></div>
-      </header>
+      <ModelResultHeader title="对话记录" summary={`${conversations.length} 个对话`}>
+        <button className="danger" type="button" aria-label="删除对话" title="删除对话" disabled={!conversationId || sending || readOnly} onClick={removeConversation}><Trash2/><span className="model-action-label">删除对话</span></button>
+        <button type="button" aria-label="新对话" title="新对话" onClick={newConversation}><Plus/><span className="model-action-label">新对话</span></button>
+      </ModelResultHeader>
 
       <>
         {conversations.length > 0 && <div className="text-history-strip">
