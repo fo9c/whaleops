@@ -49,6 +49,25 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   await page.click('.replacement-inspiration-toolbar button:nth-child(2)');
   await page.waitForSelector('.replacement-inspiration-comparison .remake-compare-grid');
   assert.equal(await page.$$eval('.replacement-inspiration-comparison video', nodes => nodes.length), 2);
+  const originalViewport = page.viewport();
+  for (const viewport of [{ width: 1440, height: 1000 }, { width: 1024, height: 768 }, { width: 390, height: 844 }]) {
+    await page.setViewport(viewport);
+    const fitted = await page.$$eval('.replacement-inspiration-comparison video', videos => videos.every(video => {
+      const media = video.getBoundingClientRect(), stage = video.parentElement.getBoundingClientRect();
+      const style = getComputedStyle(video);
+      return Math.abs(media.width - stage.width) < 1 && Math.abs(media.height - stage.height) < 1
+        && Math.abs(media.top - stage.top) < 1 && Math.abs(media.left - stage.left) < 1
+        && style.objectFit === 'contain' && style.objectPosition === '50% 50%'
+        && parseFloat(style.borderTopWidth) === 0;
+    }));
+    assert.ok(fitted, `comparison videos fill their stages and stay centered at ${viewport.width}px`);
+  }
+  await page.setViewport({ width: 1440, height: 1000 });
+  if (process.env.JINGYU_COMPARISON_SCREENSHOT) {
+    await page.waitForFunction(() => [...document.querySelectorAll('.replacement-inspiration-comparison video')].every(video => video.readyState >= 2));
+    await (await page.$('.replacement-inspiration-card')).screenshot({ path: process.env.JINGYU_COMPARISON_SCREENSHOT });
+  }
+  await page.setViewport(originalViewport);
   await page.click('.replacement-inspiration-types button:nth-child(3)');
   await page.waitForFunction(() => document.querySelector('.replacement-inspiration-card-title h3')?.textContent.includes('室内口播'));
   await page.click('.replacement-inspiration-toolbar button:first-of-type');

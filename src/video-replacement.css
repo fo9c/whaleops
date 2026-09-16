@@ -197,10 +197,11 @@
 .replacement-inspiration-toolbar > div { padding: 2px; display: inline-flex; gap: 2px; background: #eceff4; border-radius: 8px; }
 .replacement-inspiration-toolbar button { height: 28px; }
 .replacement-inspiration-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.replacement-inspiration-card figure { min-width: 0; margin: 0; }
-.replacement-inspiration-card video, .replacement-inspiration-card img { width: 100%; height: clamp(220px, 29vh, 330px); display: block; object-fit: contain; background: #101522; border: 1px solid #e0e5ed; border-radius: 9px; }
-.replacement-inspiration-card img.replacement-inspiration-target { padding: 10px; object-fit: contain; object-position: center; background: #f5f7fa; }
-.replacement-inspiration-card figcaption { margin-top: 8px; color: #657184; font-size: 12px; line-height: 18px; font-weight: 650; text-align: center; }
+/* Overview media sizing must not override the embedded comparison stage. */
+.replacement-inspiration-overview figure { min-width: 0; margin: 0; }
+.replacement-inspiration-overview video, .replacement-inspiration-overview img { width: 100%; height: clamp(220px, 29vh, 330px); display: block; object-fit: contain; background: #101522; border: 1px solid #e0e5ed; border-radius: 9px; }
+.replacement-inspiration-overview img.replacement-inspiration-target { padding: 10px; object-fit: contain; object-position: center; background: #f5f7fa; }
+.replacement-inspiration-overview figcaption { margin-top: 8px; color: #657184; font-size: 12px; line-height: 18px; font-weight: 650; text-align: center; }
 .replacement-inspiration-arrow { height: 38px; display: grid; place-items: center; color: #5874c7; }
 .replacement-inspiration-arrow span { padding: 3px 9px; color: #5c72a8; background: #edf2ff; border-radius: 999px; font-size: 10px; font-weight: 700; }
 .replacement-inspiration-output video { height: min(480px, 48vh); }
@@ -262,5 +263,5 @@
 }
 
 @media (max-width: 900px) { .main-shell.video-replacement-main { overflow-y: auto; } .video-replacement-workspace { height: auto; min-height: 760px; grid-template-columns: 1fr; } .video-replacement-input { min-height: 650px; } }
-@media (max-width: 640px) { .video-replacement-result > header { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; } .replacement-result-actions { flex-direction: column; align-items: stretch; } .replacement-inspiration { padding: 12px; } .replacement-inspiration-card { padding: 13px; } .replacement-inspiration-card-title { align-items: flex-start; flex-wrap: wrap; } .replacement-inspiration-types { width: 100%; margin-left: 30px; } .replacement-inspiration-types button { flex: 1; } .replacement-inspiration-toolbar { align-items: flex-start; flex-direction: column; } .replacement-inspiration-toolbar > div { width: 100%; } .replacement-inspiration-toolbar button { flex: 1; } .replacement-inspiration-inputs { grid-template-columns: 1fr; } .replacement-inspiration-card video, .replacement-inspiration-card img { height: 230px; } .replacement-inspiration-comparison .remake-compare-controls { margin-right: -13px; margin-bottom: -13px; margin-left: -13px; padding-right: 13px; padding-left: 13px; } }
+@media (max-width: 640px) { .video-replacement-result > header { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; } .replacement-result-actions { flex-direction: column; align-items: stretch; } .replacement-inspiration { padding: 12px; } .replacement-inspiration-card { padding: 13px; } .replacement-inspiration-card-title { align-items: flex-start; flex-wrap: wrap; } .replacement-inspiration-types { width: 100%; margin-left: 30px; } .replacement-inspiration-types button { flex: 1; } .replacement-inspiration-toolbar { align-items: flex-start; flex-direction: column; } .replacement-inspiration-toolbar > div { width: 100%; } .replacement-inspiration-toolbar button { flex: 1; } .replacement-inspiration-inputs { grid-template-columns: 1fr; } .replacement-inspiration-overview video, .replacement-inspiration-overview img { height: 230px; } .replacement-inspiration-comparison .remake-compare-controls { margin-right: -13px; margin-bottom: -13px; margin-left: -13px; padding-right: 13px; padding-left: 13px; } }
 @media (max-width: 520px) { .replacement-options { grid-template-columns: 1fr; } }
