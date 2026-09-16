@@ -414,11 +414,37 @@ test("one-click remake real browser: decode first, revise only changes, generate
   fixture.media.set('/api/fixture-result.mp4', {type:'video/mp4',bytes:fs.readFileSync(resultFile)});
   fixture.state.completedRun = {id:'fixture-video-run',taskStatus:'SUCCEEDED',videoUrl:'/api/fixture-result.mp4'};
   Object.assign(fixture.projects.get(turbo.id), {status:'completed',videoUrl:'/api/fixture-result.mp4'});
+  fixture.projects.set('legacy-turbo-fixture', {id:'legacy-turbo-fixture',workflowType:'one-click-remake-turbo',title:'历史缺失素材',status:'completed',videoUrl:'/api/fixture-result.mp4',keyframeIds:['lost-frame'],materials:[],turbo:{frames:[{id:'lost-frame',mediaId:'missing-edit',status:'completed'}]}});
   await page.reload({waitUntil:'networkidle0'});
   await page.click('[aria-label="一键做同款 Turbo"]');
   await clickText(page,'同款记录',turboScope);
   await clickText(page,'Turbo test',`${turboScope} .remake-history-menu`);
   await page.waitForSelector(`${turboScope} .remake-video-review`);
+
+  // History navigation only changes the view, never the stored production state
+  // or a paid step. Preview old edited images even after generation is complete.
+  const savedRecord = structuredClone(fixture.projects.get(turbo.id));
+  const writesBeforeReview = fixture.calls.filter(c => c.method !== 'GET').length;
+  for (const step of ['识别原片','替换内容']) {
+    await clickText(page,step,`${turboScope} .remake-steps`);
+    assert.equal(await page.$$eval(`${turboScope} input, ${turboScope} textarea`,nodes=>nodes.length),0);
+    assert.equal(await page.$$eval(`${turboScope} button`,nodes=>nodes.some(n=>/重新识别|重新上传|重新编辑|返回修改|确认并生成|生成目标图/.test(n.textContent))),false);
+    assert.match(await page.$eval(`${turboScope} .remake-input-title`,n=>n.textContent),/只读查看/);
+  }
+  assert.equal(await page.$$eval(`${turboScope} img[alt^="历史目标分镜"]`,nodes=>nodes.length),3);
+  await page.click(`${turboScope} [aria-label="放大历史目标分镜 1"]`);
+  await page.waitForSelector(`${turboScope} .turbo-lightbox img`);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$(`${turboScope} .turbo-lightbox`),null);
+  await snapshot(page,'remake-turbo-saved-storyboards');
+  await clickText(page,'识别原片',`${turboScope} .remake-steps`);
+  assert.equal(await page.$$eval(`${turboScope} .remake-saved-keyframes figure`,nodes=>nodes.length),3);
+  await snapshot(page,'remake-turbo-saved-recognition');
+  await clickText(page,'设置与生成',`${turboScope} .remake-steps`);
+  await page.waitForSelector(`${turboScope} .remake-video-review`);
+  assert.equal(fixture.calls.filter(c=>c.method!=='GET').length,writesBeforeReview,'viewing each step makes no write or paid API request');
+  assert.deepEqual(fixture.projects.get(turbo.id),savedRecord,'stage, status, settings and timestamps stay unchanged');
+
   await clickText(page,'原片对比',turboScope);
   await clickText(page,'同步播放',turboScope);
   await page.waitForFunction(() => [...document.querySelectorAll('.remake-compare-stage video')].every(v=>!v.paused && v.currentTime > .4));
@@ -447,6 +473,18 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.ok(await page.$eval('.remake-video-review',n=>n.getBoundingClientRect().right<=innerWidth));
   await clickText(page,'仅看成片',turboScope);
   assert.equal(await page.$('.remake-compare-stage'),null);
+  await clickText(page,'替换内容',`${turboScope} .remake-steps`);
+  await clickText(page,'同款记录',turboScope);
+  await clickText(page,'历史缺失素材',`${turboScope} .remake-history-menu`);
+  assert.match(await page.$eval(`${turboScope} .remake-steps [aria-current="step"]`,n=>n.textContent),/设置与生成/,'record changes reset the transient review step');
+  await clickText(page,'替换内容',`${turboScope} .remake-steps`);
+  assert.match(await page.$eval(`${turboScope} .remake-saved-process`,n=>n.textContent),/目标图归档缺失/);
+  assert.equal(await page.$eval(`${turboScope} [aria-label="放大历史目标分镜 1"]`,n=>n.disabled),true);
+  await clickText(page,'同款记录',turboScope);
+  await clickText(page,'Turbo test',`${turboScope} .remake-history-menu`);
+  assert.match(await page.$eval(`${turboScope} .remake-steps [aria-current="step"]`,n=>n.textContent),/设置与生成/);
+  assert.equal(fixture.calls.filter(c=>c.method!=='GET').length,writesBeforeReview);
+  assert.deepEqual(fixture.projects.get(turbo.id),savedRecord);
   assert.deepEqual(fixture.unexpected, []);
   assert.deepEqual(blocked, []);
   assert.deepEqual(errors, []);

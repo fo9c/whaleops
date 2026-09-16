@@ -3,6 +3,8 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, Copy, FileText, Film, Histor
 import { apiRequest, apiUrl, createClientId, deleteLongVideoProject, fetchAuthenticatedMedia, getLongVideoProjects, getProvider, saveLongVideoProject, updateLongVideoProject, uploadLongVideoProjectMedia } from "./api.js";
 import { useMediaUrl } from "./AssetLibrary.jsx";
 import { RemakeVideoComparison } from "./RemakeVideoComparison.jsx";
+import { ArchivedRemakeImage as ArchivedImage, RemakeSavedInputs, RemakeSavedEvidence } from "./RemakeSavedProcess.jsx";
+import { hasSubmittedRemake } from "./remake-saved-process.js";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost, estimateCreditCost, useCreditPricing } from "./credit-preview.jsx";
 import { inspectSourceVideo, recognizeSourceVideo, recoverSourceFrames } from "./shot-recognition.js";
@@ -77,10 +79,6 @@ function frameFile(frame) {
   const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
   return new File([bytes], `${frame.id}.jpg`, { type: header.includes("jpeg") ? "image/jpeg" : "image/png" });
 }
-function ArchivedImage({ item, alt }) {
-  const url = useMediaUrl(item?.mediaPath ? apiUrl(item.mediaPath) : "", Boolean(item?.mediaPath));
-  return url ? <img src={url} alt={alt}/> : <span className="remake-missing">原图未归档</span>;
-}
 function Choice({ label, value, options, onChange, ratio = false, disabled }) {
   const [open, setOpen] = useState(false);
   const root = useRef(null);
@@ -110,6 +108,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [run, setRun] = useState(null);
   const [turboPreview, setTurboPreview] = useState(null);
+  const [recordStage, setRecordStage] = useState(3);
   const [previewFile, setPreviewFile] = useState(null);
   const [localSourceUrl, setLocalSourceUrl] = useState("");
   const current = useRef(null);
@@ -119,11 +118,14 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   const sourceInput = useRef(null);
   const productInput = useRef(null);
   const videoRef = useRef(null);
+  const inputScrollRef = useRef(null);
+  const resultScrollRef = useRef(null);
   const persistChain = useRef(Promise.resolve());
   const historyRef = useRef(null);
   const navigationVersion = useRef(0);
   const deletedIds = useRef(new Set());
   const pricing = useCreditPricing();
+  const readOnly = turbo && hasSubmittedRemake(project);
 
   function setCurrent(next) { current.current = next; setProject(next); }
   function remember(next) {
@@ -142,11 +144,11 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   }
   function edit(patch) {
     const value = current.current;
-    if (!value || taskLock.current) return;
+    if (!value || taskLock.current || readOnly) return;
     setCurrent(normalizeProject({ ...value, ...patch, errorMessage: "" }));
   }
   function saveDraft() {
-    if (current.current && !taskLock.current) void persist(current.current).catch(error => notify?.(`保存失败：${error.message}`));
+    if (current.current && !taskLock.current && !readOnly) void persist(current.current).catch(error => notify?.(`保存失败：${error.message}`));
   }
   function saveReviewedPrompt() {
     const value = current.current;
@@ -201,7 +203,14 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   const archivedSource = useMediaUrl(project?.source?.mediaPath ? apiUrl(project.source.mediaPath) : "", Boolean(project?.source?.mediaPath));
   const sourceUrl = project?.source ? localSourceUrl || archivedSource : "";
   const resultUrl = useMediaUrl(run?.videoUrl || project?.videoUrl || "", Boolean((run?.videoUrl || project?.videoUrl || "").startsWith("/api/")));
-  const stage = project?.stage || 1;
+  // Reviewing history is transient navigation, never a persisted workflow edit.
+  const stage = readOnly ? recordStage : project?.stage || 1;
+  useEffect(() => {
+    if (!readOnly) return;
+    inputScrollRef.current?.scrollTo(0, 0);
+    resultScrollRef.current?.scrollTo(0, 0);
+  }, [stage, project?.id, readOnly]);
+  useEffect(() => { if (!active) videoRef.current?.pause(); }, [active]);
   const analyzing = PIPELINE.some(([key]) => key === progress.stage) && Boolean(busy);
   const estimate = estimateCreditCost(pricing, "model.audio.transcribe", { durationMs: (project?.source?.duration || 0) * 1000 }).points
     + estimateCreditCost(pricing, "model.text.generate").points * shotAnalysisCallCount(project?.keyframeIds?.length || Math.max(1, Math.ceil((project?.source?.duration || 0) / 2)));
@@ -212,14 +221,14 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     await persistChain.current.catch(() => {});
     if (!alive.current || version !== navigationVersion.current || taskLock.current || deletedIds.current.has(item.id)) return;
     setCurrent(normalizeProject({ ...item, promptOverride: item.promptOverride == null ? null : enforceRemakeNoSubtitles(item.promptOverride) })); setPreviewFile(files.current.get(`${item.id}:source`) || null);
-    setRun(null); setHistoryOpen(false); setConfirmDelete(false); setProgress({ stage: "", value: 0 });
+    setRun(null); setRecordStage(3); setTurboPreview(null); setHistoryOpen(false); setConfirmDelete(false); setProgress({ stage: "", value: 0 });
   }
   async function startNew() {
     if (taskLock.current) return;
     const version = ++navigationVersion.current;
     await persistChain.current.catch(() => {});
     if (!alive.current || version !== navigationVersion.current || taskLock.current) return;
-    setCurrent(null); setRun(null); setPreviewFile(null); setConfirmDelete(false); setHistoryOpen(false); setProgress({ stage: "", value: 0 });
+    setCurrent(null); setRun(null); setRecordStage(3); setTurboPreview(null); setPreviewFile(null); setConfirmDelete(false); setHistoryOpen(false); setProgress({ stage: "", value: 0 });
   }
   async function mediaBlob(item, record = current.current) {
     const cached = files.current.get(`${record.id}:${item?.id}`);
@@ -481,23 +490,24 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   }
 
   const target = project?.materials.find(item => item.id === project.changes.product.materialId);
-  const resultMode = stage === 3 && (["submitting", "generating", "completed"].includes(project?.status) || Boolean(project?.videoRunId && project?.status === "failed"));
+  const resultMode = stage === 3 && (readOnly || ["submitting", "generating", "completed"].includes(project?.status) || Boolean(project?.videoRunId && project?.status === "failed"));
   const submitted = ["submitting", "generating", "completed"].includes(project?.status);
-  const prompt = stage === 3 ? (turbo && project?.analysis ? turboVideoPrompt(project) : project?.promptOverride ?? generationPrompt(project)) : project?.basePrompt;
+  const prompt = readOnly ? (stage === 1 ? project.basePrompt : project.submittedPrompt || project.finalPrompt || "") : stage === 3 ? (turbo && project?.analysis ? turboVideoPrompt(project) : project?.promptOverride ?? generationPrompt(project)) : project?.basePrompt;
   const sections = project?.revision && stage === 3 ? project.revision.sections : project?.analysis?.sections;
   const warnings = [...new Set([project?.warning, ...(project?.analysis?.evidenceWarnings || [])].filter(Boolean))];
-  const staleTurbo = turbo && project?.turbo && project.turbo.signature !== turboSignature(project);
-  const selectedTurboShots = turbo ? turboShots(project) : [];
+  const staleTurbo = !readOnly && turbo && project?.turbo && project.turbo.signature !== turboSignature(project);
+  const selectedTurboShots = turbo && !readOnly ? turboShots(project) : [];
   const completedTurboShots = staleTurbo ? 0 : selectedTurboShots.filter(shot => project?.turbo?.frames?.some(f => f.id === shot.id && f.status === "completed" && project.materials.some(m => m.id === f.mediaId && m.mediaPath))).length;
   const turboImagesReady = Boolean(selectedTurboShots.length && completedTurboShots === selectedTurboShots.length);
   const turboBillableImages = selectedTurboShots.filter(shot => staleTurbo || !project?.turbo?.frames?.some(f => f.id === shot.id && (f.status === "completed" || f.assetId))).length;
 
-  return <section className="remake-workspace" aria-label={turbo ? "一键做同款 Turbo 工作区" : "一键做同款工作区"}>
+  return <section className="remake-workspace" data-readonly={readOnly || undefined} aria-label={turbo ? "一键做同款 Turbo 工作区" : "一键做同款工作区"}>
     {turboPreview && <div className="turbo-lightbox" role="dialog" aria-modal="true" aria-label="目标分镜大图" onClick={() => setTurboPreview(null)} onKeyDown={event => { if (event.key === "Escape") setTurboPreview(null); }}><button type="button" autoFocus onClick={() => setTurboPreview(null)} aria-label="关闭大图"><X/></button><ArchivedImage item={turboPreview} alt="目标分镜完整大图"/></div>}
     <aside className="remake-input">
-      <nav className="remake-steps" aria-label="同款制作步骤">{STAGES.map((label, index) => <button type="button" key={label} className={stage === index + 1 ? "active" : stage > index + 1 ? "done" : ""} aria-current={stage === index + 1 ? "step" : undefined} disabled={Boolean(busy) || submitted || index + 1 > stage} onClick={() => { if (project) { edit({ stage: index + 1 }); saveDraft(); } }}><i>{stage > index + 1 ? <Check/> : index + 1}</i><span>{label}</span></button>)}</nav>
-      <header className="remake-input-title"><span>{stage === 1 ? <Video/> : stage === 2 ? <RefreshCw/> : <Settings2/>}</span><div><h2>{stage === 1 ? "原视频" : stage === 2 ? "是否需要替换内容？" : "常用输出"}</h2><p>{stage === 1 ? "识别镜头、文案与原片节奏" : stage === 2 ? "两项可以分别选择，也可以全部保留" : "确认提示词和参数后生成"}</p></div></header>
-      <div className="remake-input-scroll">
+      <nav className={`remake-steps${readOnly ? ' is-review' : ''}`} aria-label="同款制作步骤">{STAGES.map((label, index) => <button type="button" key={label} title={readOnly ? `查看已保存的${label}` : undefined} className={stage === index + 1 ? "active" : (readOnly ? index < 2 : stage > index + 1) ? "done" : ""} aria-current={stage === index + 1 ? "step" : undefined} disabled={Boolean(busy) || (!readOnly && (submitted || index + 1 > stage))} onClick={() => { if (readOnly) { setRecordStage(index + 1); setTurboPreview(null); } else if (project) { edit({ stage: index + 1 }); saveDraft(); } }}><i>{(readOnly ? index < 2 && stage !== index + 1 : stage > index + 1) ? <Check/> : index + 1}</i><span>{label}</span></button>)}</nav>
+      <header className="remake-input-title"><span>{stage === 1 ? <Video/> : stage === 2 ? <RefreshCw/> : <Settings2/>}</span><div><h2>{stage === 1 ? "原视频" : stage === 2 ? readOnly ? "本次替换内容" : "是否需要替换内容？" : "常用输出"}</h2><p>{readOnly ? "已保存的制作过程 · 只读查看" : stage === 1 ? "识别镜头、文案与原片节奏" : stage === 2 ? "两项可以分别选择，也可以全部保留" : "确认提示词和参数后生成"}</p></div></header>
+      <div className="remake-input-scroll" ref={inputScrollRef}>
+        {readOnly ? <RemakeSavedInputs project={project} stage={stage} sourceUrl={sourceUrl} videoRef={videoRef} onPreview={setTurboPreview}/> : <>
         {stage === 1 && <>
           <input ref={sourceInput} hidden type="file" accept="video/mp4,video/quicktime,video/webm" onChange={event => { uploadSource(event.target.files?.[0]); event.target.value = ""; }}/>
           {sourceUrl ? <div className="remake-source-player"><video ref={videoRef} src={sourceUrl} controls playsInline preload="metadata"/><div><span title={project.source.name}>{project.source.name}</span><small>{seconds(project.source.duration)}</small></div><button type="button" disabled={Boolean(busy)} onClick={() => sourceInput.current?.click()}><UploadCloud/>重新上传</button></div> : <button type="button" className="remake-upload" disabled={Boolean(busy)} onClick={() => sourceInput.current?.click()} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy) uploadSource(event.dataTransfer.files?.[0]); }}><UploadCloud/><b>{project?.source ? "重新上传原视频" : "上传需要仿制的视频"}</b><small>MP4、MOV、WebM · 2–30 秒 · 最大 150MB</small></button>}
@@ -521,16 +531,21 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
           <label className="remake-toggle remake-audio"><span><b>同步音频</b><small>根据审核后的文案生成声音</small></span><input type="checkbox" role="switch" checked={project.settings.audio} disabled={Boolean(busy) || submitted} onChange={event => changeSettings({ audio: event.target.checked })}/></label><div className="remake-checklist"><Check/><span>{turbo ? `${turboShots(project).length} 张精选分镜先编辑，再生成视频` : `${generationReferences(project).filter(item => item.purpose === "source").length} 张原片画面参考${target && project.changes.product.enabled ? " + 1 张目标产品图" : ""}`}</span></div><p className="remake-note">{turbo ? "原片用于分析；视频生成仅使用确认后的目标分镜与新提示词。" : "识别时分析全部镜头；生成时结合审核后的提示词与主要画面参考。"}</p></> : <p className="remake-note">这是旧版制作记录，生成结果可继续查看。重新识别原片后可使用新的制作流程。</p>}
           {project.videoRunId && <p className="remake-note">{statusLabel(project)}{project.videoTaskId ? ` · ${project.videoTaskId}` : ""}</p>}
         </>}
+        </>}
         {project?.errorMessage && <div className="remake-error" role="alert"><TriangleAlert/><span>{project.errorMessage}</span></div>}
       </div>
       <footer className="remake-submit">
+        {readOnly ? <div className="remake-review-footer"><span>{statusLabel(project)} · 只读查看</span>{stage !== 3 && <button type="button" className="remake-link" onClick={() => setRecordStage(3)}><Video/>查看成片</button>}</div> : <>
         {stage === 1 ? <>{project?.analysis && <button type="button" className="remake-secondary" disabled={Boolean(busy)} onClick={recognize}><RefreshCw/>重新识别</button>}<button type="button" className="remake-primary" disabled={!project?.source || Boolean(busy)} onClick={project?.analysis ? advance : recognize}>{busy ? <LoaderCircle className="rotating"/> : project?.analysis ? <ArrowRight/> : <ScanLine/>}<span><b>{busy ? (PIPELINE.find(([key]) => key === progress.stage)?.[1] || busy) : project?.analysis ? "下一步：选择替换内容" : "识别并生成提示词"}</b>{!project?.analysis && !busy && <small>预计 {estimate.toFixed(2)} 积分 · 按实际识别结算</small>}</span></button></> : stage === 2 ? <><button type="button" className="remake-secondary" disabled={Boolean(busy)} onClick={() => { edit({ stage: 1 }); saveDraft(); }}><ArrowLeft/>返回</button><button type="button" className="remake-primary" disabled={Boolean(busy)} onClick={advance}>{busy ? <LoaderCircle className="rotating"/> : <ArrowRight/>}<span><b>{busy || (hasReplacementChanges(project) ? "更新提示词并继续" : "不替换，进入生成设置")}</b>{hasReplacementChanges(project) && !busy && <CreditCost action="model.text.generate"/>}</span></button></> : <><button type="button" className="remake-secondary" disabled={Boolean(busy) || ["submitting", "generating"].includes(project?.status)} onClick={() => { edit({ stage: project.analysis ? 2 : 1, status: project.analysis ? "review" : "draft" }); saveDraft(); }}><ArrowLeft/>返回修改</button><button type="button" className="remake-primary" disabled={Boolean(busy) || submitted || !project?.analysis || !project?.finalPrompt || (turbo && !turboReady(project))} onClick={generate}>{busy || project?.status === "generating" ? <LoaderCircle className="rotating"/> : <Video/>}<span><b>{busy || (project?.status === "submitting" ? "提交待确认" : project?.status === "completed" ? "视频已完成" : project?.status === "generating" ? "视频生成中" : "确认并生成视频")}</b>{!busy && !submitted && <CreditCost action="model.video.generate" details={{ model: project.settings.model, duration: project.settings.duration, resolution: project.settings.quality }}/>}</span></button></>}
+        </>}
       </footer>
     </aside>
     <article className="remake-output">
-      <header><div className="remake-output-heading"><span><Sparkles/></span><div><h2>{resultMode ? "同款视频" : stage === 3 ? "最终提示词" : "仿制提示词"}</h2><p>{project?.analysis ? `${project.keyframeIds.length} 个镜头证据 · ${project.analysis.sections.length} 个主要片段` : "等待原片识别结果"}</p></div></div><div className="remake-header-actions"><div className="remake-history" ref={historyRef}><button type="button" disabled={Boolean(busy)} aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}><History/>同款记录{projects.length ? <small>{projects.length}</small> : null}<ChevronDown/></button>{historyOpen && <div className="remake-history-menu"><button type="button" onClick={startNew}><Plus/>制作新同款</button>{loading ? <p>正在读取记录…</p> : !projects.length ? <p>上传原视频后自动保存记录</p> : projects.map(item => <button type="button" key={item.id} className={project?.id === item.id ? "active" : ""} onClick={() => loadRecord(item)}><Film/><span><b>{item.title}</b><small>{dateLabel(item.updatedAt || item.createdAt)} · {statusLabel(item)}</small></span></button>)}</div>}</div><button type="button" aria-label="删除同款记录" title="删除记录" disabled={!project || Boolean(busy)} onClick={() => setConfirmDelete(!confirmDelete)}><Trash2/></button></div></header>
+      <header><div className="remake-output-heading"><span><Sparkles/></span><div><h2>{resultMode ? "同款视频" : readOnly ? (stage === 1 ? "原片识别过程" : "替换内容与分镜") : stage === 3 ? "最终提示词" : "仿制提示词"}</h2><p>{project?.analysis ? `${project.keyframeIds.length} 个镜头证据 · ${project.analysis.sections.length} 个主要片段` : readOnly ? "查看这条记录已归档的内容" : "等待原片识别结果"}</p></div></div><div className="remake-header-actions"><div className="remake-history" ref={historyRef}><button type="button" disabled={Boolean(busy)} aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}><History/>同款记录{projects.length ? <small>{projects.length}</small> : null}<ChevronDown/></button>{historyOpen && <div className="remake-history-menu"><button type="button" onClick={startNew}><Plus/>制作新同款</button>{loading ? <p>正在读取记录…</p> : !projects.length ? <p>上传原视频后自动保存记录</p> : projects.map(item => <button type="button" key={item.id} className={project?.id === item.id ? "active" : ""} onClick={() => loadRecord(item)}><Film/><span><b>{item.title}</b><small>{dateLabel(item.updatedAt || item.createdAt)} · {statusLabel(item)}</small></span></button>)}</div>}</div><button type="button" aria-label="删除同款记录" title="删除记录" disabled={!project || Boolean(busy)} onClick={() => setConfirmDelete(!confirmDelete)}><Trash2/></button></div></header>
       {confirmDelete && project && <div className="remake-delete-confirm" role="alert"><p>删除“{project.title}”的制作记录和归档输入？生成作品会保留在资产库；已提交的模型任务不会因此取消。</p><div><button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(false)}>取消</button><button type="button" disabled={Boolean(busy)} onClick={remove}>{busy || "确认删除"}</button></div></div>}
-      <div className="remake-result-scroll">
+      <div className="remake-result-scroll" ref={resultScrollRef}>
+        {readOnly && stage !== 3 && <RemakeSavedEvidence project={project} stage={stage} onPreview={setTurboPreview}/>}
+        {!(readOnly && stage !== 3) && <>
         {resultMode ? <section className="remake-result-video">{project.status === "submitting" && !busy ? <div className="remake-empty"><span><TriangleAlert/></span><h3>提交状态待确认</h3><p>为避免重复扣费，已暂停再次提交。请到视频模型调用核对是否已经创建任务。</p><button type="button" className="remake-link" onClick={openVideoGeneration}>查看视频模型调用</button></div> : project.status === "completed" && resultUrl ? (turbo ? <RemakeVideoComparison key={`${project.id}:${project.videoRunId}`} sourceUrl={sourceUrl} resultUrl={resultUrl} active={active}/> : <video src={resultUrl} controls autoPlay muted playsInline/>) : <div className="remake-empty"><span>{project.status === "failed" ? <TriangleAlert/> : <LoaderCircle className="rotating"/>}</span><h3>{project.status === "failed" ? "视频任务未完成" : "视频正在生成"}</h3><p>{project.status === "failed" ? project.errorMessage : "任务已保存，可以离开页面后从同款记录继续查看。"}</p></div>}{project.submittedPrompt && <details className="remake-evidence"><summary>本次生成提示词</summary><pre>{project.submittedPrompt}</pre></details>}</section> : !project?.analysis ? <div className="remake-empty"><span>{busy ? <LoaderCircle className="rotating"/> : <Layers3/>}</span><h3>{busy || "上传视频后开始识别"}</h3><p>先识别原片镜头与文案，再按需替换产品或主题，最后确认提示词并生成视频。</p></div> : <>
           {stage === 2 && <section className="remake-report-card"><header><FileText/><h3>原视频文案</h3></header><p className="remake-transcript">{project.transcript || "未识别到完整口播，可在左侧自行填写新文案。"}</p></section>}
           {turbo && stage === 3 && <section className="remake-report-card turbo-review"><header><ImagePlus/><h3>Turbo · 目标分镜确认</h3></header><p>按主要片段选取最多 5 张代表图，低清请求尺寸 {turboSize(project).replace("*", "×")}，每张截图只编辑为一张对应的单幅照片。原始截图仅用于分析和编辑，不传给视频模型。低分辨率不保证更低计费或固定速度。</p>
@@ -551,6 +566,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
             return <div className="remake-section" key={section.id}><button type="button" disabled={!sourceUrl || stage !== 1} aria-label={`跳转至 ${seconds(section.start)}`} onClick={() => { if (videoRef.current) { videoRef.current.currentTime = section.start; videoRef.current.play().catch(() => {}); } }}>{frame ? <ArchivedImage item={frame} alt={`${section.title}镜头画面`}/> : <Film/>}</button><div><header><b>{section.title}</b><small>{seconds(section.start)}–{seconds(section.end)}</small></header><p>{section.visual || section.prompt}</p>{section.spokenText && <q>{section.spokenText}</q>}</div></div>;
           })}<details className="remake-all-shots"><summary>全部逐镜证据 · {project.keyframeIds.length} 张</summary><div>{project.keyframeIds.map(id => { const item = project.materials.find(media => media.id === id); return <figure key={id}><ArchivedImage item={item} alt={`${id}关键帧`}/><figcaption>{seconds(item?.time)}</figcaption></figure>; })}</div></details></details>
           {warnings.length > 0 && <details className="remake-evidence remake-warning"><summary><TriangleAlert/>识别说明</summary>{warnings.map(warning => <p key={warning}>{warning}</p>)}</details>}
+        </>}
         </>}
       </div>
     </article>
