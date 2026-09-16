@@ -23,7 +23,7 @@
     "test:references": "node --test tests/image-references.test.mjs",
     "test:credits": "node --test tests/credits.test.mjs",
     "test:video-inputs": "node --test tests/video-inputs.test.mjs",
-    "test:one-click-remake": "node --test tests/one-click-remake.test.mjs tests/one-click-remake-revision.test.mjs tests/one-click-remake-workflow.test.mjs tests/remake-turbo.test.mjs tests/remake-video-playback.test.mjs tests/remake-saved-process.test.mjs tests/remake-prompt-policy.test.mjs tests/remake-subtitle-api.test.mjs tests/shot-recognition.test.mjs tests/shot-timeline.test.mjs tests/shot-timeline-prompt.test.mjs",
+    "test:one-click-remake": "node --test tests/one-click-remake.test.mjs tests/one-click-remake-revision.test.mjs tests/one-click-remake-workflow.test.mjs tests/remake-inspiration.test.mjs tests/remake-turbo.test.mjs tests/remake-video-playback.test.mjs tests/remake-saved-process.test.mjs tests/remake-prompt-policy.test.mjs tests/remake-subtitle-api.test.mjs tests/shot-recognition.test.mjs tests/shot-timeline.test.mjs tests/shot-timeline-prompt.test.mjs",
     "test:one-click-remake:ui": "node --test tests/one-click-remake-ui.test.mjs",
     "test:libraries": "node --test tests/library-collections.test.mjs",
     "test:sites": "node --test tests/sites-worker.test.mjs"

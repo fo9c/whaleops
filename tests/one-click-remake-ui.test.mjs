@@ -52,6 +52,7 @@ function fixtureApi() {
     if (route === "/api/auth/session") return send({ authenticated: true, user: { id: "fixture-user", name: "UI 测试", role: "admin", status: "admin" } });
     if (route === "/api/settings/provider") return send({ hasApiKey: true, defaultModel: "fixture-visual-model" });
     if (route === "/api/credits/pricing") return send({ pricing: [] });
+    if (route === "/api/one-click-remake/inspiration") return send({ inspiration: state.hideInspiration ? null : { id: "fixture-inspiration", title: "灵感测试案例", sourceUrl: "/api/inspiration-source.mp4", resultUrl: "/api/inspiration-result.mp4" } });
     if (route === "/api/tool-templates/audio-transcription") return send({ tool: { modelGroups: [{ models: [{ id: "fixture-asr", transport: "bailian-filetrans", supportsVideo: true }] }] } });
     if (route === "/api/audio/transcriptions") return send({ run: { id: "fixture-asr-run", taskStatus: "completed", transcriptText: transcript, segments: [
       { start: 0, end: 1, text: spoken[0] }, { start: 1, end: 3, text: spoken[1] }, { start: 3, end: 6, text: spoken[2] },
@@ -74,7 +75,10 @@ function fixtureApi() {
       calls.at(-1).submissionStatuses = [...projects.values()].map(project => ({ id: project.id, status: project.status }));
       return state.failVideoSubmit ? send({ error: "Fixture: uncertain upstream submission response" }, 500) : send({ run });
     }
-    if (route.startsWith("/api/video-runs/")) return send(state.completedRun || run);
+    if (route.startsWith("/api/video-runs/")) {
+      if (route.endsWith('/refresh') && state.refreshBarrier) { state.refreshHeld = true; await state.refreshBarrier; }
+      return send(state.completedRun || run);
+    }
     if (route === "/api/long-video/projects" && method === "GET") return send({ projects: [...projects.values()] });
     if (route === "/api/long-video/projects" && method === "POST") { projects.set(json.id, json); return send({ project: json }, 201); }
     const upload = route.match(/^\/api\/long-video\/projects\/([^/]+)\/upload$/);
@@ -93,8 +97,8 @@ function fixtureApi() {
     const projectRoute = route.match(/^\/api\/long-video\/projects\/([^/]+)$/);
     if (projectRoute && method === "PUT") { projects.set(decodeURIComponent(projectRoute[1]), json); return send({ project: json }); }
     if (projectRoute && method === "DELETE") { projects.delete(decodeURIComponent(projectRoute[1])); return send({ deleted: true }); }
-    if (media.has(route)) {
-      const value = media.get(route);
+    if (media.has(route) || /^\/api\/inspiration-(source|result)\.mp4$/.test(route)) {
+      const value = media.get(route) || { type: "video/mp4", bytes: state.inspirationVideo };
       // Match the real archived-media endpoint: Chromium needs byte-range
       // responses to seek a URL-backed video, even for tiny fixture files.
       const range = request.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
@@ -157,6 +161,7 @@ test("one-click remake real browser: decode first, revise only changes, generate
   execFileSync(process.env.JINGYU_TEST_FFMPEG || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=160x90:r=24:d=1", "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=24:d=2", "-f", "lavfi", "-i", "color=c=white:s=160x90:r=24:d=3", "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[out]", "-map", "[out]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", videoFile]);
   fs.writeFileSync(productFile, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64"));
   const fixture = fixtureApi();
+  fixture.state.inspirationVideo = fs.readFileSync(videoFile);
   vite = await createServer({ root, configFile: false, cacheDir: path.join(scratch, "node_modules", ".vite"), plugins: [react(), { name: "isolated-remake-api", configureServer(server) { server.middlewares.use((req, res, next) => { fixture.middleware(req, res, next).catch(error => { res.statusCode = 500; res.end(JSON.stringify({ error: error.message })); }); }); } }], server: { host: "127.0.0.1", port: 0, strictPort: true, hmr: false, watch: null }, logLevel: "error" });
   await new Promise((resolve, reject) => { vite.httpServer.once("error", reject); vite.httpServer.listen(0, "127.0.0.1", resolve); });
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
@@ -184,6 +189,15 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('yingyan.workspace-session.fixture-user')).activeTool),'one-click-remake','old Turbo session maps to the unified workspace');
   assert.equal(await page.$(".page-header"), null);
   assert.equal(await page.$$eval("button", nodes => nodes.some(node => node.textContent.trim() === "使用指南")), false);
+  await page.waitForSelector('.remake-inspiration .remake-compare-stage');
+  assert.equal(await page.$eval('.remake-output h2', n => n.textContent), '灵感');
+  assert.equal(await page.$eval('[aria-label="删除同款记录"]', n => n.disabled), true);
+  assert.equal(fixture.calls.filter(c => c.method !== 'GET').length, 0, 'opening inspiration makes no writes or paid calls');
+  await clickText(page, '仅看成片');
+  await page.click('[aria-label="一键做同款"]');
+  await page.waitForSelector('.remake-inspiration .remake-compare-stage');
+  assert.equal(fixture.projects.size, 0, 'repeated entry never creates a project');
+  await snapshot(page, 'remake-inspiration-desktop');
 
   await (await page.$('.remake-input input[type="file"]')).uploadFile(videoFile);
   await page.waitForFunction(() => document.querySelector(".remake-source-player video") && !document.querySelector(".remake-submit .remake-primary").disabled);
@@ -191,6 +205,11 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.equal([...fixture.projects.values()][0].workflowType,'one-click-remake-turbo','new creation always uses edited-frame workflow');
   assert.equal(fixture.calls.filter(call => /transcriptions$|analyze$|revise$|tasks$/.test(call.route)).length, 0, "upload must not invoke any analysis or generation");
   assert.equal(fixture.media.size, 1, "upload archives source only, without extracting frames");
+  const draftBeforeInspiration = structuredClone([...fixture.projects.values()][0]);
+  await page.click('[aria-label="一键做同款"]');
+  await page.waitForSelector('.remake-inspiration .remake-compare-stage');
+  assert.ok(await page.$('.remake-source-player video'), 'entering inspiration preserves uploaded source');
+  assert.deepEqual([...fixture.projects.values()][0], draftBeforeInspiration, 'inspiration is view-only');
   await clickText(page, "识别并生成提示词");
   await page.waitForFunction(() => document.querySelector(".remake-prompt pre")?.textContent.includes("原片行动号召。"));
   const recognizedPrompt = await page.$eval(".remake-prompt pre", node => node.textContent);
@@ -343,13 +362,13 @@ test("one-click remake real browser: decode first, revise only changes, generate
   await page.waitForFunction(() => !document.querySelector('.remake-delete-confirm'));
   await page.click('[aria-label="删除同款记录"]');
   await clickText(page, '确认删除', '.remake-delete-confirm');
-  await page.waitForFunction(() => document.querySelector('.remake-empty h3')?.textContent === '上传视频后开始识别');
+  await page.waitForSelector('.remake-inspiration .remake-compare-stage');
   await clickText(page, '同款记录');
   await clickText(page, 'fixture-uncertain-submit', '.remake-history-menu');
   await page.waitForSelector('.remake-result-video');
   await page.click('[aria-label="删除同款记录"]');
   await clickText(page, '确认删除', '.remake-delete-confirm');
-  await page.waitForFunction(() => document.querySelector('.remake-empty h3')?.textContent === '上传视频后开始识别');
+  await page.waitForSelector('.remake-inspiration .remake-compare-stage');
   assert.equal(fixture.projects.size, 0);
   // Upgrading stored edited-frame drafts preserves prior images and remains explicit.
   const turbo = structuredClone(uncertain);
@@ -399,6 +418,8 @@ test("one-click remake real browser: decode first, revise only changes, generate
   await page.$eval(`${turboScope} .turbo-review-footer`, n => n.scrollIntoView({block:'center'}));
   await snapshot(page, "remake-turbo-review");
   await clickText(page, "确认产品正确且无字幕", turboScope);
+  let releaseRefresh;
+  fixture.state.refreshBarrier = new Promise(resolve => { releaseRefresh = resolve; });
   await clickText(page, "确认并生成视频", turboScope);
   await page.waitForFunction(() => document.querySelector('[aria-label="一键做同款工作区"] .remake-result-video')?.textContent.includes("视频正在生成"));
   const turboTask = fixture.calls.filter(c => c.route === "/api/videos/tasks").at(-1);
@@ -412,7 +433,13 @@ test("one-click remake real browser: decode first, revise only changes, generate
   execFileSync(process.env.JINGYU_TEST_FFMPEG || 'ffmpeg', ['-hide_banner','-loglevel','error','-stream_loop','-1','-i',videoFile,'-t','8','-c','copy',resultFile]);
   fixture.media.set('/api/fixture-result.mp4', {type:'video/mp4',bytes:fs.readFileSync(resultFile)});
   fixture.state.completedRun = {id:'fixture-video-run',taskStatus:'SUCCEEDED',videoUrl:'https://expired.example/video',archivedVideoUrl:'/api/fixture-result.mp4'};
-  Object.assign(fixture.projects.get(turbo.id), {status:'completed',videoUrl:'/api/fixture-result.mp4'});
+  await clickText(page, '灵感', '.remake-header-actions');
+  await page.waitForSelector('.remake-inspiration .remake-compare-stage');
+  assert.equal(fixture.state.refreshHeld, true);
+  fixture.state.refreshBarrier = null; releaseRefresh();
+  await page.waitForFunction(() => document.querySelector('.remake-review-footer')?.textContent.includes('已完成'));
+  assert.equal(fixture.projects.get(turbo.id).status, 'completed');
+  assert.ok(await page.$('.remake-inspiration .remake-compare-stage'), 'background completion never steals inspiration');
   fixture.projects.set('legacy-turbo-fixture', {id:'legacy-turbo-fixture',workflowType:'one-click-remake-turbo',title:'历史缺失素材',status:'completed',videoUrl:'/api/fixture-result.mp4',keyframeIds:['lost-frame'],materials:[],turbo:{frames:[{id:'lost-frame',mediaId:'missing-edit',status:'completed'}]}});
   await page.reload({waitUntil:'networkidle0'});
   await page.click('[aria-label="一键做同款"]');
@@ -489,6 +516,7 @@ test("one-click remake real browser: decode first, revise only changes, generate
   await page.click('[aria-label="视频提示词拆解"]');
   await page.waitForFunction(()=>[...document.querySelectorAll('.remake-compare-stage video')].every(v=>v.paused));
   await page.click('[aria-label="一键做同款"]');
+  await page.waitForSelector('.remake-inspiration .remake-compare-stage');
   await page.setViewport({width:820,height:1100});
   await page.$eval('.remake-video-review', n => n.scrollIntoView({block:'start'}));
   await snapshot(page,'remake-turbo-video-comparison-narrow');
@@ -570,6 +598,22 @@ test("one-click remake real browser: decode first, revise only changes, generate
     assert.equal(fixture.calls.filter(c => c.method !== "GET").length, before);
     assert.deepEqual(fixture.projects.get(foreign.id), foreign);
   }
+  fixture.state.hideInspiration = true;
+  await page.click('[aria-label="一键做同款"]');
+  await page.waitForFunction(() => document.querySelector('.remake-inspiration h3')?.textContent === '灵感案例暂不可用');
+  await clickText(page, '同款记录');
+  await clickText(page, '制作新同款', '.remake-history-menu');
+  assert.ok(await page.$('.remake-upload'), 'missing example never blocks new creation');
+  fixture.state.hideInspiration = false;
+  await page.waitForFunction(() => document.querySelector('.remake-inspiration h3')?.textContent === '灵感案例暂不可用');
+  await clickText(page, '重新加载', '.remake-inspiration');
+  await page.waitForSelector('.remake-inspiration .remake-compare-stage');
+  await clickText(page, '同步播放', '.remake-inspiration');
+  await page.waitForFunction(() => [...document.querySelectorAll('.remake-inspiration video')].every(video => !video.paused && video.currentTime > .2));
+  await page.click('[aria-label="视频提示词拆解"]');
+  await page.waitForFunction(() => [...document.querySelectorAll('.remake-inspiration video')].every(video => video.paused));
+  await page.click('[aria-label="一键做同款"]');
+  await page.waitForSelector('.remake-inspiration .remake-compare-stage');
   assert.deepEqual(fixture.unexpected, []);
   assert.deepEqual(blocked, []);
   assert.deepEqual(errors, []);

@@ -936,8 +936,10 @@ function WorkspaceApp({ currentUser, onLogout }) {
   const [expanded, setExpanded] = useState(true);
   const [activeTool, setActiveTool] = useState(initialSession.activeTool);
   const [replacementEntryVersion, setReplacementEntryVersion] = useState(0);
+  const [remakeEntryVersion, setRemakeEntryVersion] = useState(0);
   function navigateTool(tool) {
     if (tool === "replicate") setReplacementEntryVersion(value => value + 1);
+    if (tool === "one-click-remake") setRemakeEntryVersion(value => value + 1);
     setActiveTool(tool);
   }
   const [dataMode, setDataMode] = useState(initialSession.dataMode);
@@ -1039,7 +1041,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
       {visitedTools.has("generate") && <WorkspaceRoute active={isGenerate}><VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
       {visitedTools.has("digital-human") && <WorkspaceRoute active={isDigitalHuman}><DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("replicate") && <WorkspaceRoute active={isReplicate}><VideoReplacementErrorBoundary notify={notify} active={isReplicate} entryVersion={replacementEntryVersion}/></WorkspaceRoute>}
-      {visitedTools.has("one-click-remake") && <WorkspaceRoute active={activeTool === "one-click-remake"}><OneClickRemakeWorkspace active={activeTool === "one-click-remake"} notify={notify} openSettings={() => setActiveTool("settings")} openVideoGeneration={() => setActiveTool("generate")}/></WorkspaceRoute>}
+      {visitedTools.has("one-click-remake") && <WorkspaceRoute active={activeTool === "one-click-remake"}><OneClickRemakeWorkspace active={activeTool === "one-click-remake"} entryVersion={remakeEntryVersion} notify={notify} openSettings={() => setActiveTool("settings")} openVideoGeneration={() => setActiveTool("generate")}/></WorkspaceRoute>}
       {!WORKSPACE_TOOL_IDS.has(activeTool) && <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">

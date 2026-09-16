@@ -91,6 +91,8 @@
 .remake-header-actions button, .remake-report-card header button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 33px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: #667085; font-size: 12px; white-space: nowrap; }
 .remake-header-actions small { font-size: 11px; color: #9ba3ae; }
 .remake-header-actions svg { width: 14px; height: 14px; }
+.remake-header-actions button[aria-pressed="true"] { color: #2459d3; background: #edf3ff; border-color: #d8e4fb; }
+.remake-inspiration { min-width: 0; }
 .remake-history { position: relative; }
 .remake-history-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; width: min(320px, 70vw); max-height: 400px; overflow: auto; border: 1px solid #dbe1eb; border-radius: 11px; padding: 6px; background: #fff; box-shadow: 0 12px 35px #17203b20; }
 .remake-history-menu button { width: 100%; justify-content: flex-start; gap: 10px; padding: 11px; border: 0; background: transparent; text-align: left; }

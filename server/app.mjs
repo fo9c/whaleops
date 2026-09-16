@@ -7,6 +7,7 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { WebSocket } from "ws";
+import { publicRemakeInspiration, readRemakeInspiration, remakeInspirationDirectory } from './remake-inspiration.mjs';
 
 import {
   DataCollectionError,
@@ -3979,6 +3980,16 @@ export async function handleApi(request, response) {
 
     if (request.method === "GET" && url.pathname === "/api/video-breakdown/records") {
       return json(response, 200, { records: listVideoBreakdownRecords(historyOwnerUserId(context, url), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)) });
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/one-click-remake/inspiration") {
+      return json(response, 200, { inspiration: publicRemakeInspiration(readRemakeInspiration(storageInfo.dataDirectory)) });
+    }
+    const remakeInspirationMedia = url.pathname.match(/^\/api\/one-click-remake\/inspiration\/([a-zA-Z0-9-]+)\/(source|result)$/);
+    if (request.method === "GET" && remakeInspirationMedia) {
+      const example = readRemakeInspiration(storageInfo.dataDirectory);
+      if (!example || example.id !== remakeInspirationMedia[1]) return json(response, 404, { error: "灵感视频不可用" });
+      return sendLibraryMedia(request, response, example[remakeInspirationMedia[2]], remakeInspirationDirectory(storageInfo.dataDirectory), "灵感视频");
     }
 
     if (request.method === "GET" && url.pathname === "/api/long-video/projects") {
