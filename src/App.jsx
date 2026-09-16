@@ -185,8 +185,8 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
           <button className={activeTool === "generate" ? "active" : ""} aria-label="视频生成" title="视频生成" onClick={() => setActiveTool("generate")}><Code2/><span>视频生成</span></button>
           <button className={activeTool === "digital-human" ? "active" : ""} aria-label="数字人口播" title="数字人口播" onClick={() => setActiveTool("digital-human")}><Mic2/><span>数字人口播</span></button>
           <button className={activeTool === "replicate" ? "active" : ""} aria-label="视频内容替换" title="视频内容替换" onClick={() => setActiveTool("replicate")}><RefreshCw/><span>视频内容替换</span></button>
-          <button className={activeTool === "shot-timeline-test" ? "active" : ""} aria-label="视频提示词拆解" title="视频提示词拆解" onClick={() => setActiveTool("shot-timeline-test")}><ScanSearch/><span>视频提示词拆解</span></button>
           <button className={activeTool === "one-click-remake" ? "active" : ""} aria-label="一键做同款" title="一键做同款" onClick={() => setActiveTool("one-click-remake")}><WandSparkles/><span>一键做同款</span></button>
+          <button className={activeTool === "shot-timeline-test" ? "active" : ""} aria-label="视频提示词拆解" title="视频提示词拆解" onClick={() => setActiveTool("shot-timeline-test")}><ScanSearch/><span>视频提示词拆解</span></button>
         </div>}
         <button className={`nav-item nav-section ${activeTool === "data-collect" ? "section-active" : ""}`} aria-label="数据工具" title="数据工具" aria-expanded={expanded && dataOpen} onClick={() => toggleSection(setDataOpen)}><Database/><span>数据工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && dataOpen && <div className="nav-children">
