@@ -6,7 +6,7 @@ import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { RemakeVideoComparison } from "./RemakeVideoComparison.jsx";
 import { RemakeInspiration } from "./RemakeInspiration.jsx";
 import { ArchivedRemakeImage as ArchivedImage, RemakeSavedInputs, RemakeSavedEvidence } from "./RemakeSavedProcess.jsx";
-import { hasSubmittedRemake, isLegacyRemake, remakeHistory, remakeResultSource, REMAKE_WORKFLOW_TYPE } from "./remake-saved-process.js";
+import { canDeleteRemake, hasSubmittedRemake, isLegacyRemake, remakeHistory, remakeResultSource, REMAKE_WORKFLOW_TYPE } from "./remake-saved-process.js";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost, estimateCreditCost, useCreditPricing } from "./credit-preview.jsx";
 import { inspectSourceVideo, recognizeSourceVideo, recoverSourceFrames } from "./shot-recognition.js";
@@ -61,7 +61,7 @@ function normalizeProject(value = {}) {
   return next;
 }
 function safePayload(project) {
-  return JSON.parse(JSON.stringify(project, (key, value) => ["previewUrl", "file", "frame", "dataUrl", "viewerReadOnly", "ownerDisplayName"].includes(key) ? undefined : value));
+  return JSON.parse(JSON.stringify(project, (key, value) => ["previewUrl", "file", "frame", "dataUrl", "viewerReadOnly", "viewerCanDelete", "ownerDisplayName"].includes(key) ? undefined : value));
 }
 function statusLabel(project) {
   return ({ draft: "待识别", analyzing: "识别中", review: "待修改", ready: "待生成", submitting: "提交待确认", generating: "生成中", completed: "已完成", failed: "未完成" })[project.status] || "待继续";
@@ -445,7 +445,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
       try {
         for (const item of recordsRef.current.filter(entry => entry.status === "generating" && entry.videoRunId)) {
           const value = await apiRequest(`/api/video-runs/${encodeURIComponent(item.videoRunId)}${item.viewerReadOnly ? "" : "/refresh"}`, { method: item.viewerReadOnly ? "GET" : "POST", timeoutMs: 20_000 }).catch(() => null);
-          if (disposed || !value) continue;
+          if (disposed || !value || deletedIds.current.has(item.id)) continue;
           if (current.current?.id === item.id) setRun(value);
           let patch;
           if (value.taskStatus === "SUCCEEDED" && (value.archivedVideoUrl || value.videoUrl)) patch = { status: "completed", videoUrl: value.archivedVideoUrl || value.videoUrl, errorMessage: "" };
@@ -464,20 +464,26 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     return () => { disposed = true; window.clearInterval(timer); };
   }, [pendingIds]);
   async function remove() {
-    if (!current.current || current.current.viewerReadOnly || taskLock.current) return;
+    const value = current.current;
+    if (!canDeleteRemake(value) || taskLock.current) return;
     ++navigationVersion.current;
-    await withTask("正在删除记录", async () => {
-      const value = current.current;
-      deletedIds.current.add(value.id);
-      try {
+    taskLock.current = true; setBusy("正在删除记录");
+    deletedIds.current.add(value.id);
+    try {
       await persistChain.current.catch(() => {}); await deleteLongVideoProject(value.id);
-      } catch (error) { deletedIds.current.delete(value.id); throw error; }
       setProjects(items => items.filter(item => item.id !== value.id));
       for (const key of files.current.keys()) if (key.startsWith(`${value.id}:`)) files.current.delete(key);
       setCurrent(null); setPreviewFile(null); setRun(null); setConfirmDelete(false);
       openInspiration();
       notify?.("制作记录和归档输入已删除，生成作品仍保留在资产库");
-    });
+    } catch (error) {
+      deletedIds.current.delete(value.id);
+      // A failed delete must never rewrite the record or its production status.
+      if (alive.current) notify?.(error.message || "删除失败，请重试");
+    } finally {
+      taskLock.current = false;
+      if (alive.current) setBusy("");
+    }
   }
 
   const target = project?.materials.find(item => item.id === project.changes.product.materialId);
@@ -532,8 +538,8 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
       </footer>
     </aside>
     <article className="remake-output">
-      <header className="video-workspace-result-header"><VideoWorkspaceHeading className="remake-output-heading" icon={Sparkles} title={resultView === "inspiration" ? "灵感" : resultMode ? "同款视频" : readOnly ? (stage === 1 ? "原片识别过程" : "替换内容与分镜") : stage === 3 ? "最终提示词" : "仿制提示词"} description={resultView === "inspiration" ? "原片与同款效果对比" : project?.analysis ? `${project.keyframeIds.length} 个镜头证据 · ${project.analysis.sections.length} 个主要片段` : readOnly ? "查看这条记录已归档的内容" : "等待原片识别结果"}/><div className="remake-header-actions"><div className="remake-history" ref={historyRef}><button type="button" disabled={Boolean(busy)} aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}><History/>同款记录{projects.length ? <small>{projects.length}</small> : null}<ChevronDown/></button>{historyOpen && <div className="remake-history-menu"><button type="button" onClick={startNew}><Plus/>制作新同款</button>{loading ? <p>正在读取记录…</p> : !projects.length ? <p>上传原视频后自动保存记录</p> : projects.map(item => <button type="button" key={item.id} className={project?.id === item.id ? "active" : ""} onClick={() => loadRecord(item)}><Film/><span><b>{item.title}</b><small>{item.ownerDisplayName ? `${item.ownerDisplayName} · ` : ""}{dateLabel(item.updatedAt || item.createdAt)} · {statusLabel(item)}</small></span></button>)}</div>}</div><button type="button" aria-pressed={resultView === "inspiration"} onClick={openInspiration}><Sparkles/>灵感</button><button type="button" aria-label="删除同款记录" title="删除记录" disabled={resultView === "inspiration" || !project || project.viewerReadOnly || Boolean(busy)} onClick={() => setConfirmDelete(!confirmDelete)}><Trash2/></button></div></header>
-      {confirmDelete && project && <div className="remake-delete-confirm" role="alert"><p>删除“{project.title}”的制作记录和归档输入？生成作品会保留在资产库；已提交的模型任务不会因此取消。</p><div><button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(false)}>取消</button><button type="button" disabled={Boolean(busy)} onClick={remove}>{busy || "确认删除"}</button></div></div>}
+      <header className="video-workspace-result-header"><VideoWorkspaceHeading className="remake-output-heading" icon={Sparkles} title={resultView === "inspiration" ? "灵感" : resultMode ? "同款视频" : readOnly ? (stage === 1 ? "原片识别过程" : "替换内容与分镜") : stage === 3 ? "最终提示词" : "仿制提示词"} description={resultView === "inspiration" ? "原片与同款效果对比" : project?.analysis ? `${project.keyframeIds.length} 个镜头证据 · ${project.analysis.sections.length} 个主要片段` : readOnly ? "查看这条记录已归档的内容" : "等待原片识别结果"}/><div className="remake-header-actions"><div className="remake-history" ref={historyRef}><button type="button" disabled={Boolean(busy)} aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}><History/>同款记录{projects.length ? <small>{projects.length}</small> : null}<ChevronDown/></button>{historyOpen && <div className="remake-history-menu"><button type="button" onClick={startNew}><Plus/>制作新同款</button>{loading ? <p>正在读取记录…</p> : !projects.length ? <p>上传原视频后自动保存记录</p> : projects.map(item => <button type="button" key={item.id} className={project?.id === item.id ? "active" : ""} onClick={() => loadRecord(item)}><Film/><span><b>{item.title}</b><small>{item.ownerDisplayName ? `${item.ownerDisplayName} · ` : ""}{dateLabel(item.updatedAt || item.createdAt)} · {statusLabel(item)}</small></span></button>)}</div>}</div><button type="button" aria-pressed={resultView === "inspiration"} onClick={openInspiration}><Sparkles/>灵感</button><button type="button" aria-label="删除同款记录" title="删除记录" disabled={resultView === "inspiration" || !canDeleteRemake(project) || Boolean(busy)} onClick={() => setConfirmDelete(!confirmDelete)}><Trash2/></button></div></header>
+      {confirmDelete && project && <div className="remake-delete-confirm" role="alert"><p>删除“{project.title}”{project.viewerReadOnly ? `（归属：${project.ownerDisplayName || "其他账号"}）` : ""}的制作记录和归档输入？生成作品会保留在资产库；已提交的模型任务不会因此取消。</p><div><button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(false)}>取消</button><button type="button" disabled={!canDeleteRemake(project) || Boolean(busy)} onClick={remove}>{busy || "确认删除"}</button></div></div>}
       <div className="remake-result-scroll" ref={resultScrollRef}>
         {resultView === "inspiration" ? <RemakeInspiration key={entryVersion} active={active}/> : <>
         {readOnly && stage !== 3 && <RemakeSavedEvidence project={project} stage={stage} onPreview={setTurboPreview}/>}

@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hasSubmittedRemake, isLegacyRemake, remakeHistory, remakeResultSource, REMAKE_WORKFLOW_TYPE, savedTurboFrames } from '../src/remake-saved-process.js';
+import { canDeleteRemake, hasSubmittedRemake, isLegacyRemake, remakeHistory, remakeResultSource, REMAKE_WORKFLOW_TYPE, savedTurboFrames } from '../src/remake-saved-process.js';
+
+test('explicit deletion permission is independent of read-only history review', () => {
+  assert.equal(canDeleteRemake(null), false);
+  assert.equal(canDeleteRemake({ viewerReadOnly: true }), false);
+  assert.equal(canDeleteRemake({ viewerReadOnly: true, viewerCanDelete: true }), true);
+  assert.equal(canDeleteRemake({ viewerReadOnly: false, viewerCanDelete: false }), false);
+  assert.equal(canDeleteRemake({ viewerReadOnly: false }), true, 'older owner records retain their delete action');
+  for (const status of ['review', 'ready', 'generating', 'completed']) {
+    assert.equal(canDeleteRemake({ viewerReadOnly: true, viewerCanDelete: true, status }), true);
+  }
+});
 
 test('historical playback prefers archived video without rewriting original URLs', () => {
   const project = {videoUrl:'/api/saved-output'};

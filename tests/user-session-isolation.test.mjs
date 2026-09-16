@@ -215,11 +215,13 @@ test("workspace conversations are isolated by the authenticated user session", a
     for (const item of all.payload[field]) {
       assert.equal(item.viewerReadOnly, item.ownerUserId !== "admin", route);
       assert.ok(item.ownerDisplayName, route);
+      if (field === "projects") assert.equal(item.viewerCanDelete, true, "admin may explicitly delete remake history without enabling editing");
     }
     const aliceOnly = await jsonRequest(baseUrl, route, { cookie: aliceCookie });
     assert.equal(aliceOnly.response.status, 200, route);
     assert.ok(aliceOnly.payload[field].length, route);
     assert.ok(aliceOnly.payload[field].every(item => item.ownerUserId === owners[1] && !item.viewerReadOnly), route);
+    if (field === "projects") assert.ok(aliceOnly.payload[field].every(item => item.viewerCanDelete), "members may delete their own projects");
     const bypass = await jsonRequest(baseUrl, `${route}?ownerUserId=all`, { cookie: aliceCookie });
     assert.equal(bypass.response.status, 403, route);
     const adminMe = await jsonRequest(baseUrl, `${route}?ownerUserId=me`, { cookie: adminCookie });
@@ -245,11 +247,53 @@ test("workspace conversations are isolated by the authenticated user session", a
     await memberMedia.arrayBuffer();
   }
   const originalProject = store.getLongVideoProject(foreign.project.id, foreign.ownerUserId);
-  for (const method of ["PUT", "DELETE"]) {
-    const denied = await jsonRequest(baseUrl, `/api/long-video/projects/${foreign.project.id}`, { cookie: adminCookie, method, body: method === "PUT" ? { title: "must not overwrite" } : null });
-    assert.equal(denied.response.status, 404);
+  const deniedProjectEdit = await jsonRequest(baseUrl, `/api/long-video/projects/${foreign.project.id}`, { cookie: adminCookie, method: "PUT", body: { title: "must not overwrite" } });
+  assert.equal(deniedProjectEdit.response.status, 404);
+  const deniedProjectUpload = await jsonRequest(baseUrl, `/api/long-video/projects/${foreign.project.id}/upload`, { cookie: adminCookie, method: "POST" });
+  assert.equal(deniedProjectUpload.response.status, 404, "delete permission cannot replace another user's inputs");
+  for (const suffix of ["", `?ownerUserId=${foreign.ownerUserId}`, "?ownerUserId=all&role=admin"]) {
+    const denied = await jsonRequest(baseUrl, `/api/long-video/projects/${foreign.project.id}${suffix}`, { cookie: aliceCookie, method: "DELETE" });
+    assert.equal(denied.response.status, 404, "members cannot delete another user's remake or impersonate admin");
   }
   assert.deepEqual(store.getLongVideoProject(foreign.project.id, foreign.ownerUserId), originalProject);
+
+  // The older remake and Turbo share deletion, while unrelated production
+  // records remain owner-only. Viewer capabilities are response-only metadata.
+  const retainedRun = store.saveVideoRun({ ownerUserId: foreign.ownerUserId, model: "test-video", mode: "one-click-remake", region: "cn-beijing", taskId: "retained-remake-task", taskStatus: "SUCCEEDED", videoUrl: "https://example.invalid/retained-remake.mp4", createEndpoint: "https://example.invalid/tasks", queryEndpoint: "https://example.invalid/tasks/retained-remake-task" });
+  const retainedAssets = store.listAssetsBySource("video", retainedRun.id);
+  const legacyCreated = await jsonRequest(baseUrl, "/api/long-video/projects", { cookie: bobCookie, method: "POST", body: { id: "legacy-remake-delete", title: "Legacy remake", workflowType: "one-click-remake", videoRunId: retainedRun.id, viewerCanDelete: false, viewerReadOnly: true, ownerDisplayName: "forged owner" } });
+  assert.equal(legacyCreated.response.status, 201);
+  assert.equal(legacyCreated.payload.project.viewerCanDelete, true);
+  assert.equal(legacyCreated.payload.project.viewerReadOnly, false);
+  const legacyStored = store.getLongVideoProject(legacyCreated.payload.project.id, foreign.ownerUserId);
+  for (const key of ["viewerCanDelete", "viewerReadOnly", "ownerDisplayName"]) assert.ok(!(key in legacyStored), `${key} is not persisted`);
+  const unrelated = store.createLongVideoProject({ ownerUserId: foreign.ownerUserId, record: { workflowType: "long-video", title: "Other production" } });
+  const unknownType = store.createLongVideoProject({ ownerUserId: foreign.ownerUserId, record: { title: "Untyped production" } });
+  const projectViews = (await jsonRequest(baseUrl, "/api/long-video/projects", { cookie: adminCookie })).payload.projects;
+  for (const project of [unrelated, unknownType]) {
+    assert.equal(projectViews.find(item => item.id === project.id).viewerCanDelete, false);
+    assert.equal((await jsonRequest(baseUrl, `/api/long-video/projects/${project.id}`, { cookie: adminCookie, method: "DELETE" })).response.status, 404);
+    assert.deepEqual(store.getLongVideoProject(project.id, foreign.ownerUserId), project);
+  }
+  for (const project of [foreign.project, legacyCreated.payload.project]) {
+    const route = `/api/long-video/projects/${project.id}`;
+    assert.equal((await jsonRequest(baseUrl, route, { method: "DELETE" })).response.status, 401);
+    assert.equal((await jsonRequest(baseUrl, route, { cookie: adminCookie, method: "DELETE" })).response.status, 200);
+    assert.equal(store.getLongVideoProject(project.id, foreign.ownerUserId), null);
+    assert.equal((await jsonRequest(baseUrl, route, { cookie: adminCookie, method: "DELETE" })).response.status, 404, "repeat deletion is harmless");
+    const deleteEvent = store.listAuditEvents({ action: "long_video.project.delete", outcome: "success" }).find(item => item.targetId === project.id);
+    assert.equal(deleteEvent.actorUserId, "admin");
+    assert.equal(deleteEvent.details.ownerUserId, foreign.ownerUserId);
+    assert.equal(deleteEvent.details.administratorDelete, true);
+    assert.equal(deleteEvent.details.billableCall, false);
+  }
+  assert.equal(fs.existsSync(path.join(store.storageInfo.longVideoDirectory, originalProject.source.localFile)), false, "deleted record's archived inputs are cleaned up");
+  assert.ok(store.getLongVideoProject(fixtures[1].project.id, owners[1]), "other owners' records survive");
+  assert.deepEqual(fs.readFileSync(path.join(store.storageInfo.longVideoDirectory, fixtures[1].project.source.localFile)), sharedBytes, "other owners' inputs survive");
+  assert.deepEqual(store.getVideoRun(retainedRun.id), retainedRun, "generation task and audit lineage survive");
+  assert.deepEqual(store.listAssetsBySource("video", retainedRun.id), retainedAssets, "generated assets survive");
+  const ownProjectDelete = await jsonRequest(baseUrl, `/api/long-video/projects/${fixtures[1].project.id}`, { cookie: aliceCookie, method: "DELETE" });
+  assert.equal(ownProjectDelete.response.status, 200, "members may still delete their own remake");
   const adminConversation = await jsonRequest(baseUrl, `/api/conversations/${bobConversation.id}`, { cookie: adminCookie });
   assert.equal(adminConversation.response.status, 200);
   assert.equal(adminConversation.payload.viewerReadOnly, true);
@@ -258,7 +302,7 @@ test("workspace conversations are isolated by the authenticated user session", a
   assert.equal(continueOther.payload.code, "OWNER_REQUIRED");
   assert.equal(store.getConversation(bobConversation.id).messages.length, 2);
 
-  // Breakdown deletion is the one explicit cross-account mutation permitted
+  // Breakdown deletion is also an explicit cross-account mutation permitted
   // to administrators. Other history writes above remain owner-only.
   const breakdownRoute = `/api/video-breakdown/records/${foreign.breakdown.id}`;
   const originalBreakdown = store.getVideoBreakdownRecord(foreign.breakdown.id, foreign.ownerUserId);

@@ -39,7 +39,7 @@ async function bodyBytes(request) {
 
 function fixtureApi() {
   const projects = new Map(), media = new Map(), calls = [], unexpected = [];
-  const state = { failVideoSubmit: false, failArchiveOnce: false };
+  const state = { failVideoSubmit: false, failArchiveOnce: false, failProjectDeleteOnce: false };
   const run = { id: "fixture-video-run", taskId: "fixture-video-task", taskStatus: "RUNNING", videoUrl: "" };
   const middleware = async (request, response, next) => {
     const url = new URL(request.url, "http://127.0.0.1");
@@ -96,7 +96,10 @@ function fixtureApi() {
     }
     const projectRoute = route.match(/^\/api\/long-video\/projects\/([^/]+)$/);
     if (projectRoute && method === "PUT") { projects.set(decodeURIComponent(projectRoute[1]), json); return send({ project: json }); }
-    if (projectRoute && method === "DELETE") { projects.delete(decodeURIComponent(projectRoute[1])); return send({ deleted: true }); }
+    if (projectRoute && method === "DELETE") {
+      if (state.failProjectDeleteOnce) { state.failProjectDeleteOnce = false; return send({ error: "Fixture: delete temporarily unavailable" }, 503); }
+      projects.delete(decodeURIComponent(projectRoute[1])); return send({ deleted: true });
+    }
     if (media.has(route) || /^\/api\/inspiration-(source|result)\.mp4$/.test(route)) {
       const value = media.get(route) || { type: "video/mp4", bytes: state.inspirationVideo };
       // Match the real archived-media endpoint: Chromium needs byte-range
@@ -597,6 +600,79 @@ test("one-click remake real browser: decode first, revise only changes, generate
     }
     assert.equal(fixture.calls.filter(c => c.method !== "GET").length, before);
     assert.deepEqual(fixture.projects.get(foreign.id), foreign);
+  }
+
+  // Read-only history and explicit deletion are separate capabilities. These
+  // records match the two legacy-account drafts reported in the UI, plus a
+  // submitted edited-frame record. Every deletion stays in this fixture map.
+  const deletedForeignIds = [];
+  for (const [id, workflowType, status, title] of [
+    ["foreign-delete-review", "one-click-remake", "review", "案例1.mp4 · 旧账号待修改"],
+    ["foreign-delete-ready", "one-click-remake", "ready", "9月12日 (1).mp4 · 旧账号待生成"],
+    ["foreign-delete-turbo", "one-click-remake-turbo", "completed", "成员目标分镜版历史"],
+  ]) {
+    const foreign = structuredClone(savedRecord);
+    Object.assign(foreign, {
+      id, workflowType, status, title, ownerUserId: "legacy-member-7af2c375",
+      ownerDisplayName: "历史账号 7af2c375", viewerReadOnly: true, viewerCanDelete: true,
+    });
+    if (workflowType === "one-click-remake") Object.assign(foreign, {
+      stage: status === "review" ? 2 : 3, turbo: undefined, videoRunId: "", videoTaskId: "",
+      videoUrl: "", submissionStartedAt: "", submittedPrompt: "", generations: [],
+    });
+    fixture.projects.set(id, foreign);
+    const writesBeforeDelete = fixture.calls.filter(c => c.method !== "GET").length;
+    await page.reload({ waitUntil: "networkidle0" });
+    await clickText(page, "同款记录", turboScope);
+    await clickText(page, title, `${turboScope} .remake-history-menu`);
+    assert.equal(await page.$eval('[aria-label="删除同款记录"]', n => n.disabled), false,
+      "an explicit server deletion capability is honored even for read-only foreign history");
+    for (const step of ["识别原片", "替换内容", "设置与生成"]) {
+      await clickText(page, step, `${turboScope} .remake-steps`);
+      assert.equal(await page.$$eval(`${turboScope} input, ${turboScope} textarea`, nodes => nodes.length), 0,
+        "delete permission never grants editing or billable continuation");
+      assert.match(await page.$eval(`${turboScope} .remake-input-title`, n => n.textContent), /只读查看/);
+    }
+    assert.equal(fixture.calls.filter(c => c.method !== "GET").length, writesBeforeDelete);
+    await page.click('[aria-label="删除同款记录"]');
+    await page.waitForSelector('.remake-delete-confirm');
+    const confirmation = await page.$eval('.remake-delete-confirm', n => n.textContent);
+    assert.ok(confirmation.includes(title), "confirmation names the exact record");
+    assert.ok(confirmation.includes(foreign.ownerDisplayName), "confirmation names the original owner");
+    await clickText(page, "取消", ".remake-delete-confirm");
+    assert.equal(await page.$('.remake-delete-confirm'), null);
+    assert.deepEqual(fixture.projects.get(id), foreign, "cancel leaves the complete record unchanged");
+    assert.equal(fixture.calls.filter(c => c.method !== "GET").length, writesBeforeDelete,
+      "cancel never dispatches deletion or a project write");
+
+    await page.click('[aria-label="删除同款记录"]');
+    if (status === "review") {
+      fixture.state.failProjectDeleteOnce = true;
+      await clickText(page, "确认删除", ".remake-delete-confirm");
+      await page.waitForFunction(() => [...document.querySelectorAll('.remake-delete-confirm button')]
+        .some(button => button.textContent === '确认删除' && !button.disabled));
+      assert.deepEqual(fixture.projects.get(id), foreign, "a delete error must not change production status or metadata");
+      assert.deepEqual(fixture.calls.filter(c => c.method !== "GET").slice(writesBeforeDelete).map(c => c.method), ["DELETE"],
+        "a failed deletion must not fall through the task error handler and PUT a failed production status");
+      assert.ok(await page.$(`${turboScope} .remake-input-title`), "failed deletion leaves a usable record view");
+      assert.deepEqual(errors, [], "failed deletion must not blank the React workspace");
+    }
+    await clickText(page, "确认删除", ".remake-delete-confirm");
+    await page.waitForSelector('.remake-inspiration .remake-compare-stage');
+    assert.equal(fixture.projects.has(id), false, "confirmed deletion removes the foreign record");
+    const deletionCalls = fixture.calls.filter(c => c.method !== "GET").slice(writesBeforeDelete);
+    assert.deepEqual(deletionCalls.map(c => c.method), status === "review" ? ["DELETE", "DELETE"] : ["DELETE"],
+      "explicit deletion and retry perform no save, upload or model call");
+    assert.ok(deletionCalls.every(c => c.route === `/api/long-video/projects/${id}`));
+    deletedForeignIds.push(id);
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector('.remake-inspiration .remake-compare-stage');
+    await clickText(page, "同款记录", turboScope);
+    assert.equal(await page.$$eval('.remake-history-menu button', (nodes, deletedTitle) => nodes.some(n => n.textContent.includes(deletedTitle)), title), false,
+      "the deleted record stays absent after reload");
+    assert.ok(deletedForeignIds.every(deletedId => !fixture.projects.has(deletedId)));
+    assert.deepEqual(errors, [], "deletion and history reload do not blank the page");
+    await clickText(page, "同款记录", turboScope);
   }
   fixture.state.hideInspiration = true;
   await page.click('[aria-label="一键做同款"]');

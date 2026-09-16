@@ -804,6 +804,15 @@ function historyRecordView(context, record) {
   };
 }
 
+function canDeleteLongVideoProject(context, record) {
+  return Boolean(record && (record.ownerUserId === context.session.user.id
+    || (context.session.user.role === "admin" && ["one-click-remake", "one-click-remake-turbo"].includes(record.workflowType))));
+}
+
+function longVideoProjectView(context, record) {
+  return record ? { ...historyRecordView(context, record), viewerCanDelete: canDeleteLongVideoProject(context, record) } : record;
+}
+
 function requireConversationWriteAccess(context, conversationId) {
   const id = String(conversationId || "").trim();
   if (!id) return null;
@@ -4018,7 +4027,7 @@ export async function handleApi(request, response) {
     }
 
     if (request.method === "GET" && url.pathname === "/api/long-video/projects") {
-      return json(response, 200, { projects: listLongVideoProjects(historyOwnerUserId(context, url), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)) });
+      return json(response, 200, { projects: listLongVideoProjects(historyOwnerUserId(context, url), url.searchParams.get("limit") || 50).map(record => longVideoProjectView(context, record)) });
     }
 
     if (request.method === "POST" && url.pathname === "/api/long-video/projects") {
@@ -4033,7 +4042,7 @@ export async function handleApi(request, response) {
         assertLongVideoProjectPayload(body);
         return createLongVideoProject({ id: body.id, ownerUserId: context.session.user.id, record: body });
       });
-      return json(response, 201, { project });
+      return json(response, 201, { project: longVideoProjectView(context, project) });
     }
 
     const longVideoProjectMatch = url.pathname.match(/^\/api\/long-video\/projects\/([^/]+)$/);
@@ -4053,7 +4062,7 @@ export async function handleApi(request, response) {
         const { id: _id, ownerUserId: _owner, createdAt: _created, updatedAt: _updated, ...record } = body;
         return updateLongVideoProject(id, context.session.user.id, record);
       });
-      return json(response, 200, { project });
+      return json(response, 200, { project: longVideoProjectView(context, project) });
     }
 
     const longVideoUploadMatch = url.pathname.match(/^\/api\/long-video\/projects\/([^/]+)\/upload$/);
@@ -4071,7 +4080,7 @@ export async function handleApi(request, response) {
           billableCall: false,
         }),
       }, () => uploadLongVideoProjectMedia(request, project, context.session.user.id));
-      return json(response, 200, result);
+      return json(response, 200, { ...result, project: longVideoProjectView(context, result.project) });
     }
 
     const longVideoMediaMatch = url.pathname.match(/^\/api\/long-video\/projects\/([^/]+)\/media\/([^/]+)$/);
@@ -4086,14 +4095,17 @@ export async function handleApi(request, response) {
 
     if (request.method === "DELETE" && longVideoProjectMatch) {
       const id = decodeURIComponent(longVideoProjectMatch[1]);
-      const current = requireOwnedRecord(context, getLongVideoProject(id, context.session.user.id), "制作记录");
+      // Administrator deletion is explicit and limited to the two remake
+      // workflows. Editing, uploads and other production types stay owner-only.
+      const current = getLongVideoProject(id, context.session.user.role === "admin" ? null : context.session.user.id);
+      if (!canDeleteLongVideoProject(context, current)) throw apiError("制作记录不存在", 404, "NOT_FOUND");
       await audited(context, {
         action: "long_video.project.delete",
         targetType: "long_video_project",
         targetId: id,
-        details: () => ({ title: current.title || "", billableCall: false }),
+        details: () => ({ title: current.title || "", ownerUserId: current.ownerUserId, administratorDelete: current.ownerUserId !== context.session.user.id, billableCall: false }),
       }, async () => {
-        if (!deleteLongVideoProject(id, context.session.user.id)?.deleted) {
+        if (!deleteLongVideoProject(id, current.ownerUserId)?.deleted) {
           const error = new Error("制作记录不存在");
           error.statusCode = 404;
           throw error;
@@ -4120,8 +4132,8 @@ export async function handleApi(request, response) {
     const breakdownRecordMatch = url.pathname.match(/^\/api\/video-breakdown\/records\/([^/]+)$/);
     if (request.method === "DELETE" && breakdownRecordMatch) {
       const id = decodeURIComponent(breakdownRecordMatch[1]);
-      // Only this explicit delete gains administrator scope. Editing, analysis
-      // and other history families retain their existing owner-only rules.
+      // This explicit delete gains administrator scope; editing and analysis
+      // retain their existing owner-only rules.
       const current = getVideoBreakdownRecord(id, context.session.user.role === "admin" ? null : context.session.user.id);
       if (!current) { const error = new Error("拆解记录不存在"); error.statusCode = 404; throw error; }
       await audited(context, {

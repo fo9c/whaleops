@@ -8,6 +8,12 @@ export function isLegacyRemake(project) {
   return project?.workflowType === 'one-click-remake';
 }
 
+// Delete is a separate server-granted capability; read-only review must not
+// grant editing, but an administrator can explicitly remove a foreign record.
+export function canDeleteRemake(project) {
+  return Boolean(project && (project.viewerCanDelete ?? !project.viewerReadOnly));
+}
+
 export function remakeHistory(projects) {
   return (Array.isArray(projects) ? projects : [])
     .filter(project => isLegacyRemake(project) || project?.workflowType === REMAKE_WORKFLOW_TYPE)

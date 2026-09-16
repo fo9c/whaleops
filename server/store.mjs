@@ -2210,6 +2210,7 @@ function sanitizeLongVideoValue(value, depth = 0) {
   if (Array.isArray(value)) return value.slice(0, 200).map((item) => sanitizeLongVideoValue(item, depth + 1));
   if (typeof value !== "object") return null;
   return Object.fromEntries(Object.entries(value).slice(0, 200).flatMap(([key, item]) => {
+    if (["viewerCanDelete", "viewerReadOnly", "ownerDisplayName"].includes(key)) return [];
     if (/(?:api.?key|authorization|cookie|password|secret|access[_-]?token|refresh[_-]?token|session[_-]?token)/i.test(key)) return [];
     if (/(?:^|_)(?:url|uri)$/i.test(key) && typeof item === "string" && !item.startsWith("/api/")) return [];
     return [[key, sanitizeLongVideoValue(item, depth + 1)]];
