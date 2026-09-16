@@ -33,6 +33,7 @@ import { AssetDetail, assetDownloadProps, useAssetMediaUrl, useMediaUrl } from "
 import { getStandardCharacterSource, STANDARD_CHARACTER_CATALOG } from "./CollectionLibraries.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost } from "./credit-preview.jsx";
+import { PromptEditor } from "./PromptEditor.jsx";
 
 const GENERATED_IMAGE_DRAG_TYPE = "application/x-yingyan-generated-image";
 const IMAGE_PENDING_STORAGE_KEY = "yingyan.image.pending-generations";
@@ -929,8 +930,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
 
           <section className="text-input-card prompt-card image-prompt-card">
             <div className="text-card-title"><span><WandSparkles/></span><div><b>图像提示词</b></div></div>
-            <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} onPaste={handleReferencePaste} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述希望生成的画面；也可以直接粘贴图片，自动加入参考图…"/>
-            <div className="text-count"><span>⌘ / Ctrl + Enter 调用 · 直接粘贴图片可加入参考图</span><b>{prompt.length} 字符</b></div>
+            <PromptEditor label="图像提示词" value={prompt} onChange={(event) => setPrompt(event.target.value)} onPaste={handleReferencePaste} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述希望生成的画面；也可以直接粘贴图片，自动加入参考图…" minHeight={164} hint="⌘ / Ctrl + Enter 调用 · 直接粘贴图片可加入参考图"/>
             <div className="quick-prompt-row"><button type="button" onClick={() => setPrompt(QUICK_PROMPT)}>填入基础商品图测试提示词</button></div>
           </section>
         </div>}

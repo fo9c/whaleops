@@ -8,8 +8,6 @@
 .video-playground .developer-parameter > span small,
 .video-playground .parameter-reference p,
 .video-playground .parameter-reference code { font-size: 10.5px; }
-.video-prompt-card textarea { height: 154px !important; font-size: 13px !important; }
-.video-prompt-count { justify-content: flex-end; }
 
 .video-mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
 .video-mode-grid > button { min-width: 0; min-height: 58px; padding: 9px; display: grid; grid-template-columns: 24px minmax(0,1fr) 14px; gap: 7px; align-items: center; color: #606a77; background: #fafbfc; border: 1px solid #e3e7eb; border-radius: 8px; text-align: left; cursor: pointer; }

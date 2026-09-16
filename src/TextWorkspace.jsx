@@ -31,6 +31,7 @@ import {
 import { apiRequest, createClientId, getProvider, streamApiRequest } from "./api.js";
 import { formatJsonResponse } from "./text-response-format.js";
 import { CreditCost } from "./credit-preview.jsx";
+import { PromptEditor } from "./PromptEditor.jsx";
 
 const FALLBACK_MODELS = [
   { id: "qwen3.8-flash", ownedBy: "system", capabilities: { chat: true, thinking: "optional", vision: false } },
@@ -457,15 +458,18 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
 
           <section className="text-input-card prompt-card">
             <div className="text-card-title"><span><MessageSquareText/></span><b>用户消息</b></div>
-            <textarea
+            <PromptEditor
+              label="用户消息"
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
               onKeyDown={(event) => {
                 if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit();
               }}
               placeholder="输入要直接发送给模型的问题或测试内容…"
+              minHeight={150}
+              countLimit={8000}
+              hint="⌘ / Ctrl + Enter 调用"
             />
-            <div className="text-count"><span>⌘ / Ctrl + Enter 调用</span><b>{prompt.length}/8000</b></div>
           </section>
 
         </div>}
@@ -498,8 +502,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
 
           <section className="text-input-card system-card">
             <div className="text-card-title"><span><ShieldCheck/></span><b>系统消息</b></div>
-            <textarea value={systemPrompt} onChange={(event) => setSystemPrompt(event.target.value)} placeholder="留空则不发送系统消息"/>
-            <div className="text-count"><span>角色：system</span><b>{systemPrompt.length}/4000</b></div>
+            <PromptEditor label="系统消息" value={systemPrompt} onChange={(event) => setSystemPrompt(event.target.value)} placeholder="留空则不发送系统消息" minHeight={98} countLimit={4000} hint="角色：system"/>
           </section>
 
           <section className="text-input-card options-card developer-options">

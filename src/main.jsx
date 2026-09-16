@@ -14,6 +14,7 @@ import "./auth.css";
 import "./data-collection.css";
 import "./credit-preview.css";
 import "./video-workspace.css";
+import "./prompt-editor.css";
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>

@@ -1,0 +1,36 @@
+.prompt-editor { min-width: 0; }
+.prompt-editor > textarea.prompt-editor-inline {
+  display: block; width: 100%; max-width: 100%; box-sizing: border-box; resize: none;
+  padding: 13px; color: var(--text, #262b32); background: #fafbfc; border: 1px solid #e3e7eb; border-radius: 8px;
+  font-family: inherit; font-size: 13px; line-height: 1.65; outline: none; overflow-wrap: anywhere;
+}
+.prompt-editor > textarea.prompt-editor-inline:focus, .prompt-editor-expanded-input:focus { border-color: #a9baf5; box-shadow: 0 0 0 3px rgba(79,117,244,.08); background: #fff; }
+.prompt-editor-footer { min-width: 0; margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.prompt-editor-hint { flex: 1 1 150px; color: #8993a2; font-size: 12px; line-height: 1.5; }
+.prompt-editor-count { flex: 0 0 auto; margin-left: auto; color: #7c8490; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.prompt-editor-expand { flex: 0 0 auto; min-height: 30px; padding: 4px 8px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; color: var(--brand-600); background: #f5f7fc; border: 1px solid #e1e6ef; border-radius: 7px; font-family: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+.prompt-editor-expand:hover:not(:disabled) { background: var(--brand-50); border-color: #c6d2ee; }
+.prompt-editor-expand svg { width: 14px; height: 14px; }
+.prompt-editor button:focus-visible, .prompt-editor-dialog button:focus-visible { outline: 2px solid var(--brand-500); outline-offset: 2px; }
+.prompt-editor button:disabled { opacity: .5; cursor: not-allowed; }
+.prompt-editor-dialog { width: min(980px, calc(100vw - 40px)); max-width: calc(100vw - 40px); height: min(760px, 88dvh); max-height: 88dvh; margin: auto; padding: 0; overflow: hidden; color: var(--text, #262b32); background: #fff; border: 1px solid #dce2eb; border-radius: 16px; box-shadow: 0 24px 80px #18253b33; }
+.prompt-editor-dialog[open] { display: flex; flex-direction: column; }
+.prompt-editor-dialog::backdrop { background: rgba(25,34,49,.35); backdrop-filter: blur(3px); }
+.prompt-editor-dialog > header { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 18px 22px; border-bottom: 1px solid #edf0f4; }
+.prompt-editor-dialog h2 { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.5; }
+.prompt-editor-dialog p { margin: 3px 0 0; color: #8993a2; font-size: 12px; line-height: 1.5; }
+.prompt-editor-close { width: 32px; height: 32px; flex: 0 0 32px; padding: 0; display: grid; place-items: center; color: #727e90; background: #f3f5f8; border: 0; border-radius: 8px; cursor: pointer; }
+.prompt-editor-close svg { width: 18px; height: 18px; }
+.prompt-editor-dialog-body { flex: 1; min-height: 0; display: flex; padding: 18px 22px; }
+.prompt-editor-expanded-input { width: 100%; height: 100%; min-width: 0; min-height: 0; resize: none; padding: 16px; color: var(--text, #262b32); background: #fafbfc; border: 1px solid #e1e6ed; border-radius: 10px; outline: none; font-family: inherit; font-size: 15px; line-height: 1.8; overflow-wrap: anywhere; }
+.prompt-editor-dialog > footer { flex: 0 0 auto; padding: 0 22px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.prompt-editor-dialog > footer b { color: #7c8490; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.prompt-editor-done { min-height: 36px; padding: 7px 18px; color: #fff; background: var(--brand-600); border: 0; border-radius: 8px; font-family: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.prompt-editor-done:hover { background: var(--brand-700); }
+@media (max-width: 600px) {
+  .prompt-editor-dialog { width: calc(100vw - 24px); max-width: calc(100vw - 24px); height: 90dvh; max-height: 90dvh; border-radius: 12px; }
+  .prompt-editor-dialog > header { padding: 14px; }
+  .prompt-editor-dialog-body { padding: 12px 14px; }
+  .prompt-editor-expanded-input { padding: 12px; font-size: 14px; }
+  .prompt-editor-dialog > footer { padding: 0 14px 14px; }
+}

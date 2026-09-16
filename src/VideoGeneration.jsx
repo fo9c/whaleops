@@ -11,6 +11,7 @@ import { newestFirst, visibleVideoTasks } from "./video-gallery-order.js";
 import { AssetDetail, useAssetMediaUrl } from "./AssetLibrary.jsx";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost } from "./credit-preview.jsx";
+import { PromptEditor } from "./PromptEditor.jsx";
 
 function VideoAssetPreview({ asset, onOpen }) {
   const source = useAssetMediaUrl(asset);
@@ -777,8 +778,7 @@ export function VideoGeneration({ notify, openAssets }) {
 
           <section className="text-input-card prompt-card video-prompt-card">
             <div className="text-card-title"><span><Video/></span><div><b>视频提示词</b></div></div>
-            <textarea value={prompt} maxLength={20000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述主体、动作、镜头、光线、声音或编辑 / 延长意图；可按“图1 / 视频1 / 音频1”引用素材…"/>
-            <div className="text-count video-prompt-count"><b>{prompt.length} / 20000</b></div>
+            <PromptEditor label="视频提示词" value={prompt} minHeight={154} maxLength={20000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述主体、动作、镜头、光线、声音或编辑 / 延长意图；可按“图1 / 视频1 / 音频1”引用素材…"/>
           </section>
 
           <section className="text-input-card video-output-card video-popover-card" ref={(node) => { popoverRoots.current.output = node; }}>
