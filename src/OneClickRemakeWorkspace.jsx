@@ -9,7 +9,7 @@ import { shotAnalysisCallCount } from "./shot-timeline.js";
 import { REMAKE_VERSION, effectiveGenerationPrompt, generationPrompt, generationReferences, hasReplacementChanges, outputRatio, replacementChanges, replacementSignature, revisionForStorage, remakeAnalysisForUse } from "./one-click-remake.js";
 import { enforceRemakeNoSubtitles } from "../server/remake-prompt-policy.mjs";
 import "./one-click-remake.css";
-import { turboShots, turboSignature, turboSize, turboImagePrompt, turboVideoPrompt, turboReady } from "./remake-turbo.js";
+import { TURBO_IMAGE_NEGATIVE_PROMPT, turboShots, turboSignature, turboSize, turboImagePrompt, turboVideoPrompt, turboReady } from "./remake-turbo.js";
 
 const STAGES = ["识别原片", "替换内容", "设置与生成"];
 const PIPELINE = [
@@ -317,7 +317,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
       }
     });
   }
-  async function generateTurboFrames() {
+  async function generateTurboFrames(onlyShotId) {
     await withTask("正在编辑目标分镜", async () => {
       let value = current.current;
       if (value.revisionSignature !== replacementSignature(value)) throw new Error("内容已更改，请返回第二步更新提示词");
@@ -330,6 +330,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
         value = await persist({ ...value, turbo: { ...value.turbo, frames: value.turbo.frames.map(f => f.id === id ? { ...f, ...patch } : f) } });
       };
       for (const [index, shot] of shots.entries()) {
+        if (onlyShotId && shot.id !== onlyShotId) continue;
         let state = value.turbo.frames.find(f => f.id === shot.id);
         if (state.status === "completed") continue;
         if (["running", "uncertain"].includes(state.status) && !state.assetId) throw new Error("上次图像调用结果待确认，请先在图像生成中核对；本批次已暂停自动重试，避免重复扣费。");
@@ -347,7 +348,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
             await updateFrame(shot.id, { status: "running", error: "" });
             let response;
             try {
-              response = await apiRequest("/api/images/generate", { method: "POST", timeoutMs: 600_000, body: JSON.stringify({ model: "qwen-image-3.0", images, prompt: turboImagePrompt(value, shot), size: turboSize(value), n: 1, promptExtend: false, watermark: false, protocol: "auto" }) });
+              response = await apiRequest("/api/images/generate", { method: "POST", timeoutMs: 600_000, body: JSON.stringify({ model: "qwen-image-3.0", images, prompt: turboImagePrompt(value), negativePrompt: TURBO_IMAGE_NEGATIVE_PROMPT, size: turboSize(value), n: 1, promptExtend: false, watermark: false, protocol: "auto" }) });
             } catch (error) {
               await updateFrame(shot.id, { status: error.status >= 400 && error.status < 500 && error.status !== 408 ? "failed" : "uncertain", error: error.message });
               throw error;
@@ -374,7 +375,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
           throw error;
         }
       }
-      notify?.("目标分镜已生成，请检查产品和字幕后确认");
+      notify?.(onlyShotId ? "当前目标图已重新编辑，其他图片未重新调用" : "目标分镜已生成，请检查产品和字幕后确认");
     });
   }
   async function generate() {
@@ -484,6 +485,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   const prompt = stage === 3 ? (turbo && project?.analysis ? turboVideoPrompt(project) : project?.promptOverride ?? generationPrompt(project)) : project?.basePrompt;
   const sections = project?.revision && stage === 3 ? project.revision.sections : project?.analysis?.sections;
   const warnings = [...new Set([project?.warning, ...(project?.analysis?.evidenceWarnings || [])].filter(Boolean))];
+  const staleTurbo = turbo && project?.turbo && project.turbo.signature !== turboSignature(project);
 
   return <section className="remake-workspace" aria-label={turbo ? "一键做同款 Turbo 工作区" : "一键做同款工作区"}>
     {turboPreview && <div className="turbo-lightbox" role="dialog" aria-modal="true" aria-label="目标分镜大图" onClick={() => setTurboPreview(null)} onKeyDown={event => { if (event.key === "Escape") setTurboPreview(null); }}><button type="button" autoFocus onClick={() => setTurboPreview(null)} aria-label="关闭大图"><X/></button><ArchivedImage item={turboPreview} alt="目标分镜完整大图"/></div>}
@@ -526,9 +528,10 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
       <div className="remake-result-scroll">
         {resultMode ? <section className="remake-result-video">{project.status === "submitting" && !busy ? <div className="remake-empty"><span><TriangleAlert/></span><h3>提交状态待确认</h3><p>为避免重复扣费，已暂停再次提交。请到视频模型调用核对是否已经创建任务。</p><button type="button" className="remake-link" onClick={openVideoGeneration}>查看视频模型调用</button></div> : project.status === "completed" && resultUrl ? <video src={resultUrl} controls autoPlay muted playsInline/> : <div className="remake-empty"><span>{project.status === "failed" ? <TriangleAlert/> : <LoaderCircle className="rotating"/>}</span><h3>{project.status === "failed" ? "视频任务未完成" : "视频正在生成"}</h3><p>{project.status === "failed" ? project.errorMessage : "任务已保存，可以离开页面后从同款记录继续查看。"}</p></div>}{project.submittedPrompt && <details className="remake-evidence"><summary>本次生成提示词</summary><pre>{project.submittedPrompt}</pre></details>}</section> : !project?.analysis ? <div className="remake-empty"><span>{busy ? <LoaderCircle className="rotating"/> : <Layers3/>}</span><h3>{busy || "上传视频后开始识别"}</h3><p>先识别原片镜头与文案，再按需替换产品或主题，最后确认提示词并生成视频。</p></div> : <>
           {stage === 2 && <section className="remake-report-card"><header><FileText/><h3>原视频文案</h3></header><p className="remake-transcript">{project.transcript || "未识别到完整口播，可在左侧自行填写新文案。"}</p></section>}
-          {turbo && stage === 3 && <section className="remake-report-card turbo-review"><header><ImagePlus/><h3>Turbo · 目标分镜确认</h3></header><p>按主要片段选取最多 5 张代表图，默认 {turboSize(project)} 图像编辑。原始截图仅用于分析和编辑，不传给视频模型。低分辨率不保证更低计费或固定速度。</p>
-            <div className="turbo-frames">{turboShots(project).map((shot, index) => { const frame = project.turbo?.signature === turboSignature(project) ? project.turbo.frames?.find(f => f.id === shot.id) : null; const edited = project.materials.find(m => m.id === frame?.mediaId); return <figure key={shot.id}><figcaption>{index + 1}. {shot.section.title} · {seconds(shot.section.start)}</figcaption><div className="turbo-comparison"><div><ArchivedImage item={shot.frame} alt="原片分镜"/><small>原片</small></div><div>{edited ? <button type="button" className="turbo-image-button" onClick={() => setTurboPreview(edited)} aria-label={`放大目标分镜 ${index + 1}`}><ArchivedImage item={edited} alt="编辑后的目标分镜"/></button> : <span>{({running:"图像生成中", uncertain:"结果待核对", failed:"未完成", archiving:"正在归档"})[frame?.status] || "等待编辑"}</span>}<small>目标图</small></div></div>{frame?.error && <p role="alert">{frame.error}</p>}{frame && <button type="button" className="remake-link" disabled={Boolean(busy) || submitted} onClick={async () => { if (!window.confirm("重新编辑此图将再次调用图像模型并计费。若上次结果不确定，请先到图像生成核对。确认继续？")) return; await withTask("重置此分镜", async () => { const value = current.current; await persist({...value, turbo:{...value.turbo, approved:false, frames:value.turbo.frames.map(f => f.id === shot.id ? {id:f.id,status:"queued"} : f)}}); }); await generateTurboFrames(); }}>重新编辑此图（计费）</button>}</figure>; })}</div>
-            <div className="turbo-actions"><button type="button" className="remake-primary" disabled={Boolean(busy) || submitted} onClick={generateTurboFrames}>{busy || "生成 / 继续目标分镜"}<CreditCost action="model.image.generate" details={{model:"qwen-image-3.0", n:turboShots(project).length, size:turboSize(project)}}/></button><button type="button" className="remake-secondary" disabled={Boolean(busy) || submitted || !project.turbo || project.turbo.signature !== turboSignature(project) || !project.turbo.frames?.length || project.turbo.frames.some(f => f.status !== "completed")} onClick={() => { edit({turbo:{...project.turbo, approved:true}}); saveDraft(); }}>{turboReady(project) ? "已确认目标分镜" : "确认产品正确且无字幕"}</button></div><p>图像编辑可能残留旧产品或文字，可点击目标图放大检查。确认后才可点击左侧生成视频。</p></section>}
+          {turbo && stage === 3 && <section className="remake-report-card turbo-review"><header><ImagePlus/><h3>Turbo · 目标分镜确认</h3></header><p>按主要片段选取最多 5 张代表图，低清请求尺寸 {turboSize(project).replace("*", "×")}，每张截图只编辑为一张对应的单幅照片。原始截图仅用于分析和编辑，不传给视频模型。低分辨率不保证更低计费或固定速度。</p>
+            {staleTurbo && <p className="remake-note" role="status">以下为旧版或设置变更前的目标图，仅供对照，不能直接确认用于新视频。请按当前单帧规则重新生成；不会自动扣费。</p>}
+            <div className="turbo-frames">{turboShots(project).map((shot, index) => { const frame = project.turbo?.frames?.find(f => f.id === shot.id); const edited = project.materials.find(m => m.id === frame?.mediaId); return <figure key={shot.id}><figcaption>{index + 1}. {shot.section.title} · {seconds(shot.section.start)}</figcaption><div className="turbo-comparison"><div><ArchivedImage item={shot.frame} alt="原片分镜"/><small>原片</small></div><div>{edited ? <button type="button" className="turbo-image-button" onClick={() => setTurboPreview(edited)} aria-label={`放大目标分镜 ${index + 1}`}><ArchivedImage item={edited} alt="编辑后的目标分镜"/></button> : <span>{({running:"图像生成中", uncertain:"结果待核对", failed:"未完成", archiving:"正在归档"})[frame?.status] || "等待编辑"}</span>}<small>{staleTurbo ? "旧目标图 · 需重新生成" : "目标图"}</small></div></div>{frame?.error && <p role="alert">{frame.error}</p>}{frame && <button type="button" className="remake-link" disabled={Boolean(busy) || submitted} onClick={async () => { if (!window.confirm("重新编辑此图将再次调用图像模型并计费。若上次结果不确定，请先到图像生成核对。确认继续？")) return; await withTask("重置此分镜", async () => { const value = current.current; await persist({...value, turbo:{...value.turbo, approved:false, frames:value.turbo.frames.map(f => f.id === shot.id ? {id:f.id,status:"queued"} : f)}}); }); await generateTurboFrames(shot.id); }}>重新编辑此图（计费）</button>}</figure>; })}</div>
+            <div className="turbo-actions"><button type="button" className="remake-primary" disabled={Boolean(busy) || submitted} onClick={() => generateTurboFrames()}>{busy || "生成 / 继续目标分镜"}<CreditCost action="model.image.generate" details={{model:"qwen-image-3.0", n:turboShots(project).length, size:turboSize(project)}}/></button><button type="button" className="remake-secondary" disabled={Boolean(busy) || submitted || !project.turbo || project.turbo.signature !== turboSignature(project) || !project.turbo.frames?.length || project.turbo.frames.some(f => f.status !== "completed")} onClick={() => { edit({turbo:{...project.turbo, approved:true}}); saveDraft(); }}>{turboReady(project) ? "已确认目标分镜" : "确认产品正确且无字幕"}</button></div><p>图像编辑可能残留旧产品或文字，可点击目标图放大检查。确认后才可点击左侧生成视频。</p></section>}
           {stage === 3 && project.revision?.changeSummary && <section className="remake-report-card remake-summary"><header><Check/><h3>本次修改</h3></header><p>{Array.isArray(project.revision.changeSummary) ? project.revision.changeSummary.join("；") : project.revision.changeSummary}</p></section>}
           <section className="remake-report-card remake-prompt"><header><h3>{stage === 3 ? "确认本次生成提示词" : "完整仿制提示词"}</h3><button type="button" onClick={async () => { try { await navigator.clipboard.writeText(enforceRemakeNoSubtitles(prompt)); notify?.("提示词已复制"); } catch { notify?.("复制失败，请手动选择文字"); } }}><Copy/>复制</button></header>{stage === 3 && !turbo ? <textarea aria-label="最终生成提示词" value={prompt} disabled={Boolean(busy)} onChange={event => edit({ promptOverride: event.target.value })} onBlur={saveReviewedPrompt}/> : <pre>{prompt}</pre>}</section>
           <details className="remake-evidence" open={stage === 1 ? true : undefined}><summary><Layers3/>原片结构与镜头证据</summary><p>{project.analysis.summary}</p>{(sections || []).map(section => {

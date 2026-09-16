@@ -9,6 +9,8 @@ import react from "@vitejs/plugin-react";
 import puppeteer from "puppeteer-core";
 import { createServer } from "vite";
 import { enforceRemakeNoSubtitles, REMAKE_NO_SUBTITLES_PROMPT } from "../server/remake-prompt-policy.mjs";
+import { turboShots } from "../src/remake-turbo.js";
+import { replacementSignature, outputRatio } from "../src/one-click-remake.js";
 
 // This is an explicitly isolated UI fixture. It never imports the application
 // backend or opens its database. All API and model responses exist only in this
@@ -345,6 +347,11 @@ test("one-click remake real browser: decode first, revise only changes, generate
   // Turbo has an independent history and feeds only newly edited images to video.
   const turbo = structuredClone(uncertain);
   Object.assign(turbo, {id:"fixture-turbo", workflowType:"one-click-remake-turbo", title:"Turbo test", status:"ready", promptOverride:null});
+  // Existing approved pictures from the old policy must stay visible but cannot
+  // bypass a new edit/review or silently trigger a paid regeneration on load.
+  turbo.revision.sections[0].visual = "先托举产品，随后放入杯架，最后从后排拍摄广角全景。";
+  turbo.turbo = { approved:true, signature:JSON.stringify([replacementSignature(turbo), turbo.finalPrompt, turbo.promptOverride, outputRatio(turbo), turboShots(turbo), 'turbo-v1']), frames:turboShots(turbo).map(s => ({id:s.id,status:'completed',mediaId:`legacy-${s.id}`})) };
+  for (const shot of turboShots(turbo)) turbo.materials.push({id:`legacy-${shot.id}`,mediaPath:shot.frame.mediaPath,name:'旧目标图.jpg'});
   fixture.projects.set(turbo.id, turbo);
   fixture.state.failVideoSubmit = false;
   fixture.state.failArchiveOnce = true;
@@ -353,6 +360,9 @@ test("one-click remake real browser: decode first, revise only changes, generate
   await clickText(page, "同款记录", turboScope);
   await clickText(page, "Turbo test", `${turboScope} .remake-history-menu`);
   assert.equal(await page.$eval(`${turboScope} .remake-submit .remake-primary`, n => n.disabled), true);
+  assert.match(await page.$eval(`${turboScope} .turbo-review`, n => n.textContent), /旧版或设置变更前/);
+  assert.equal(await page.$$eval(`${turboScope} img[alt="编辑后的目标分镜"]`, n => n.length),3);
+  assert.equal(fixture.calls.filter(c => c.route === '/api/images/generate').length,0);
   await clickText(page, "生成 / 继续目标分镜", turboScope);
   await page.waitForFunction(() => document.querySelector('[aria-label="一键做同款 Turbo 工作区"] .remake-error')?.textContent.includes("archive"));
   assert.equal(fixture.calls.filter(c => c.route === "/api/images/generate").length, 1);
@@ -361,7 +371,22 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.equal(fixture.calls.filter(c => c.route === "/api/images/generate").length, 3, "archive retry reuses already paid image");
   assert.equal(await page.$eval(`${turboScope} .remake-submit .remake-primary`, n => n.disabled), true, "all images alone must not bypass human approval");
   const imageCalls = fixture.calls.filter(c => c.route === "/api/images/generate");
-  assert.ok(imageCalls.every(c => c.json.images.length === 2 && c.json.size === "768*1344"));
+  assert.ok(imageCalls.every(c => c.json.images.length === 2 && c.json.size === "512*896"));
+  for (const call of imageCalls) {
+    assert.equal(call.json.n,1);
+    assert.equal(call.json.promptExtend,false);
+    assert.match(call.json.prompt,/同一时刻、同一机位/);
+    assert.doesNotMatch(call.json.prompt,/先托举产品|后排拍摄|原片行动号召|目标画面：/);
+    assert.match(call.json.negativePrompt,/拼图/);
+  }
+  const beforeRetry = structuredClone(fixture.projects.get(turbo.id).turbo.frames);
+  page.once('dialog', dialog => dialog.accept());
+  await clickText(page,"重新编辑此图（计费）",turboScope);
+  await page.waitForFunction(() => [...document.querySelectorAll('[aria-label="一键做同款 Turbo 工作区"] button')].some(n => n.textContent.includes("确认产品正确且无字幕") && !n.disabled));
+  assert.equal(fixture.calls.filter(c => c.route === '/api/images/generate').length,4,'single-image retry makes only one additional paid request');
+  const afterRetry = fixture.projects.get(turbo.id).turbo.frames;
+  assert.notEqual(afterRetry[0].mediaId,beforeRetry[0].mediaId);
+  assert.deepEqual(afterRetry.slice(1),beforeRetry.slice(1));
   await snapshot(page, "remake-turbo-review");
   await clickText(page, "确认产品正确且无字幕", turboScope);
   await clickText(page, "确认并生成视频", turboScope);

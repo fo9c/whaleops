@@ -1,6 +1,9 @@
 import { replacementSignature, outputRatio } from './one-click-remake.js';
 import { enforceRemakeNoSubtitles } from '../server/remake-prompt-policy.mjs';
 
+export const TURBO_IMAGE_POLICY = 'turbo-v2-single-still-512';
+export const TURBO_IMAGE_NEGATIVE_PROMPT = '拼图，分屏，上下分栏，左右分栏，多格漫画，分镜表，联系印样，画中画，多视角展示，步骤图，对比图，重复主体，边框，字幕，贴字，标题，水印';
+
 export function turboShots(project) {
   const frames = (project?.materials || []).filter(item => project?.keyframeIds?.includes(item.id));
   const selected = new Set();
@@ -23,14 +26,19 @@ export function turboShots(project) {
   });
 }
 export function turboSignature(project) {
-  return JSON.stringify([replacementSignature(project), project?.finalPrompt, project?.promptOverride, outputRatio(project), turboShots(project), 'turbo-v1']);
+  return JSON.stringify([replacementSignature(project), project?.finalPrompt, project?.promptOverride, outputRatio(project), turboShots(project), TURBO_IMAGE_POLICY, turboSize(project)]);
 }
 export function turboSize(project) {
-  return ({ '9:16': '768*1344', '16:9': '1344*768', '4:3': '1024*768', '3:4': '768*1024', '1:1': '1024*1024' })[outputRatio(project)] || '1024*1024';
+  // Low-resolution request preset, not a promise about provider latency or billing.
+  // Keep dimensions aligned to 16px and at least 512px; do not switch models.
+  return ({ '9:16': '512*896', '16:9': '896*512', '4:3': '688*512', '3:4': '512*688', '1:1': '512*512', '21:9': '1200*512' })[outputRatio(project)] || '512*512';
 }
-export function turboImagePrompt(project, shot) {
+export function turboImagePrompt(project) {
   const product = project.changes.product;
-  return `编辑图1，不是制作拼贴或分镜表，只返回一张完整画面。保持原镜头构图、人物身份、姿态和场景。\n${product.enabled ? `替换原产品：${product.materialId ? '图2是唯一新产品外观基准，不继承图2背景。' : ''}${product.description || ''}。目标产品要求优先于原片画面描述。画面中没有原产品时不强行添加产品；存在时必须删除旧产品和旧包装特征，修正手部接触、遮挡、透视与阴影。` : '保持原人物与产品身份。'}\n目标画面：${shot.section.visual || shot.section.prompt || ''}\n删除图1的所有字幕、贴字、水印和屏幕标题，修复被遮挡背景；不得生成任何字幕或分镜编号。保留产品本体真实包装标识。口播仅用于声音，不将文案画在图片上。`;
+  // Deliberately exclude section.visual / section.prompt and spoken copy.
+  // A semantic section may describe many cuts; the image API must edit only the
+  // actual pixels of this single screenshot, not illustrate the whole sequence.
+  return `对图1进行局部图像编辑，只输出图1所示同一时刻、同一机位的一张完整单幅照片。图1是唯一画面底图，保持它的取景范围、景别、人物身份、手部姿态、物体位置、背景、光线和透视；不得新增动作阶段或展示其他角度。\n${product.enabled ? `${product.materialId ? '图2只提供目标产品的形状、颜色、结构和材质，不复制图2背景、排版或其余物体。' : ''}产品外观要求：${product.description || '严格以图2产品外观为准'}。上述描述仅用于识别产品，不作为剧情、动作或排版指令。只替换图1当前实际可见的原产品，保持其位置、数量、比例与遮挡关系，修正接触、阴影和反光。图1中没有原产品时不新增产品；禁止在风景空镜中插入商品或手部。` : '保持图1中的人物、产品和其他物体不变，不新增商品。'}\n移除图1的字幕、贴字、屏幕标题和水印，并自然补全被遮挡的画面；不添加任何字幕、编号或说明文字。保留目标产品本体的真实包装标识。\n整个输出只有一个连续画面：禁止拼图、分屏、上下分栏、左右分栏、多格图、步骤图、前后对比、画中画或重复展示主体。输出应当看起来是图1这一帧完成编辑后的照片，而不是多张照片的组合。`;
 }
 export function turboVideoPrompt(project) {
   const scale = project.settings.duration / project.source.duration;
