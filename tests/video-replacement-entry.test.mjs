@@ -27,6 +27,7 @@ test('replacement entry shows inspiration without discarding drafts or polling t
       let value = {};
       if (req.url === '/api/auth/session') value = { authenticated: true, user: { id: 'fixture-user', name: 'Test', role: 'admin', status: 'admin' } };
       if (req.url === '/api/video-runs') value = { runs: [run, completed, legacy] };
+      if (req.url === '/api/one-click-remake/inspiration') value = { inspiration: { id: 'fixture-remake-inspiration', title: '同款案例', sourceUrl: '/assets/inspiration/character-swap-dance-source.mp4', resultUrl: '/assets/inspiration/character-swap-dance-result.mp4' } };
       if (req.url === '/api/video-replacement/inspirations') value = { inspirations: [
         { type: 'product', title: '车载香薰 · 产品替换', description: '产品案例', sourceUrl: '/assets/inspiration/character-swap-dance-source.mp4', targetUrl: '/assets/reference-tumbler.png', resultUrl: '/assets/inspiration/character-swap-dance-result.mp4', captions: { source: '产品原视频', target: '产品替换素材', result: '产品模仿视频' } },
         { type: 'scene', title: '室内口播 · 场景替换', description: '场景案例', sourceUrl: '/assets/inspiration/character-swap-dance-source.mp4', targetUrl: '/assets/model-tumbler.png', resultUrl: '/assets/inspiration/character-swap-dance-result.mp4', captions: { source: '场景原视频', target: '场景替换素材', result: '场景模仿视频' } },
@@ -47,16 +48,37 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   await page.waitForSelector('.replacement-inspiration');
   assert.equal(await page.$('.page-header'), null);
   assert.equal(await page.$$eval('.replacement-inspiration-types button', nodes => nodes.map(node => node.textContent.trim()).join(',')), '人物,产品,场景');
-  assert.equal(await page.$eval('.replacement-inspiration-toolbar button:first-of-type', node => node.getAttribute('aria-pressed')), 'true');
+  assert.equal(await page.$('.replacement-inspiration-card-title'), null, 'the duplicate case heading and description are removed');
+  assert.deepEqual(await page.$$eval('.replacement-inspiration-control > span', nodes => nodes.map(node => node.textContent.trim())), ['灵感品类', '查看方式']);
+  assert.equal(await page.$eval('.replacement-inspiration-toolbar button:nth-of-type(2)', node => node.getAttribute('aria-pressed')), 'true');
+  await page.waitForSelector('.replacement-inspiration-comparison .remake-compare-grid');
   await page.click('.replacement-inspiration-types button:nth-child(2)');
-  await page.waitForFunction(() => document.querySelector('.replacement-inspiration-card-title h3')?.textContent.includes('车载香薰'));
+  await page.waitForFunction(() => document.querySelector('.replacement-inspiration-types button:nth-child(2)')?.getAttribute('aria-selected') === 'true');
+  assert.equal(await page.$eval('.replacement-inspiration-toolbar button:nth-of-type(2)', node => node.getAttribute('aria-pressed')), 'true', 'changing category preserves the chosen view');
+  await page.click('.replacement-inspiration-toolbar button:first-of-type');
+  await page.waitForSelector('.replacement-inspiration-overview');
   assert.match(await page.$eval('.replacement-inspiration-overview', node => node.textContent), /产品原视频.*产品替换素材.*产品模仿视频/s);
+  assert.equal(await page.$eval('.replacement-inspiration-arrow', node => node.textContent.trim()), '', 'the flow indicator has no text badge');
+  assert.ok(await page.$('.replacement-inspiration-arrow svg.lucide-chevron-down'), 'the flow indicator is a simple downward chevron');
   await page.click('.replacement-inspiration-toolbar button:nth-child(2)');
   await page.waitForSelector('.replacement-inspiration-comparison .remake-compare-grid');
   assert.equal(await page.$$eval('.replacement-inspiration-comparison video', nodes => nodes.length), 2);
   const originalViewport = page.viewport();
   for (const viewport of [{ width: 1440, height: 1000 }, { width: 1024, height: 768 }, { width: 390, height: 844 }]) {
     await page.setViewport(viewport);
+    await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect.getComputedTiming().iterations === Infinity));
+    const controls = await page.$eval('.replacement-inspiration-controls', node => {
+      const rect = element => { const box = element.getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, bottom: box.bottom }; };
+      const bounds = rect(node), columns = [...node.children].map(rect);
+      const buttons = [...node.querySelectorAll('button')].map(button => ({ text: button.textContent, bounds: rect(button), clientWidth: button.clientWidth, scrollWidth: button.scrollWidth }));
+      const contained = buttons.every(button => button.bounds.left >= bounds.left - 1 && button.bounds.right <= bounds.right + 1 && button.scrollWidth <= button.clientWidth + 1);
+      return { bounds, columns, buttons, contained, widthFits: node.scrollWidth <= node.clientWidth + 1, clientWidth: node.clientWidth, scrollWidth: node.scrollWidth };
+    });
+    if ((!controls.contained || !controls.widthFits) && process.env.JINGYU_COMPARISON_SCREENSHOT) await page.screenshot({ path: process.env.JINGYU_COMPARISON_SCREENSHOT.replace(/\.png$/, `-${viewport.width}-overflow.png`), fullPage: true });
+    assert.ok(controls.contained && controls.widthFits, `inspiration controls remain fully visible at ${viewport.width}px: ${JSON.stringify(controls)}`);
+    if (viewport.width === 1440) {
+      assert.ok(Math.abs(controls.columns[0].top - controls.columns[1].top) < 1 && controls.columns[0].right <= controls.columns[1].left, 'category and viewing mode form two columns on one desktop row');
+    }
     const fitted = await page.$$eval('.replacement-inspiration-comparison video', videos => videos.every(video => {
       const media = video.getBoundingClientRect(), stage = video.parentElement.getBoundingClientRect();
       const style = getComputedStyle(video);
@@ -74,7 +96,7 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   }
   await page.setViewport(originalViewport);
   await page.click('.replacement-inspiration-types button:nth-child(3)');
-  await page.waitForFunction(() => document.querySelector('.replacement-inspiration-card-title h3')?.textContent.includes('室内口播'));
+  await page.waitForFunction(() => document.querySelector('.replacement-inspiration-types button:nth-child(3)')?.getAttribute('aria-selected') === 'true');
   await page.click('.replacement-inspiration-toolbar button:first-of-type');
   await page.waitForSelector('.replacement-inspiration-overview');
   assert.match(await page.$eval('.replacement-inspiration-overview', node => node.textContent), /场景原视频.*场景替换素材.*场景模仿视频/s);
@@ -115,9 +137,12 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   await nav('视频内容替换');
   await page.waitForSelector('.replacement-inspiration');
   assert.equal(await page.$eval('.replacement-inspiration-types button:first-child', n => n.getAttribute('aria-selected')), 'true');
-  assert.equal(await page.$eval('.replacement-inspiration-toolbar button:first-child', n => n.getAttribute('aria-pressed')), 'true');
+  assert.equal(await page.$eval('.replacement-inspiration-toolbar button:nth-child(2)', n => n.getAttribute('aria-pressed')), 'true', 're-entering replacement resets inspiration to original comparison');
+  await page.click('.replacement-inspiration-toolbar button:first-child');
+  await page.waitForSelector('.replacement-inspiration-overview');
   await nav('首页'); await nav('视频内容替换');
   await page.waitForSelector('.replacement-inspiration');
+  assert.equal(await page.$eval('.replacement-inspiration-toolbar button:nth-child(2)', n => n.getAttribute('aria-pressed')), 'true', 'navigating away and back also defaults to comparison');
   assert.equal(await page.$eval('.replacement-instruction-card textarea', n => n.value), '保留测试草稿');
   assert.equal(await page.$eval('.replacement-type-switch button:nth-child(3)', n => n.getAttribute('aria-pressed')), 'true');
   const before = refreshes;
@@ -160,6 +185,9 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   assert.equal(await page.$$eval('.replacement-completed-result video', videos => videos.length), 1, 'switching records clears the previous comparison');
   await nav('一键做同款');
   await page.waitForSelector('.remake-output', { visible: true });
+  await page.waitForSelector('.remake-inspiration .remake-compare-grid', { visible: true });
+  assert.equal(await page.$$eval('.remake-inspiration video', videos => videos.length), 2, 'one-click remake keeps its original comparison inspiration');
+  assert.equal(await page.$('.remake-inspiration .replacement-inspiration-controls'), null, 'replacement-only controls do not alter one-click remake');
   assert.deepEqual(await headingStyle(), replacementHeading, 'business tools share result title typography');
   assert.deepEqual(await workspaceBox(), replacementLayout, 'tool switching preserves workspace boundaries and columns');
   if (process.env.JINGYU_STYLE_SCREENSHOTS) await page.screenshot({ path: `${process.env.JINGYU_STYLE_SCREENSHOTS}-remake.png` });

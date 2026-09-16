@@ -180,22 +180,22 @@
 .replacement-running > svg { animation: replacement-spin 1.1s linear infinite; }
 .replacement-inspiration { min-height: 0; flex: 1; overflow-y: auto; padding: 22px; background: #f6f7f9; }
 .replacement-inspiration-list { max-width: 980px; margin: 0 auto; display: grid; gap: 14px; }
-.replacement-inspiration-card { padding: 18px; background: #fff; border: 1px solid #dfe4eb; border-radius: 12px; box-shadow: 0 8px 24px rgba(35,52,84,.04); }
-.replacement-inspiration-card-title { min-height: 42px; display: flex; align-items: center; gap: 10px; }
-.replacement-inspiration-card-title > svg { width: 20px; height: 20px; flex: 0 0 20px; color: #4265c7; }
-.replacement-inspiration-card-title > div:nth-child(2) { min-width: 0; }
-.replacement-inspiration-card-title h3 { margin: 0; color: #303947; font-size: 14px; line-height: 20px; }
-.replacement-inspiration-card-title p { margin: 3px 0 0; color: #8993a2; font-size: var(--video-caption-size, 12px); line-height: 16px; }
-.replacement-inspiration-types { margin-left: auto; padding: 3px; display: inline-flex; gap: 2px; background: #f0f2f6; border: 1px solid #e8ebf0; border-radius: 9px; }
-.replacement-inspiration-types button, .replacement-inspiration-toolbar button { height: 30px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; color: #6c7687; background: transparent; border: 0; border-radius: 6px; font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.replacement-inspiration-card { padding: 18px; background: #fff; border: 1px solid #dfe4eb; border-radius: 12px; box-shadow: 0 8px 24px rgba(35,52,84,.04); container: replacement-inspiration / inline-size; }
+.replacement-inspiration-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.replacement-inspiration-control { min-width: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: #f7f8fa; border: 1px solid #edf0f4; border-radius: 9px; }
+.replacement-inspiration-control > span { color: #7c8696; font-size: var(--video-caption-size, 12px); font-weight: 600; }
+.replacement-inspiration-types, .replacement-inspiration-toolbar > div { min-width: 0; padding: 3px; display: flex; gap: 2px; background: #eceff4; border-radius: 8px; }
+.replacement-inspiration-types button, .replacement-inspiration-toolbar button { min-width: 0; flex: 1; height: 30px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; color: #6c7687; background: transparent; border: 0; border-radius: 6px; font-family: inherit; font-size: var(--video-control-size, 13px); font-weight: 500; cursor: pointer; white-space: nowrap; }
 .replacement-inspiration-types button svg, .replacement-inspiration-toolbar button svg { width: 14px; height: 14px; stroke-width: 1.8; }
 .replacement-inspiration-types button:hover, .replacement-inspiration-toolbar button:hover { color: #315fba; background: rgba(255,255,255,.68); }
 .replacement-inspiration-types button[aria-selected="true"], .replacement-inspiration-toolbar button[aria-pressed="true"] { color: #315fd5; background: #fff; box-shadow: 0 1px 4px rgba(24,39,72,.11); }
 .replacement-inspiration-types button:focus-visible, .replacement-inspiration-toolbar button:focus-visible { outline: 2px solid #8ba8ef; outline-offset: 2px; }
-.replacement-inspiration-toolbar { margin: 14px 0; padding: 8px 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #f7f8fa; border: 1px solid #edf0f4; border-radius: 9px; }
-.replacement-inspiration-toolbar > span { color: #7c8696; font-size: var(--video-caption-size, 12px); font-weight: 650; }
-.replacement-inspiration-toolbar > div { padding: 2px; display: inline-flex; gap: 2px; background: #eceff4; border-radius: 8px; }
-.replacement-inspiration-toolbar button { height: 28px; }
+@container replacement-inspiration (max-width: 520px) { .replacement-inspiration-controls { grid-template-columns: minmax(0, 1fr); } }
+@container replacement-inspiration (max-width: 300px) {
+  .replacement-inspiration-control { padding: 8px; }
+  .replacement-inspiration-types, .replacement-inspiration-toolbar > div { flex-direction: column; }
+  .replacement-inspiration-types button, .replacement-inspiration-toolbar button { flex: none; height: auto; min-height: 30px; padding: 5px; white-space: normal; }
+}
 .replacement-inspiration-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 /* Overview media sizing must not override the embedded comparison stage. */
 .replacement-inspiration-overview figure { min-width: 0; margin: 0; }
@@ -203,7 +203,7 @@
 .replacement-inspiration-overview img.replacement-inspiration-target { padding: 10px; object-fit: contain; object-position: center; background: #f5f7fa; }
 .replacement-inspiration-overview figcaption { margin-top: 8px; color: #657184; font-size: 12px; line-height: 18px; font-weight: 650; text-align: center; }
 .replacement-inspiration-arrow { height: 38px; display: grid; place-items: center; color: #5874c7; }
-.replacement-inspiration-arrow span { padding: 3px 9px; color: #5c72a8; background: #edf2ff; border-radius: 999px; font-size: var(--video-caption-size, 12px); font-weight: 700; }
+.replacement-inspiration-arrow svg { width: 22px; height: 22px; stroke-width: 1.8; }
 .replacement-inspiration-output video { height: min(480px, 48vh); }
 .replacement-inspiration-comparison .remake-video-review { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
 .replacement-inspiration-comparison .remake-compare-grid { padding-right: 0; padding-left: 0; }
@@ -263,5 +263,5 @@
 }
 
 @media (max-width: 900px) { .main-shell.video-replacement-main { overflow-y: auto; } .video-replacement-workspace { height: auto; min-height: 760px; grid-template-columns: 1fr; } .video-replacement-input { min-height: 650px; } }
-@media (max-width: 640px) { .video-replacement-result > header { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; } .replacement-result-actions { flex-direction: column; align-items: stretch; } .replacement-inspiration { padding: 12px; } .replacement-inspiration-card { padding: 13px; } .replacement-inspiration-card-title { align-items: flex-start; flex-wrap: wrap; } .replacement-inspiration-types { width: 100%; margin-left: 30px; } .replacement-inspiration-types button { flex: 1; } .replacement-inspiration-toolbar { align-items: flex-start; flex-direction: column; } .replacement-inspiration-toolbar > div { width: 100%; } .replacement-inspiration-toolbar button { flex: 1; } .replacement-inspiration-inputs { grid-template-columns: 1fr; } .replacement-inspiration-overview video, .replacement-inspiration-overview img { height: 230px; } .replacement-inspiration-comparison .remake-compare-controls { margin-right: -13px; margin-bottom: -13px; margin-left: -13px; padding-right: 13px; padding-left: 13px; } }
+@media (max-width: 640px) { .video-replacement-result > header { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; } .replacement-result-actions { flex-direction: column; align-items: stretch; } .replacement-inspiration { padding: 12px; } .replacement-inspiration-card { padding: 13px; } .replacement-inspiration-inputs { grid-template-columns: 1fr; } .replacement-inspiration-overview video, .replacement-inspiration-overview img { height: 230px; } .replacement-inspiration-comparison .remake-compare-controls { margin-right: -13px; margin-bottom: -13px; margin-left: -13px; padding-right: 13px; padding-left: 13px; } }
 @media (max-width: 520px) { .replacement-options { grid-template-columns: 1fr; } }

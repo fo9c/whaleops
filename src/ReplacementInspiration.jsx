@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Columns2, Film, Image as ImageIcon, Layers3, LoaderCircle, RefreshCw, Sparkles, Users } from 'lucide-react';
+import { ChevronDown, Columns2, Film, Image as ImageIcon, Layers3, LoaderCircle, RefreshCw, Users } from 'lucide-react';
 import { apiRequest, apiUrl } from './api.js';
 import { useMediaUrl } from './AssetLibrary.jsx';
 import { RemakeVideoComparison } from './RemakeVideoComparison.jsx';
@@ -57,14 +57,14 @@ function InspirationMedia({ example, active, view }) {
       <figure><video src={sourceUrl} controls muted preload="metadata" playsInline/><figcaption>{example.captions?.source || '原视频 · 动作与镜头参考'}</figcaption></figure>
       <figure><img className="replacement-inspiration-target" src={targetUrl} alt={`${example.title}替换素材`}/><figcaption>{example.captions?.target || '替换素材 · 目标外观参考'}</figcaption></figure>
     </div>
-    <div className="replacement-inspiration-arrow" aria-hidden="true"><span>替换生成</span></div>
+    <div className="replacement-inspiration-arrow" aria-hidden="true"><ChevronDown/></div>
     <figure className="replacement-inspiration-output"><video src={resultUrl} controls muted preload="metadata" playsInline/><figcaption>{example.captions?.result || '模仿视频 · 替换效果'}</figcaption></figure>
   </div>;
 }
 
 export function ReplacementInspiration({ active = true }) {
   const [selectedType, setSelectedType] = useState('person');
-  const [view, setView] = useState('overview');
+  const [view, setView] = useState('compare');
   const [remoteExamples, setRemoteExamples] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -86,21 +86,22 @@ export function ReplacementInspiration({ active = true }) {
 
   return <div className="replacement-inspiration">
     <div className="replacement-inspiration-list"><article className="replacement-inspiration-card">
-      <div className="replacement-inspiration-card-title">
-        <Sparkles/>
-        <div><h3>{example?.title || `${TYPES.find(item => item.key === selectedType)?.label || ''}替换灵感`}</h3><p>{example?.description || '真实案例 · 不关联任何历史记录'}</p></div>
-        <div className="replacement-inspiration-types" role="tablist" aria-label="灵感替换类型">
-          {TYPES.map(item => {
-            const Icon = item.icon;
-            return <button type="button" role="tab" key={item.key} aria-selected={selectedType === item.key} onClick={() => setSelectedType(item.key)}><Icon/><span>{item.label}</span></button>;
-          })}
+      <div className="replacement-inspiration-controls">
+        <div className="replacement-inspiration-control">
+          <span>灵感品类</span>
+          <div className="replacement-inspiration-types" role="tablist" aria-label="灵感替换类型">
+            {TYPES.map(item => {
+              const Icon = item.icon;
+              return <button type="button" role="tab" key={item.key} aria-selected={selectedType === item.key} onClick={() => setSelectedType(item.key)}><Icon/><span>{item.label}</span></button>;
+            })}
+          </div>
         </div>
-      </div>
-      <div className="replacement-inspiration-toolbar">
-        <span>查看方式</span>
-        <div role="group" aria-label="灵感查看方式">
-          <button type="button" aria-pressed={view === 'overview'} onClick={() => setView('overview')}><Film/>素材与结果</button>
-          <button type="button" aria-pressed={view === 'compare'} onClick={() => setView('compare')}><Columns2/>原片对比</button>
+        <div className="replacement-inspiration-control replacement-inspiration-toolbar">
+          <span>查看方式</span>
+          <div role="group" aria-label="灵感查看方式">
+            <button type="button" aria-pressed={view === 'overview'} onClick={() => setView('overview')}><Film/>素材与结果</button>
+            <button type="button" aria-pressed={view === 'compare'} onClick={() => setView('compare')}><Columns2/>原片对比</button>
+          </div>
         </div>
       </div>
       {example ? <InspirationMedia key={`${selectedType}:${view}`} example={example} active={active} view={view}/>

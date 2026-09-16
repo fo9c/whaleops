@@ -79,10 +79,6 @@
 .video-business-workspace :is(.replacement-media-section-head small, .replacement-input-preview figcaption small) { font-size: var(--video-caption-size); }
 .video-business-workspace .replacement-input-preview figcaption b { font-size: var(--video-control-size); }
 .video-business-workspace .replacement-inspiration-card h3 { font-size: var(--video-title-size); }
-.video-business-workspace .replacement-inspiration-card-title p { font-size: var(--video-caption-size); }
-.video-business-workspace .replacement-inspiration-types { flex-shrink: 0; }
-.video-business-workspace .replacement-inspiration-card-title { flex-wrap: wrap; }
-.video-business-workspace .replacement-inspiration-card-title > div:nth-child(2) { flex: 1; min-width: 160px; }
 .video-business-workspace .replacement-result-actions { flex-wrap: wrap; flex-direction: row; }
 @media (max-width: 1100px) {
   .video-business-workspace:is(.remake-workspace, .video-replacement-workspace, .dh-workspace, .shot-test-workspace) { grid-template-columns: minmax(315px, .85fr) minmax(390px, 1.25fr); gap: 12px; }
