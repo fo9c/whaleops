@@ -43,7 +43,7 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
     return originalFetch(url, options);
   };
   const { handleApi, closeApiResources } = await import(`../server/app.mjs?remake-revision=${Date.now()}`);
-  const { saveProvider, listAuditEvents, listCreditLedger, getCreditAccount } = await import("../server/store.mjs");
+  const { saveProvider, listAuditEvents, listCreditLedger, getCreditAccount, saveVideoRun, getVideoRun, getAssetBySource, markAssetLocal, storageInfo } = await import("../server/store.mjs");
   saveProvider({ name: "Revision test", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", defaultModel: "qwen3.8-flash", apiKey: "revision-test-key" });
   const server = http.createServer(handleApi);
   const baseUrl = `http://127.0.0.1:${await listen(server)}`;
@@ -64,6 +64,28 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
     const response = await originalFetch(`${baseUrl}/api/one-click-remake/revise`, { method: "POST", headers, body: JSON.stringify(input) });
     return { status: response.status, data: await response.json() };
   };
+
+  await context.test("history exposes an authenticated archived-video path and preserves the original run", async () => {
+    const run = saveVideoRun({model:'wan3.0-video',mode:'one-click-remake',region:'cn-beijing',taskId:'archived-task',taskStatus:'SUCCEEDED',
+      videoUrl:'https://expired.example/original.mp4',createEndpoint:'https://provider.example/tasks',queryEndpoint:'https://provider.example/tasks/archived-task',ownerUserId:account.user.id});
+    const asset = getAssetBySource('video',run.id);
+    const route = `/api/video-runs/${run.id}`;
+    const read = () => originalFetch(`${baseUrl}${route}`,{headers}).then(response=>response.json());
+    assert.equal((await read()).archivedVideoUrl,null,'remote-only result does not invent a local file');
+    const localFile = `${asset.id}.mp4`;
+    markAssetLocal(asset.id,{localFile,mimeType:'video/mp4',byteSize:13});
+    assert.equal((await read()).archivedVideoUrl,null,'missing archive is not advertised');
+    fs.writeFileSync(path.join(storageInfo.assetsDirectory,localFile),'fixture-video');
+    const publicRun = await read();
+    assert.equal(publicRun.videoUrl,run.videoUrl,'audit URL stays truthful');
+    assert.equal(publicRun.archivedVideoUrl,`/api/assets/${asset.id}/media`);
+    const media = await originalFetch(`${baseUrl}${publicRun.archivedVideoUrl}`,{headers});
+    assert.equal(media.status,200);
+    assert.equal(await media.text(),'fixture-video');
+    assert.equal((await originalFetch(`${baseUrl}${publicRun.archivedVideoUrl}`)).status,401);
+    assert.deepEqual(getVideoRun(run.id),run,'reading history does not mutate the persisted run');
+    assert.equal(calls.length,0,'no regeneration or upstream fetch');
+  });
 
   await context.test("unchecked and unchanged inputs do not call or charge a model", async () => {
     const balance = getCreditAccount(account.user.id).balance;

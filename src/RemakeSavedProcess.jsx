@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { FileText, ImagePlus, Layers3, ScanLine } from 'lucide-react';
 import { apiUrl } from './api.js';
 import { useMediaUrl } from './AssetLibrary.jsx';
-import { savedTurboFrames } from './remake-saved-process.js';
+import { isLegacyRemake, savedTurboFrames } from './remake-saved-process.js';
 
 const timeLabel = value => Number.isFinite(Number(value)) && value != null ? `${Math.round(Number(value) * 10) / 10} 秒` : '时间未保存';
 
@@ -47,6 +47,7 @@ export function RemakeSavedEvidence({ project, stage, onPreview }) {
   const frames = savedTurboFrames(project);
   const copyText = project.revision?.copyText ?? (project.changes.copy.enabled ? project.changes.copy.text : project.transcript);
   return <div className="remake-saved-process" aria-label="已保存的替换与分镜过程">
+    {isLegacyRemake(project) && !frames.length && <p className="remake-note">原版记录直接使用原片截图的生成流程，未包含目标分镜编辑步骤。已有资料保持不变，不会自动补生成或扣费。</p>}
     <section className="remake-report-card"><header><ImagePlus/><h3>已生成的目标分镜</h3></header><p>原片截图与本条记录保存的目标图对照，点击图片可放大查看。</p>{frames.length ? <div className="turbo-frames">{frames.map((frame, index) => <figure key={frame.id}><figcaption>{index + 1}. {frame.title} · {timeLabel(frame.time)}</figcaption><div className="turbo-comparison"><div><SavedImage item={frame.source} label={`历史原片分镜 ${index + 1}`} onPreview={onPreview}/><small>原片截图</small></div><div><SavedImage item={frame.target} label={`历史目标分镜 ${index + 1}`} onPreview={onPreview}/><small>{frame.target ? '已保存的目标图' : frame.status === 'completed' ? '目标图归档缺失' : '尚无已归档的目标图'}</small></div></div></figure>)}</div> : <p className="remake-note">这条记录未保存目标分镜，不会自动补生成。</p>}</section>
     {project.revision?.changeSummary?.length > 0 && <TextCard title="本次修改">{Array.isArray(project.revision.changeSummary) ? project.revision.changeSummary.join('；') : project.revision.changeSummary}</TextCard>}
     <TextCard title="修改后的口播文案">{copyText || '没有独立的口播文案，具体声音要求见下方已保存提示词。'}</TextCard>

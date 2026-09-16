@@ -1,6 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hasSubmittedRemake, savedTurboFrames } from '../src/remake-saved-process.js';
+import { hasSubmittedRemake, isLegacyRemake, remakeHistory, remakeResultSource, REMAKE_WORKFLOW_TYPE, savedTurboFrames } from '../src/remake-saved-process.js';
+
+test('historical playback prefers archived video without rewriting original URLs', () => {
+  const project = {videoUrl:'/api/saved-output'};
+  const run = {videoUrl:'https://expired.example/video',archivedVideoUrl:'/api/assets/local/media'};
+  assert.equal(remakeResultSource(project,run),run.archivedVideoUrl);
+  assert.equal(remakeResultSource(project,{...run,archivedVideoUrl:null}),project.videoUrl);
+  assert.equal(remakeResultSource({},run),run.archivedVideoUrl);
+  assert.equal(remakeResultSource(null,{videoUrl:run.videoUrl}),run.videoUrl);
+  assert.equal(remakeResultSource(null,null),'');
+  assert.equal(remakeResultSource({videoRunId:'saved',videoUrl:run.videoUrl},null),'','wait for task archive lookup before using an expiring URL');
+  assert.equal(remakeResultSource({videoRunId:'saved',videoUrl:run.videoUrl},{id:'previous',...run}),'','do not play another history record while switching');
+  assert.equal(remakeResultSource({videoRunId:'saved',videoUrl:run.videoUrl},{id:'saved',...run}),run.archivedVideoUrl);
+});
+
+test('unified history includes both workflows without migrating, duplicating or changing ownership', () => {
+  const old = {id:'old', workflowType:'one-click-remake', ownerUserId:'member', updatedAt:'2026-09-15', videoRunId:'old-run', submittedPrompt:'original prompt'};
+  const edited = {id:'edited', workflowType:REMAKE_WORKFLOW_TYPE, ownerUserId:'admin', createdAt:'2026-09-16', turbo:{frames:[{id:'frame'}]}};
+  const rows = [old, null, {id:'other',workflowType:'long-video'}, edited, {id:'untyped'}];
+  const before = structuredClone(rows);
+  assert.deepEqual(remakeHistory(rows).map(p=>p.id),['edited','old']);
+  assert.deepEqual(rows,before,'records and source order are not mutated');
+  assert.equal(remakeHistory(rows)[1],old,'same original record, no copy or new ID');
+  assert.equal(isLegacyRemake(old),true);
+  assert.equal(isLegacyRemake(edited),false);
+  assert.deepEqual(remakeHistory(null),[]);
+});
 
 test('history uses archived frame associations and their order instead of rerunning current frame selection', () => {
   const record = { materials:[{id:'shot-b',time:7,mediaPath:'/original-b'}, {id:'shot-a',time:2}, {id:'edited-b',mediaPath:'/edited-b'}, {id:'unrelated-edit',mediaPath:'/older-attempt'}],

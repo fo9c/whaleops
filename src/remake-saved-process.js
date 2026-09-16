@@ -1,5 +1,29 @@
 // Read stored lineage, never re-select frames or rebuild old prompts with today's
 // generation policy. Missing archival metadata stays explicitly unavailable.
+// Keep the persisted type for continuity with existing edited-frame records.
+// This is an internal identifier, not a separate product or navigation entry.
+export const REMAKE_WORKFLOW_TYPE = 'one-click-remake-turbo';
+
+export function isLegacyRemake(project) {
+  return project?.workflowType === 'one-click-remake';
+}
+
+export function remakeHistory(projects) {
+  return (Array.isArray(projects) ? projects : [])
+    .filter(project => isLegacyRemake(project) || project?.workflowType === REMAKE_WORKFLOW_TYPE)
+    .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0));
+}
+
+export function remakeResultSource(project, run) {
+  // Do not briefly request an expired historical URL before the task lookup
+  // has returned its archive path (or while switching between two records).
+  if (project?.videoRunId && run?.id !== project.videoRunId) {
+    return project.videoUrl?.startsWith('/api/') ? project.videoUrl : '';
+  }
+  return run?.archivedVideoUrl || (project?.videoUrl?.startsWith('/api/') ? project.videoUrl : '')
+    || run?.videoUrl || project?.videoUrl || '';
+}
+
 export function savedTurboFrames(project) {
   const materials = (Array.isArray(project?.materials) ? project.materials : []).filter(Boolean);
   const storedSections = project?.revision?.sections || project?.analysis?.sections;

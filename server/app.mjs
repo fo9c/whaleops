@@ -1339,8 +1339,12 @@ function removeArchivedVideoInputs(media) {
 
 function publicVideoRun(run) {
   if (!run) return run;
+  const archived = listAssetsBySource("video", run.id).find(asset => asset.localFile
+    && fs.existsSync(path.join(storageInfo.assetsDirectory, path.basename(asset.localFile))));
   return {
     ...run,
+    // A stable playback path alongside (not instead of) the original audit URL.
+    archivedVideoUrl: archived ? `/api/assets/${encodeURIComponent(archived.id)}/media` : null,
     inputMedia: (run.inputMedia || []).map(({ localFile, archiveKey, ...item }, index) => ({
       ...item,
       archived: Boolean(localFile),
