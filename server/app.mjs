@@ -2444,7 +2444,7 @@ async function uploadLongVideoProjectMedia(request, project, ownerUserId) {
     } else {
       const materials = Array.isArray(record.materials) ? record.materials.filter((item) => item?.id !== media.id) : [];
       materials.push(media);
-      if (record.workflowType === "one-click-remake") {
+      if (["one-click-remake", "one-click-remake-turbo"].includes(record.workflowType)) {
         if (materials.length > 200) throw apiError("制作记录素材过多，请删除不再使用的素材后重试", 400, "REMAKE_MEDIA_LIMIT");
         record.materials = materials;
       } else record.materials = materials.slice(-20);

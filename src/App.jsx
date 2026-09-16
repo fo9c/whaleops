@@ -176,13 +176,14 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
           <button className={activeTool === "image-call" ? "active" : ""} aria-label="图像生成" title="图像生成" onClick={() => setActiveTool("image-call")}><Code2/><span>图像生成</span></button>
           <button className={activeTool === "image-decompose" ? "active" : ""} aria-label="图像提示词拆解" title="图像提示词拆解" onClick={() => setActiveTool("image-decompose")}><ScanSearch/><span>图像提示词拆解</span></button>
         </div>}
-        <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "digital-human" || activeTool === "replicate" || activeTool === "shot-timeline-test" || activeTool === "one-click-remake" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
+        <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "digital-human" || activeTool === "replicate" || activeTool === "shot-timeline-test" || activeTool === "one-click-remake" || activeTool === "one-click-remake-turbo" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && videoOpen && <div className="nav-children">
           <button className={activeTool === "generate" ? "active" : ""} aria-label="视频生成" title="视频生成" onClick={() => setActiveTool("generate")}><Code2/><span>视频生成</span></button>
           <button className={activeTool === "digital-human" ? "active" : ""} aria-label="数字人口播" title="数字人口播" onClick={() => setActiveTool("digital-human")}><Mic2/><span>数字人口播</span></button>
           <button className={activeTool === "replicate" ? "active" : ""} aria-label="视频内容替换" title="视频内容替换" onClick={() => setActiveTool("replicate")}><RefreshCw/><span>视频内容替换</span></button>
           <button className={activeTool === "shot-timeline-test" ? "active" : ""} aria-label="视频提示词拆解" title="视频提示词拆解" onClick={() => setActiveTool("shot-timeline-test")}><ScanSearch/><span>视频提示词拆解</span></button>
           <button className={activeTool === "one-click-remake" ? "active" : ""} aria-label="一键做同款" title="一键做同款" onClick={() => setActiveTool("one-click-remake")}><WandSparkles/><span>一键做同款</span></button>
+          <button className={activeTool === "one-click-remake-turbo" ? "active" : ""} aria-label="一键做同款 Turbo" title="一键做同款 Turbo" onClick={() => setActiveTool("one-click-remake-turbo")}><WandSparkles/><span>一键做同款 Turbo</span></button>
         </div>}
         <button className={`nav-item nav-section ${activeTool === "data-collect" ? "section-active" : ""}`} aria-label="数据工具" title="数据工具" aria-expanded={expanded && dataOpen} onClick={() => toggleSection(setDataOpen)}><Database/><span>数据工具</span><ChevronDown className="nav-tail"/></button>
         {expanded && dataOpen && <div className="nav-children">
@@ -904,7 +905,7 @@ function GuideModal({ guide, close }) {
 
 const WORKSPACE_TOOL_IDS = new Set([
   "assets", "materials", "characters", "text-chat", "audio-transcription",
-  "image-call", "image-decompose", "generate", "digital-human", "replicate", "one-click-remake",
+  "image-call", "image-decompose", "generate", "digital-human", "replicate", "one-click-remake", "one-click-remake-turbo",
   "data-collect", "settings",
   "shot-timeline-test",
 ]);
@@ -980,7 +981,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
   const isGenerate = activeTool === "generate";
   const isDigitalHuman = activeTool === "digital-human";
   const isReplicate = activeTool === "replicate";
-  const isOneClickRemake = activeTool === "one-click-remake";
+  const isOneClickRemake = ["one-click-remake", "one-click-remake-turbo"].includes(activeTool);
   const isText = activeTool === "text-chat";
   const isAudioTranscription = activeTool === "audio-transcription";
   const isImage = activeTool === "image-call";
@@ -1037,7 +1038,8 @@ function WorkspaceApp({ currentUser, onLogout }) {
       {visitedTools.has("generate") && <WorkspaceRoute active={isGenerate}><VideoGeneration notify={notify} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
       {visitedTools.has("digital-human") && <WorkspaceRoute active={isDigitalHuman}><DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("replicate") && <WorkspaceRoute active={isReplicate}><VideoReplacementErrorBoundary notify={notify} active={isReplicate} entryVersion={replacementEntryVersion}/></WorkspaceRoute>}
-      {visitedTools.has("one-click-remake") && <WorkspaceRoute active={isOneClickRemake}><OneClickRemakeWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openVideoGeneration={() => setActiveTool("generate")}/></WorkspaceRoute>}
+      {visitedTools.has("one-click-remake") && <WorkspaceRoute active={activeTool === "one-click-remake"}><OneClickRemakeWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openVideoGeneration={() => setActiveTool("generate")}/></WorkspaceRoute>}
+      {visitedTools.has("one-click-remake-turbo") && <WorkspaceRoute active={activeTool === "one-click-remake-turbo"}><OneClickRemakeWorkspace turbo notify={notify} openSettings={() => setActiveTool("settings")} openVideoGeneration={() => setActiveTool("generate")}/></WorkspaceRoute>}
       {!WORKSPACE_TOOL_IDS.has(activeTool) && <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">

@@ -37,7 +37,7 @@ async function bodyBytes(request) {
 
 function fixtureApi() {
   const projects = new Map(), media = new Map(), calls = [], unexpected = [];
-  const state = { failVideoSubmit: false };
+  const state = { failVideoSubmit: false, failArchiveOnce: false };
   const run = { id: "fixture-video-run", taskId: "fixture-video-task", taskStatus: "RUNNING", videoUrl: "" };
   const middleware = async (request, response, next) => {
     const url = new URL(request.url, "http://127.0.0.1");
@@ -59,6 +59,15 @@ function fixtureApi() {
       shotIds: [shot.id], visual: "测试片实际提取的彩色画面", spokenText: shot.transcript,
     })), evidenceWarnings: [] });
     if (route === "/api/one-click-remake/revise") return send({ prompt: revisedPrompt, sections: json.analysis.sections, changeSummary: ["替换目标产品", "调整主题和口播"], model: "fixture-visual-model", usage: { prompt_tokens: 64, completion_tokens: 32, total_tokens: 96 }, providerCallCount: 1, latencyMs: 20, requestId: "fixture-revision-request" });
+    if (route === "/api/images/generate") {
+      const id = `edited-${calls.filter(c => c.route === route).length}`;
+      media.set(`/api/assets/${id}/media`, { type: "image/png", bytes: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
+      return send({run:{id:`run-${id}`},assets:[{id}]});
+    }
+    if (/^\/api\/assets\/[^/]+\/archive$/.test(route)) {
+      if (state.failArchiveOnce) { state.failArchiveOnce = false; return send({error:"fixture archive temporarily unavailable"}, 503); }
+      return send({isLocal:true});
+    }
     if (route === "/api/videos/tasks") {
       calls.at(-1).submissionStatuses = [...projects.values()].map(project => ({ id: project.id, status: project.status }));
       return state.failVideoSubmit ? send({ error: "Fixture: uncertain upstream submission response" }, 500) : send({ run });
@@ -333,6 +342,35 @@ test("one-click remake real browser: decode first, revise only changes, generate
   await clickText(page, '确认删除', '.remake-delete-confirm');
   await page.waitForFunction(() => document.querySelector('.remake-empty h3')?.textContent === '上传视频后开始识别');
   assert.equal(fixture.projects.size, 0);
+  // Turbo has an independent history and feeds only newly edited images to video.
+  const turbo = structuredClone(uncertain);
+  Object.assign(turbo, {id:"fixture-turbo", workflowType:"one-click-remake-turbo", title:"Turbo test", status:"ready", promptOverride:null});
+  fixture.projects.set(turbo.id, turbo);
+  fixture.state.failVideoSubmit = false;
+  fixture.state.failArchiveOnce = true;
+  await page.click('[aria-label="一键做同款 Turbo"]');
+  const turboScope = '[aria-label="一键做同款 Turbo 工作区"]';
+  await clickText(page, "同款记录", turboScope);
+  await clickText(page, "Turbo test", `${turboScope} .remake-history-menu`);
+  assert.equal(await page.$eval(`${turboScope} .remake-submit .remake-primary`, n => n.disabled), true);
+  await clickText(page, "生成 / 继续目标分镜", turboScope);
+  await page.waitForFunction(() => document.querySelector('[aria-label="一键做同款 Turbo 工作区"] .remake-error')?.textContent.includes("archive"));
+  assert.equal(fixture.calls.filter(c => c.route === "/api/images/generate").length, 1);
+  await clickText(page, "生成 / 继续目标分镜", turboScope);
+  await page.waitForFunction(() => [...document.querySelectorAll('[aria-label="一键做同款 Turbo 工作区"] button')].some(n => n.textContent.includes("确认产品正确且无字幕") && !n.disabled));
+  assert.equal(fixture.calls.filter(c => c.route === "/api/images/generate").length, 3, "archive retry reuses already paid image");
+  assert.equal(await page.$eval(`${turboScope} .remake-submit .remake-primary`, n => n.disabled), true, "all images alone must not bypass human approval");
+  const imageCalls = fixture.calls.filter(c => c.route === "/api/images/generate");
+  assert.ok(imageCalls.every(c => c.json.images.length === 2 && c.json.size === "768*1344"));
+  await snapshot(page, "remake-turbo-review");
+  await clickText(page, "确认产品正确且无字幕", turboScope);
+  await clickText(page, "确认并生成视频", turboScope);
+  await page.waitForFunction(() => document.querySelector('[aria-label="一键做同款 Turbo 工作区"] .remake-result-video')?.textContent.includes("视频正在生成"));
+  const turboTask = fixture.calls.filter(c => c.route === "/api/videos/tasks").at(-1);
+  assert.equal(turboTask.json.media.length, 3);
+  assert.ok(turboTask.json.media.every(m => m.name.startsWith("目标分镜") && m.url.startsWith("data:image/png")));
+  assert.doesNotMatch(turboTask.json.prompt, /图1是本次目标产品的唯一外观参考|人工确认/);
+  assertNoSubtitleDirections(turboTask.json.prompt);
   assert.deepEqual(fixture.unexpected, []);
   assert.deepEqual(blocked, []);
   assert.deepEqual(errors, []);
