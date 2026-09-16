@@ -468,7 +468,6 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
               placeholder="输入要直接发送给模型的问题或测试内容…"
               minHeight={150}
               countLimit={8000}
-              hint="⌘ / Ctrl + Enter 调用"
             />
           </section>
 
@@ -502,7 +501,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
 
           <section className="text-input-card system-card">
             <div className="text-card-title"><span><ShieldCheck/></span><b>系统消息</b></div>
-            <PromptEditor label="系统消息" value={systemPrompt} onChange={(event) => setSystemPrompt(event.target.value)} placeholder="留空则不发送系统消息" minHeight={98} countLimit={4000} hint="角色：system"/>
+            <PromptEditor label="系统消息" value={systemPrompt} onChange={(event) => setSystemPrompt(event.target.value)} placeholder="留空则不发送系统消息" minHeight={98} countLimit={4000}/>
           </section>
 
           <section className="text-input-card options-card developer-options">

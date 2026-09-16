@@ -175,8 +175,6 @@ const SIZE_PRESET_MATRIX = {
   },
 };
 
-const QUICK_PROMPT = "一张极简白底电商主图：磨砂银色保温杯置于浅灰石材台面，柔和棚拍光，产品居中，保留充足留白，真实材质，高级商业摄影。";
-
 const GENERATION_PHASES = [
   { afterMs: 0, label: "正在提交生成请求", progress: 16 },
   { afterMs: 1200, label: "模型正在解析画面", progress: 38 },
@@ -930,8 +928,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
 
           <section className="text-input-card prompt-card image-prompt-card">
             <div className="text-card-title"><span><WandSparkles/></span><div><b>图像提示词</b></div></div>
-            <PromptEditor label="图像提示词" value={prompt} onChange={(event) => setPrompt(event.target.value)} onPaste={handleReferencePaste} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述希望生成的画面；也可以直接粘贴图片，自动加入参考图…" minHeight={164} hint="⌘ / Ctrl + Enter 调用 · 直接粘贴图片可加入参考图"/>
-            <div className="quick-prompt-row"><button type="button" onClick={() => setPrompt(QUICK_PROMPT)}>填入基础商品图测试提示词</button></div>
+            <PromptEditor label="图像提示词" value={prompt} onChange={(event) => setPrompt(event.target.value)} onPaste={handleReferencePaste} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述希望生成的画面；也可以直接粘贴图片，自动加入参考图…" minHeight={164}/>
           </section>
         </div>}
 

@@ -4,14 +4,14 @@ import { Maximize2, X } from 'lucide-react';
 
 // One controlled value backs both views. Opening or closing the large editor
 // never saves a record or dispatches a model request.
-export function PromptEditor({ label, value, onChange, placeholder, onPaste, onKeyDown, maxLength, countLimit, hint, minHeight = 150, disabled = false, readOnly = false }) {
+export function PromptEditor({ label, value, onChange, placeholder, onPaste, onKeyDown, maxLength, countLimit, minHeight = 150, disabled = false, readOnly = false }) {
   const inline = useRef(null);
   const dialog = useRef(null);
   const expandedInput = useRef(null);
   const selection = useRef([0, 0]);
   const [expanded, setExpanded] = useState(false);
   const titleId = useId();
-  const count = `${value.length}${maxLength || countLimit ? ` / ${maxLength || countLimit}` : ' 字符'}`;
+  const count = `${value.length}${maxLength || countLimit ? ` / ${maxLength || countLimit}` : ''}`;
 
   const resize = useCallback(() => {
     const input = inline.current;
@@ -67,7 +67,6 @@ export function PromptEditor({ label, value, onChange, placeholder, onPaste, onK
       onPaste={onPaste} onKeyDown={onKeyDown} maxLength={maxLength} placeholder={placeholder}
       style={{ minHeight }} disabled={disabled} readOnly={readOnly}/>
     <div className="prompt-editor-footer">
-      {hint && <span className="prompt-editor-hint">{hint}</span>}
       <b className="prompt-editor-count">{count}</b>
       <button type="button" className="prompt-editor-expand" aria-label={`展开编辑${label}`} aria-haspopup="dialog" aria-expanded={expanded} disabled={disabled} onClick={openEditor}><Maximize2/>展开编辑</button>
     </div>

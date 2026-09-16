@@ -102,10 +102,10 @@ test('prompt editors auto-grow and offer synchronized, keyboard-safe large editi
   await page.goto(origin, { waitUntil: 'networkidle0' });
 
   const cases = [
-    { label: '用户消息', nav: '文本模型调用', minHeight: 150 },
-    { label: '系统消息', nav: '文本模型调用', minHeight: 98, advanced: true },
+    { label: '用户消息', nav: '文本模型调用', minHeight: 150, countLimit: 8000 },
+    { label: '系统消息', nav: '文本模型调用', minHeight: 98, countLimit: 4000, advanced: true },
     { label: '图像提示词', nav: '图像生成', minHeight: 164 },
-    { label: '视频提示词', nav: '视频生成', minHeight: 154 },
+    { label: '视频提示词', nav: '视频生成', minHeight: 154, countLimit: 20000 },
   ];
   for (const entry of cases) {
     const { label, minHeight } = entry;
@@ -121,18 +121,45 @@ test('prompt editors auto-grow and offer synchronized, keyboard-safe large editi
     assert.ok(small.height >= minHeight, `${label} keeps its minimum usable height: ${JSON.stringify(small)}`);
     const footerLayout = await page.$eval(expand(label), button => {
       const footer = button.closest('.prompt-editor-footer');
-      const count = footer.querySelector('.prompt-editor-count').getBoundingClientRect();
+      const counter = footer.querySelector('.prompt-editor-count');
+      const count = counter.getBoundingClientRect();
       const action = button.getBoundingClientRect();
       const row = footer.getBoundingClientRect();
+      const style = getComputedStyle(button);
       return {
         centerDifference: Math.abs(count.top + count.height / 2 - action.top - action.height / 2),
-        gap: action.left - count.right,
+        leftInset: count.left - row.left,
         rightInset: row.right - action.right,
+        height: row.height,
+        marginTop: parseFloat(getComputedStyle(footer).marginTop),
+        borders: ['Top', 'Right', 'Bottom', 'Left'].map(side => parseFloat(style[`border${side}Width`])),
+        background: style.backgroundColor,
+        backgroundImage: style.backgroundImage,
+        shadow: style.boxShadow,
+        hints: footer.querySelectorAll('.prompt-editor-hint').length,
+        counter: counter.textContent.replace(/\s/g, ''),
       };
     });
     assert.ok(footerLayout.centerDifference <= 1, `${label} counter and expand action share one vertically centered row`);
-    assert.ok(footerLayout.gap >= 0 && footerLayout.gap <= 12, `${label} counter is immediately left of the expand action`);
+    assert.ok(Math.abs(footerLayout.leftInset) <= 1, `${label} counter aligns with the footer's left edge`);
     assert.ok(Math.abs(footerLayout.rightInset) <= 1, `${label} expand action aligns with the footer's right edge`);
+    assert.ok(footerLayout.height <= 24, `${label} keeps a compact footer no taller than 24px`);
+    assert.ok(footerLayout.marginTop <= 6, `${label} footer stays close to the input`);
+    assert.deepEqual(footerLayout.borders, [0, 0, 0, 0], `${label} expand action has no framed border`);
+    assert.equal(footerLayout.background, 'rgba(0, 0, 0, 0)', `${label} expand action has no filled background`);
+    assert.equal(footerLayout.backgroundImage, 'none');
+    assert.equal(footerLayout.shadow, 'none');
+    assert.equal(footerLayout.hints, 0, `${label} omits removed footer hints`);
+    assert.equal(footerLayout.counter, entry.countLimit ? `5/${entry.countLimit}` : '5', 'keep known counter limits without inventing an image limit or adding a characters suffix');
+    if (label === '图像提示词') {
+      assert.equal(await page.$$eval('button', nodes => nodes.some(node => node.textContent.trim() === '填入基础商品图测试提示词')), false, 'the removed image test-fill shortcut is absent');
+    }
+    if (process.env.JINGYU_TEST_ARTIFACT_DIR && ['图像提示词', '视频提示词'].includes(label)) {
+      fs.mkdirSync(process.env.JINGYU_TEST_ARTIFACT_DIR, { recursive: true });
+      const field = await page.$(inline(label));
+      const card = (await field.evaluateHandle(node => node.closest('.text-input-card'))).asElement();
+      await card.screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, `prompt-editor-inline-${label === '图像提示词' ? 'image' : 'video'}.png`) });
+    }
     const long = Array.from({ length: 80 }, (_, i) => `第 ${i + 1} 段：保持主体一致，完整描述画面、动作与光线，不生成字幕。`).join('\n');
     await replaceText(page, inline(label), long);
     await page.waitForFunction((selector, min) => document.querySelector(selector).getBoundingClientRect().height > min + 60, {}, inline(label), minHeight);
