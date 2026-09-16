@@ -1039,7 +1039,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
       {visitedTools.has("digital-human") && <WorkspaceRoute active={isDigitalHuman}><DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("replicate") && <WorkspaceRoute active={isReplicate}><VideoReplacementErrorBoundary notify={notify} active={isReplicate} entryVersion={replacementEntryVersion}/></WorkspaceRoute>}
       {visitedTools.has("one-click-remake") && <WorkspaceRoute active={activeTool === "one-click-remake"}><OneClickRemakeWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openVideoGeneration={() => setActiveTool("generate")}/></WorkspaceRoute>}
-      {visitedTools.has("one-click-remake-turbo") && <WorkspaceRoute active={activeTool === "one-click-remake-turbo"}><OneClickRemakeWorkspace turbo notify={notify} openSettings={() => setActiveTool("settings")} openVideoGeneration={() => setActiveTool("generate")}/></WorkspaceRoute>}
+      {visitedTools.has("one-click-remake-turbo") && <WorkspaceRoute active={activeTool === "one-click-remake-turbo"}><OneClickRemakeWorkspace turbo active={activeTool === "one-click-remake-turbo"} notify={notify} openSettings={() => setActiveTool("settings")} openVideoGeneration={() => setActiveTool("generate")}/></WorkspaceRoute>}
       {!WORKSPACE_TOOL_IDS.has(activeTool) && <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">

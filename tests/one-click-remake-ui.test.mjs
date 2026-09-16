@@ -74,7 +74,7 @@ function fixtureApi() {
       calls.at(-1).submissionStatuses = [...projects.values()].map(project => ({ id: project.id, status: project.status }));
       return state.failVideoSubmit ? send({ error: "Fixture: uncertain upstream submission response" }, 500) : send({ run });
     }
-    if (route.startsWith("/api/video-runs/")) return send(run);
+    if (route.startsWith("/api/video-runs/")) return send(state.completedRun || run);
     if (route === "/api/long-video/projects" && method === "GET") return send({ projects: [...projects.values()] });
     if (route === "/api/long-video/projects" && method === "POST") { projects.set(json.id, json); return send({ project: json }, 201); }
     const upload = route.match(/^\/api\/long-video\/projects\/([^/]+)\/upload$/);
@@ -95,7 +95,16 @@ function fixtureApi() {
     if (projectRoute && method === "DELETE") { projects.delete(decodeURIComponent(projectRoute[1])); return send({ deleted: true }); }
     if (media.has(route)) {
       const value = media.get(route);
-      response.writeHead(200, { "content-type": value.type, "content-length": value.bytes.length });
+      // Match the real archived-media endpoint: Chromium needs byte-range
+      // responses to seek a URL-backed video, even for tiny fixture files.
+      const range = request.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
+      if (range) {
+        const start = Number(range[1]), end = Math.min(range[2] ? Number(range[2]) : value.bytes.length - 1, value.bytes.length - 1);
+        if (start > end) { response.writeHead(416, { 'content-range': `bytes */${value.bytes.length}` }); return response.end(); }
+        response.writeHead(206, { 'content-type':value.type, 'accept-ranges':'bytes', 'content-range':`bytes ${start}-${end}/${value.bytes.length}`, 'content-length':end-start+1 });
+        return response.end(value.bytes.subarray(start,end+1));
+      }
+      response.writeHead(200, { "content-type": value.type, "content-length": value.bytes.length, 'accept-ranges':'bytes' });
       return response.end(value.bytes);
     }
     unexpected.push(`${method} ${route}`);
@@ -363,10 +372,10 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.match(await page.$eval(`${turboScope} .turbo-review`, n => n.textContent), /旧版或设置变更前/);
   assert.equal(await page.$$eval(`${turboScope} img[alt="编辑后的目标分镜"]`, n => n.length),3);
   assert.equal(fixture.calls.filter(c => c.route === '/api/images/generate').length,0);
-  await clickText(page, "生成 / 继续目标分镜", turboScope);
+  await clickText(page, "生成目标图", turboScope);
   await page.waitForFunction(() => document.querySelector('[aria-label="一键做同款 Turbo 工作区"] .remake-error')?.textContent.includes("archive"));
   assert.equal(fixture.calls.filter(c => c.route === "/api/images/generate").length, 1);
-  await clickText(page, "生成 / 继续目标分镜", turboScope);
+  await clickText(page, "生成目标图", turboScope);
   await page.waitForFunction(() => [...document.querySelectorAll('[aria-label="一键做同款 Turbo 工作区"] button')].some(n => n.textContent.includes("确认产品正确且无字幕") && !n.disabled));
   assert.equal(fixture.calls.filter(c => c.route === "/api/images/generate").length, 3, "archive retry reuses already paid image");
   assert.equal(await page.$eval(`${turboScope} .remake-submit .remake-primary`, n => n.disabled), true, "all images alone must not bypass human approval");
@@ -387,6 +396,8 @@ test("one-click remake real browser: decode first, revise only changes, generate
   const afterRetry = fixture.projects.get(turbo.id).turbo.frames;
   assert.notEqual(afterRetry[0].mediaId,beforeRetry[0].mediaId);
   assert.deepEqual(afterRetry.slice(1),beforeRetry.slice(1));
+  await page.$eval(`${turboScope} .remake-result-scroll`, n => { n.scrollTop = n.scrollHeight; });
+  await page.$eval(`${turboScope} .turbo-review-footer`, n => n.scrollIntoView({block:'center'}));
   await snapshot(page, "remake-turbo-review");
   await clickText(page, "确认产品正确且无字幕", turboScope);
   await clickText(page, "确认并生成视频", turboScope);
@@ -396,6 +407,46 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.ok(turboTask.json.media.every(m => m.name.startsWith("目标分镜") && m.url.startsWith("data:image/png")));
   assert.doesNotMatch(turboTask.json.prompt, /图1是本次目标产品的唯一外观参考|人工确认/);
   assertNoSubtitleDirections(turboTask.json.prompt);
+
+  // Real browser video transport, with two different durations. No provider call.
+  const resultFile = path.join(scratch,'fixture-result.mp4');
+  execFileSync(process.env.JINGYU_TEST_FFMPEG || 'ffmpeg', ['-hide_banner','-loglevel','error','-stream_loop','-1','-i',videoFile,'-t','8','-c','copy',resultFile]);
+  fixture.media.set('/api/fixture-result.mp4', {type:'video/mp4',bytes:fs.readFileSync(resultFile)});
+  fixture.state.completedRun = {id:'fixture-video-run',taskStatus:'SUCCEEDED',videoUrl:'/api/fixture-result.mp4'};
+  Object.assign(fixture.projects.get(turbo.id), {status:'completed',videoUrl:'/api/fixture-result.mp4'});
+  await page.reload({waitUntil:'networkidle0'});
+  await page.click('[aria-label="一键做同款 Turbo"]');
+  await clickText(page,'同款记录',turboScope);
+  await clickText(page,'Turbo test',`${turboScope} .remake-history-menu`);
+  await page.waitForSelector(`${turboScope} .remake-video-review`);
+  await clickText(page,'原片对比',turboScope);
+  await clickText(page,'同步播放',turboScope);
+  await page.waitForFunction(() => [...document.querySelectorAll('.remake-compare-stage video')].every(v=>!v.paused && v.currentTime > .4));
+  const playback = await page.$$eval('.remake-compare-stage video', videos=>videos.map(v=>({time:v.currentTime,muted:v.muted,fit:getComputedStyle(v).objectFit})));
+  assert.ok(Math.abs(playback[0].time-playback[1].time)<.3);
+  assert.deepEqual(playback.map(v=>v.muted),[true,false]);
+  assert.ok(playback.every(v=>v.fit==='contain'));
+  await clickText(page,'同步暂停',turboScope);
+  assert.equal(await page.$$eval('.remake-compare-stage video',vs=>vs.every(v=>v.paused)),true);
+  await page.select('[aria-label="对比音频来源"]','source');
+  assert.deepEqual(await page.$$eval('.remake-compare-stage video',vs=>vs.map(v=>v.muted)),[false,true]);
+  const slider = await page.$('[aria-label="同步播放进度"]');
+  assert.equal(await slider.evaluate(n=>Number(n.max)),6, 'shared timeline ends with the shorter input');
+  await slider.focus(); await page.keyboard.press('Home');
+  for(let i=0;i<20;i++) await page.keyboard.press('ArrowRight');
+  assert.equal(await slider.evaluate(n => document.activeElement === n), true, 'seeking must not disable the slider and steal focus');
+  await page.waitForFunction(()=>[...document.querySelectorAll('.remake-compare-stage video')].every(v=>Math.abs(v.currentTime-2)<.15));
+  await snapshot(page,'remake-turbo-video-comparison');
+  await clickText(page,'同步播放',turboScope);
+  await page.click('[aria-label="一键做同款"]');
+  await page.waitForFunction(()=>[...document.querySelectorAll('.remake-compare-stage video')].every(v=>v.paused));
+  await page.click('[aria-label="一键做同款 Turbo"]');
+  await page.setViewport({width:820,height:1100});
+  await page.$eval('.remake-video-review', n => n.scrollIntoView({block:'start'}));
+  await snapshot(page,'remake-turbo-video-comparison-narrow');
+  assert.ok(await page.$eval('.remake-video-review',n=>n.getBoundingClientRect().right<=innerWidth));
+  await clickText(page,'仅看成片',turboScope);
+  assert.equal(await page.$('.remake-compare-stage'),null);
   assert.deepEqual(fixture.unexpected, []);
   assert.deepEqual(blocked, []);
   assert.deepEqual(errors, []);
