@@ -61,6 +61,10 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 
 - 视频内容替换不显示页面顶部标题、说明和使用指南；每次进入（包括再次点击当前导航）默认展示已有灵感案例，不清空上传素材、草稿或任务。历史选择与提交才主动展示结果，后台任务刷新不得抢占灵感视图。
 
+- 视频内容替换的灵感卡右上角使用人物、产品、场景三个紧凑切换项；人物保留舞蹈换人案例，产品使用车载香薰真实替换案例，场景使用室内口播真实换景案例。每类均可在“素材与结果”（原视频、替换素材、模仿视频）和“原片对比”之间切换；原片对比复用一键做同款的同步播放、时间轴和音轨选择。产品与场景灵感保存为独立私有媒体副本，不依赖可删除的历史记录或过期上游链接。
+
+- 视频内容替换的要求输入区不再提供手动“AI 优化提示词”按钮，显示不可点击的“已启用 AI 优化”状态；实际提交继续由固定模板自动整理替换边界、素材职责、音频与无字幕约束，不因状态文案额外发起文本模型调用或增加积分消耗。
+
 - Keep one stable product shell across all current and future tools: global sidebar, page header, task-status pattern, typography, color, spacing, radii, and control language stay consistent.
 - Individual tools replace only the functional workspace: their inputs, settings, preview, timeline, and result states may differ without redesigning the entire application.
 - Use selected direction 3 as the visual source of truth: cold white and silver surfaces, near-black typography and primary actions, restrained cobalt-blue selection states, sparse borders, compact professional density, and no decorative purple AI gradients.

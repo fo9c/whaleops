@@ -32,16 +32,17 @@ function SynchronizedPair({ sourceUrl, resultUrl, active, resultCaption }) {
   </>;
 }
 
-export function RemakeVideoComparison({ sourceUrl, resultUrl, active = true, initialCompare = false, statusLabel = '视频已完成', resultCaption = '本次同款结果' }) {
-  const [compare, setCompare] = useState(initialCompare);
+export function RemakeVideoComparison({ sourceUrl, resultUrl, active = true, initialCompare = false, forcedView = '', showHeader = true, statusLabel = '视频已完成', resultCaption = '本次同款结果' }) {
+  const [localCompare, setLocalCompare] = useState(initialCompare);
+  const compare = forcedView === 'compare' ? true : forcedView === 'result' ? false : localCompare;
   const single = useRef(null);
   useEffect(() => { if (!active) single.current?.pause(); }, [active]);
   useEffect(() => {
     const video = single.current;
     return () => { video?.pause(); };
   }, [compare, resultUrl]);
-  return <section className="remake-video-review" aria-label="成片查看与对比">
-    <header><div className="remake-result-status"><span className="remake-result-dot"/>{statusLabel}</div><div className="remake-result-view" role="group" aria-label="结果查看方式"><button type="button" aria-pressed={!compare} onClick={() => setCompare(false)}><Film/>仅看成片</button><button type="button" disabled={!sourceUrl} title={!sourceUrl ? '原视频未归档，无法对比' : '并排查看原片与成片'} aria-pressed={compare} onClick={() => setCompare(true)}><Columns2/>原片对比</button></div></header>
+  return <section className={`remake-video-review ${showHeader ? '' : 'without-review-header'}`} aria-label="成片查看与对比">
+    {showHeader && <header><div className="remake-result-status"><span className="remake-result-dot"/>{statusLabel}</div><div className="remake-result-view" role="group" aria-label="结果查看方式"><button type="button" aria-pressed={!compare} onClick={() => setLocalCompare(false)}><Film/>仅看成片</button><button type="button" disabled={!sourceUrl} title={!sourceUrl ? '原视频未归档，无法对比' : '并排查看原片与成片'} aria-pressed={compare} onClick={() => setLocalCompare(true)}><Columns2/>原片对比</button></div></header>}
     {compare && sourceUrl ? <SynchronizedPair sourceUrl={sourceUrl} resultUrl={resultUrl} active={active} resultCaption={resultCaption}/> : <div className="remake-single-stage"><video ref={single} src={resultUrl} controls muted playsInline preload="metadata" aria-label="生成视频预览"/></div>}
     {!sourceUrl && <p className="remake-compare-unavailable">原视频未归档或正在加载，暂时只能查看成片。</p>}
   </section>;

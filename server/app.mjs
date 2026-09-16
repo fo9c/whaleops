@@ -8,6 +8,11 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { WebSocket } from "ws";
 import { publicRemakeInspiration, readRemakeInspiration, remakeInspirationDirectory } from './remake-inspiration.mjs';
+import {
+  publicVideoReplacementInspirations,
+  readVideoReplacementInspirations,
+  videoReplacementInspirationDirectory,
+} from './video-replacement-inspiration.mjs';
 
 import {
   DataCollectionError,
@@ -3991,6 +3996,25 @@ export async function handleApi(request, response) {
       const example = readRemakeInspiration(storageInfo.dataDirectory);
       if (!example || example.id !== remakeInspirationMedia[1]) return json(response, 404, { error: "灵感视频不可用" });
       return sendLibraryMedia(request, response, example[remakeInspirationMedia[2]], remakeInspirationDirectory(storageInfo.dataDirectory), "灵感视频");
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/video-replacement/inspirations") {
+      return json(response, 200, {
+        inspirations: publicVideoReplacementInspirations(readVideoReplacementInspirations(storageInfo.dataDirectory)),
+      });
+    }
+    const replacementInspirationMedia = url.pathname.match(/^\/api\/video-replacement\/inspirations\/(product|scene)\/(source|target|result)$/);
+    if (request.method === "GET" && replacementInspirationMedia) {
+      const examples = readVideoReplacementInspirations(storageInfo.dataDirectory);
+      const example = examples?.cases?.[replacementInspirationMedia[1]];
+      if (!example) return json(response, 404, { error: "视频替换灵感素材不可用" });
+      return sendLibraryMedia(
+        request,
+        response,
+        example[replacementInspirationMedia[2]],
+        videoReplacementInspirationDirectory(storageInfo.dataDirectory),
+        "视频替换灵感素材",
+      );
     }
 
     if (request.method === "GET" && url.pathname === "/api/long-video/projects") {

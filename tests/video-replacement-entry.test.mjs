@@ -22,6 +22,10 @@ test('replacement entry shows inspiration without discarding drafts or polling t
       let value = {};
       if (req.url === '/api/auth/session') value = { authenticated: true, user: { id: 'fixture-user', name: 'Test', role: 'admin', status: 'admin' } };
       if (req.url === '/api/video-runs') value = { runs: [run] };
+      if (req.url === '/api/video-replacement/inspirations') value = { inspirations: [
+        { type: 'product', title: '车载香薰 · 产品替换', description: '产品案例', sourceUrl: '/assets/inspiration/character-swap-dance-source.mp4', targetUrl: '/assets/reference-tumbler.png', resultUrl: '/assets/inspiration/character-swap-dance-result.mp4', captions: { source: '产品原视频', target: '产品替换素材', result: '产品模仿视频' } },
+        { type: 'scene', title: '室内口播 · 场景替换', description: '场景案例', sourceUrl: '/assets/inspiration/character-swap-dance-source.mp4', targetUrl: '/assets/model-tumbler.png', resultUrl: '/assets/inspiration/character-swap-dance-result.mp4', captions: { source: '场景原视频', target: '场景替换素材', result: '场景模仿视频' } },
+      ] };
       if (req.url.startsWith('/api/video-runs/')) { value = run; if (req.url.endsWith('/refresh')) refreshes++; }
       res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(value));
     }); },
@@ -37,6 +41,21 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   await page.goto(origin);
   await page.waitForSelector('.replacement-inspiration');
   assert.equal(await page.$('.page-header'), null);
+  assert.equal(await page.$$eval('.replacement-inspiration-types button', nodes => nodes.map(node => node.textContent.trim()).join(',')), '人物,产品,场景');
+  assert.equal(await page.$eval('.replacement-inspiration-toolbar button:first-of-type', node => node.getAttribute('aria-pressed')), 'true');
+  await page.click('.replacement-inspiration-types button:nth-child(2)');
+  await page.waitForFunction(() => document.querySelector('.replacement-inspiration-card-title h3')?.textContent.includes('车载香薰'));
+  assert.match(await page.$eval('.replacement-inspiration-overview', node => node.textContent), /产品原视频.*产品替换素材.*产品模仿视频/s);
+  await page.click('.replacement-inspiration-toolbar button:nth-child(2)');
+  await page.waitForSelector('.replacement-inspiration-comparison .remake-compare-grid');
+  assert.equal(await page.$$eval('.replacement-inspiration-comparison video', nodes => nodes.length), 2);
+  await page.click('.replacement-inspiration-types button:nth-child(3)');
+  await page.waitForFunction(() => document.querySelector('.replacement-inspiration-card-title h3')?.textContent.includes('室内口播'));
+  await page.click('.replacement-inspiration-toolbar button:first-of-type');
+  await page.waitForSelector('.replacement-inspiration-overview');
+  assert.match(await page.$eval('.replacement-inspiration-overview', node => node.textContent), /场景原视频.*场景替换素材.*场景模仿视频/s);
+  assert.equal(await page.$eval('.replacement-ai-enabled', node => node.textContent.trim()), '已启用 AI 优化');
+  assert.equal(await page.$$eval('.replacement-instruction-actions button', nodes => nodes.length), 0);
   for (const ratio of ['3:4', '9:16', '16:9', '4:3', '1:1']) {
     await page.click('.replacement-preset-field [aria-label="画面比例"]');
     await page.evaluate(ratio => [...document.querySelectorAll('.replacement-preset-menu button')].find(n => n.querySelector('b')?.textContent === ratio).click(), ratio);
@@ -71,6 +90,8 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   const nav = async title => page.evaluate(title => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === title)?.click(), title);
   await nav('视频内容替换');
   await page.waitForSelector('.replacement-inspiration');
+  assert.equal(await page.$eval('.replacement-inspiration-types button:first-child', n => n.getAttribute('aria-selected')), 'true');
+  assert.equal(await page.$eval('.replacement-inspiration-toolbar button:first-child', n => n.getAttribute('aria-pressed')), 'true');
   await nav('首页'); await nav('视频内容替换');
   await page.waitForSelector('.replacement-inspiration');
   assert.equal(await page.$eval('.replacement-instruction-card textarea', n => n.value), '保留测试草稿');
@@ -85,7 +106,7 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   await page.waitForSelector('.dh-intro-card', { visible: true });
   assert.equal(await page.$('.page-header'), null);
   assert.match(await page.$eval('.dh-intro-card', n => n.textContent), /数字人口播/);
-  await nav('视频模型调用');
+  await nav('视频生成');
   const picture = path.join(scratch, 'preview.png');
   fs.writeFileSync(picture, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'));
   const upload = await page.waitForSelector('input[type="file"][multiple]');
