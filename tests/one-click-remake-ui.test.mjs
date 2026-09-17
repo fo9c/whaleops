@@ -148,6 +148,33 @@ async function waitStage(page, stage) {
     && !document.querySelector(".remake-submit .rotating"), {}, stage);
 }
 
+async function assertDeleteAction(page, { disabled, expanded = false }) {
+  const action = await page.$eval('[aria-label="删除同款记录"]', node => {
+    const style = getComputedStyle(node);
+    return {
+      disabled: node.disabled, text: node.textContent.trim(),
+      expanded: node.getAttribute('aria-expanded'), controls: node.getAttribute('aria-controls'),
+      hasActionClass: node.classList.contains('remake-delete-action'),
+      color: style.color, borderColor: style.borderTopColor,
+      iconColor: getComputedStyle(node.querySelector('svg')).color,
+    };
+  });
+  assert.equal(action.disabled, disabled);
+  assert.equal(action.text, '删除记录', 'deletion is discoverable through visible text as well as its icon');
+  assert.equal(action.expanded, String(expanded));
+  assert.equal(action.controls, 'remake-delete-confirm');
+  assert.equal(action.hasActionClass, true);
+  assert.equal(action.iconColor, action.color, 'the trash icon follows the deletion action color');
+  const [red, green, blue] = action.color.match(/\d+/g).map(Number);
+  if (disabled) {
+    assert.ok(Math.max(red, green, blue) - Math.min(red, green, blue) < 30, 'unavailable deletion uses a neutral gray state');
+  } else {
+    assert.ok(red > green + 30 && red > blue + 30, 'available deletion immediately shows red text and icon');
+    const [borderRed, borderGreen, borderBlue] = action.borderColor.match(/\d+/g).map(Number);
+    assert.ok(borderRed > borderGreen && borderRed > borderBlue, 'available deletion has a pale red border');
+  }
+}
+
 async function snapshot(page, name) {
   if (!process.env.JINGYU_TEST_ARTIFACT_DIR) return;
   fs.mkdirSync(process.env.JINGYU_TEST_ARTIFACT_DIR, { recursive: true });
@@ -203,7 +230,7 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.doesNotMatch(await page.$eval('.remake-input', node => node.textContent), /点击下方按钮后开始识别/);
   await page.waitForSelector('.remake-inspiration .remake-compare-stage');
   assert.equal(await page.$eval('.remake-output h2', n => n.textContent), '灵感');
-  assert.equal(await page.$eval('[aria-label="删除同款记录"]', n => n.disabled), true);
+  await assertDeleteAction(page, { disabled: true });
   assert.equal(fixture.calls.filter(c => c.method !== 'GET').length, 0, 'opening inspiration makes no writes or paid calls');
   await clickText(page, '仅看成片');
   await page.click('[aria-label="一键做同款"]');
@@ -212,7 +239,8 @@ test("one-click remake real browser: decode first, revise only changes, generate
   await snapshot(page, 'remake-inspiration-desktop');
 
   await (await page.$('.remake-input input[type="file"]')).uploadFile(videoFile);
-  await page.waitForFunction(() => document.querySelector(".remake-source-player video") && !document.querySelector(".remake-submit .remake-primary").disabled);
+  await page.waitForFunction(() => document.querySelector(".remake-input .source-video-preview video") && !document.querySelector(".remake-submit .remake-primary").disabled);
+  await assertDeleteAction(page, { disabled: false });
   assert.equal(fixture.projects.size, 1);
   assert.equal([...fixture.projects.values()][0].workflowType,'one-click-remake-turbo','new creation always uses edited-frame workflow');
   assert.equal(fixture.calls.filter(call => /transcriptions$|analyze$|revise$|tasks$/.test(call.route)).length, 0, "upload must not invoke any analysis or generation");
@@ -220,13 +248,18 @@ test("one-click remake real browser: decode first, revise only changes, generate
   const draftBeforeInspiration = structuredClone([...fixture.projects.values()][0]);
   await page.click('[aria-label="一键做同款"]');
   await page.waitForSelector('.remake-inspiration .remake-compare-stage');
-  assert.ok(await page.$('.remake-source-player video'), 'entering inspiration preserves uploaded source');
+  assert.ok(await page.$('.remake-input .source-video-preview video'), 'entering inspiration preserves uploaded source');
   assert.deepEqual([...fixture.projects.values()][0], draftBeforeInspiration, 'inspiration is view-only');
+  await assertDeleteAction(page, { disabled: true });
+  await clickText(page, '同款记录');
+  assert.equal(await page.$('.remake-history-menu button.active'), null, 'inspiration does not present the retained draft as a selected history record');
+  await clickText(page, '同款记录');
   fixture.state.analyzeBarrier = new Promise(resolve => { releaseAnalyze = resolve; });
   await clickText(page, "识别并生成提示词");
   await page.waitForFunction(() => document.querySelector('.remake-input .shot-recognition-progress')?.dataset.status === 'running'
     && document.querySelector('.remake-input .recognition-pipeline-step[aria-current="step"] .recognition-pipeline-title')?.textContent === '正在分析与整理提示词'
     && Number(document.querySelector('.remake-input [role="progressbar"]')?.getAttribute('aria-valuenow')) > 0);
+  await assertDeleteAction(page, { disabled: true });
   const liveEstimate = await page.$eval('.remake-input [role="progressbar"]', node => ({ value: Number(node.getAttribute('aria-valuenow')), label: node.getAttribute('aria-valuetext') }));
   assert.ok(liveEstimate.value < 100, 'recognition never reports completion while the model response is pending');
   assert.match(liveEstimate.label, /预计.*不代表实际完成比例/);
@@ -248,6 +281,7 @@ test("one-click remake real browser: decode first, revise only changes, generate
   await page.reload({ waitUntil: 'networkidle0' });
   await clickText(page, '同款记录');
   await clickText(page, 'fixture-three-unequal-shots.mp4', '.remake-history-menu');
+  await assertDeleteAction(page, { disabled: false });
   await page.waitForFunction(() => document.querySelector('.remake-input [role="progressbar"]')?.getAttribute('aria-valuenow') === '100');
   assert.equal(await page.$eval('.remake-input .shot-recognition-progress', node => node.dataset.status), 'completed', 'restored editable analysis displays its saved completion, not a new animation');
   assert.deepEqual(fixture.projects.get(analyzedRecord.id), analyzedRecord, 'reading saved analysis does not rewrite the production record');
@@ -305,6 +339,7 @@ test("one-click remake real browser: decode first, revise only changes, generate
   await clickText(page, "竖屏短视频", ".remake-choice-menu");
   await page.click('[aria-label="视频画质"]');
   await clickText(page, "高清输出", ".remake-choice-menu");
+  await clickText(page, "固定", '[aria-label="视频时长方式"]');
   await page.click('[aria-label="视频时长"]');
   await page.keyboard.press("Home");
   for (let i = 0; i < 10; i += 1) await page.keyboard.press("ArrowRight");
@@ -388,20 +423,28 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.equal(fixture.projects.get(uncertain.id).status, "submitting");
   assert.equal(fixture.calls.filter(call => call.route === "/api/videos/tasks").length, 2, "an uncertain response and reload never enable a duplicate paid submission");
   assert.equal(await page.$$eval(".remake-result-video button", buttons => buttons.some(button => button.textContent.includes("查看视频模型调用"))), true);
+  await assertDeleteAction(page, { disabled: false });
+  const deletesBeforeConfirmation = fixture.calls.filter(call => call.method === 'DELETE').length;
   await page.click('[aria-label="删除同款记录"]');
   await page.waitForSelector('.remake-delete-confirm');
+  await assertDeleteAction(page, { disabled: false, expanded: true });
+  assert.equal(fixture.calls.filter(call => call.method === 'DELETE').length, deletesBeforeConfirmation, 'opening the confirmation never deletes a record');
   await clickText(page, '同款记录');
   await clickText(page, 'fixture-three-unequal-shots.mp4', '.remake-history-menu');
   await page.waitForFunction(() => !document.querySelector('.remake-delete-confirm'));
+  await assertDeleteAction(page, { disabled: false });
+  assert.equal(fixture.calls.filter(call => call.method === 'DELETE').length, deletesBeforeConfirmation, 'switching records dismisses the old confirmation without deleting either record');
   await page.click('[aria-label="删除同款记录"]');
   await clickText(page, '确认删除', '.remake-delete-confirm');
   await page.waitForSelector('.remake-inspiration .remake-compare-stage');
+  await assertDeleteAction(page, { disabled: true });
   await clickText(page, '同款记录');
   await clickText(page, 'fixture-uncertain-submit', '.remake-history-menu');
   await page.waitForSelector('.remake-result-video');
   await page.click('[aria-label="删除同款记录"]');
   await clickText(page, '确认删除', '.remake-delete-confirm');
   await page.waitForSelector('.remake-inspiration .remake-compare-stage');
+  await assertDeleteAction(page, { disabled: true });
   assert.equal(fixture.projects.size, 0);
   // Upgrading stored edited-frame drafts preserves prior images and remains explicit.
   const turbo = structuredClone(uncertain);
@@ -623,7 +666,7 @@ test("one-click remake real browser: decode first, revise only changes, generate
     const scope = '[aria-label="一键做同款工作区"]';
     await clickText(page, "同款记录", scope);
     await clickText(page, foreign.title, `${scope} .remake-history-menu`);
-    assert.equal(await page.$eval(`${scope} [aria-label="删除同款记录"]`, n => n.disabled), true);
+    await assertDeleteAction(page, { disabled: true });
     for (const step of ["识别原片", "替换内容", "设置与生成"]) {
       await clickText(page, step, `${scope} .remake-steps`);
       assert.equal(await page.$$eval(`${scope} input, ${scope} textarea`, nodes => nodes.length), 0);
@@ -655,10 +698,14 @@ test("one-click remake real browser: decode first, revise only changes, generate
     fixture.projects.set(id, foreign);
     const writesBeforeDelete = fixture.calls.filter(c => c.method !== "GET").length;
     await page.reload({ waitUntil: "networkidle0" });
+    await assertDeleteAction(page, { disabled: true });
     await clickText(page, "同款记录", turboScope);
     await clickText(page, title, `${turboScope} .remake-history-menu`);
-    assert.equal(await page.$eval('[aria-label="删除同款记录"]', n => n.disabled), false,
-      "an explicit server deletion capability is honored even for read-only foreign history");
+    await assertDeleteAction(page, { disabled: false });
+    if (status === "review") await snapshot(page, 'remake-delete-selected-record');
+    await clickText(page, "同款记录", turboScope);
+    assert.ok((await page.$eval('.remake-history-menu button.active', node => node.textContent)).includes(title), 'history marks the selected work record');
+    await clickText(page, "同款记录", turboScope);
     for (const step of ["识别原片", "替换内容", "设置与生成"]) {
       await clickText(page, step, `${turboScope} .remake-steps`);
       assert.equal(await page.$$eval(`${turboScope} input, ${turboScope} textarea`, nodes => nodes.length), 0,
@@ -669,11 +716,15 @@ test("one-click remake real browser: decode first, revise only changes, generate
     assert.equal(fixture.calls.filter(c => c.method !== "GET").length, writesBeforeDelete);
     await page.click('[aria-label="删除同款记录"]');
     await page.waitForSelector('.remake-delete-confirm');
+    await assertDeleteAction(page, { disabled: false, expanded: true });
+    if (status === "review") await snapshot(page, 'remake-delete-confirmation');
+    assert.equal(fixture.calls.filter(c => c.method !== "GET").length, writesBeforeDelete, 'opening confirmation performs no deletion or production write');
     const confirmation = await page.$eval('.remake-delete-confirm', n => n.textContent);
     assert.ok(confirmation.includes(title), "confirmation names the exact record");
     assert.ok(confirmation.includes(foreign.ownerDisplayName), "confirmation names the original owner");
     await clickText(page, "取消", ".remake-delete-confirm");
     assert.equal(await page.$('.remake-delete-confirm'), null);
+    await assertDeleteAction(page, { disabled: false });
     assert.deepEqual(fixture.projects.get(id), foreign, "cancel leaves the complete record unchanged");
     assert.equal(fixture.calls.filter(c => c.method !== "GET").length, writesBeforeDelete,
       "cancel never dispatches deletion or a project write");
@@ -684,6 +735,7 @@ test("one-click remake real browser: decode first, revise only changes, generate
       await clickText(page, "确认删除", ".remake-delete-confirm");
       await page.waitForFunction(() => [...document.querySelectorAll('.remake-delete-confirm button')]
         .some(button => button.textContent === '确认删除' && !button.disabled));
+      await assertDeleteAction(page, { disabled: false, expanded: true });
       assert.deepEqual(fixture.projects.get(id), foreign, "a delete error must not change production status or metadata");
       assert.deepEqual(fixture.calls.filter(c => c.method !== "GET").slice(writesBeforeDelete).map(c => c.method), ["DELETE"],
         "a failed deletion must not fall through the task error handler and PUT a failed production status");
@@ -692,6 +744,7 @@ test("one-click remake real browser: decode first, revise only changes, generate
     }
     await clickText(page, "确认删除", ".remake-delete-confirm");
     await page.waitForSelector('.remake-inspiration .remake-compare-stage');
+    await assertDeleteAction(page, { disabled: true });
     assert.equal(fixture.projects.has(id), false, "confirmed deletion removes the foreign record");
     const deletionCalls = fixture.calls.filter(c => c.method !== "GET").slice(writesBeforeDelete);
     assert.deepEqual(deletionCalls.map(c => c.method), status === "review" ? ["DELETE", "DELETE"] : ["DELETE"],

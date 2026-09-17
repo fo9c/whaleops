@@ -127,6 +127,8 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   const deletedIds = useRef(new Set());
   const pricing = useCreditPricing();
   const readOnly = Boolean(project?.viewerReadOnly) || hasSubmittedRemake(project) || isLegacyRemake(project);
+  const canDeleteSelected = resultView === "work" && canDeleteRemake(project);
+  const deleting = busy === "正在删除记录";
 
   function setCurrent(next) { current.current = next; setProject(next); }
   function remember(next) {
@@ -557,8 +559,22 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     </div>
     </aside>
     <article className="remake-output">
-      <header className="video-workspace-result-header"><VideoWorkspaceHeading className="remake-output-heading" icon={Sparkles} title={resultView === "inspiration" ? "灵感" : resultMode ? "同款视频" : readOnly ? (stage === 1 ? "原片识别过程" : "替换内容与分镜") : stage === 3 ? "最终提示词" : "仿制提示词"} description={resultView === "inspiration" ? "原片与同款效果对比" : project?.analysis ? `${project.keyframeIds.length} 个镜头证据 · ${project.analysis.sections.length} 个主要片段` : readOnly ? "查看这条记录已归档的内容" : "等待原片识别结果"}/><div className="remake-header-actions"><div className="remake-history" ref={historyRef}><button type="button" disabled={Boolean(busy)} aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}><History/>同款记录{projects.length ? <small>{projects.length}</small> : null}<ChevronDown/></button>{historyOpen && <div className="remake-history-menu"><button type="button" onClick={startNew}><Plus/>制作新同款</button>{loading ? <p>正在读取记录…</p> : !projects.length ? <p>上传原视频后自动保存记录</p> : projects.map(item => <button type="button" key={item.id} className={project?.id === item.id ? "active" : ""} onClick={() => loadRecord(item)}><Film/><span><b>{item.title}</b><small>{item.ownerDisplayName ? `${item.ownerDisplayName} · ` : ""}{dateLabel(item.updatedAt || item.createdAt)} · {statusLabel(item)}</small></span></button>)}</div>}</div><button type="button" aria-pressed={resultView === "inspiration"} onClick={openInspiration}><Sparkles/>灵感</button><button type="button" aria-label="删除同款记录" title="删除记录" disabled={resultView === "inspiration" || !canDeleteRemake(project) || Boolean(busy)} onClick={() => setConfirmDelete(!confirmDelete)}><Trash2/></button></div></header>
-      {confirmDelete && project && <div className="remake-delete-confirm" role="alert"><p>删除“{project.title}”{project.viewerReadOnly ? `（归属：${project.ownerDisplayName || "其他账号"}）` : ""}的制作记录和归档输入？生成作品会保留在资产库；已提交的模型任务不会因此取消。</p><div><button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(false)}>取消</button><button type="button" disabled={!canDeleteRemake(project) || Boolean(busy)} onClick={remove}>{busy || "确认删除"}</button></div></div>}
+      <header className="video-workspace-result-header">
+        <VideoWorkspaceHeading className="remake-output-heading" icon={Sparkles} title={resultView === "inspiration" ? "灵感" : resultMode ? "同款视频" : readOnly ? (stage === 1 ? "原片识别过程" : "替换内容与分镜") : stage === 3 ? "最终提示词" : "仿制提示词"} description={resultView === "inspiration" ? "原片与同款效果对比" : project?.analysis ? `${project.keyframeIds.length} 个镜头证据 · ${project.analysis.sections.length} 个主要片段` : readOnly ? "查看这条记录已归档的内容" : "等待原片识别结果"}/>
+        <div className="remake-header-actions">
+          <div className="remake-history" ref={historyRef}>
+            <button type="button" disabled={Boolean(busy)} aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}><History/>同款记录{projects.length ? <small>{projects.length}</small> : null}<ChevronDown/></button>
+            {historyOpen && <div className="remake-history-menu"><button type="button" onClick={startNew}><Plus/>制作新同款</button>{loading ? <p>正在读取记录…</p> : !projects.length ? <p>上传原视频后自动保存记录</p> : projects.map(item => <button type="button" key={item.id} className={resultView === "work" && project?.id === item.id ? "active" : ""} onClick={() => loadRecord(item)}><Film/><span><b>{item.title}</b><small>{item.ownerDisplayName ? `${item.ownerDisplayName} · ` : ""}{dateLabel(item.updatedAt || item.createdAt)} · {statusLabel(item)}</small></span></button>)}</div>}
+          </div>
+          <button type="button" aria-pressed={resultView === "inspiration"} onClick={openInspiration}><Sparkles/>灵感</button>
+          <button type="button" className="remake-delete-action" aria-label="删除同款记录" aria-expanded={confirmDelete} aria-controls="remake-delete-confirm"
+            title={resultView === "inspiration" || !project ? "请先选择同款记录" : !canDeleteRemake(project) ? "无权删除这条记录" : busy ? "请等待当前操作完成" : "删除这条同款记录"}
+            disabled={!canDeleteSelected || Boolean(busy)} onClick={() => { setHistoryOpen(false); setConfirmDelete(!confirmDelete); }}>
+            {deleting ? <LoaderCircle className="rotating"/> : <Trash2/>}{deleting ? "正在删除" : "删除记录"}
+          </button>
+        </div>
+      </header>
+      {confirmDelete && project && <div id="remake-delete-confirm" className="remake-delete-confirm" role="alert"><p>删除“{project.title}”{project.viewerReadOnly ? `（归属：${project.ownerDisplayName || "其他账号"}）` : ""}的制作记录和归档输入？生成作品会保留在资产库；已提交的模型任务不会因此取消。</p><div><button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(false)}>取消</button><button type="button" disabled={!canDeleteSelected || Boolean(busy)} onClick={remove}>{busy || "确认删除"}</button></div></div>}
       <div className="remake-result-scroll" ref={resultScrollRef}>
         {resultView === "inspiration" ? <RemakeInspiration key={entryVersion} active={active}/> : <>
         {readOnly && stage !== 3 && <RemakeSavedEvidence project={project} stage={stage} onPreview={setTurboPreview}/>}
