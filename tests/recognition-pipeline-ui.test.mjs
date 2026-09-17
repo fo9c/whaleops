@@ -296,7 +296,8 @@ test('shared recognition pipeline stays unframed, readable and state-correct in 
       const rect = node => { const r = node.getBoundingClientRect(); return { x: r.x, right: r.right, width: r.width }; };
       return { card: rect(card), name: rect(name), facts: rect(facts), button: rect(button), meta: rect(meta), title: name.title, factsText: facts.textContent, buttonText: button.textContent,
         fonts: [name, facts, button].map(node => getComputedStyle(node).fontSize), ellipsis: getComputedStyle(name).textOverflow, whiteSpace: getComputedStyle(name).whiteSpace,
-        nameClipped: name.scrollWidth > name.clientWidth, overflow: card.scrollWidth - card.clientWidth, iconCount: meta.querySelectorAll('svg').length, uploadIcon: !!button.querySelector('.lucide-cloud-upload'), fit: getComputedStyle(card.querySelector('video')).objectFit };
+        nameClipped: name.scrollWidth > name.clientWidth, overflow: card.scrollWidth - card.clientWidth, iconCount: meta.querySelectorAll('svg').length, uploadIcon: !!button.querySelector('.lucide-cloud-upload'), fit: getComputedStyle(card.querySelector('video')).objectFit,
+        videoRatio: card.querySelector('video').getBoundingClientRect().width / card.querySelector('video').getBoundingClientRect().height, videoBackground: getComputedStyle(card.querySelector('video')).backgroundColor };
     });
     evidence.push({ width, preview: layout });
     assert.equal(layout.title, path.basename(videoPath));
@@ -307,6 +308,8 @@ test('shared recognition pipeline stays unframed, readable and state-correct in 
     assert.ok(layout.facts.right <= layout.meta.right + 1 && layout.card.right <= width + 1 && layout.overflow <= 1, 'even narrow previews remain contained');
     assert.ok(Math.abs(layout.button.x - layout.meta.x) <= 1 && Math.abs(layout.button.width - layout.meta.width) <= 1, 'reupload fills the row beneath both metadata columns');
     assert.equal(layout.buttonText, '重新上传'); assert.equal(layout.uploadIcon, true); assert.equal(layout.iconCount, 0); assert.equal(layout.fit, 'contain');
+    assert.ok(Math.abs(layout.videoRatio - 4 / 3) < 0.01, 'preview stage stays 4:3 at every viewport');
+    assert.equal(layout.videoBackground, 'rgb(0, 0, 0)', 'other video ratios use black padding');
     if (process.env.JINGYU_TEST_ARTIFACT_DIR) await (await page.$('.shot-video-card')).screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, `shot-source-preview-${width}.png`) });
   }
   await page.setViewport({ width: 1440, height: 1000 });

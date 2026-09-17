@@ -19,7 +19,7 @@
 .shot-upload b { font-size: 13px; }
 .shot-upload small { color: var(--muted); font-size: 11px; }
 .shot-video-card { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: #101216; }
-.shot-video-card video { width: 100%; height: 230px; display: block; object-fit: contain; }
+.shot-video-card video { width: 100%; height: auto; aspect-ratio: 4 / 3; display: block; object-fit: contain; background: #000; }
 .shot-video-info { min-width: 0; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--surface); }
 .shot-video-meta { min-width: 0; display: flex; align-items: flex-start; gap: 12px; line-height: 20px; }
 .shot-video-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #667085; font-size: 13px; font-weight: 500; }
