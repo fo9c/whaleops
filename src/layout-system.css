@@ -1,0 +1,158 @@
+/* Shared density and surface language. Import after every feature stylesheet. */
+:root {
+  --workspace-edge-top: 14px;
+  --workspace-edge-inline: 18px;
+  --workspace-edge-bottom: 18px;
+  --workspace-header-gap: 12px;
+  --surface-card-radius: 14px;
+}
+
+.app-shell .main-shell {
+  display: flex;
+  flex-direction: column;
+  padding: var(--workspace-edge-top) var(--workspace-edge-inline) var(--workspace-edge-bottom);
+}
+
+.app-shell .page-header {
+  flex: 0 0 auto;
+  margin-bottom: var(--workspace-header-gap);
+}
+
+/* Let fixed workspaces use the space released by the tighter outer gutter. */
+@media (min-width: 901px) {
+  .app-shell .main-shell :is(
+    .text-tool-layout,
+    .settings-page-layout,
+    .audio-tool-layout,
+    .decompose-workspace,
+    .asset-library-shell,
+    .collection-library-shell,
+    .data-collection-shell,
+    .video-business-workspace
+  ) {
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    flex: 1 1 auto;
+  }
+
+  .app-shell .main-shell .data-collection-layout {
+    height: auto;
+    min-height: 0;
+    flex: 1 1 auto;
+  }
+
+  .app-shell .main-shell > .workspace-grid {
+    min-height: 0;
+    flex: 1 1 auto;
+  }
+
+  .app-shell .main-shell > .workspace-grid > :is(.settings-panel, .result-workspace) {
+    height: auto;
+    min-height: 0;
+  }
+}
+
+/*
+ * A card is a bordered surface that groups content. Controls, pills, avatars,
+ * switches, media frames and thumbnails intentionally keep their own shape.
+ */
+.app-shell :is(
+  .stepper,
+  .settings-panel,
+  .result-workspace,
+  .collection-placeholder,
+  .text-input-panel,
+  .text-conversation-panel,
+  .settings-nav-panel,
+  .settings-content-panel,
+  .text-input-stage-tabs,
+  .text-input-card,
+  .text-submit-footer,
+  .provider-card,
+  .local-database-card,
+  .security-boundary-card,
+  .audio-input-card,
+  .audio-submit-footer,
+  .audio-result-panel,
+  .decompose-card,
+  .decompose-result-panel,
+  .decompose-input-panel > footer,
+  .image-gallery-card,
+  .video-asset-card,
+  .asset-library-shell,
+  .asset-library-card,
+  .collection-library-shell,
+  .collection-card,
+  .data-input-panel,
+  .data-result-panel,
+  .data-result-body,
+  .video-breakdown-result,
+  .breakdown-card,
+  .breakdown-intro-card,
+  .remake-input,
+  .remake-output,
+  .remake-report-card,
+  .remake-evidence,
+  .video-replacement-input,
+  .video-replacement-result,
+  .replacement-card,
+  .replacement-submit,
+  .replacement-inspiration-card,
+  .replacement-input-preview,
+  .replacement-video-result,
+  .dh-intro-card,
+  .dh-input-card,
+  .dh-create-panel > footer,
+  .dh-records-panel,
+  .dh-record-row,
+  .dh-review-card,
+  .shot-test-input,
+  .shot-test-output,
+  .shot-summary,
+  .shot-prompt-card,
+  .shot-evidence-warning,
+  .shot-evidence,
+  .shot-cost-card,
+  .shot-sections > article
+) {
+  border-radius: var(--surface-card-radius);
+}
+
+.admin-app :is(
+  .admin-panel,
+  .admin-table-shell,
+  .admin-metrics article,
+  .admin-audit-filters,
+  .admin-activation-builder,
+  .admin-new-code
+) {
+  border-radius: var(--surface-card-radius);
+}
+
+.admin-app .admin-content {
+  padding: 18px clamp(18px, 2.2vw, 28px) 24px;
+}
+
+@media (max-width: 1180px) {
+  :root {
+    --workspace-edge-inline: 16px;
+  }
+}
+
+@media (max-width: 900px) {
+  :root {
+    --workspace-edge-top: 12px;
+    --workspace-edge-inline: 12px;
+    --workspace-edge-bottom: 18px;
+    --workspace-header-gap: 10px;
+  }
+
+  .app-shell .main-shell {
+    display: block;
+  }
+
+  .admin-app .admin-content {
+    padding: 16px 12px 22px;
+  }
+}
