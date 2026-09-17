@@ -52,6 +52,7 @@ function fixtureApi() {
     if (route === "/api/auth/session") return send({ authenticated: true, user: { id: "fixture-user", name: "UI 测试", role: "admin", status: "admin" } });
     if (route === "/api/settings/provider") return send({ hasApiKey: true, defaultModel: "fixture-visual-model" });
     if (route === "/api/credits/pricing") return send({ pricing: [] });
+    if (route === "/api/shot-timeline/records" && method === "GET") return send({ records: [] });
     if (route === "/api/one-click-remake/inspiration") return send({ inspiration: state.hideInspiration ? null : { id: "fixture-inspiration", title: "灵感测试案例", sourceUrl: "/api/inspiration-source.mp4", resultUrl: "/api/inspiration-result.mp4" } });
     if (route === "/api/tool-templates/audio-transcription") return send({ tool: { modelGroups: [{ models: [{ id: "fixture-asr", transport: "bailian-filetrans", supportsVideo: true }] }] } });
     if (route === "/api/audio/transcriptions") return send({ run: { id: "fixture-asr-run", taskStatus: "completed", transcriptText: transcript, segments: [

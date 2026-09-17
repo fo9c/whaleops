@@ -1016,7 +1016,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
       {visitedTools.has("characters") && <WorkspaceRoute active={isCharacters}><CharacterLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("data-collect") && <WorkspaceRoute active={isData}><DataCollection notify={notify} mode={dataMode} currentUser={currentUser}/></WorkspaceRoute>}
       {visitedTools.has("settings") && <WorkspaceRoute active={isSettings}><SettingsPage notify={notify}/></WorkspaceRoute>}
-      {visitedTools.has("shot-timeline-test") && <WorkspaceRoute active={isShotTimelineTest}><ShotTimelineWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
+      {visitedTools.has("shot-timeline-test") && <WorkspaceRoute active={isShotTimelineTest}><ShotTimelineWorkspace active={isShotTimelineTest} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("generate") && <WorkspaceRoute active={isGenerate}><VideoGeneration currentUser={currentUser} notify={notify} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
       {visitedTools.has("digital-human") && <WorkspaceRoute active={isDigitalHuman}><DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("replicate") && <WorkspaceRoute active={isReplicate}><VideoReplacementErrorBoundary notify={notify} active={isReplicate} entryVersion={replacementEntryVersion}/></WorkspaceRoute>}

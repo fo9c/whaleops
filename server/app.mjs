@@ -124,9 +124,11 @@ import { buildTimedReplicaPrompt, enforceNoVisibleTextNegative, normalizeChinese
 import { normalizeRemakeRevision, REMAKE_REVISION_SYSTEM, remakeRevisionModelPrompt, finalizeRemakeRevision } from "./one-click-remake-revision.mjs";
 import { enforceRemakeNoSubtitles, sanitizeRemakeVisualText } from "./remake-prompt-policy.mjs";
 import { replacementTypeRule, enforceReplacementNoSubtitles } from "./replacement-prompt.mjs";
+import { createShotHistoryStore, safeShotHistoryError, shotHistoryId, shotHistorySource } from "./shot-history-store.mjs";
 
 const webDataCollector = createWebDataCollector({ dataDirectory: storageInfo.dataDirectory });
 const xiaohongshuWebCollector = createXiaohongshuWebCollector({ dataDirectory: storageInfo.dataDirectory });
+const shotHistory = createShotHistoryStore(storageInfo);
 
 function webCollectorForPlatform(platform) {
   if (platform === "douyin") return webDataCollector;
@@ -141,7 +143,7 @@ const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 const DEVICE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 const AUTH_PASSWORD = process.env.YINGYAN_AUTH_PASSWORD || "jingyu@ai";
 const BASE_CORS_HEADERS = {
-  "access-control-allow-headers": "content-type,authorization,range,x-session-token,x-auth-transport,x-device-id,x-upload-model,x-upload-region,x-upload-media-type,x-upload-name,x-upload-size,x-audio-model,x-audio-mode,x-audio-name,x-audio-size,x-audio-duration-ms,x-audio-parameters",
+  "access-control-allow-headers": "content-type,authorization,range,x-session-token,x-auth-transport,x-device-id,x-upload-model,x-upload-region,x-upload-media-type,x-upload-name,x-upload-size,x-audio-model,x-audio-mode,x-audio-name,x-audio-size,x-audio-duration-ms,x-audio-parameters,x-record-id,x-video-name,x-video-duration,x-video-width,x-video-height",
   "access-control-allow-methods": "GET,PUT,POST,DELETE,OPTIONS",
   "access-control-expose-headers": "content-length,content-range,accept-ranges",
   "access-control-allow-credentials": "true",
@@ -371,12 +373,12 @@ function sse(response, event, data) {
   response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-async function readBody(request) {
+async function readBody(request, { limitBytes = MAX_BODY_BYTES } = {}) {
   let size = 0;
   const chunks = [];
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) throw new Error("请求内容超过 150MB 限制");
+    if (size > limitBytes) throw apiError(`请求内容超过 ${Math.round(limitBytes / 1024 / 1024)}MB 限制`, 413, "BODY_TOO_LARGE");
     chunks.push(chunk);
   }
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
@@ -5173,12 +5175,75 @@ export async function handleApi(request, response) {
       });
       return json(response, 200, { ...result, operationId });
     }
+    if (request.method === "GET" && url.pathname === "/api/shot-timeline/records") {
+      const records = shotHistory.list({ limit: url.searchParams.get("limit"), offset: url.searchParams.get("offset") });
+      return json(response, 200, { records: records.map(record => historyRecordView(context, record)) });
+    }
+    if (request.method === "POST" && url.pathname === "/api/shot-timeline/records") {
+      const id = shotHistoryId(request.headers["x-record-id"]);
+      if (shotHistory.get(id)) shotHistory.requireOwner(id, context.session.user.id);
+      const source = shotHistorySource({
+        name: decodeUploadHeader(request.headers["x-video-name"], "原视频"),
+        duration: request.headers["x-video-duration"],
+        width: request.headers["x-video-width"],
+        height: request.headers["x-video-height"],
+      });
+      const media = await receiveLibraryMedia(request, {
+        recordId: id, directory: shotHistory.directory, allowedKinds: ["video"], maxBytes: MAX_BODY_BYTES,
+      });
+      let retained = false;
+      try {
+        const saved = await shotHistory.archiveSource({ id, ownerUserId: context.session.user.id, source, media });
+        retained = !saved.duplicate;
+        if (!saved.duplicate) audit(context, { action: "video.prompt.record.create", outcome: "success", targetType: "video_prompt_record", targetId: id, details: { source, byteSize: media.byteSize, ownerUserId: context.session.user.id, billableCall: false } });
+        return json(response, saved.duplicate ? 200 : 201, { record: historyRecordView(context, shotHistory.publicRecord(saved.record)) });
+      } finally {
+        if (!retained) {
+          try { fs.unlinkSync(path.join(shotHistory.directory, path.basename(media.localFile))); } catch {}
+        }
+      }
+    }
+    const shotRecordMatch = url.pathname.match(/^\/api\/shot-timeline\/records\/([^/]+)(?:\/(source|fail|frames|retry-save)(?:\/([^/]+))?)?$/);
+    if (shotRecordMatch) {
+      const id = shotHistoryId(decodeURIComponent(shotRecordMatch[1]));
+      const record = requireExistingRecord(shotHistory.get(id), "识别记录");
+      if (request.method === "GET" && !shotRecordMatch[2]) {
+        return json(response, 200, { record: historyRecordView(context, shotHistory.publicRecord(record)) });
+      }
+      if (request.method === "GET" && shotRecordMatch[2] === "source" && !shotRecordMatch[3]) {
+        return sendLibraryMedia(request, response, record.sourceMedia, shotHistory.directory, "原视频");
+      }
+      if (request.method === "GET" && shotRecordMatch[2] === "frames" && shotRecordMatch[3]) {
+        const frameId = decodeURIComponent(shotRecordMatch[3]);
+        const media = Object.hasOwn(record.frameMedia, frameId) ? record.frameMedia[frameId] : null;
+        return sendLibraryMedia(request, response, media, shotHistory.directory, "镜头关键帧");
+      }
+      if (request.method === "POST" && shotRecordMatch[2] === "fail" && !shotRecordMatch[3]) {
+        shotHistory.requireOwner(id, context.session.user.id);
+        const body = await readBody(request, { limitBytes: 16 * 1024 });
+        const saved = shotHistory.fail(id, context.session.user.id, body.errorMessage, { pendingOnly: true, warning: body.warning });
+        return json(response, 200, { record: historyRecordView(context, shotHistory.publicRecord(saved)) });
+      }
+      if (request.method === "POST" && shotRecordMatch[2] === "retry-save" && !shotRecordMatch[3]) {
+        shotHistory.requireOwner(id, context.session.user.id);
+        if (record.status === "completed") return json(response, 200, { record: historyRecordView(context, shotHistory.publicRecord(record)) });
+        const pending = shotHistory.pendingResult(id);
+        if (!pending) throw apiError("当前没有可直接保存的分析结果；服务重启后的结果无法自动恢复", 409, "SHOT_HISTORY_SAVE_UNAVAILABLE");
+        try {
+          const saved = shotHistory.complete(id, context.session.user.id, pending.analysis);
+          return json(response, 200, { record: historyRecordView(context, shotHistory.publicRecord(saved)) });
+        } catch {
+          throw apiError(pending.archiveError, 503, "SHOT_HISTORY_SAVE_FAILED");
+        }
+      }
+    }
     if (request.method === "POST" && url.pathname === "/api/shot-timeline/analyze") {
       let body = {};
+      let completedAnalysis = null;
       const result = await audited(context, {
         action: "video.prompt.analyze",
         targetType: "video_prompt_analysis",
-        targetId: (created) => created?.operationIds?.at(-1) || null,
+        targetId: (created) => created?.recordId || created?.operationIds?.at(-1) || null,
         details: (created) => ({
           phase: "finished",
           model: created?.model || body.model || null,
@@ -5187,10 +5252,49 @@ export async function handleApi(request, response) {
           providerCallCount: created?.providerCallCount || 0,
           transcriptLength: String(body.transcript || "").length,
           duration: Number(body.duration) || null,
+          recordId: body.recordId || null,
+          reusedSavedAnalysis: Boolean(created?.reusedSavedAnalysis),
         }),
       }, async () => {
         body = await readBody(request, { limitBytes: 64 * 1024 * 1024 });
-        return analyzeShotTimelinePrompt(body, context);
+        // Remake callers without a history id retain the existing pipeline.
+        if (!body.recordId) return analyzeShotTimelinePrompt(body, context);
+        const id = shotHistoryId(body.recordId);
+        const existing = shotHistory.requireOwner(id, context.session.user.id);
+        if (existing.status === "completed") return (completedAnalysis = { ...existing.analysis, recordId: id, reusedSavedAnalysis: true });
+        const pending = shotHistory.pendingResult(id);
+        if (pending) {
+          try {
+            shotHistory.complete(id, context.session.user.id, pending.analysis);
+            return (completedAnalysis = { ...pending.analysis, recordId: id, reusedSavedAnalysis: true });
+          } catch {
+            return (completedAnalysis = { ...pending.analysis, recordId: id, archiveError: pending.archiveError, reusedSavedAnalysis: true });
+          }
+        }
+        if (body.transcriptionRunId) {
+          const run = getAudioTranscriptionRun(String(body.transcriptionRunId));
+          if (!run || run.ownerUserId !== context.session.user.id) throw apiError("语音识别记录不属于当前用户", 403, "OWNER_REQUIRED");
+        }
+        shotHistory.beginAnalysis(id, context.session.user.id, body);
+        let analysis;
+        try {
+          analysis = await analyzeShotTimelinePrompt(body, context);
+        } catch (failure) {
+          failure.message = safeShotHistoryError(failure.message) || "识别失败，请重试";
+          try { shotHistory.fail(id, context.session.user.id, failure.message); } catch { /* Preserve the original provider failure. */ }
+          throw failure;
+        }
+        try {
+          shotHistory.complete(id, context.session.user.id, analysis);
+          return (completedAnalysis = { ...analysis, recordId: id });
+        } catch {
+          return (completedAnalysis = { ...analysis, recordId: id, archiveError: shotHistory.pendingResult(id)?.archiveError || "识别已完成，但保存失败；请保留当前结果。" });
+        }
+      }).catch(failure => {
+        // The model result is still useful if the final audit write also fails
+        // (for example, a full disk). Never turn it into a paid-analysis retry.
+        if (completedAnalysis) return { ...completedAnalysis, archiveError: completedAnalysis.archiveError || "识别已完成，但审计保存失败；请保留当前结果。" };
+        throw failure;
       });
       return json(response, 200, result);
     }
@@ -5526,4 +5630,5 @@ export async function handleApi(request, response) {
 export async function closeApiResources() {
   await webDataCollector.close();
   await xiaohongshuWebCollector.close();
+  shotHistory.close();
 }

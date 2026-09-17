@@ -192,6 +192,40 @@ test("ASR rejection during scanning is handled immediately and remains a visible
   assert.equal(browser.revoked.length, 1);
 });
 
+test("history-backed recognition submits archive identity and original timed evidence without extra model calls", async t => {
+  let submitted;
+  const browser = browserHarness(t, (path, options) => {
+    if (path === "/api/audio/transcriptions") return { run: speech };
+    submitted = JSON.parse(options.body);
+    return { replicaPrompt: "已归档提示词", sections: [], recordId: submitted.recordId };
+  });
+  const recordId = "563cc3d9-3c7e-459d-b1c3-119dd02dba22";
+  const result = await recognizeSourceVideo({ file: sourceFile(), model: "visual-model", asrModel: "asr-model", recordId });
+  assert.equal(submitted.recordId, recordId);
+  assert.equal(submitted.transcriptionRunId, speech.id);
+  assert.equal(submitted.transcript, speech.transcriptText);
+  assert.deepEqual(submitted.transcriptSegments.map(({start, end, text}) => ({start, end, text})), speech.segments);
+  assert.equal(submitted.scanRate, 8);
+  assert.equal(submitted.warning, "");
+  assert.ok(submitted.shots.every(shot => Number.isFinite(shot.time) && Number.isInteger(shot.index)));
+  assert.equal(result.analysis.recordId, recordId);
+  assert.equal(browser.requests.length, 2, "archival metadata never causes extra model calls");
+});
+
+test("history-backed recognition retains the speech failure warning instead of inventing a transcript", async t => {
+  let submitted;
+  browserHarness(t, (path, options) => {
+    if (path === "/api/audio/transcriptions") throw new Error("当前模板不支持 .mov 文件");
+    submitted = JSON.parse(options.body);
+    return { replicaPrompt: "仅根据真实画面", sections: [] };
+  });
+  await recognizeSourceVideo({ file: sourceFile(), model: "visual-model", asrModel: "asr-model", recordId: "563cc3d9-3c7e-459d-b1c3-119dd02dba22" });
+  assert.match(submitted.warning, /语音证据不可用.*\.mov/);
+  assert.equal(submitted.transcript, "");
+  assert.deepEqual(submitted.transcriptSegments, []);
+  assert.equal(submitted.transcriptionRunId, "");
+});
+
 test("cancellation stops scanning and pending ASR transport, releases its video, and skips visual billing", async t => {
   const controller = new AbortController();
   let uploadAborted = false;

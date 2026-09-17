@@ -265,7 +265,7 @@ async function transcribeVideo(file, duration, asrModel, scope, setRunId) {
 }
 
 /** Shared real shot/ASR/visual pipeline. Uses its own decoder, never the preview. */
-export async function recognizeSourceVideo({ file, source, model, asrModel, workflowType, onProgress, onEvidence, valid, signal }) {
+export async function recognizeSourceVideo({ file, source, model, asrModel, workflowType, recordId, onProgress, onEvidence, valid, signal }) {
   const scope = recognitionScope({ valid, signal });
   const update = (stage, value) => { scope.check(); onProgress?.(stage, value); };
   let decoder;
@@ -298,7 +298,17 @@ export async function recognizeSourceVideo({ file, source, model, asrModel, work
     update("analyzing", 0);
     const analysis = await request("/api/shot-timeline/analyze", {
       method: "POST",
-      body: JSON.stringify({ duration, width, height, model, transcript, ...(workflowType ? { workflowType } : {}), shots: shots.map(({ id, start, end, text, frame }) => ({ id, start, end, transcript: text, frame })) }),
+      body: JSON.stringify({
+        duration, width, height, model, transcript,
+        ...(workflowType ? { workflowType } : {}),
+        // Archive only this explicitly created history record. Shared remake
+        // recognition keeps its existing persistence and billing path.
+        ...(recordId ? { recordId, transcriptionRunId, transcriptSegments, warning, scanRate: visual.rate } : {}),
+        shots: shots.map(({ id, start, end, time, index, text, frame }) => ({
+          id, start, end, transcript: text, frame,
+          ...(recordId ? { time, index } : {}),
+        })),
+      }),
     }, scope, 240000);
     update("synthesizing", 100);
     return { analysis, shots, transcript, transcriptSegments, transcriptionRunId, warning, scanRate: visual.rate };

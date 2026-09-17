@@ -51,7 +51,78 @@
 .shot-test-output > header > button, .shot-prompt-card header button { min-height: 34px; padding: 0 11px; display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; color: var(--text-2); background: #fff; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; font-size: 11px; }
 .shot-test-output > header > button:disabled { opacity: .45; }
 .shot-test-output > header > button svg, .shot-prompt-card header button svg { width: 14px; }
+.shot-test-output { position: relative; }
+.shot-test-output > header { flex: 0 0 auto; }
+.shot-test-output > header > .shot-result-title { flex: 1; }
+.shot-test-output > header > .shot-result-actions { flex: 0 0 auto; gap: 7px; }
+.shot-result-actions button, .shot-history-submit button, .shot-history-note button, .shot-detail-feedback button { min-height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--text-2); font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; }
+.shot-result-actions button:disabled, .shot-history-submit button:disabled, .shot-video-reupload:disabled { cursor: not-allowed; opacity: .5; }
+.shot-result-actions button:hover:not(:disabled), .shot-history-note button:hover, .shot-history-refresh:hover { border-color: var(--brand-300); color: var(--brand-700); background: var(--brand-50); }
+.shot-result-actions button:focus-visible, .shot-history-submit button:focus-visible, .shot-history-note button:focus-visible { outline: 2px solid var(--brand-600); outline-offset: 2px; }
+.shot-result-actions button svg, .shot-history-submit svg, .shot-history-note button svg, .shot-detail-feedback svg { width: 15px; height: 15px; flex: 0 0 15px; }
+.shot-history-toggle small { min-width: 18px; padding: 0 4px; color: #66758b; background: #f0f3f7; border-radius: 5px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.shot-result-actions .shot-header-copy { width: 34px; padding: 0; }
+.shot-history-menu { position: absolute; top: 65px; right: 12px; z-index: 40; width: min(580px, calc(100% - 24px)); max-height: min(600px, calc(100% - 82px)); padding: 12px; overflow-y: auto; border: 1px solid #e0e5ed; border-radius: 12px; background: #fff; box-shadow: 0 12px 36px #23345424; }
+.shot-history-menu-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.shot-history-menu-head b { font-size: 14px; }
+.shot-history-menu-head > button { min-height: 30px; padding: 3px 7px; font-size: 12px; }
+.shot-history-list { display: flex; flex-direction: column; gap: 8px; }
+.shot-result-actions .shot-history-more { width: 100%; margin-top: 10px; color: var(--brand-700); }
+.shot-result-actions .shot-history-item { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; width: 100%; min-height: 86px; padding: 9px; gap: 10px; text-align: left; }
+.shot-result-actions .shot-history-item.active { color: var(--brand-700); border-color: var(--brand-300); background: var(--brand-50); }
+.shot-history-item > img, .shot-history-item > .shot-frame-placeholder { width: 64px; height: 68px; object-fit: contain; border-radius: 6px; background: #15171b; }
+.shot-frame-placeholder { display: grid; place-items: center; color: #9aa5b4; background: #edf0f4; }
+.shot-frame-placeholder svg { width: 22px; height: 22px; }
+.shot-history-copy { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
+.shot-history-copy b { display: block; overflow: hidden; color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.shot-history-copy small { color: #8490a1; font-size: 12px; line-height: 1.5; }
+.shot-history-status { align-self: start; padding: 3px 6px; border-radius: 5px; background: #f0f3f7; color: #677588; font-size: 12px; white-space: nowrap; }
+.shot-history-status.completed { color: #286941; background: #eef8f1; }
+.shot-history-status.failed { color: #9b542c; background: #fff4e9; }
+.shot-history-status.analyzing { color: var(--brand-700); background: var(--brand-50); }
+.shot-history-message, .shot-history-error { margin: 10px 2px; color: #778496; font-size: 12px; line-height: 1.6; }
+.shot-history-error { color: #9b542c; }
+.shot-history-note { margin-bottom: 12px; padding: 11px 12px; border: 1px solid #dce6f4; border-radius: 10px; background: #f6f9fe; }
+.shot-history-note > b, .shot-history-note > small { display: block; }
+.shot-history-note > b { color: #354c6d; font-size: 13px; }
+.shot-history-note > small, .shot-history-note p { margin: 4px 0 0; color: #79889c; font-size: 12px; line-height: 1.6; }
+.shot-history-note button { margin-top: 8px; min-height: 30px; padding: 3px 8px; }
+.shot-history-submit { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px; border-top: 1px solid #edf0f4; }
+.shot-history-submit .shot-new-source { color: #fff; background: var(--brand-600); border-color: var(--brand-600); }
+.shot-save-warning { margin-top: 10px; padding: 11px; color: #795a27; background: #fffaf0; border: 1px solid #f0dfbd; border-radius: 10px; }
+.shot-save-warning > div { display: flex; align-items: flex-start; gap: 8px; }
+.shot-save-warning svg { flex: 0 0 16px; width: 16px; height: 16px; margin-top: 2px; }
+.shot-save-warning b { font-size: 13px; }
+.shot-save-warning p, .shot-save-warning small { display: block; margin: 4px 0 0; font-size: 12px; line-height: 1.6; }
+.shot-save-warning button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; margin-top: 9px; padding: 4px 9px; color: #795a27; background: #fff; border: 1px solid #e2cc9f; border-radius: 7px; font: inherit; font-size: 13px; cursor: pointer; }
+.shot-save-warning button:disabled { cursor: not-allowed; opacity: .55; }
+.shot-source-unavailable { display: flex; aspect-ratio: 4 / 3; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px; color: #c7cfda; font-size: 12px; text-align: center; }
+.shot-source-unavailable svg { width: 28px; height: 28px; }
+.shot-detail-feedback { margin-bottom: 12px; padding: 10px; display: flex; align-items: center; gap: 8px; color: #795a27; background: #fffaf0; border: 1px solid #f0dfbd; border-radius: 9px; font-size: 12px; }
+.shot-detail-feedback span { min-width: 0; flex: 1; }
+.shot-detail-feedback button { flex: 0 0 auto; min-height: 28px; padding: 3px 7px; font-size: 12px; }
+.shot-transcript { margin-bottom: 13px; padding: 15px; border: 1px solid #e4e8ee; border-radius: 12px; background: #fff; }
+.shot-transcript summary { color: #354458; font-size: 13px; cursor: pointer; }
+.shot-transcript summary svg { display: inline-block; width: 15px; height: 15px; margin: 0 6px -3px 0; }
+.shot-transcript p { font-size: 14px; line-height: 1.7; white-space: pre-wrap; }
+.shot-transcript ol { list-style: none; margin: 10px 0 0; padding: 0; }
+.shot-transcript li { display: flex; gap: 12px; padding: 8px 0; border-top: 1px solid #edf0f4; font-size: 13px; line-height: 1.6; }
+.shot-transcript li small { flex: 0 0 auto; color: #8490a1; font-size: 12px; }
+.shot-evidence-grid article > .shot-frame-placeholder { width: 94px; min-height: 118px; }
+@media (max-width: 560px) {
+  .shot-test-output > header { flex-wrap: wrap; }
+  .shot-test-output > header > .shot-result-title { min-width: 190px; }
+  .shot-test-output > header > .shot-result-actions { margin-left: auto; }
+  .shot-history-menu { position: fixed; top: auto; right: 18px; bottom: 18px; left: 18px; width: auto; max-height: min(550px, calc(100dvh - 36px)); }
+  .shot-result-actions .shot-history-item { grid-template-columns: 52px minmax(0, 1fr); gap: 6px 9px; }
+  .shot-history-item > img, .shot-history-item > .shot-frame-placeholder { width: 52px; height: 60px; grid-row: span 2; }
+  .shot-history-status { grid-column: 2; justify-self: start; }
+  .shot-history-copy small { overflow-wrap: anywhere; }
+  .shot-transcript li { flex-direction: column; gap: 4px; }
+}
+@media (prefers-reduced-motion: reduce) { .shot-spinner { animation: none; } }
 .shot-empty { min-height: 100%; padding: 50px; display: flex; align-items: center; justify-content: center; flex-direction: column; text-align: center; color: #7d8794; }
+.shot-empty.has-evidence { min-height: 0; padding: 30px 18px; }
 .shot-empty > span { width: 54px; height: 54px; display: grid; place-items: center; color: var(--brand-600); background: #edf4ff; border-radius: 15px; }
 .shot-empty svg { width: 24px; }
 .shot-empty h3 { margin: 16px 0 7px; color: #303744; font-size: 15px; }
