@@ -33,15 +33,20 @@ import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { RecognitionPipeline } from '/src/RecognitionPipeline.jsx';
 import { SourceVideoPreview } from '/src/SourceVideoPreview.jsx';
+import { ReferenceDurationControl } from '/src/ReferenceDurationControl.jsx';
+import '/src/video-generation.css';
 import '/src/styles.css';
 import '/src/video-workspace.css';
 const steps = ${JSON.stringify(remakeSteps)};
 function Fixture() {
   const [phase, setPhase] = useState('idle');
+  const [duration, setDuration] = useState(13);
+  const [smart, setSmart] = useState(true);
   return <main className="video-business-workspace" style={{width:'min(360px, calc(100vw - 40px))',margin:'20px auto'}}>
     <div style={{display:'flex',gap:8}}><button onClick={() => setPhase('idle')}>空闲状态</button><button onClick={() => setPhase('mixed')}>部分完成</button><button onClick={() => setPhase('done')}>全部完成</button></div>
     <RecognitionPipeline steps={steps} activeStep={phase === 'mixed' ? 'transcribing' : ''} completedSteps={phase === 'done' ? steps.map(step => step[0]) : phase === 'mixed' ? ['scanning','keyframes','transcribing'] : []} progress={37}/>
     <SourceVideoPreview name={'长文件名预览'.repeat(30) + '.mp4'} duration={13.43} width={1080} height={1920} onReupload={() => { window.reuploads = (window.reuploads || 0) + 1; }}/>
+    <ReferenceDurationControl value={duration} smart={smart} referenceDuration={13.43} max={16} onChange={(value, mode) => { setDuration(value); setSmart(mode); }}/>
   </main>;
 }
 createRoot(document.getElementById('fixture')).render(<Fixture/>);
@@ -351,6 +356,12 @@ test('shared recognition pipeline stays unframed, readable and state-correct in 
   assert.equal(await page.evaluate(() => window.reuploads), 1);
   await page.setViewport({ width: 620, height: 900 });
   await settle(page);
+  assert.match(await page.$eval('.reference-duration-control', node => node.textContent), /跟随原视频 · 13 秒/);
+  await page.$eval('.reference-duration-control button:last-child', node => node.click());
+  assert.equal(await page.$eval('.reference-duration-control input', node => node.step), '1');
+  assert.equal(await page.$eval('.reference-duration-control input', node => node.max), '16');
+  await page.$eval('.reference-duration-control button:first-child', node => node.click());
+  assert.equal(await page.$('.reference-duration-control input'), null);
   verifyPipeline(await pipelineLayout(page, '.recognition-pipeline'), remakeSteps, 620);
   await page.$$eval('button', nodes => nodes.find(node => node.textContent === '部分完成').click());
   let states = await pipelineLayout(page, '.recognition-pipeline');

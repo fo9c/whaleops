@@ -796,7 +796,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
               </div>
             </div>
             <div className={`video-duration-control ${smartDuration ? "smart" : "fixed"}`}>
-              <header><span><b>视频时长</b><small>{referenceVideoDuration > 0 ? `参考视频约 ${displayedReferenceDuration} 秒 · 当前最多生成 ${availableOutputDuration} 秒` : `${selectedModel.label} 支持 2–30 秒`}</small></span><div className="video-duration-mode-switch" role="group" aria-label="视频时长方式"><button type="button" className={smartDuration ? "active" : ""} aria-pressed={smartDuration} onClick={() => setSmartDuration(true)}><Sparkles/>智能</button><button type="button" className={!smartDuration ? "active" : ""} aria-pressed={!smartDuration} onClick={() => setSmartDuration(false)}><Clock3/>固定</button></div></header>
+              <header><span><b>视频时长</b></span><div className="video-duration-mode-switch" role="group" aria-label="视频时长方式"><button type="button" className={smartDuration ? "active" : ""} aria-pressed={smartDuration} onClick={() => setSmartDuration(true)}><Sparkles/>智能</button><button type="button" className={!smartDuration ? "active" : ""} aria-pressed={!smartDuration} onClick={() => setSmartDuration(false)}><Clock3/>固定</button></div></header>
               <div className="video-duration-axis" style={{ "--video-duration-available": `${availableDurationProgress}%` }}>
                 {!smartDuration && <output className="video-duration-value" style={{ "--video-duration-position": `${durationProgress}%` }} aria-live="polite">{durationValue}s</output>}
                 <input type="range" min="2" max={maxDuration} step="1" value={durationValue} disabled={smartDuration} style={{ "--video-duration-progress": `${durationProgress}%` }} aria-label={`固定视频时长，当前最长 ${availableOutputDuration} 秒`} onInput={(event) => updateDurationFromSlider(Math.min(Number(event.target.value), availableOutputDuration).toString())} onChange={(event) => updateDurationFromSlider(Math.min(Number(event.target.value), availableOutputDuration).toString())} onPointerUp={(event) => snapDurationToMarker(event.currentTarget.value)} onKeyUp={(event) => snapDurationToMarker(event.currentTarget.value)} onBlur={(event) => snapDurationToMarker(event.currentTarget.value)}/>
@@ -804,7 +804,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
                 <div className="video-duration-markers" aria-hidden="true">{durationMarkers.map((marker) => <i key={marker} style={{ left: `${((marker - 2) / Math.max(1, maxDuration - 2)) * 100}%` }}><em/><small>{marker}s</small></i>)}</div>
               </div>
             </div>
-            <div className="video-basic-audio"><ToggleParameter label="生成声音" checked={audio} onChange={setAudio} hint="开启生成声音，关闭生成无声视频"/><p>Wan 3.0 帧率固定为 30 fps；当前接口不提供独立帧率或批量生成数量参数。</p></div>
+            <div className="video-basic-audio"><ToggleParameter label="生成声音" checked={audio} onChange={setAudio} hint="开启生成声音，关闭生成无声视频"/></div>
           </section>
         </div>}
 

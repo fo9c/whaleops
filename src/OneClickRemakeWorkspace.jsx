@@ -5,6 +5,7 @@ import { useMediaUrl } from "./AssetLibrary.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
 import { SourceVideoPreview } from "./SourceVideoPreview.jsx";
+import { ReferenceDurationControl } from "./ReferenceDurationControl.jsx";
 import { ShotRecognitionProgress } from "./ShotRecognitionProgress.jsx";
 import { useShotRecognitionProgress } from "./useShotRecognitionProgress.js";
 import { recognitionDisplayStage, SHOT_RECOGNITION_LABELS } from "./shot-recognition-progress.js";
@@ -52,7 +53,7 @@ function normalizeProject(value = {}) {
     transcript: String(value.transcript || ""), basePrompt: modern ? enforceRemakeNoSubtitles(value.basePrompt || analysis?.replicaPrompt || "") : "",
     finalPrompt: enforceRemakeNoSubtitles(value.finalPrompt), revision: revisionForStorage(value.revision), errorMessage: value.errorMessage || "",
     changes: { product: { enabled: false, description: "", materialId: "", ...value.changes?.product }, copy: { enabled: false, topic: "", productName: "", text: value.transcript || "", ...value.changes?.copy } },
-    settings: { ratio: "adaptive", quality: "720P", audio: true, model: "wan3.0-video", duration: Math.min(30, Math.max(2, Math.round(value.source?.duration || 10))), ...value.settings },
+    settings: { ratio: "adaptive", quality: "720P", audio: true, model: "wan3.0-video", durationMode: value.settings ? "fixed" : "reference", duration: Math.min(30, Math.max(2, Math.round(value.source?.duration || 10))), ...value.settings },
   };
   // Local policy upgrades do not invalidate an otherwise unchanged paid revision.
   if (value.revisionSignature && value.revisionSignature === replacementSignature(value)) next.revisionSignature = replacementSignature(next);
@@ -541,8 +542,8 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
         </>}
         {stage === 3 && <>
           {project.analysis ? <><div className="remake-output-choices"><Choice label="生成模型" value={project.settings.model} options={MODELS} disabled={Boolean(busy) || submitted} onChange={model => changeSettings({ model })}/><Choice label="视频画面比例" value={project.settings.ratio} options={RATIOS} ratio disabled={Boolean(busy) || submitted} onChange={ratio => changeSettings({ ratio })}/><Choice label="视频画质" value={project.settings.quality} options={QUALITIES} disabled={Boolean(busy) || submitted} onChange={quality => changeSettings({ quality })}/></div>
-          <label className="remake-duration"><span><b>视频时长</b><output>{project.settings.duration} 秒</output></span><input type="range" aria-label="视频时长" min="2" max="30" step="1" disabled={Boolean(busy) || submitted} value={project.settings.duration} onChange={event => changeSettings({ duration: Number(event.target.value) })}/><span className="remake-duration-marks"><small>2 秒</small><small>15 秒</small><small>30 秒</small></span></label><p className="remake-note">原片 {seconds(project.source?.duration)}；改变输出参数会重新整理最终提示词。</p><p className="remake-note">固定无字幕：口播只用于声音，不复制参考图中的字幕、贴字或水印。</p>
-          <label className="remake-toggle remake-audio"><span><b>同步音频</b><small>根据审核后的文案生成声音</small></span><input type="checkbox" role="switch" checked={project.settings.audio} disabled={Boolean(busy) || submitted} onChange={event => changeSettings({ audio: event.target.checked })}/></label><div className="remake-checklist"><Check/><span>{`${turboShots(project).length} 张精选分镜先编辑，再生成视频`}</span></div><p className="remake-note">原片用于分析；视频生成仅使用确认后的目标分镜与新提示词。</p></> : <p className="remake-note">这是旧版制作记录，生成结果可继续查看。重新识别原片后可使用新的制作流程。</p>}
+          <ReferenceDurationControl value={project.settings.duration} smart={project.settings.durationMode === "reference"} referenceDuration={project.source?.duration} disabled={Boolean(busy) || submitted} onChange={(duration, smart) => changeSettings({ duration, durationMode: smart ? "reference" : "fixed" })}/><p className="remake-note">原片 {seconds(project.source?.duration)}；改变输出参数会重新整理最终提示词。</p><p className="remake-note">固定无字幕：口播只用于声音，不复制参考图中的字幕、贴字或水印。</p>
+          <label className="remake-toggle remake-audio"><span><b>生成声音</b><small>根据审核后的文案生成声音</small></span><input type="checkbox" role="switch" checked={project.settings.audio} disabled={Boolean(busy) || submitted} onChange={event => changeSettings({ audio: event.target.checked })}/></label><div className="remake-checklist"><Check/><span>{`${turboShots(project).length} 张精选分镜先编辑，再生成视频`}</span></div><p className="remake-note">原片用于分析；视频生成仅使用确认后的目标分镜与新提示词。</p></> : <p className="remake-note">这是旧版制作记录，生成结果可继续查看。重新识别原片后可使用新的制作流程。</p>}
           {project.videoRunId && <p className="remake-note">{statusLabel(project)}{project.videoTaskId ? ` · ${project.videoTaskId}` : ""}</p>}
         </>}
         </>}
