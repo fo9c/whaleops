@@ -32,6 +32,7 @@ const fixtureModule = `
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { RecognitionPipeline } from '/src/RecognitionPipeline.jsx';
+import { SourceVideoPreview } from '/src/SourceVideoPreview.jsx';
 import '/src/styles.css';
 import '/src/video-workspace.css';
 const steps = ${JSON.stringify(remakeSteps)};
@@ -40,6 +41,7 @@ function Fixture() {
   return <main className="video-business-workspace" style={{width:'min(360px, calc(100vw - 40px))',margin:'20px auto'}}>
     <div style={{display:'flex',gap:8}}><button onClick={() => setPhase('idle')}>空闲状态</button><button onClick={() => setPhase('mixed')}>部分完成</button><button onClick={() => setPhase('done')}>全部完成</button></div>
     <RecognitionPipeline steps={steps} activeStep={phase === 'mixed' ? 'transcribing' : ''} completedSteps={phase === 'done' ? steps.map(step => step[0]) : phase === 'mixed' ? ['scanning','keyframes','transcribing'] : []} progress={37}/>
+    <SourceVideoPreview name={'长文件名预览'.repeat(30) + '.mp4'} duration={13.43} width={1080} height={1920} onReupload={() => { window.reuploads = (window.reuploads || 0) + 1; }}/>
   </main>;
 }
 createRoot(document.getElementById('fixture')).render(<Fixture/>);
@@ -331,6 +333,23 @@ test('shared recognition pipeline stays unframed, readable and state-correct in 
   await page.setViewport({ width: 620, height: 900 });
   await page.goto(`${origin}/__recognition-fixture.html`, { waitUntil: 'networkidle0' });
   await page.waitForSelector('.recognition-pipeline');
+  for (const width of [1440, 1100, 390]) {
+    await page.setViewport({ width, height: 1000 });
+    const preview = await page.$eval('.source-video-preview', card => {
+      const video = card.querySelector('video').getBoundingClientRect(), name = card.querySelector('.source-video-name'), facts = card.querySelector('.source-video-facts'), button = card.querySelector('button');
+      return { ratio: video.width / video.height, gap: facts.getBoundingClientRect().left - name.getBoundingClientRect().right, clipped: name.scrollWidth > name.clientWidth, fit: getComputedStyle(card.querySelector('video')).objectFit, facts: facts.textContent, fonts: [name, facts, button].map(node => getComputedStyle(node).fontSize) };
+    });
+    assert.ok(Math.abs(preview.ratio - 4 / 3) < .01);
+    assert.ok(preview.gap >= 11.5 && preview.clipped);
+    assert.equal(preview.fit, 'contain');
+    assert.equal(preview.facts, '13.43 秒 · 1080×1920');
+    assert.deepEqual(preview.fonts, ['13px', '12px', '13px']);
+  }
+  await page.click('.source-video-name');
+  assert.equal(await page.evaluate(() => window.reuploads || 0), 0);
+  await page.click('.source-video-reupload');
+  assert.equal(await page.evaluate(() => window.reuploads), 1);
+  await page.setViewport({ width: 620, height: 900 });
   await settle(page);
   verifyPipeline(await pipelineLayout(page, '.recognition-pipeline'), remakeSteps, 620);
   await page.$$eval('button', nodes => nodes.find(node => node.textContent === '部分完成').click());

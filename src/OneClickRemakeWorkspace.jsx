@@ -4,6 +4,7 @@ import { apiRequest, apiUrl, createClientId, deleteLongVideoProject, fetchAuthen
 import { useMediaUrl } from "./AssetLibrary.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
+import { SourceVideoPreview } from "./SourceVideoPreview.jsx";
 import { ShotRecognitionProgress } from "./ShotRecognitionProgress.jsx";
 import { useShotRecognitionProgress } from "./useShotRecognitionProgress.js";
 import { recognitionDisplayStage, SHOT_RECOGNITION_LABELS } from "./shot-recognition-progress.js";
@@ -523,7 +524,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
         {readOnly ? <RemakeSavedInputs project={project} stage={stage} sourceUrl={sourceUrl} videoRef={videoRef} onPreview={setTurboPreview}/> : <>
         {stage === 1 && <>
           <input ref={sourceInput} hidden type="file" accept="video/mp4,video/quicktime,video/webm" onChange={event => { uploadSource(event.target.files?.[0]); event.target.value = ""; }}/>
-          {sourceUrl ? <div className="remake-source-player"><video ref={videoRef} src={sourceUrl} controls playsInline preload="metadata"/><div><span title={project.source.name}>{project.source.name}</span><small>{seconds(project.source.duration)}</small></div><button type="button" disabled={Boolean(busy)} onClick={() => sourceInput.current?.click()}><UploadCloud/>重新上传</button></div> : <button type="button" className="remake-upload" disabled={Boolean(busy)} onClick={() => sourceInput.current?.click()} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy) uploadSource(event.dataTransfer.files?.[0]); }}><UploadCloud/><b>{project?.source ? "重新上传原视频" : "上传需要仿制的视频"}</b><small>MP4、MOV、WebM · 2–30 秒 · 最大 150MB</small></button>}
+          {sourceUrl ? <SourceVideoPreview src={sourceUrl} videoRef={videoRef} name={project.source.name} duration={project.source.duration} width={project.source.width} height={project.source.height} disabled={Boolean(busy)} onReupload={() => sourceInput.current?.click()}/> : <button type="button" className="remake-upload" disabled={Boolean(busy)} onClick={() => sourceInput.current?.click()} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy) uploadSource(event.dataTransfer.files?.[0]); }}><UploadCloud/><b>{project?.source ? "重新上传原视频" : "上传需要仿制的视频"}</b><small>MP4、MOV、WebM · 2–30 秒 · 最大 150MB</small></button>}
           <ShotRecognitionProgress state={recognitionState} completedHint="提示词已就绪，确认后可继续选择替换内容"/>
           {project?.legacyAnalysis && !project.analysis && <p className="remake-note">这条记录使用旧版拆解。原素材和生成结果仍保留；重新识别后可进入新的替换流程。</p>}
           {project?.status === "analyzing" && !busy && <p className="remake-note">上次识别未完成，请重新识别。</p>}
