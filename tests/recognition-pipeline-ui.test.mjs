@@ -356,12 +356,14 @@ test('shared recognition pipeline stays unframed, readable and state-correct in 
   assert.equal(await page.evaluate(() => window.reuploads), 1);
   await page.setViewport({ width: 620, height: 900 });
   await settle(page);
-  assert.match(await page.$eval('.reference-duration-control', node => node.textContent), /跟随原视频 · 13 秒/);
+  assert.equal(await page.$eval('.reference-duration-control input', node => node.disabled), true);
+  assert.equal(await page.$eval('.reference-duration-control output', node => node.textContent), '13s');
   await page.$eval('.reference-duration-control button:last-child', node => node.click());
   assert.equal(await page.$eval('.reference-duration-control input', node => node.step), '1');
-  assert.equal(await page.$eval('.reference-duration-control input', node => node.max), '16');
+  assert.equal(await page.$eval('.reference-duration-control input', node => node.max), '30');
+  assert.equal(await page.$eval('.reference-duration-control input', node => node.getAttribute('aria-valuemax')), '16');
   await page.$eval('.reference-duration-control button:first-child', node => node.click());
-  assert.equal(await page.$('.reference-duration-control input'), null);
+  assert.equal(await page.$eval('.reference-duration-control input', node => node.disabled), true);
   verifyPipeline(await pipelineLayout(page, '.recognition-pipeline'), remakeSteps, 620);
   await page.$$eval('button', nodes => nodes.find(node => node.textContent === '部分完成').click());
   let states = await pipelineLayout(page, '.recognition-pipeline');
