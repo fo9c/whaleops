@@ -1,0 +1,184 @@
+/* Shared empty-upload state. Preview states keep their feature-specific layout. */
+:root {
+  --upload-dropzone-min-height: 190px;
+  --upload-dropzone-padding: 20px 12px;
+  --upload-dropzone-gap: 10px;
+  --upload-dropzone-radius: 11px;
+  --upload-dropzone-icon-size: 26px;
+  --upload-dropzone-title-size: 14px;
+  --upload-dropzone-caption-size: 12px;
+}
+
+.app-shell .main-shell :is(
+  .text-dropzone,
+  .audio-dropzone,
+  .decompose-dropzone,
+  .dh-avatar-dropzone,
+  .replacement-dropzone:not(.has-file),
+  .remake-upload:not(.has-image),
+  .shot-upload,
+  .breakdown-dropzone,
+  .character-upload-preview:not(.has-preview)
+) {
+  width: 100%;
+  min-height: var(--upload-dropzone-min-height);
+  padding: var(--upload-dropzone-padding);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--upload-dropzone-gap);
+  color: #53617a;
+  background: #fafbfc;
+  border: 1px dashed #c7d1e1;
+  border-radius: var(--upload-dropzone-radius);
+  text-align: center;
+}
+
+.app-shell .main-shell :is(
+  .text-dropzone,
+  .audio-dropzone,
+  .decompose-dropzone,
+  .dh-avatar-dropzone,
+  .replacement-dropzone:not(.has-file),
+  .remake-upload:not(.has-image),
+  .shot-upload,
+  .breakdown-dropzone,
+  .character-upload-preview:not(.has-preview)
+):hover:not(:disabled),
+.app-shell .main-shell :is(
+  .text-dropzone.dragging,
+  .audio-dropzone.dragging,
+  .decompose-dropzone.is-dragging,
+  .dh-avatar-dropzone.is-dragging,
+  .breakdown-dropzone.dragging
+) {
+  color: var(--brand-700);
+  background: var(--brand-50);
+  border-color: var(--brand-300);
+}
+
+.app-shell .main-shell :is(
+  .text-dropzone,
+  .audio-dropzone,
+  .decompose-dropzone,
+  .dh-avatar-dropzone,
+  .replacement-dropzone:not(.has-file),
+  .remake-upload:not(.has-image),
+  .shot-upload,
+  .breakdown-dropzone,
+  .character-upload-preview:not(.has-preview)
+) > svg,
+.app-shell .main-shell :is(.decompose-dropzone, .dh-avatar-dropzone) > span:has(> svg) {
+  width: var(--upload-dropzone-icon-size);
+  height: var(--upload-dropzone-icon-size);
+  min-width: var(--upload-dropzone-icon-size);
+  min-height: var(--upload-dropzone-icon-size);
+  margin: 0;
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--upload-dropzone-icon-size);
+  color: #586b98;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.app-shell .main-shell :is(.decompose-dropzone, .dh-avatar-dropzone) > span:has(> svg) > svg,
+.app-shell .main-shell :is(
+  .text-dropzone,
+  .audio-dropzone,
+  .replacement-dropzone:not(.has-file),
+  .remake-upload:not(.has-image),
+  .shot-upload,
+  .breakdown-dropzone,
+  .character-upload-preview:not(.has-preview)
+) > svg {
+  width: var(--upload-dropzone-icon-size);
+  height: var(--upload-dropzone-icon-size);
+}
+
+.app-shell .main-shell :is(
+  .text-dropzone,
+  .audio-dropzone,
+  .decompose-dropzone,
+  .dh-avatar-dropzone,
+  .replacement-dropzone:not(.has-file),
+  .remake-upload:not(.has-image),
+  .shot-upload,
+  .breakdown-dropzone,
+  .character-upload-preview:not(.has-preview)
+) > b {
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: #475467;
+  font-family: inherit;
+  font-size: var(--upload-dropzone-title-size);
+  font-weight: 680;
+  line-height: 22px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: normal;
+}
+
+.app-shell .main-shell :is(
+  .text-dropzone,
+  .audio-dropzone,
+  .decompose-dropzone,
+  .dh-avatar-dropzone,
+  .replacement-dropzone:not(.has-file),
+  .remake-upload:not(.has-image),
+  .shot-upload,
+  .breakdown-dropzone,
+  .character-upload-preview:not(.has-preview)
+) > small {
+  max-width: 100%;
+  margin: 0;
+  color: #8b95a4;
+  font-family: inherit;
+  font-size: var(--upload-dropzone-caption-size);
+  font-weight: 400;
+  line-height: 18px;
+  text-align: center;
+  white-space: normal;
+}
+
+/* The character picker uses a preview-only edit affordance; keep it out of the empty state. */
+.app-shell .main-shell .character-upload-preview:not(.has-preview) > i {
+  display: none;
+}
+
+/* Conditional video slots use the same anatomy when they are empty. */
+.app-shell .main-shell .video-direct-media-grid:is(.single-slot, .two-slots) .video-direct-media-tile.empty > button:first-child {
+  min-height: var(--upload-dropzone-min-height);
+  aspect-ratio: auto;
+  border-radius: var(--upload-dropzone-radius);
+}
+
+.app-shell .main-shell .video-direct-media-grid:is(.single-slot, .two-slots) .video-direct-media-tile.empty > button:first-child > span {
+  padding: var(--upload-dropzone-padding);
+  gap: var(--upload-dropzone-gap);
+}
+
+.app-shell .main-shell .video-direct-media-grid:is(.single-slot, .two-slots) .video-direct-media-tile.empty > button:first-child > span > svg {
+  width: var(--upload-dropzone-icon-size);
+  height: var(--upload-dropzone-icon-size);
+  flex-basis: var(--upload-dropzone-icon-size);
+}
+
+.app-shell .main-shell .video-direct-media-grid:is(.single-slot, .two-slots) .video-direct-media-tile.empty > button:first-child > span > b {
+  color: #475467;
+  font-size: var(--upload-dropzone-title-size);
+  font-weight: 680;
+  line-height: 22px;
+}
+
+.app-shell .main-shell .video-direct-media-grid:is(.single-slot, .two-slots) .video-direct-media-tile.empty > button:first-child > span > small {
+  color: #8b95a4;
+  font-size: var(--upload-dropzone-caption-size);
+  font-weight: 400;
+  line-height: 18px;
+  white-space: normal;
+}

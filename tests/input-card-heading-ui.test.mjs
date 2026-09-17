@@ -236,7 +236,7 @@ test('input cards share compact accessible headings while preserving workflow co
         assert.ok(cards.overflow <= 1 && cards.column.x >= 0 && cards.column.right <= width + 1, 'the card workspace never overflows horizontally');
         cards.cards.forEach((card, index) => {
           assert.deepEqual(card.padding, ['16px', '16px', '16px', '16px']);
-          assert.equal(card.radius, '11px');
+          assert.equal(card.radius, '14px', 'independent input cards use the shared surface radius');
           assert.equal(card.background, 'rgb(255, 255, 255)');
           assert.ok(Math.abs(card.x - cards.scroll.x) <= 1 && Math.abs(card.width - cards.scroll.width) <= 1, 'all independent cards fill the same column');
           if (index) assert.ok(Math.abs(card.y - cards.cards[index - 1].bottom - 12) <= 1, 'neighboring input cards retain a consistent 12px workspace gap');

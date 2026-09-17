@@ -99,6 +99,7 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 
 - Keep one stable product shell across all current and future tools: global sidebar, page header, task-status pattern, typography, color, spacing, radii, and control language stay consistent.
 - 功能页桌面外层留白统一收紧为上 14px、左右 18px、下 18px，窄屏按共享断点缩小，并让固定工作区占满剩余高度，不因缩小 padding 留出新的底部空白。同级的主面板、内容卡片和记录卡片统一使用“一键做同款”外层面板的 14px 圆角；按钮、输入框、标签、头像、开关、媒体本体和缩略图保留各自控件或圆形语义，不做全局 `*` 圆角覆盖。完整视觉规范维护在 `docs/ui-design-system.md`。
+- 全站空上传框统一参考“一键做同款”：最小高度 190px、26px 顶部图标、14px 中间主文案、12px 底部必要说明、10px 纵向间距、11px 圆角和浅灰虚线边框；图标不增加方形底座。不同功能只替换主文案与格式、数量、大小、时长或建议说明。此规则只覆盖未选择文件的空状态，已上传预览、错误、禁用与重新上传状态保留各自媒体和交互语义；共享实现维护在 `src/upload-dropzone-system.css`。
 - 全站功能页采用统一的语义排版层级，但统一不等于所有文字同号：页面标题、功能标题、正文、小标题/控件、简介和元数据必须保留清晰主次；技术参数名、参数提示与输入值使用更紧凑的独立层级，避免长字段挤压换行。各功能左侧输入、右侧主结果与外层工作区隐藏可见滚动条，保留滚轮、触控与键盘滚动，不改用 overflow:hidden 截断内容；弹层、下拉菜单、编辑框和代码/表格等内部滚动条不随之隐藏。
 - Individual tools replace only the functional workspace: their inputs, settings, preview, timeline, and result states may differ without redesigning the entire application.
 - Use selected direction 3 as the visual source of truth: cold white and silver surfaces, near-black typography and primary actions, restrained cobalt-blue selection states, sparse borders, compact professional density, and no decorative purple AI gradients.

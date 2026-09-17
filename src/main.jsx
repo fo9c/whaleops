@@ -20,6 +20,7 @@ import "./typography-system.css";
 import "./workspace-scrollbars.css";
 import "./input-card-heading.css";
 import "./layout-system.css";
+import "./upload-dropzone-system.css";
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
