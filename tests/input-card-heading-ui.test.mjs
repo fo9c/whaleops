@@ -112,6 +112,39 @@ async function setStage(page, tool, title) {
   await settle(page);
 }
 
+async function clickDigitalHumanOption(page, text) {
+  const options = await page.$$('.dh-output-settings [role="menuitemradio"]');
+  const chosen = [];
+  for (const option of options) {
+    if (await option.evaluate((node, label) => node.textContent.includes(label), text)) {
+      chosen.push(option);
+      await option.click();
+      break;
+    }
+  }
+  assert.equal(chosen.length, 1, `the visible parameter menu exposes a clickable ${text} option`);
+}
+
+async function digitalHumanCards(page) {
+  return page.$eval('.dh-create-column', column => {
+    const rect = node => { const box = node.getBoundingClientRect(); return { x: box.x, y: box.y, right: box.right, bottom: box.bottom, width: box.width, height: box.height }; };
+    const panel = column.querySelector('.dh-create-panel'), scroll = column.querySelector('.dh-create-scroll'), footer = panel.querySelector(':scope > footer');
+    const panelStyle = getComputedStyle(panel), scrollStyle = getComputedStyle(scroll);
+    const cards = [...scroll.querySelectorAll(':scope > .dh-input-card')];
+    return {
+      column: rect(column), intro: rect(column.querySelector('.video-workspace-intro')), panel: rect(panel), scroll: rect(scroll), footer: rect(footer),
+      panelBackground: panelStyle.backgroundColor, panelShadow: panelStyle.boxShadow, panelBorder: ['Top', 'Right', 'Bottom', 'Left'].map(side => parseFloat(panelStyle[`border${side}Width`])),
+      scrollPadding: ['Top', 'Right', 'Bottom', 'Left'].map(side => scrollStyle[`padding${side}`]), overflowY: scrollStyle.overflowY, scrollTop: scroll.scrollTop,
+      scrollHeight: scroll.scrollHeight, viewportHeight: innerHeight, scrollRail: scrollStyle.scrollbarWidth,
+      nestedCards: scroll.querySelectorAll('.dh-input-card .dh-input-card').length,
+      overflow: column.scrollWidth - column.clientWidth,
+      cards: cards.map(card => { const style = getComputedStyle(card); return { ...rect(card), title: card.querySelector('.input-card-heading h3')?.textContent,
+        padding: ['Top', 'Right', 'Bottom', 'Left'].map(side => style[`padding${side}`]), radius: style.borderRadius, background: style.backgroundColor,
+      }; }),
+    };
+  });
+}
+
 test('input cards share compact accessible headings while preserving workflow content and actions', { skip: !executablePath, timeout: 90000 }, async context => {
   // This isolated browser can only read in-memory GET fixtures. It never
   // connects the running application, its records, or a paid model endpoint.
@@ -172,6 +205,7 @@ test('input cards share compact accessible headings while preserving workflow co
   await page.goto(origin, { waitUntil: 'networkidle0' });
   for (const width of [1440, 1100, 390]) {
     await page.setViewport({ width, height: 1000 });
+    let replacementCardBoundary;
     for (const tool of workspaces) {
       await page.click(`.sidebar [aria-label="${tool.nav}"]`);
       await page.waitForSelector(`${tool.root} ${tool.input}`, { visible: true });
@@ -191,6 +225,36 @@ test('input cards share compact accessible headings while preserving workflow co
       if (tool.nav === '数字人口播') {
         const numbers = await page.$$eval(`${tool.root} .input-card-heading`, nodes => nodes.slice(0, 2).map(node => node.textContent.trim()[0]));
         assert.deepEqual(numbers, ['1', '2'], 'person and script inputs retain their actual ordering');
+        const cards = await digitalHumanCards(page);
+        evidence.push({ width, tool: tool.nav, cards });
+        assert.deepEqual(cards.cards.map(card => card.title), ['主体人物', '口播稿', '生成参数'], 'the three inputs are sibling cards directly on the workspace');
+        assert.equal(cards.nestedCards, 0, 'no input card is wrapped inside another input card');
+        assert.equal(cards.panelBackground, 'rgba(0, 0, 0, 0)', 'the former enclosing white panel is transparent');
+        assert.equal(cards.panelShadow, 'none');
+        assert.deepEqual(cards.panelBorder, [0, 0, 0, 0]);
+        assert.deepEqual(cards.scrollPadding, ['0px', '0px', '0px', '0px'], 'cards align directly with the feature introduction and footer');
+        assert.ok(cards.overflow <= 1 && cards.column.x >= 0 && cards.column.right <= width + 1, 'the card workspace never overflows horizontally');
+        cards.cards.forEach((card, index) => {
+          assert.deepEqual(card.padding, ['16px', '16px', '16px', '16px']);
+          assert.equal(card.radius, '11px');
+          assert.equal(card.background, 'rgb(255, 255, 255)');
+          assert.ok(Math.abs(card.x - cards.scroll.x) <= 1 && Math.abs(card.width - cards.scroll.width) <= 1, 'all independent cards fill the same column');
+          if (index) assert.ok(Math.abs(card.y - cards.cards[index - 1].bottom - 12) <= 1, 'neighboring input cards retain a consistent 12px workspace gap');
+          // The replacement scroll area keeps its pre-existing 2px right inset;
+          // the digital-human cards intentionally fill their unpadded column.
+          assert.ok(Math.abs(card.x - replacementCardBoundary.x) <= 1 && Math.abs(card.width - replacementCardBoundary.width) <= 2.5, 'digital-human and replacement cards share one column boundary, allowing the existing 2px replacement scroll inset');
+        });
+        if (width > 980) {
+          assert.equal(cards.overflowY, 'auto');
+          assert.equal(cards.scrollRail, 'none');
+          assert.ok(cards.scrollHeight > cards.scroll.height, 'long input contents retain their own desktop scroll area');
+          assert.ok(cards.footer.bottom <= cards.viewportHeight + 1 && cards.intro.y >= 0, 'intro and submit footer are visible in the desktop viewport');
+          await page.$eval('.dh-create-scroll', node => { node.scrollTop = node.scrollHeight; });
+          const afterScroll = await digitalHumanCards(page);
+          assert.ok(afterScroll.scrollTop > 0, 'the content still scrolls after removal of the enclosing frame');
+          for (const element of ['intro', 'footer']) assert.ok(Math.abs(afterScroll[element].y - cards[element].y) <= 1 && Math.abs(afterScroll[element].bottom - cards[element].bottom) <= 1, `${element} remains fixed while the independent cards scroll`);
+          await page.$eval('.dh-create-scroll', node => { node.scrollTop = 0; });
+        }
       }
       if (tool.nav === '一键做同款') {
         assert.match(await page.$eval('.remake-upload', node => node.textContent), /2–30 秒 · 最大 150MB/, 'source upload limits remain unchanged');
@@ -198,6 +262,7 @@ test('input cards share compact accessible headings while preserving workflow co
         assert.doesNotMatch(await page.$eval('.remake-input', node => node.textContent), /识别镜头、文案与原片节奏/);
       }
       if (tool.nav === '视频内容替换') {
+        replacementCardBoundary = await page.$eval('.replacement-card', node => ({ x: node.getBoundingClientRect().x, width: node.getBoundingClientRect().width }));
         assert.match(await page.$eval('.replacement-source-dropzone', node => node.textContent), /文件不超过 100MB/, 'replacement upload keeps its own limit');
         assert.match(actual[0].text, /动作与镜头基准/);
         assert.match(actual[0].text, /仅支持 1 个/);
@@ -221,6 +286,41 @@ test('input cards share compact accessible headings while preserving workflow co
       }
     }
   }
+  // Exercise the existing draft controls without ever pressing submission.
+  // The chosen image is generated inside this test's temporary directory.
+  await page.setViewport({ width: 1440, height: 1000 });
+  await page.click('.sidebar [aria-label="数字人口播"]');
+  await settle(page);
+  assert.equal(await page.$eval('.dh-create-panel > footer > button', node => node.disabled), true, 'empty inputs cannot submit');
+  const avatarPath = path.join(scratch, 'fixture-avatar.png');
+  fs.writeFileSync(avatarPath, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'));
+  await (await page.$('.dh-avatar-field input[type="file"]')).uploadFile(avatarPath);
+  await page.waitForSelector('.dh-avatar-preview img');
+  assert.match(await page.$eval('.dh-avatar-preview', node => node.textContent), /fixture-avatar\.png/);
+  const draftScript = '这是隔离测试的口播稿，只检查输入操作，不提交生成。';
+  await page.type('.dh-script-field textarea', draftScript);
+  assert.equal(await page.$eval('.dh-textarea-shell > small', node => node.textContent), `${draftScript.length}/4000`, 'the existing script counter tracks the unchanged input');
+  assert.equal(await page.$eval('.dh-create-panel > footer > button', node => node.disabled), false, 'valid draft inputs still enable the original submit action');
+  await page.$eval('.dh-create-scroll', node => { node.scrollTop = node.scrollHeight; });
+  await settle(page);
+  await page.click('.dh-output-settings [aria-label="视频比例"]');
+  await page.waitForSelector('.dh-output-settings [role="menu"]', { visible: true });
+  if (process.env.JINGYU_TEST_ARTIFACT_DIR) {
+    await (await page.$('.dh-create-column')).screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, 'digital-human-parameters-menu-1440.png') });
+  }
+  await clickDigitalHumanOption(page, '16:9');
+  await page.click('.dh-output-settings [aria-label="视频画质"]');
+  await clickDigitalHumanOption(page, '1080P');
+  await page.focus('.dh-output-settings input[type="range"]');
+  await page.keyboard.press('End');
+  await page.click('.dh-audio-setting');
+  assert.equal(await page.$eval('.dh-audio-setting', node => node.getAttribute('aria-pressed')), 'false');
+  assert.match(await page.$eval('.dh-create-panel > footer > small', node => node.textContent), /16:9.*高清输出.*30 秒分镜.*无声视频/, 'ratio, quality, duration and sound settings retain their original effects');
+  await settle(page);
+  if (process.env.JINGYU_TEST_ARTIFACT_DIR) await (await page.$('.dh-create-column')).screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, 'digital-human-parameters-1440.png') });
+  await page.click('.dh-avatar-remove');
+  assert.equal(await page.$('.dh-avatar-preview'), null, 'avatar removal remains available');
+  assert.equal(await page.$eval('.dh-create-panel > footer > button', node => node.disabled), true, 'removing required media disables submission again');
   for (const width of [440, 300]) {
     await page.setViewport({ width, height: 900 });
     await page.goto(`${origin}/__input-card-heading.html`, { waitUntil: 'networkidle0' });

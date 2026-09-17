@@ -21,7 +21,7 @@
   margin: 0 auto;
   gap: 16px;
 }
-.video-business-workspace :is(.remake-input, .remake-output, .video-replacement-result, .dh-create-panel, .dh-records-panel) {
+.video-business-workspace :is(.remake-input, .remake-output, .video-replacement-result, .dh-records-panel) {
   border: 1px solid var(--border);
   border-radius: var(--video-panel-radius);
   background: var(--surface);

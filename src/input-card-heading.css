@@ -35,8 +35,7 @@
 .app-shell .input-card-heading .input-card-heading-meta > :is(em, i) { font: inherit; }
 
 /* Equal card-edge insets, without changing their scrolling/preview behavior. */
-.app-shell :is(.text-input-card, .audio-input-card, .decompose-card, .replacement-card) { padding: 16px; border-radius: 11px; }
-.app-shell .dh-create-scroll { padding: 16px; }
+.app-shell :is(.text-input-card, .audio-input-card, .decompose-card, .replacement-card, .dh-input-card) { padding: 16px; border-radius: 11px; }
 .app-shell .input-card-heading.remake-input-title { margin: 0; padding: 16px 16px 12px; }
 /* Old per-tool top margins must not add another gap below the shared header. */
 .app-shell .input-card-heading + :is(.replacement-dropzone, .replacement-type-switch, .replacement-options, textarea) { margin-top: 0; }
