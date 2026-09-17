@@ -43,6 +43,7 @@ const RESOLUTION_OPTIONS = [
   { id: "1080P", label: "高清输出", hint: "1080p · 优先保留细节" },
 ];
 const DURATION_MARKERS = [5, 10, 15, 20, 25, 30];
+const DURATION_ADJUST_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 const REGIONS = [
   ["cn-beijing", "北京"],
   ["ap-southeast-1", "新加坡"],
@@ -312,6 +313,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
   const [ratio, setRatio] = useState("adaptive");
   const [duration, setDuration] = useState("5");
   const [smartDuration, setSmartDuration] = useState(false);
+  const [durationAdjusting, setDurationAdjusting] = useState(false);
   const [audio, setAudio] = useState(true);
   const [promptExtend, setPromptExtend] = useState(true);
   const [watermark, setWatermark] = useState(false);
@@ -352,6 +354,17 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
   const durationProgress = ((durationValue - 2) / Math.max(1, maxDuration - 2)) * 100;
   const availableDurationProgress = ((availableOutputDuration - 2) / Math.max(1, maxDuration - 2)) * 100;
   const durationMarkers = DURATION_MARKERS.filter((marker) => marker <= maxDuration);
+
+  useEffect(() => {
+    setDurationAdjusting(false);
+  }, [smartDuration, inputStage, mode, model]);
+
+  useEffect(() => {
+    if (!durationAdjusting) return undefined;
+    const stopAdjusting = () => setDurationAdjusting(false);
+    window.addEventListener("blur", stopAdjusting);
+    return () => window.removeEventListener("blur", stopAdjusting);
+  }, [durationAdjusting]);
 
   async function refreshRuns() {
     const [history, assetHistory] = await Promise.all([
@@ -515,6 +528,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
 
   function snapDurationToMarker(value) {
     const numericValue = Number(value);
+    if (numericValue === availableOutputDuration) return;
     const nearestMarker = Math.round(numericValue / 5) * 5;
     if (nearestMarker >= 5 && nearestMarker <= availableOutputDuration && Math.abs(numericValue - nearestMarker) <= 1) setDuration(String(nearestMarker));
   }
@@ -795,12 +809,25 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
                 {openMenu === "resolution" && <div className="image-preset-menu image-quality-menu" role="menu" aria-label="选择视频画质">{RESOLUTION_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={resolution === item.id} className={resolution === item.id ? "active" : ""} key={item.id} onClick={() => { setResolution(item.id); setOpenMenu(null); }}><span><b>{item.label}</b><small>{item.hint}</small></span>{resolution === item.id && <Check/>}</button>)}</div>}
               </div>
             </div>
-            <div className={`video-duration-control video-duration-compact ${smartDuration ? "smart" : "fixed"}`}>
-              <header><span><b>视频时长</b></span><div className="video-duration-mode-switch" role="group" aria-label="视频时长方式"><button type="button" className={smartDuration ? "active" : ""} aria-pressed={smartDuration} onClick={() => setSmartDuration(true)}><Sparkles/>智能</button><button type="button" className={!smartDuration ? "active" : ""} aria-pressed={!smartDuration} onClick={() => setSmartDuration(false)}><Clock3/>固定</button></div></header>
+            <div className={`video-duration-control video-duration-compact ${smartDuration ? "smart" : "fixed"}${durationAdjusting && !smartDuration ? " adjusting" : ""}`}>
+              <header><span><b>视频时长</b><span className="video-duration-readout">{smartDuration ? "自动" : `${durationValue} 秒`}</span></span><div className="video-duration-mode-switch" role="group" aria-label="视频时长方式"><button type="button" className={smartDuration ? "active" : ""} aria-pressed={smartDuration} onClick={() => setSmartDuration(true)}><Sparkles/>智能</button><button type="button" className={!smartDuration ? "active" : ""} aria-pressed={!smartDuration} onClick={() => setSmartDuration(false)}><Clock3/>固定</button></div></header>
               <div className="video-duration-axis" style={{ "--video-duration-available": `${availableDurationProgress}%` }}>
-                {!smartDuration && <output className="video-duration-value" style={{ left: `calc(${durationProgress}% + ${25 - durationProgress * .5}px)` }} aria-live="polite">{durationValue}s</output>}
-                <input type="range" min="2" max={maxDuration} step="1" value={durationValue} disabled={smartDuration} style={{ "--video-duration-progress": `${durationProgress}%` }} aria-label={`固定视频时长，当前最长 ${availableOutputDuration} 秒`} onInput={(event) => updateDurationFromSlider(Math.min(Number(event.target.value), availableOutputDuration).toString())} onChange={(event) => updateDurationFromSlider(Math.min(Number(event.target.value), availableOutputDuration).toString())} onPointerUp={(event) => snapDurationToMarker(event.currentTarget.value)} onKeyUp={(event) => snapDurationToMarker(event.currentTarget.value)} onBlur={(event) => snapDurationToMarker(event.currentTarget.value)}/>
-                {referenceVideoDuration > 0 && availableOutputDuration < maxDuration && <div className="video-duration-limit-mask" style={{ left: `calc(${availableDurationProgress}% + ${25 - (availableDurationProgress * 0.5)}px)` }} data-reason={`参考视频约占 ${displayedReferenceDuration} 秒；参考视频与输出视频合计不能超过 30 秒，因此当前最多生成 ${availableOutputDuration} 秒。`} aria-label="不可选时长：参考视频与输出视频合计不能超过 30 秒"/>}
+                {!smartDuration && <output className="video-duration-value" style={{ left: `calc(${durationProgress}% + ${17 - durationProgress * .34}px)` }} aria-hidden="true">{durationValue} 秒</output>}
+                <input type="range" min="2" max={maxDuration} step="1" value={durationValue} disabled={smartDuration} style={{ "--video-duration-progress": `${durationProgress}%` }} aria-label={`固定视频时长，当前最长 ${availableOutputDuration} 秒`} aria-valuemax={availableOutputDuration} aria-valuetext={`${durationValue} 秒`}
+                  onInput={(event) => updateDurationFromSlider(Math.min(Number(event.target.value), availableOutputDuration).toString())}
+                  onChange={(event) => updateDurationFromSlider(Math.min(Number(event.target.value), availableOutputDuration).toString())}
+                  onPointerDown={(event) => {
+                    if (event.button !== 0 || smartDuration) return;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    setDurationAdjusting(true);
+                  }}
+                  onPointerUp={(event) => { if (event.button === 0) snapDurationToMarker(event.currentTarget.value); setDurationAdjusting(false); }}
+                  onPointerCancel={() => setDurationAdjusting(false)}
+                  onLostPointerCapture={() => setDurationAdjusting(false)}
+                  onKeyDown={(event) => { if (DURATION_ADJUST_KEYS.has(event.key)) setDurationAdjusting(true); }}
+                  onKeyUp={(event) => { if (DURATION_ADJUST_KEYS.has(event.key)) setDurationAdjusting(false); }}
+                  onBlur={() => setDurationAdjusting(false)}/>
+                {referenceVideoDuration > 0 && availableOutputDuration < maxDuration && <div className="video-duration-limit-mask" style={{ left: `calc(${availableDurationProgress}% + ${17 - (availableDurationProgress * 0.34)}px)` }} data-reason={`参考视频约占 ${displayedReferenceDuration} 秒；参考视频与输出视频合计不能超过 30 秒，因此当前最多生成 ${availableOutputDuration} 秒。`} aria-label="不可选时长：参考视频与输出视频合计不能超过 30 秒"/>}
                 <div className="video-duration-markers" aria-hidden="true">{durationMarkers.map((marker) => <i key={marker} style={{ left: `${((marker - 2) / Math.max(1, maxDuration - 2)) * 100}%` }}><em/><small>{marker}s</small></i>)}</div>
               </div>
             </div>
