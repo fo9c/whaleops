@@ -197,7 +197,7 @@ test('video duration uses a zero-to-30 scale with a two-second minimum, temporar
     await node.screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, `video-duration-${name}.png`) });
   }
 
-  await context.test('initial and hover state, drag value, pointer release and snapping', async () => {
+  await context.test('initial and hover state, drag value and exact pointer-release value', async () => {
     await reset();
     await visibleBubble(page, false);
     const baseline = await snapshot(page);
@@ -219,9 +219,35 @@ test('video duration uses a zero-to-30 scale with a two-second minimum, temporar
     await page.mouse.up();
     await visibleBubble(page, false);
     const released = await snapshot(page);
-    assert.equal(released.value, 10, 'normal pointer release keeps the existing near-marker snap');
-    assert.match(released.readout, /10\s*秒/);
+    assert.equal(released.value, 11, 'pointer release preserves the exact integer second chosen while dragging');
+    assert.match(released.readout, /11\s*秒/);
     verifyGeometry(released, false, baseline);
+  });
+
+  await context.test('mouse drag and release preserve 19 and 21 seconds and values beside every major marker', async () => {
+    await reset();
+    const baseline = await snapshot(page);
+    for (const target of [19, 21, 4, 6, 9, 11, 14, 16, 24, 26, 29]) {
+      const start = await sliderPoint(page, (await snapshot(page)).value);
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      await visibleBubble(page, true);
+      const destination = await sliderPoint(page, target);
+      await page.mouse.move(destination.x, destination.y, { steps: 6 });
+      const active = await snapshot(page);
+      assert.equal(active.value, target, `dragging can select ${target}s beside a major marker`);
+      assert.match(active.bubble.text, new RegExp(`^${target}\\s*秒$`));
+      verifyGeometry(active, true, baseline);
+      await page.mouse.up();
+      await visibleBubble(page, false);
+      const released = await snapshot(page);
+      assert.equal(released.value, target, `releasing at ${target}s must not snap to a major marker`);
+      assert.match(released.readout, new RegExp(`^${target}\\s*秒$`));
+      assert.match(released.ariaText, new RegExp(`^${target}\\s*秒$`));
+      verifyGeometry(released, false, baseline);
+      await page.$eval(slider, node => node.blur());
+      assert.equal((await snapshot(page)).value, target, `blur preserves the released ${target}s value`);
+    }
   });
 
   await context.test('zero and one-second pointer positions always retain a two-second selectable minimum', async () => {

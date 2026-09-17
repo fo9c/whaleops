@@ -527,13 +527,6 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
     setOpenMenu(null);
   }
 
-  function snapDurationToMarker(value) {
-    const numericValue = Number(value);
-    if (numericValue === availableOutputDuration) return;
-    const nearestMarker = Math.round(numericValue / 5) * 5;
-    if (nearestMarker >= 5 && nearestMarker <= availableOutputDuration && Math.abs(numericValue - nearestMarker) <= 1) setDuration(String(nearestMarker));
-  }
-
   async function addReferenceFiles(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length) return;
@@ -822,7 +815,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
                     event.currentTarget.setPointerCapture(event.pointerId);
                     setDurationAdjusting(true);
                   }}
-                  onPointerUp={(event) => { if (event.button === 0) snapDurationToMarker(event.currentTarget.value); setDurationAdjusting(false); }}
+                  onPointerUp={() => setDurationAdjusting(false)}
                   onPointerCancel={() => setDurationAdjusting(false)}
                   onLostPointerCapture={() => setDurationAdjusting(false)}
                   onKeyDown={(event) => { if (DURATION_ADJUST_KEYS.has(event.key)) setDurationAdjusting(true); }}
