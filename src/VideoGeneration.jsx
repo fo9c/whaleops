@@ -218,7 +218,7 @@ function VideoTaskPlaceholder({ run, refreshing, onRefresh, onEdit, onViewDetail
     </div>
     <div className="video-asset-meta"><span>{taskDuration === -1 || run.smartDuration ? "智能时长" : `${taskDuration || 5}s`}</span><span>{taskRatio}</span><span>{taskResolution}</span></div>
     <footer><div><b>{run.prompt || "未填写视频提示词"}</b><small>{run.model} · {modeLabel(run.mode)} · {formatTime(run.createdAt)}</small></div>
-      {!run.local && !failed && <button type="button" className="video-card-refresh-action" disabled={refreshing} onClick={() => onRefresh(run.id)}><RefreshCw className={refreshing ? "rotating" : ""}/>刷新</button>}
+      {!run.local && !run.viewerReadOnly && !failed && <button type="button" className="video-card-refresh-action" disabled={refreshing} onClick={() => onRefresh(run.id)}><RefreshCw className={refreshing ? "rotating" : ""}/>刷新</button>}
       <button type="button" onClick={() => onEdit(run)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" title="查看详情" onClick={() => onViewDetails(run)}><Maximize2/></button>
       {run.local && !failed && <em>正在提交</em>}
     </footer>
@@ -280,15 +280,15 @@ function VideoFailureDetail({ run, onClose, onDelete, notify }) {
         </dl>
         <section className="video-failure-parameters"><header>本次参数</header><pre>{JSON.stringify(run.parameters || {}, null, 2)}</pre></section>
         {responseText && <section className="video-failure-parameters"><header>上游响应</header><pre>{responseText}</pre></section>}
-        <div className="video-failure-delete">
+        {!run.viewerReadOnly && <div className="video-failure-delete">
           {!confirmingDelete ? <button type="button" onClick={() => setConfirmingDelete(true)}><Trash2/>删除本条记录</button> : <div className="video-failure-delete-confirm"><span><TriangleAlert/><span><b>确认删除这条视频任务记录？</b><small>将移除本次视频调用记录及其已归档输入素材；后台审计事件仍会保留。删除不会撤回已提交的上游任务。</small></span></span><div><button type="button" disabled={deleting} onClick={() => setConfirmingDelete(false)}>取消</button><button type="button" className="danger" disabled={deleting} onClick={async () => { setDeleting(true); try { await onDelete(run); } finally { setDeleting(false); } }}>{deleting ? <LoaderCircle className="rotating"/> : <Trash2/>}{deleting ? "正在删除" : "确认删除"}</button></div></div>}
-        </div>
+        </div>}
       </aside>
     </section>
   </div>;
 }
 
-export function VideoGeneration({ notify, openAssets }) {
+export function VideoGeneration({ currentUser, notify, openAssets }) {
   const [provider, setProvider] = useState(null);
   const [runs, setRuns] = useState([]);
   const [assets, setAssets] = useState([]);
@@ -617,7 +617,7 @@ export function VideoGeneration({ notify, openAssets }) {
   }
 
   const runningRunKey = [...new Set([lastRun, ...runs]
-    .filter((run) => run?.id && RUNNING_STATUSES.has(run.taskStatus))
+    .filter((run) => run?.id && !run.viewerReadOnly && RUNNING_STATUSES.has(run.taskStatus))
     .map((run) => run.id))].join("|");
 
   useEffect(() => {
@@ -872,7 +872,7 @@ export function VideoGeneration({ notify, openAssets }) {
       </div>
       <footer className="text-workspace-footer developer-footer video-workspace-footer"><span><Database/>SQLite 已持久化 · video_runs / assets</span><b>{assets.filter((asset) => asset.isLocal).length}/{assets.length} 已保存原始视频</b></footer>
     </section>
-    <AssetDetail asset={detailAsset} run={detailRun} notify={notify} onDelete={deleteDetailAsset} onRecreate={(asset) => openRun(asset.sourceRunId, { closeDetail: true })} onClose={() => setDetailAsset(null)}/>
+    <AssetDetail asset={detailAsset} run={detailRun} notify={notify} onDelete={detailAsset?.ownerUserId === currentUser?.id ? deleteDetailAsset : null} onRecreate={(asset) => openRun(asset.sourceRunId, { closeDetail: true })} onClose={() => setDetailAsset(null)}/>
     <VideoFailureDetail run={failureDetailRun} notify={notify} onDelete={deleteFailureRun} onClose={() => setFailureDetailRun(null)}/>
   </div>;
 }

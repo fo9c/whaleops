@@ -76,6 +76,8 @@ test("local admin shortcut is limited to a non-production loopback browser", asy
     headers: { cookie: cookies },
   });
   assert.equal(adminUsers.status, 200);
+  const accounts = await adminUsers.json();
+  assert.deepEqual(accounts.users.map((user) => user.id), ["admin", "workspace-user"]);
 
   process.env.NODE_ENV = "production";
   const production = await fetch(`${baseUrl}/api/auth/local-admin-shortcut`, {

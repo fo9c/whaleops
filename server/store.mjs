@@ -558,6 +558,9 @@ ensureColumn("audio_transcription_runs", "query_endpoint", "TEXT");
 const DEFAULT_USERS = [
   ["admin", "Admin", "admin", "#4D6BFE"],
 ];
+export const WORKSPACE_USER_ID = "workspace-user";
+export const WORKSPACE_USERNAME = "user";
+export const WORKSPACE_USER_NAME = "工作台用户";
 const insertDefaultUser = database.prepare(`
   INSERT OR IGNORE INTO app_users (
     id, display_name, role, avatar_color, is_active, created_by_user_id, created_at
@@ -1069,6 +1072,30 @@ database.exec(`CREATE TABLE IF NOT EXISTS account_credentials (
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );`);
 database.exec('CREATE TABLE IF NOT EXISTS account_migrations (version TEXT PRIMARY KEY)');
+
+function accountPasswordHash(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return `${salt}:${crypto.scryptSync(String(password), salt, 64).toString('hex')}`;
+}
+
+function ensureFixedWorkspaceUser() {
+  let user = database.prepare('SELECT id FROM app_users WHERE id=?').get(WORKSPACE_USER_ID);
+  if (!user) {
+    const nameConflict = database.prepare('SELECT id FROM app_users WHERE display_name=? COLLATE NOCASE').get(WORKSPACE_USER_NAME);
+    if (nameConflict) {
+      database.prepare('UPDATE app_users SET display_name=? WHERE id=?')
+        .run(`历史账号-${String(nameConflict.id).slice(0, 8)}`, nameConflict.id);
+    }
+    database.prepare(`INSERT INTO app_users (
+      id, display_name, role, avatar_color, is_active, created_by_user_id, created_at
+    ) VALUES (?, ?, 'member', '#2F7DE1', 1, 'admin', ?)`)
+      .run(WORKSPACE_USER_ID, WORKSPACE_USER_NAME, new Date().toISOString());
+    user = { id: WORKSPACE_USER_ID };
+  }
+  ensureCreditAccount(user.id);
+}
+
+ensureFixedWorkspaceUser();
 database.exec('BEGIN IMMEDIATE');
 try {
   if (!database.prepare('SELECT 1 FROM account_migrations WHERE version=?').get('password-approval-v1')) {
@@ -1082,6 +1109,34 @@ try {
     database.prepare("UPDATE auth_sessions SET revoked_at=? WHERE user_id != 'admin' AND revoked_at IS NULL").run(deletedAt);
     database.prepare('INSERT INTO account_migrations VALUES (?)').run('admin-only-v1');
   }
+  if (!database.prepare('SELECT 1 FROM account_migrations WHERE version=?').get('fixed-workspace-accounts-v1')) {
+    const migratedAt = new Date().toISOString();
+    const usernameConflict = database.prepare('SELECT user_id AS userId FROM account_credentials WHERE username=? COLLATE NOCASE AND user_id!=?')
+      .get(WORKSPACE_USERNAME, WORKSPACE_USER_ID);
+    if (usernameConflict) {
+      database.prepare('UPDATE account_credentials SET username=? WHERE user_id=?')
+        .run(`archived-${usernameConflict.userId}`, usernameConflict.userId);
+    }
+    database.prepare(`INSERT OR IGNORE INTO account_credentials (
+      user_id, username, password_hash, status, device_id, ip, created_at
+    ) VALUES (?, ?, ?, 'approved', NULL, NULL, ?)`)
+      .run(
+        WORKSPACE_USER_ID,
+        WORKSPACE_USERNAME,
+        accountPasswordHash(process.env.YINGYAN_USER_PASSWORD || 'jingyu123'),
+        migratedAt,
+      );
+    database.prepare("UPDATE account_credentials SET username=?, status='approved' WHERE user_id=?")
+      .run(WORKSPACE_USERNAME, WORKSPACE_USER_ID);
+    database.prepare("UPDATE account_credentials SET status='deleted' WHERE user_id NOT IN ('admin', ?)")
+      .run(WORKSPACE_USER_ID);
+    database.prepare("UPDATE app_users SET is_active=CASE WHEN id IN ('admin', ?) THEN 1 ELSE 0 END")
+      .run(WORKSPACE_USER_ID);
+    database.prepare("UPDATE app_users SET role='member' WHERE id=?").run(WORKSPACE_USER_ID);
+    database.prepare("UPDATE auth_sessions SET revoked_at=? WHERE user_id NOT IN ('admin', ?) AND revoked_at IS NULL")
+      .run(migratedAt, WORKSPACE_USER_ID);
+    database.prepare('INSERT INTO account_migrations VALUES (?)').run('fixed-workspace-accounts-v1');
+  }
   database.exec('COMMIT');
 } catch(error) { database.exec('ROLLBACK'); throw error; }
 export function accountStatus(id) {
@@ -1093,24 +1148,17 @@ export function accountList() {
     c.device_id AS deviceId,c.ip,COALESCE(c.created_at,u.created_at) AS createdAt
     FROM app_users u LEFT JOIN account_credentials c ON u.id=c.user_id
     WHERE u.is_active=1 AND (c.status IS NULL OR c.status != 'deleted')
-    ORDER BY CASE WHEN u.role='admin' THEN 0 ELSE 1 END, u.created_at ASC`).all();
+    ORDER BY CASE u.id WHEN 'admin' THEN 0 WHEN '${WORKSPACE_USER_ID}' THEN 1 ELSE 2 END, u.created_at ASC`).all();
 }
 export function registerAccount({ username, password, name }, context, approved = false) {
-  username = String(username || '').trim().toLowerCase();
-  if (!username || typeof password !== 'string' || !password.length)
-    throw Object.assign(new Error('请输入账号和密码'), {statusCode:400});
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = salt + ':' + crypto.scryptSync(password, salt, 64).toString('hex');
-  database.exec('BEGIN IMMEDIATE');
-  try {
-    const user = createAppUser({name:name || username});
-    database.prepare('INSERT INTO account_credentials (user_id,username,password_hash,status,device_id,ip) VALUES (?,?,?,?,?,?)')
-      .run(user.id,username,hash,approved?'approved':'pending',context.deviceId,context.ipAddress);
-    database.exec('COMMIT'); return user;
-  } catch(e) { database.exec('ROLLBACK'); if (String(e.message).includes('UNIQUE')) throw Object.assign(new Error('账号已存在'),{statusCode:409}); throw e; }
+  void username; void password; void name; void context; void approved;
+  throw Object.assign(new Error('当前仅支持固定工作台账号'), { statusCode: 403, code: 'FIXED_ACCOUNT_MODE' });
 }
 export function authenticateAccount(username, password) {
-  const row = database.prepare('SELECT * FROM account_credentials WHERE username=?').get(String(username || '').trim().toLowerCase());
+  const requestedUsername = String(username || WORKSPACE_USERNAME).trim().toLowerCase();
+  const row = requestedUsername === WORKSPACE_USERNAME
+    ? database.prepare('SELECT * FROM account_credentials WHERE user_id=? AND username=?').get(WORKSPACE_USER_ID, WORKSPACE_USERNAME)
+    : null;
   const [salt,hash] = (row?.password_hash || 'invalid:' + '00'.repeat(64)).split(':');
   const valid = crypto.timingSafeEqual(crypto.scryptSync(String(password || ''),salt,64),Buffer.from(hash,'hex'));
   if (!row || !valid) throw Object.assign(new Error('账号或密码错误'),{statusCode:401});
@@ -1123,7 +1171,7 @@ export function verifyLicenseIssuancePassword(password) {
 }
 export function changeAccountStatus(id,status) {
   if (!['approved','disabled','deleted'].includes(status)) throw Object.assign(new Error('状态无效'),{statusCode:400});
-  if (id === 'admin') throw Object.assign(new Error('管理员账户不能停用或删除'),{statusCode:400});
+  if (id === 'admin' || id === WORKSPACE_USER_ID) throw Object.assign(new Error('固定账户不能停用或删除'),{statusCode:400});
   const credential = database.prepare('SELECT status FROM account_credentials WHERE user_id=?').get(id);
   if (!credential) throw Object.assign(new Error('账号不存在'),{statusCode:404});
   database.exec('BEGIN IMMEDIATE');
@@ -1139,28 +1187,23 @@ export function changeAccountStatus(id,status) {
 
 export function updateAccount(id, { name, password, role } = {}) {
   if (id === 'admin') throw Object.assign(new Error('管理员账户不在此处修改'), { statusCode: 400 });
+  if (id !== WORKSPACE_USER_ID) throw Object.assign(new Error('当前仅支持固定工作台账号'), { statusCode: 404 });
   const current = database.prepare(`SELECT u.id, u.display_name AS name, u.role, c.username, c.status
     FROM app_users u JOIN account_credentials c ON c.user_id=u.id
     WHERE u.id=? AND u.is_active=1 AND c.status!='deleted'`).get(id);
   if (!current) throw Object.assign(new Error('账号不存在'), { statusCode: 404 });
   const nextName = name === undefined ? current.name : String(name || '').trim().replace(/\s+/g, ' ');
-  if (!nextName || nextName.length > 24) throw Object.assign(new Error('名称需为 1–24 个字符'), { statusCode: 400 });
+  if (!nextName) throw Object.assign(new Error('显示名称不能为空'), { statusCode: 400 });
   const nextPassword = password === undefined || password === '' ? null : String(password);
-  const nextRole = role === undefined ? current.role : String(role);
-  if (!['admin', 'member'].includes(nextRole)) throw Object.assign(new Error('账号权限无效'), { statusCode: 400 });
-  const roleChanged = nextRole !== current.role;
+  if (role !== undefined && role !== 'member') throw Object.assign(new Error('工作台账号不能获得管理员权限'), { statusCode: 400 });
   database.exec('BEGIN IMMEDIATE');
   try {
-    database.prepare('UPDATE app_users SET display_name=?, role=? WHERE id=?').run(nextName,nextRole,id);
-    if (nextRole === 'admin' && current.status !== 'approved') {
-      database.prepare("UPDATE account_credentials SET status='approved' WHERE user_id=?").run(id);
-    }
+    database.prepare("UPDATE app_users SET display_name=?, role='member', is_active=1 WHERE id=?").run(nextName,id);
+    database.prepare("UPDATE account_credentials SET status='approved' WHERE user_id=?").run(id);
     if (nextPassword) {
-      const salt = crypto.randomBytes(16).toString('hex');
-      const hash = `${salt}:${crypto.scryptSync(nextPassword, salt, 64).toString('hex')}`;
-      database.prepare('UPDATE account_credentials SET password_hash=? WHERE user_id=?').run(hash,id);
+      database.prepare('UPDATE account_credentials SET password_hash=? WHERE user_id=?').run(accountPasswordHash(nextPassword),id);
     }
-    if (nextPassword || roleChanged) database.prepare('UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').run(new Date().toISOString(),id);
+    if (nextPassword) database.prepare('UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').run(new Date().toISOString(),id);
     database.exec('COMMIT');
   } catch (error) {
     database.exec('ROLLBACK');

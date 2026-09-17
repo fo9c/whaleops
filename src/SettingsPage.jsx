@@ -162,7 +162,7 @@ export function SettingsPage({ notify }) {
     <aside className="settings-nav-panel">
       <div><span>SETTINGS</span><h2>应用设置</h2><p>查看本地数据、安全边界与个人积分。</p></div>
       <nav>
-        <button className="settings-admin-entry" onClick={() => window.dispatchEvent(new Event('yingyan:admin'))}><LockKeyhole/><span><b>管理员登录</b><small>账号审批与审计记录</small></span></button>
+        <button className="settings-admin-entry" onClick={() => window.dispatchEvent(new Event('yingyan:admin'))}><LockKeyhole/><span><b>管理员登录</b><small>固定账号、系统配置与审计记录</small></span></button>
         <button className={activeSection === "local" ? "active" : ""} onClick={() => setActiveSection("local")}><Database/><span><b>本地数据</b><small>对话与运行数据</small></span></button>
         <button className={activeSection === "security" ? "active" : ""} onClick={() => setActiveSection("security")}><ShieldCheck/><span><b>安全与隐私</b><small>本机加密存储</small></span></button>
         <button className={activeSection === "credits" ? "active" : ""} onClick={() => setActiveSection("credits")}><Coins/><span><b>积分与激活码</b><small>余额与兑换记录</small></span></button>

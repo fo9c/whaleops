@@ -28,16 +28,10 @@ async function adminIdentity(baseUrl, deviceId) {
 }
 
 async function memberIdentity(baseUrl, admin, username, deviceId) {
+  void admin;
+  void username;
   const baseHeaders = deviceHeaders(deviceId);
-  const password = "credit-test-password";
-  const created = await fetch(`${baseUrl}/api/auth/register`, { method: "POST", headers: { ...baseHeaders, "content-type": "application/json" }, body: JSON.stringify({ username, password }) });
-  assert.equal(created.status, 201);
-  const users = await request(baseUrl, "/api/admin/users", admin.headers);
-  const user = users.payload.users.find((item) => item.username === username);
-  assert.ok(user);
-  const approved = await request(baseUrl, "/api/admin/status", admin.headers, { method: "POST", body: { id: user.id, status: "approved" } });
-  assert.equal(approved.response.status, 200);
-  const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { ...baseHeaders, "content-type": "application/json" }, body: JSON.stringify({ username, password }) });
+  const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { ...baseHeaders, "content-type": "application/json" }, body: JSON.stringify({ password: "jingyu123" }) });
   assert.equal(login.status, 200);
   const payload = await login.json();
   return { user: payload.user, headers: { ...baseHeaders, "x-session-token": payload.sessionToken } };

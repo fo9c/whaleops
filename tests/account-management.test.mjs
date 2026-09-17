@@ -33,14 +33,16 @@ async function request(baseUrl, route, { deviceId = "account-test-device", sessi
   return { response, payload: await response.json().catch(() => ({})) };
 }
 
-test("admin is the only built-in account and can update or logically delete members", async (context) => {
+test("fixed admin and workspace accounts use the default password and preserve their permission boundary", async (context) => {
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const previousAdminPassword = process.env.YINGYAN_ADMIN_PASSWORD;
-  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-account-management-"));
+  const previousUserPassword = process.env.YINGYAN_USER_PASSWORD;
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-fixed-accounts-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
   delete process.env.YINGYAN_ADMIN_PASSWORD;
+  delete process.env.YINGYAN_USER_PASSWORD;
 
-  const { handleApi, closeApiResources } = await import(`../server/app.mjs?account-management=${Date.now()}`);
+  const { handleApi, closeApiResources } = await import(`../server/app.mjs?fixed-accounts=${Date.now()}`);
   const api = http.createServer(handleApi);
   const port = await listen(api);
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -52,6 +54,8 @@ test("admin is the only built-in account and can update or logically delete memb
     else process.env.YINGYAN_DATA_DIR = previousDataDirectory;
     if (previousAdminPassword === undefined) delete process.env.YINGYAN_ADMIN_PASSWORD;
     else process.env.YINGYAN_ADMIN_PASSWORD = previousAdminPassword;
+    if (previousUserPassword === undefined) delete process.env.YINGYAN_USER_PASSWORD;
+    else process.env.YINGYAN_USER_PASSWORD = previousUserPassword;
   });
 
   const adminLogin = await request(baseUrl, "/api/auth/login", {
@@ -63,122 +67,83 @@ test("admin is the only built-in account and can update or logically delete memb
   assert.equal(adminLogin.payload.user.role, "admin");
   const adminToken = adminLogin.payload.sessionToken;
 
-  const initial = await request(baseUrl, "/api/admin/users", { sessionToken: adminToken });
-  assert.deepEqual(initial.payload.users.map(({ id, status }) => ({ id, status })), [{ id: "admin", status: "admin" }]);
+  const workspaceLogin = await request(baseUrl, "/api/auth/login", {
+    deviceId: "workspace-device",
+    method: "POST",
+    body: { password: "jingyu123" },
+  });
+  assert.equal(workspaceLogin.response.status, 200);
+  assert.equal(workspaceLogin.payload.user.id, "workspace-user");
+  assert.equal(workspaceLogin.payload.user.role, "member");
+  const workspaceToken = workspaceLogin.payload.sessionToken;
 
-  const longUsername = `${"长账号".repeat(40)}@/with spaces`;
-  const longAccount = await request(baseUrl, "/api/admin/users", {
+  const accounts = await request(baseUrl, "/api/admin/users", { sessionToken: adminToken });
+  assert.deepEqual(accounts.payload.users.map(({ id, username, role, status }) => ({ id, username, role, status })), [
+    { id: "admin", username: null, role: "admin", status: "admin" },
+    { id: "workspace-user", username: "user", role: "member", status: "approved" },
+  ]);
+
+  const memberAdminAccess = await request(baseUrl, "/api/admin/users", {
+    deviceId: "workspace-device",
+    sessionToken: workspaceToken,
+  });
+  assert.equal(memberAdminAccess.response.status, 403);
+
+  const registration = await request(baseUrl, "/api/auth/register", {
+    deviceId: "new-device",
+    method: "POST",
+    body: { username: "another", password: "anything" },
+  });
+  assert.equal(registration.response.status, 403);
+  assert.equal(registration.payload.code, "FIXED_ACCOUNT_MODE");
+
+  const createAccount = await request(baseUrl, "/api/admin/users", {
     sessionToken: adminToken,
     method: "POST",
-    body: { username: longUsername, password: "x" },
+    body: { username: "another", password: "anything" },
   });
-  assert.equal(longAccount.response.status, 201);
-  await request(baseUrl, "/api/admin/status", {
-    sessionToken: adminToken,
-    method: "POST",
-    body: { id: longAccount.payload.user.id, status: "deleted" },
-  });
+  assert.equal(createAccount.response.status, 405);
+  assert.equal(createAccount.payload.code, "FIXED_ACCOUNT_MODE");
 
-  const created = await request(baseUrl, "/api/admin/users", {
-    sessionToken: adminToken,
-    method: "POST",
-    body: { username: "测试/账号@1", password: "1", name: "旧名称" },
-  });
-  assert.equal(created.response.status, 201);
-  const memberId = created.payload.user.id;
-
-  const changed = await request(baseUrl, `/api/admin/users/${memberId}`, {
-    sessionToken: adminToken,
-    method: "PATCH",
-    body: { name: "新名称", password: "!" },
-  });
-  assert.equal(changed.response.status, 200);
-  assert.equal(changed.payload.user.name, "新名称");
-  assert.equal(changed.payload.user.username, "测试/账号@1");
-
-  const oldLogin = await request(baseUrl, "/api/auth/login", {
-    deviceId: "member-device",
-    method: "POST",
-    body: { username: "测试/账号@1", password: "1" },
-  });
-  assert.equal(oldLogin.response.status, 401);
-  const newLogin = await request(baseUrl, "/api/auth/login", {
-    deviceId: "member-device",
-    method: "POST",
-    body: { username: "测试/账号@1", password: "!" },
-  });
-  assert.equal(newLogin.response.status, 200);
-  assert.equal(newLogin.payload.user.name, "新名称");
-  const memberProviderUpdate = await request(baseUrl, "/api/settings/provider", {
-    deviceId: "member-device",
-    sessionToken: newLogin.payload.sessionToken,
-    method: "PUT",
-    body: {},
-  });
-  assert.equal(memberProviderUpdate.response.status, 403);
-  const memberProviderTest = await request(baseUrl, "/api/settings/provider/test", {
-    deviceId: "member-device",
-    sessionToken: newLogin.payload.sessionToken,
-    method: "POST",
-    body: {},
-  });
-  assert.equal(memberProviderTest.response.status, 403);
-
-  const promoted = await request(baseUrl, `/api/admin/users/${memberId}`, {
+  const promoteWorkspace = await request(baseUrl, "/api/admin/users/workspace-user", {
     sessionToken: adminToken,
     method: "PATCH",
     body: { role: "admin" },
   });
-  assert.equal(promoted.response.status, 200);
-  assert.equal(promoted.payload.user.role, "admin");
-  const promotedLogin = await request(baseUrl, "/api/auth/login", {
-    deviceId: "member-device",
-    method: "POST",
-    body: { username: "测试/账号@1", password: "!" },
-  });
-  assert.equal(promotedLogin.response.status, 200);
-  const promotedToken = promotedLogin.payload.sessionToken;
-  const promotedAccess = await request(baseUrl, "/api/admin/users", { deviceId: "member-device", sessionToken: promotedToken });
-  assert.equal(promotedAccess.response.status, 200);
+  assert.equal(promoteWorkspace.response.status, 400);
 
-  const demoted = await request(baseUrl, `/api/admin/users/${memberId}`, {
+  const disableWorkspace = await request(baseUrl, "/api/admin/status", {
+    sessionToken: adminToken,
+    method: "POST",
+    body: { id: "workspace-user", status: "disabled" },
+  });
+  assert.equal(disableWorkspace.response.status, 405);
+
+  const changed = await request(baseUrl, "/api/admin/users/workspace-user", {
     sessionToken: adminToken,
     method: "PATCH",
-    body: { role: "member" },
+    body: { name: "客户工作台", password: "!" },
   });
-  assert.equal(demoted.response.status, 200);
-  assert.equal(demoted.payload.user.role, "member");
-  const staleAdminAccess = await request(baseUrl, "/api/admin/users", { deviceId: "member-device", sessionToken: promotedToken });
-  assert.equal(staleAdminAccess.response.status, 403);
-  const demotedLogin = await request(baseUrl, "/api/auth/login", {
-    deviceId: "member-device",
-    method: "POST",
-    body: { username: "测试/账号@1", password: "!" },
-  });
-  assert.equal(demotedLogin.response.status, 200);
-  const demotedAccess = await request(baseUrl, "/api/admin/users", { deviceId: "member-device", sessionToken: demotedLogin.payload.sessionToken });
-  assert.equal(demotedAccess.response.status, 403);
+  assert.equal(changed.response.status, 200);
+  assert.equal(changed.payload.user.name, "客户工作台");
+  assert.equal(changed.payload.user.role, "member");
 
-  const adminDemotion = await request(baseUrl, "/api/admin/users/admin", {
-    sessionToken: adminToken,
-    method: "PATCH",
-    body: { role: "member" },
+  const revokedSession = await request(baseUrl, "/api/credits", {
+    deviceId: "workspace-device",
+    sessionToken: workspaceToken,
   });
-  assert.equal(adminDemotion.response.status, 400);
-
-  const deleted = await request(baseUrl, "/api/admin/status", {
-    sessionToken: adminToken,
+  assert.equal(revokedSession.response.status, 401);
+  const oldPassword = await request(baseUrl, "/api/auth/login", {
+    deviceId: "workspace-device",
     method: "POST",
-    body: { id: memberId, status: "deleted" },
+    body: { password: "jingyu123" },
   });
-  assert.equal(deleted.response.status, 200);
-  const afterDelete = await request(baseUrl, "/api/admin/users", { sessionToken: adminToken });
-  assert.deepEqual(afterDelete.payload.users.map((user) => user.id), ["admin"]);
-
-  const adminDelete = await request(baseUrl, "/api/admin/status", {
-    sessionToken: adminToken,
+  assert.equal(oldPassword.response.status, 401);
+  const newPassword = await request(baseUrl, "/api/auth/login", {
+    deviceId: "workspace-device",
     method: "POST",
-    body: { id: "admin", status: "deleted" },
+    body: { username: "ignored-by-fixed-mode", password: "!" },
   });
-  assert.equal(adminDelete.response.status, 400);
+  assert.equal(newPassword.response.status, 200);
+  assert.equal(newPassword.payload.user.id, "workspace-user");
 });

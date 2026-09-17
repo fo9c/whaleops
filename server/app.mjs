@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { accountStatus, accountList, registerAccount, authenticateAccount, changeAccountStatus, updateAccount, verifyLicenseIssuancePassword } from './store.mjs';
+import { accountStatus, accountList, authenticateAccount, updateAccount, verifyLicenseIssuancePassword, WORKSPACE_USERNAME } from './store.mjs';
 import fs from "node:fs";
 import { isIP } from "node:net";
 import os from "node:os";
@@ -793,6 +793,13 @@ function historyOwnerUserId(context, url) {
   if (requested === "all" && context.session.user.role === "admin") return null;
   if (context.session.user.role === "admin") return requested;
   throw apiError("无权读取其他用户的记录", 403, "OWNER_REQUIRED");
+}
+
+// Video production belongs to one shared workspace. Keep the original owner
+// on every row for billing and audit lineage, while authenticated users see
+// the same history regardless of which fixed account created it.
+function sharedVideoHistoryOwnerUserId() {
+  return null;
 }
 
 function historyRecordView(context, record) {
@@ -3545,10 +3552,8 @@ export async function handleApi(request, response) {
         : { ok: true });
     }
     if (request.method === 'POST' && url.pathname === '/api/auth/register') {
-      const body = await readBody(request);
-      const user = registerAccount(body,context);
-      audit(context,{action:'account.register',outcome:'success',targetType:'user',targetId:user.id,details:{username:body.username}});
-      return json(response,201,{ok:true,message:'注册成功，请联系管理员开通'});
+      audit(context,{action:'account.register.denied',outcome:'failure',targetType:'user',errorMessage:'当前仅支持固定账号'});
+      return json(response,403,{error:'当前仅支持固定工作台账号',code:'FIXED_ACCOUNT_MODE'});
     }
     if (request.method === 'POST' && url.pathname === '/api/auth/login') {
       const body = await readBody(request);
@@ -3560,7 +3565,7 @@ export async function handleApi(request, response) {
             : crypto.scryptSync('jingyu123','yingyan-admin-v1',64);
           if (!crypto.timingSafeEqual(expected,crypto.scryptSync(String(body.password || ''),'yingyan-admin-v1',64))) throw apiError('管理员密码错误',401);
           user = getAppUser('admin');
-        } else user = authenticateAccount(body.username,body.password);
+        } else user = authenticateAccount(WORKSPACE_USERNAME,body.password);
         if (!user) throw apiError('账号不可用',403);
       } catch(error) {
         audit(context,{action:'auth.login.denied',outcome:'failure',details:{username:body.username || null},errorMessage:error.message}); throw error;
@@ -3608,26 +3613,22 @@ export async function handleApi(request, response) {
         return json(response,201,created);
       }
       if (request.method === 'POST' && url.pathname === '/api/admin/users') {
-        const user=registerAccount(await readBody(request),context,true);
-        audit(context,{action:'admin.account.create',outcome:'success',targetType:'user',targetId:user.id});
-        return json(response,201,{user});
+        return json(response,405,{error:'当前仅支持管理员与固定工作台账号',code:'FIXED_ACCOUNT_MODE'});
       }
       if (request.method === 'PATCH' && /^\/api\/admin\/users\/[^/]+$/.test(url.pathname)) {
         const id=decodeURIComponent(url.pathname.split('/').pop());
         const body=await readBody(request);
         const previous=accountList().find((account)=>account.id===id);
         const user=updateAccount(id,{name:body.name,password:body.password,role:body.role});
-        audit(context,{action:'admin.account.update',outcome:'success',targetType:'user',targetId:id,details:{nameChanged:body.name!==undefined,passwordChanged:Boolean(body.password),roleChanged:body.role!==undefined && previous?.role!==body.role,targetRole:body.role || null}});
+        audit(context,{action:'admin.account.update',outcome:'success',targetType:'user',targetId:id,details:{nameChanged:body.name!==undefined,passwordChanged:Boolean(body.password),roleChanged:false,targetRole:previous?.role || null}});
         return json(response,200,{user});
       }
       if (request.method === 'POST' && url.pathname === '/api/admin/status') {
-        const body=await readBody(request); changeAccountStatus(body.id,body.status);
-        audit(context,{action:'admin.account.'+body.status,outcome:'success',targetType:'user',targetId:body.id});
-        return json(response,200,{ok:true});
+        return json(response,405,{error:'固定账号不能停用或删除',code:'FIXED_ACCOUNT_MODE'});
       }
       return json(response,404,{error:'接口不存在'});
     }
-    if (['/api/users','/api/auth/users'].includes(url.pathname)) return json(response,403,{error:'请通过注册或管理后台管理账号'});
+    if (['/api/users','/api/auth/users'].includes(url.pathname)) return json(response,403,{error:'固定账号模式不支持创建新身份',code:'FIXED_ACCOUNT_MODE'});
     if (request.method === "GET" && ["/api/users", "/api/auth/users"].includes(url.pathname)) {
       return json(response, 200, {
         users: usersForBinding(context.deviceBinding),
@@ -3989,12 +3990,12 @@ export async function handleApi(request, response) {
 
     if (request.method === "GET" && url.pathname === "/api/collector/records") {
       return json(response, 200, {
-        records: listCollectorRecords(historyOwnerUserId(context, url), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)),
+        records: listCollectorRecords(sharedVideoHistoryOwnerUserId(), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)),
       });
     }
 
     if (request.method === "GET" && url.pathname === "/api/video-breakdown/records") {
-      return json(response, 200, { records: listVideoBreakdownRecords(historyOwnerUserId(context, url), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)), deletedRecordIds: listDeletedVideoBreakdownRecordIds(context.session.user.id) });
+      return json(response, 200, { records: listVideoBreakdownRecords(sharedVideoHistoryOwnerUserId(), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)), deletedRecordIds: listDeletedVideoBreakdownRecordIds(context.session.user.id) });
     }
 
     if (request.method === "GET" && url.pathname === "/api/one-click-remake/inspiration") {
@@ -4027,7 +4028,7 @@ export async function handleApi(request, response) {
     }
 
     if (request.method === "GET" && url.pathname === "/api/long-video/projects") {
-      return json(response, 200, { projects: listLongVideoProjects(historyOwnerUserId(context, url), url.searchParams.get("limit") || 50).map(record => longVideoProjectView(context, record)) });
+      return json(response, 200, { projects: listLongVideoProjects(sharedVideoHistoryOwnerUserId(), url.searchParams.get("limit") || 50).map(record => longVideoProjectView(context, record)) });
     }
 
     if (request.method === "POST" && url.pathname === "/api/long-video/projects") {
@@ -4085,7 +4086,7 @@ export async function handleApi(request, response) {
 
     const longVideoMediaMatch = url.pathname.match(/^\/api\/long-video\/projects\/([^/]+)\/media\/([^/]+)$/);
     if (request.method === "GET" && longVideoMediaMatch) {
-      const project = requireOwnedRecord(context, getLongVideoProject(decodeURIComponent(longVideoMediaMatch[1]), historyOwnerUserId(context, url)), "制作记录");
+      const project = requireExistingRecord(getLongVideoProject(decodeURIComponent(longVideoMediaMatch[1]), sharedVideoHistoryOwnerUserId()), "制作记录");
       const mediaId = decodeURIComponent(longVideoMediaMatch[2]);
       const media = mediaId === "source"
         ? project.source
@@ -4169,7 +4170,7 @@ export async function handleApi(request, response) {
 
     if (request.method === "GET" && url.pathname === "/api/video-breakdown/knowledge") {
       return json(response, 200, {
-        entries: listKnowledgeEntries(historyOwnerUserId(context, url), {
+        entries: listKnowledgeEntries(sharedVideoHistoryOwnerUserId(), {
           status: url.searchParams.get("status") || null,
           limit: url.searchParams.get("limit") || 100,
         }).map(record => historyRecordView(context, record)),
@@ -4294,8 +4295,8 @@ export async function handleApi(request, response) {
       const id = url.pathname.split("/").pop();
       let media = webDataCollector.mediaForOwner(context.session.user.id, id)
         || xiaohongshuWebCollector.mediaForOwner(context.session.user.id, id);
-      const mediaRecords = collectorRecordsForMedia(id, historyOwnerUserId(context, url));
-      if (!media && context.session.user.role === "admin") {
+      const mediaRecords = collectorRecordsForMedia(id, sharedVideoHistoryOwnerUserId());
+      if (!media) {
         for (const record of mediaRecords) {
           media = webDataCollector.mediaForOwner(record.ownerUserId, id)
             || xiaohongshuWebCollector.mediaForOwner(record.ownerUserId, id);
@@ -4478,9 +4479,7 @@ export async function handleApi(request, response) {
       return sendImageReference(response, run, Number(parts[5]));
     }
     if (request.method === "GET" && url.pathname === "/api/video-runs") {
-      const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
-      const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
-      return json(response, 200, { runs: listVideoRuns(ownerUserId || null).map(publicVideoRun) });
+      return json(response, 200, { runs: listVideoRuns(sharedVideoHistoryOwnerUserId()).map(publicVideoRun).map(record => historyRecordView(context, record)) });
     }
     if (request.method === "GET" && url.pathname === "/api/audio-transcription-runs") {
       return json(response, 200, { runs: listAudioTranscriptionRuns(historyOwnerUserId(context, url)).map(publicAudioTranscriptionRun).map(record => historyRecordView(context, record)) });
@@ -4501,7 +4500,7 @@ export async function handleApi(request, response) {
     if (request.method === "GET" && url.pathname === "/api/digital-human-records") {
       const records = reconcileDigitalHumanStoryboards(
         context.session.user.id,
-        listDigitalHumanRecords(historyOwnerUserId(context, url)),
+        listDigitalHumanRecords(sharedVideoHistoryOwnerUserId()),
       );
       return json(response, 200, {
         records: records.map(publicDigitalHumanRecord).map(record => historyRecordView(context, record)),
@@ -4874,7 +4873,7 @@ export async function handleApi(request, response) {
     }
     if (request.method === "GET" && /^\/api\/digital-human-records\/[^/]+\/avatar$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").at(-2));
-      const record = requireOwnedRecord(context, getDigitalHumanRecord(id), "口播生产记录");
+      const record = requireExistingRecord(getDigitalHumanRecord(id), "口播生产记录");
       return sendLibraryMedia(request, response, {
         localFile: record.avatarLocalFile,
         mimeType: record.avatarMimeType,
@@ -5267,7 +5266,7 @@ export async function handleApi(request, response) {
         return sendVideoInput(request, response, run, Number(parts[5]));
       }
       const run = requireExistingRecord(getVideoRun(decodeURIComponent(url.pathname.split("/").pop())), "视频调用记录");
-      return json(response, 200, publicVideoRun(run));
+      return json(response, 200, historyRecordView(context, publicVideoRun(run)));
     }
     if (request.method === "POST" && url.pathname === "/api/images/decompose") {
       let body = {};

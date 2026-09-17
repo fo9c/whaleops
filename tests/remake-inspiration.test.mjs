@@ -36,9 +36,7 @@ test('inspiration copies are authenticated, independent and expose only the sele
     return { ...device, 'content-type': 'application/json', 'x-session-token': account.sessionToken };
   };
   const adminHeaders = await login({ admin: true, password: 'inspiration-test-password' });
-  const created = await fetch(`${base}/api/admin/users`, { method: 'POST', headers: adminHeaders, body: JSON.stringify({ username: 'inspiration-member', password: 'member-pass' }) });
-  assert.equal(created.status, 201);
-  const memberHeaders = await login({ username: 'inspiration-member', password: 'member-pass' });
+  const memberHeaders = await login({ password: 'jingyu123' });
   const request = (route, headers = memberHeaders) => fetch(`${base}${route}`, { headers });
   const route = '/api/one-click-remake/inspiration';
   assert.equal((await request(route, {})).status, 401);
@@ -56,7 +54,10 @@ test('inspiration copies are authenticated, independent and expose only the sele
   assert.deepEqual(publicResult.inspiration, publicRemakeInspiration(example));
   assert.deepEqual(Object.keys(publicResult.inspiration).sort(), ['id', 'resultUrl', 'sourceUrl', 'title']);
   assert.equal(JSON.stringify(publicResult).includes('private-production'), false);
-  assert.deepEqual((await (await request('/api/long-video/projects')).json()).projects, [], 'sample access never grants access to private histories');
+  const sharedProjects = (await (await request('/api/long-video/projects')).json()).projects;
+  assert.equal(sharedProjects.length, 1, 'video project history is shared with the workspace account');
+  assert.equal(sharedProjects[0].id, 'private-production');
+  assert.equal(sharedProjects[0].viewerReadOnly, true);
   assert.equal((await request('/api/long-video/projects/private-production/media/source')).status, 404, 'private project inputs remain inaccessible');
   for (const [role, bytes] of [['source', 'original-video-bytes'], ['result', 'generated-video-bytes']]) {
     const mediaUrl = publicResult.inspiration[`${role}Url`];
