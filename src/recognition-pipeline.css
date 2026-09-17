@@ -17,6 +17,7 @@
 .recognition-pipeline-detail { color: #8993a0; font-size: 12px; font-weight: 400; line-height: 18px; }
 .recognition-pipeline-step:is([data-state="active"], [data-state="done"]) .recognition-pipeline-marker { color: #fff; background: var(--brand-600); border-color: var(--brand-600); }
 .recognition-pipeline-step[data-state="active"] .recognition-pipeline-title { color: var(--brand-600); }
+.recognition-pipeline-step[data-state="failed"] .recognition-pipeline-marker { color: #9c6421; background: #fff9ed; border-color: #ead9bd; }
 .recognition-pipeline-spinner { animation: recognition-pipeline-spin .85s linear infinite; transform-origin: center; }
 @keyframes recognition-pipeline-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .recognition-pipeline-spinner { animation: none; } }

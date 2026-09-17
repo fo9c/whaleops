@@ -5,25 +5,12 @@ import { estimateCreditCost, useCreditPricing } from "./credit-preview.jsx";
 import { formatTimelineTime, selectTimelineAsrModel, shotAnalysisCallCount } from "./shot-timeline.js";
 import { recognizeSourceVideo } from "./shot-recognition.js";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
-import { RecognitionPipeline } from "./RecognitionPipeline.jsx";
+import { ShotRecognitionProgress } from "./ShotRecognitionProgress.jsx";
+import { useShotRecognitionProgress } from "./useShotRecognitionProgress.js";
+import { recognitionDisplayStage, SHOT_RECOGNITION_LABELS } from "./shot-recognition-progress.js";
 import "./shot-timeline.css";
 
 const MAX_BYTES = 150 * 1024 * 1024;
-const PIPELINE = [
-  ["scanning", "真实镜头检测", "逐次比较相邻画面变化"],
-  ["keyframes", "逐镜关键帧", "每个镜头至少提取 1 张代表画面"],
-  ["transcribing", "时间码语音", "保留原话，不平均分配无时间码全文"],
-  ["analyzing", "视觉与 OCR", "人物、商品、动作、场景、构图、字幕"],
-  ["synthesizing", "大片段提示词", "按语义合并为 3–5 个主要片段"],
-];
-
-const STEP_LABELS = {
-  scanning: "扫描画面变化，定位真实切镜点",
-  keyframes: "为每个镜头提取代表画面",
-  transcribing: "等待带时间码的语音识别",
-  analyzing: "分批识别人、商品、动作、场景与画面文字",
-  synthesizing: "合并大片段并生成仿制提示词",
-};
 
 function sumCost(pricing, duration, providerCalls) {
   const audio = estimateCreditCost(pricing, "model.audio.transcribe", { durationMs: duration * 1000 }).points;
@@ -44,7 +31,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
   const [provider, setProvider] = useState(null);
   const [asrModel, setAsrModel] = useState("qwen-audio-3.0-asr-flash-filetrans");
   const [status, setStatus] = useState("idle");
-  const [progress, setProgress] = useState(0);
+  const recognitionProgress = useShotRecognitionProgress();
   const [shots, setShots] = useState([]);
   const [fullTranscript, setFullTranscript] = useState("");
   const [scanRate, setScanRate] = useState(0);
@@ -85,7 +72,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
     setDimensions({ width: 0, height: 0 });
     setShots([]);
     setFullTranscript("");
-    setProgress(0);
+    recognitionProgress.reset();
     setStatus("idle");
     setWarning("");
     setResult(null);
@@ -101,7 +88,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
     runController.current = controller;
     const valid = () => runToken.current === token;
     setStatus("scanning");
-    setProgress(0);
+    recognitionProgress.start({ duration, providerCalls: expectedCalls });
     setShots([]);
     setFullTranscript("");
     setWarning("");
@@ -116,7 +103,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
         asrModel,
         valid,
         signal: controller.signal,
-        onProgress: (stage, value) => { if (valid()) { setStatus(stage); setProgress(value); } },
+        onProgress: (stage, value) => { if (valid()) { setStatus(stage); recognitionProgress.report(stage, value); } },
         onEvidence: evidence => {
           if (!valid()) return;
           setShots(evidence.shots);
@@ -130,10 +117,12 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
       setResult(analysis);
       setPrompt(analysis.replicaPrompt || "");
       setStatus("completed");
+      recognitionProgress.complete();
       notify?.(`已识别 ${aligned.length} 个镜头，并合并为 ${analysis.sections?.length || 0} 个大片段`);
     } catch (error) {
       if (!valid()) return;
       setStatus("failed");
+      recognitionProgress.fail();
       setWarning(error.message || "视频提示词识别失败");
     } finally {
       if (runController.current === controller) runController.current = null;
@@ -147,7 +136,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
   };
 
   const busy = !["idle", "completed", "failed"].includes(status);
-  const completedStepCount = status === "completed" ? PIPELINE.length : Math.max(0, PIPELINE.findIndex(([key]) => key === status));
+  const stageLabel = SHOT_RECOGNITION_LABELS[recognitionDisplayStage(status)] || "正在识别";
   return <section className="shot-test-workspace video-business-workspace">
     <div className="shot-test-create-column">
       <VideoWorkspaceHeading as="header" intro icon={Video} title="视频提示词拆解" description="上传原视频，识别镜头与口播并生成提示词"/>
@@ -162,14 +151,14 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
           <div><span><FileVideo2/><p><b title={file.name}>{file.name}</b><small>{duration ? `${duration.toFixed(2)} 秒 · ${dimensions.width}×${dimensions.height}` : "正在读取视频"}</small></p></span><button type="button" title="更换视频" onClick={() => inputRef.current?.click()}><X/></button></div>
         </div>}
 
-        <RecognitionPipeline steps={PIPELINE} activeStep={status} completedSteps={PIPELINE.slice(0, completedStepCount).map(([key]) => key)} progress={progress}/>
+        <ShotRecognitionProgress state={recognitionProgress.state}/>
 
         {!provider?.hasApiKey && <button type="button" className="shot-provider-warning" onClick={openSettings}><AudioLines/><span><b>需要先配置模型服务</b><small>该功能会真实调用 ASR 与多模态文本模型</small></span></button>}
         {warning && <div className="shot-warning"><AlertTriangle/>{warning}</div>}
       </div>
       <div className="shot-submit-area">
         <div><span>本次预计</span><b>{estimatedCost.total.toFixed(2)} 积分</b><small>{shots.length ? `${shots.length} 帧 · ${expectedCalls} 次模型调用` : "镜头检测后按实际帧数结算"}</small></div>
-        <button type="button" className="shot-recognize" disabled={!file || !duration || busy || !provider?.hasApiKey} onClick={recognize}>{busy ? <LoaderCircle className="shot-spinner"/> : <ScanLine/>}<span><b>{busy ? STEP_LABELS[status] || "正在识别" : result ? "重新识别" : "识别并生成提示词"}</b><small>{busy ? "请保持当前页面打开" : "真实模型调用，会消耗积分"}</small></span></button>
+        <button type="button" className="shot-recognize" disabled={!file || !duration || busy || !provider?.hasApiKey} onClick={recognize}>{busy ? <LoaderCircle className="shot-spinner"/> : <ScanLine/>}<span><b>{busy ? stageLabel : result ? "重新识别" : "识别并生成提示词"}</b><small>{busy ? "请保持当前页面打开" : "真实模型调用，会消耗积分"}</small></span></button>
       </div>
     </article>
     </div>
@@ -177,7 +166,7 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
     <article className="shot-test-output">
       <header><div><span><Sparkles/></span><div><h2>仿制提示词</h2><p>{result ? `${result.frameCount} 个镜头证据 · ${result.sections.length} 个大片段` : "等待完整识别结果"}</p></div></div><button type="button" disabled={!prompt} onClick={copyPrompt}><Clipboard/>复制完整提示词</button></header>
       <div className="shot-result-scroll">
-        {!result ? <div className="shot-empty"><span><Images/></span><h3>{busy ? STEP_LABELS[status] : status === "failed" ? "本次识别没有完成" : "上传视频后开始识别"}</h3><p>{busy ? "镜头检测与语音识别先并行执行，再逐镜分析画面，最后生成大片段提示词。" : "结果将同时包含原片概括、大片段时间线、逐镜证据和可直接复制的仿制提示词。"}</p></div> : <>
+        {!result ? <div className="shot-empty"><span><Images/></span><h3>{busy ? stageLabel : status === "failed" ? "本次识别没有完成" : "上传视频后开始识别"}</h3><p>{busy ? "正在理解视频画面与文案，完成后会在这里展示仿制提示词。" : "结果将包含原片概括、片段时间线、关键画面和可直接复制的仿制提示词。"}</p></div> : <>
           <section className="shot-summary"><header><Layers3/><b>原片结构</b></header><p>{result.summary || "模型未返回结构概括"}</p></section>
           <section className="shot-sections"><header><div><h3>大片段时间线</h3><p>秒数由系统根据真实镜头边界映射</p></div><span>{result.sections.length} 段</span></header>
             {result.sections.map((section, index) => <article key={section.id}><header><i>{String(index + 1).padStart(2, "0")}</i><div><b>{section.title}</b><small>{formatTimelineTime(section.start)} — {formatTimelineTime(section.end)} · {section.shotIds.length} 个镜头</small></div></header><dl><div><dt>画面与动作</dt><dd>{section.visual || "未得到可靠画面描述"}</dd></div><div><dt>原始口播</dt><dd>{section.spokenText || "此片段没有可对齐的口播证据"}</dd></div>{section.onScreenText?.length > 0 && <div><dt>画面文字</dt><dd>{section.onScreenText.join(" ｜ ")}</dd></div>}<div><dt>分段提示词</dt><dd>{section.prompt || "—"}</dd></div></dl></article>)}

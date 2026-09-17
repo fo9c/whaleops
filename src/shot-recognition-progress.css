@@ -1,0 +1,10 @@
+.shot-progress-summary { margin: 12px 0 7px; display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #697381; font-size: 12px; line-height: 1.5; }
+.shot-progress-summary b { color: var(--brand-600); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.shot-progress-track { height: 5px; overflow: hidden; background: #e9edf3; border-radius: 999px; }
+.shot-progress-track > span { position: relative; display: block; height: 100%; overflow: hidden; background: var(--brand-600); border-radius: inherit; transition: width .3s linear; }
+.shot-recognition-progress[data-status="running"] .shot-progress-track > span::after { position: absolute; inset: 0; background: linear-gradient(100deg, transparent, rgba(255,255,255,.38), transparent); content: ""; animation: shot-progress-sheen 2s ease-in-out infinite; }
+.shot-progress-hint { margin: 8px 0 0; color: #8993a0; font-size: 12px; line-height: 1.55; }
+.shot-recognition-progress[data-status="failed"] .shot-progress-summary b { color: #9c6421; }
+.shot-recognition-progress[data-status="failed"] .shot-progress-track > span { background: #b78138; }
+@keyframes shot-progress-sheen { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .shot-progress-track > span { transition: none; } .shot-recognition-progress[data-status="running"] .shot-progress-track > span::after { animation: none; } }

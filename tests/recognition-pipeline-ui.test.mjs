@@ -16,11 +16,9 @@ const executablePath = [process.env.JINGYU_TEST_BROWSER,
 ].filter(Boolean).find(candidate => fs.existsSync(candidate));
 
 const shotSteps = [
-  ['scanning', '真实镜头检测', '逐次比较相邻画面变化'],
-  ['keyframes', '逐镜关键帧', '每个镜头至少提取 1 张代表画面'],
-  ['transcribing', '时间码语音', '保留原话，不平均分配无时间码全文'],
-  ['analyzing', '视觉与 OCR', '人物、商品、动作、场景、构图、字幕'],
-  ['synthesizing', '大片段提示词', '按语义合并为 3–5 个主要片段'],
+  ['local', '本地处理', '准备视频并提取关键画面'],
+  ['speech', '文案识别', '识别口播，保留原片表达'],
+  ['analysis', '画面分析与提示词整理', '理解视频内容，生成可复用的仿制提示词'],
 ];
 const remakeSteps = [
   ['scanning', '检测镜头变化', '根据真实切镜定位内容画面'],
@@ -35,12 +33,51 @@ import { createRoot } from 'react-dom/client';
 import { RecognitionPipeline } from '/src/RecognitionPipeline.jsx';
 import '/src/styles.css';
 import '/src/video-workspace.css';
-const steps = ${JSON.stringify(shotSteps)};
+const steps = ${JSON.stringify(remakeSteps)};
 function Fixture() {
   const [phase, setPhase] = useState('idle');
   return <main className="video-business-workspace" style={{width:'min(360px, calc(100vw - 40px))',margin:'20px auto'}}>
     <div style={{display:'flex',gap:8}}><button onClick={() => setPhase('idle')}>空闲状态</button><button onClick={() => setPhase('mixed')}>部分完成</button><button onClick={() => setPhase('done')}>全部完成</button></div>
     <RecognitionPipeline steps={steps} activeStep={phase === 'mixed' ? 'transcribing' : ''} completedSteps={phase === 'done' ? steps.map(step => step[0]) : phase === 'mixed' ? ['scanning','keyframes','transcribing'] : []} progress={37}/>
+  </main>;
+}
+createRoot(document.getElementById('fixture')).render(<Fixture/>);
+`;
+const progressFixtureModule = `
+import React, { useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { ShotRecognitionProgress } from '/src/ShotRecognitionProgress.jsx';
+import { useShotRecognitionProgress } from '/src/useShotRecognitionProgress.js';
+import '/src/styles.css';
+import '/src/video-workspace.css';
+let now = 1000, nextId = 1;
+const intervals = new Map();
+Object.defineProperty(performance, 'now', { configurable: true, value: () => now });
+window.setInterval = (callback, delay) => { const id = nextId++; intervals.set(id, {callback, delay, next: now + delay}); return id; };
+window.clearInterval = id => intervals.delete(id);
+window.__shotClock = {
+  advance(ms) {
+    const end = now + ms;
+    while (intervals.size) {
+      const next = Math.min(...[...intervals.values()].map(timer => timer.next));
+      if (next > end) break;
+      now = next;
+      for (const timer of [...intervals.values()]) if (timer.next === next) { timer.next += timer.delay; timer.callback(); }
+    }
+    now = end;
+  },
+  active: () => intervals.size,
+};
+function ProgressFixture() {
+  const progress = useShotRecognitionProgress();
+  window.__shotProgress = progress;
+  return <><ShotRecognitionProgress state={progress.state}/><output data-test="state">{JSON.stringify(progress.state)}</output></>;
+}
+function Fixture() {
+  const [mounted, setMounted] = useState(true);
+  return <main className="video-business-workspace" style={{width:'min(360px, calc(100vw - 40px))',margin:'20px auto'}}>
+    <button onClick={() => setMounted(value => !value)}>挂载切换</button>
+    {mounted && <ProgressFixture/>}
   </main>;
 }
 createRoot(document.getElementById('fixture')).render(<Fixture/>);
@@ -97,12 +134,12 @@ async function pipelineLayout(page, selector) {
   });
 }
 
-function verifyPipeline(actual, expected, width) {
-  assert.match(actual.headerText, /识别链路/);
-  assert.match(actual.headerText, /不是平均切分/);
+function verifyPipeline(actual, expected, width, friendly = false) {
+  assert.match(actual.headerText, friendly ? /识别流程/ : /识别链路/);
+  assert.match(actual.headerText, friendly ? /3 个步骤/ : /不是平均切分/);
   assert.equal(actual.headerFont, '15px');
   assert.equal(actual.listTag, 'OL');
-  assert.deepEqual(actual.stepTags, ['LI', 'LI', 'LI', 'LI', 'LI']);
+  assert.deepEqual(actual.stepTags, expected.map(() => 'LI'));
   assert.deepEqual(actual.border, [0, 0, 0, 0], 'pipeline itself has no enclosing frame');
   assert.equal(actual.background, 'rgba(0, 0, 0, 0)');
   assert.equal(actual.backgroundImage, 'none');
@@ -142,13 +179,13 @@ test('shared recognition pipeline stays unframed, readable and state-correct in 
   });
   vite = await createServer({ root, configFile: false, cacheDir: path.join(scratch, '.vite'),
     plugins: [react(), { name: 'isolated-recognition-pipeline-fixture',
-      resolveId(id) { if (id === '/__recognition-fixture.jsx') return id; },
-      load(id) { if (id === '/__recognition-fixture.jsx') return fixtureModule; },
+      resolveId(id) { if (['/__recognition-fixture.jsx', '/__shot-progress-fixture.jsx'].includes(id)) return id; },
+      load(id) { if (id === '/__recognition-fixture.jsx') return fixtureModule; if (id === '/__shot-progress-fixture.jsx') return progressFixtureModule; },
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
           const route = new URL(req.url, 'http://localhost').pathname;
-          if (route === '/__recognition-fixture.html') {
-            void server.transformIndexHtml(route, '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="fixture"></div><script type="module" src="/__recognition-fixture.jsx"></script></body></html>').then(html => { res.setHeader('content-type', 'text/html'); res.end(html); }).catch(next);
+          if (['/__recognition-fixture.html', '/__shot-progress-fixture.html'].includes(route)) {
+            void server.transformIndexHtml(route, `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="fixture"></div><script type="module" src="${route.replace('.html', '.jsx')}"></script></body></html>`).then(html => { res.setHeader('content-type', 'text/html'); res.end(html); }).catch(next);
             return;
           }
           if (!route.startsWith('/api/')) return next();
@@ -191,7 +228,7 @@ test('shared recognition pipeline stays unframed, readable and state-correct in 
       const actual = await pipelineLayout(page, workflow.selector);
       evidence.push({ width, workflow: workflow.name, ...actual });
       measurements.push(actual);
-      verifyPipeline(actual, workflow.steps, width);
+      verifyPipeline(actual, workflow.steps, width, workflow.name === 'shot');
       if (process.env.JINGYU_TEST_ARTIFACT_DIR) {
         fs.mkdirSync(process.env.JINGYU_TEST_ARTIFACT_DIR, { recursive: true });
         await (await page.$(workflow.selector)).screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, `recognition-pipeline-${workflow.name}-${width}.png`) });
@@ -208,15 +245,15 @@ test('shared recognition pipeline stays unframed, readable and state-correct in 
   await page.goto(`${origin}/__recognition-fixture.html`, { waitUntil: 'networkidle0' });
   await page.waitForSelector('.recognition-pipeline');
   await settle(page);
-  verifyPipeline(await pipelineLayout(page, '.recognition-pipeline'), shotSteps, 620);
+  verifyPipeline(await pipelineLayout(page, '.recognition-pipeline'), remakeSteps, 620);
   await page.$$eval('button', nodes => nodes.find(node => node.textContent === '部分完成').click());
   let states = await pipelineLayout(page, '.recognition-pipeline');
   assert.deepEqual(states.steps.map(step => step.state), ['done', 'done', 'active', 'idle', 'idle']);
   assert.deepEqual(states.steps.map(step => step.current), [null, null, 'step', null, null]);
   assert.deepEqual(states.steps.map(step => step.hasCheck), [true, true, false, false, false]);
   assert.deepEqual(states.steps.map(step => step.hasSpinner), [false, false, true, false, false]);
-  assert.equal(states.steps[2].detail, `${shotSteps[2][2]} · 37%`, 'only the active row displays progress');
-  assert.equal(states.steps[0].detail, shotSteps[0][2]);
+  assert.equal(states.steps[2].detail, `${remakeSteps[2][2]} · 37%`, 'only the active row displays progress');
+  assert.equal(states.steps[0].detail, remakeSteps[0][2]);
   assert.equal(states.steps[2].markerText, '', 'active has spinner instead of stale step number');
   if (process.env.JINGYU_TEST_ARTIFACT_DIR) await (await page.$('.recognition-pipeline')).screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, 'recognition-pipeline-active.png') });
   await page.$$eval('button', nodes => nodes.find(node => node.textContent === '全部完成').click());
@@ -225,7 +262,108 @@ test('shared recognition pipeline stays unframed, readable and state-correct in 
   assert.ok(states.steps.every(step => step.hasCheck && !step.hasSpinner && step.current === null));
   assert.ok(states.steps.every(step => !step.detail.includes('%')), 'completed steps do not retain a live progress percentage');
   await page.$$eval('button', nodes => nodes.find(node => node.textContent === '空闲状态').click());
-  verifyPipeline(await pipelineLayout(page, '.recognition-pipeline'), shotSteps, 620);
+  verifyPipeline(await pipelineLayout(page, '.recognition-pipeline'), remakeSteps, 620);
+
+  // Isolate the estimate hook from all models and APIs. The manual clock makes
+  // long-running, retry, completion and unmount behavior deterministic.
+  await page.goto(`${origin}/__shot-progress-fixture.html`, { waitUntil: 'networkidle0' });
+  await page.waitForSelector('[data-test="state"]');
+  const state = () => page.$eval('[data-test="state"]', node => JSON.parse(node.textContent));
+  const act = async (method, ...args) => {
+    await page.evaluate(({ method, args }) => window.__shotProgress[method](...args), { method, args });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  };
+  const advance = async ms => {
+    await page.evaluate(ms => window.__shotClock.advance(ms), ms);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  };
+  const timers = () => page.evaluate(() => window.__shotClock.active());
+  verifyPipeline(await pipelineLayout(page, '.recognition-pipeline'), shotSteps, 620, true);
+  assert.equal((await state()).percent, 0);
+  assert.equal(await timers(), 0);
+  await act('start', { duration: 30, providerCalls: 3 });
+  assert.equal(await timers(), 1);
+  await advance(6000);
+  assert.ok((await state()).percent > 0);
+  states = await pipelineLayout(page, '.recognition-pipeline');
+  assert.deepEqual(states.steps.map(step => step.state), ['active', 'idle', 'idle']);
+  assert.equal(states.steps[0].title, '本地处理中');
+  assert.ok(states.steps.every(step => !step.detail.includes('%')), 'friendly steps do not expose local percentages');
+  await act('report', 'keyframes', 100);
+  await advance(3000);
+  assert.ok((await state()).percent <= 24, 'local completion cannot overstate overall progress');
+  await act('report', 'transcribing', 100);
+  await advance(5000);
+  states = await pipelineLayout(page, '.recognition-pipeline');
+  assert.deepEqual(states.steps.map(step => step.state), ['done', 'active', 'idle']);
+  assert.equal(states.steps[1].title, '文案识别中');
+  assert.ok((await state()).percent <= 42 && (await state()).status === 'running', 'ASR 100 is not task completion');
+  await act('report', 'analyzing', 20);
+  await advance(150000);
+  const delayed = await state();
+  assert.ok(delayed.percent > 90 && delayed.percent < 98);
+  assert.equal(delayed.status, 'running');
+  assert.match(await page.$eval('.shot-progress-hint', node => node.textContent), /仍在处理中/);
+  assert.match(await page.$eval('[role="progressbar"]', node => node.getAttribute('aria-valuetext')), /预计.*不代表实际完成比例/);
+  const activeStyles = await page.$eval('.shot-progress-track > span', node => ({
+    transition: getComputedStyle(node).transitionDuration,
+    sheen: getComputedStyle(node, '::after').animationName,
+  }));
+  assert.equal(activeStyles.transition, '0.3s');
+  assert.equal(activeStyles.sheen, 'shot-progress-sheen');
+  await settle(page);
+  if (process.env.JINGYU_TEST_ARTIFACT_DIR) await (await page.$('.shot-recognition-progress')).screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, 'shot-recognition-estimate-delayed.png') });
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  const reducedStyles = await page.$eval('.shot-progress-track > span', node => ({ transition: getComputedStyle(node).transitionDuration, sheen: getComputedStyle(node, '::after').animationName, spinner: getComputedStyle(document.querySelector('.recognition-pipeline-spinner')).animationName }));
+  assert.ok(parseFloat(reducedStyles.transition) <= .00001, 'global reduced-motion contract permits only an imperceptible transition');
+  assert.equal(reducedStyles.sheen, 'none');
+  assert.equal(reducedStyles.spinner, 'none');
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
+  await act('fail');
+  const failed = await state();
+  assert.equal(failed.status, 'failed');
+  assert.equal(await timers(), 0);
+  await advance(60000);
+  assert.deepEqual(await state(), failed, 'failure stops animated progress');
+  states = await pipelineLayout(page, '.recognition-pipeline');
+  assert.deepEqual(states.steps.map(step => step.state), ['done', 'done', 'failed']);
+  assert.ok(states.steps.every(step => !step.hasSpinner), 'failure cannot leave a loading spinner');
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('jingyu.shot-recognition-timing.v1')), null, 'failed calls do not bias successful timing averages');
+  await settle(page);
+  if (process.env.JINGYU_TEST_ARTIFACT_DIR) await (await page.$('.shot-recognition-progress')).screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, 'shot-recognition-estimate-failed.png') });
+  await act('start', { duration: 30, providerCalls: 3 });
+  assert.equal((await state()).percent, 0, 'retry starts from zero');
+  assert.equal(await timers(), 1);
+  await advance(6000);
+  await act('reset');
+  assert.deepEqual(await state(), { status: 'idle', stage: '', percent: 0, sampleCount: 0 }, 'new-file reset clears display state');
+  assert.equal(await timers(), 0);
+  await act('report', 'synthesizing', 100);
+  await act('complete');
+  assert.equal((await state()).status, 'idle', 'late report/completion cannot revive a reset run');
+  await act('start', { duration: 30, providerCalls: 3 });
+  await advance(1000);
+  await act('start', { duration: 30, providerCalls: 3 });
+  assert.equal(await timers(), 1, 'repeated start does not leak timers');
+  await act('report', 'synthesizing', 100);
+  await advance(180000);
+  assert.ok((await state()).percent < 100);
+  await act('complete');
+  assert.equal((await state()).percent, 100, 'only explicit successful completion reaches 100');
+  assert.equal((await state()).status, 'completed');
+  assert.equal(await timers(), 0);
+  assert.equal(await page.$eval('[role="progressbar"]', node => node.getAttribute('aria-valuenow')), '100');
+  assert.equal((await page.evaluate(() => JSON.parse(sessionStorage.getItem('jingyu.shot-recognition-timing.v1')))).length, 1);
+  assert.ok((await pipelineLayout(page, '.recognition-pipeline')).steps.every(step => step.hasCheck && !step.hasSpinner));
+  await act('start', { duration: 30, providerCalls: 3 });
+  assert.equal((await state()).sampleCount, 1, 'future runs use bounded successful duration samples');
+  assert.match(await page.$eval('.shot-progress-hint', node => node.textContent), /参考近期处理耗时/);
+  await page.click('button');
+  assert.equal(await timers(), 0, 'unmount cleans up the interval');
+  await advance(60000);
+  assert.equal(await page.$('.shot-recognition-progress'), null);
+  await page.click('button');
+  assert.equal((await state()).status, 'idle', 'mounting a new workspace does not restore stale progress');
   assert.deepEqual(writes, [], 'navigation, layout and UI-state checks must not charge or save anything');
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, []);

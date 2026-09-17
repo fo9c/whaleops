@@ -29,3 +29,59 @@
   height: 0;
   display: none;
 }
+
+/* Hide only the main workspace/result rails, including the outer rail used by
+   single-column layouts. Keep overflow behavior and nested editor, menu,
+   dialog, code, table and long-text scrollbars unchanged. */
+.app-shell :is(
+  .main-shell,
+  .text-messages,
+  .audio-result-scroll,
+  .audio-history-strip > div,
+  .image-preview-surface,
+  .video-assets-surface,
+  .video-preview-surface,
+  .decompose-result-body > main,
+  .dh-records-scroll,
+  .dh-review-scroll,
+  .remake-result-scroll,
+  .replacement-inspiration,
+  .replacement-run-detail,
+  .shot-result-scroll,
+  .data-result-surface,
+  .data-records-rail,
+  .breakdown-result-scroll,
+  .asset-library-content,
+  .collection-library-content,
+  .settings-content-panel
+) {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.app-shell :is(
+  .main-shell,
+  .text-messages,
+  .audio-result-scroll,
+  .audio-history-strip > div,
+  .image-preview-surface,
+  .video-assets-surface,
+  .video-preview-surface,
+  .decompose-result-body > main,
+  .dh-records-scroll,
+  .dh-review-scroll,
+  .remake-result-scroll,
+  .replacement-inspiration,
+  .replacement-run-detail,
+  .shot-result-scroll,
+  .data-result-surface,
+  .data-records-rail,
+  .breakdown-result-scroll,
+  .asset-library-content,
+  .collection-library-content,
+  .settings-content-panel
+)::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}

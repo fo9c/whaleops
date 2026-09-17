@@ -15,7 +15,9 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 
 ## Durable product design decisions
 
-- 视频提示词拆解与一键做同款的“识别链路”复用 `RecognitionPipeline`：两处都使用无额外外框的纵向步骤列表，同一标题行、序号与连接线；区域标题 15px、步骤标题 14px、说明 12px、序号圆 26px，长说明自然换行。保留各页原有步骤文案和真实进度、完成状态映射，样式统一不改变识别、模型调用或历史只读流程。
+- 视频提示词拆解与一键做同款复用 `RecognitionPipeline`：两处都使用无额外外框的纵向步骤列表，同一标题行、序号与连接线；遵循统一语义字号与 26px 序号圆，长说明自然换行。视频提示词拆解面向用户呈现“本地处理 / 文案识别 / 画面分析与提示词整理”三个阶段，阶段随真实处理链路变化，不伪造后台分步完成；一键做同款保留自己的五步内容与状态。
+
+- 视频提示词拆解的整体百分比明确标注“预计进度”：先按视频时长和调用量估算，后续参考当前浏览器会话内最近成功任务的归一化平均耗时平滑推进，90% 后减慢、未完成最高 98%，仅真实成功后显示 100%。失败停止、换文件或重试归零、卸载清理计时，遵守减少动态效果设置；仅保存匿名耗时样本，不保存内容或冒充模型真实进度，不改变实际识别、计费或任务完成逻辑。
 
 - 文本模型调用、图像生成、视频生成通过 `model-tool-workspace.css` 和 `ModelResultHeader` 共用分栏和右侧记录标题栏：桌面左栏 430px，窄桌面 380px，900px 及以下统一单列，栏间距 14px。右侧标题分别为“对话记录 / 图像记录 / 视频记录”，字体、内边距、标题栏高度与响应式规则一致；窄结果区操作可只保留带可访问名称的图标。保留各自内容、记录、内部滚动、参数和提交逻辑，不改动其他业务工具的布局。
 
@@ -86,7 +88,7 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 - 视频内容替换的要求输入区不再提供手动“AI 优化提示词”按钮，显示不可点击的“已启用 AI 优化”状态；实际提交继续由固定模板自动整理替换边界、素材职责、音频与无字幕约束，不因状态文案额外发起文本模型调用或增加积分消耗。
 
 - Keep one stable product shell across all current and future tools: global sidebar, page header, task-status pattern, typography, color, spacing, radii, and control language stay consistent.
-- 全站功能页采用统一的语义排版层级，但统一不等于所有文字同号：页面标题、功能标题、正文、小标题/控件、简介和元数据必须保留清晰主次；技术参数名、参数提示与输入值使用更紧凑的独立层级，避免长字段挤压换行。各功能左侧输入工作区保留滚轮和触控滚动，但隐藏可见滚动条；右侧结果、弹层、下拉菜单和长文本内部滚动条不随之隐藏。
+- 全站功能页采用统一的语义排版层级，但统一不等于所有文字同号：页面标题、功能标题、正文、小标题/控件、简介和元数据必须保留清晰主次；技术参数名、参数提示与输入值使用更紧凑的独立层级，避免长字段挤压换行。各功能左侧输入、右侧主结果与外层工作区隐藏可见滚动条，保留滚轮、触控与键盘滚动，不改用 overflow:hidden 截断内容；弹层、下拉菜单、编辑框和代码/表格等内部滚动条不随之隐藏。
 - Individual tools replace only the functional workspace: their inputs, settings, preview, timeline, and result states may differ without redesigning the entire application.
 - Use selected direction 3 as the visual source of truth: cold white and silver surfaces, near-black typography and primary actions, restrained cobalt-blue selection states, sparse borders, compact professional density, and no decorative purple AI gradients.
 - This is an internal employee production tool, not a chatbot or consumer inspiration gallery. Prioritize selection, input, upload, task status, preview, and output.
