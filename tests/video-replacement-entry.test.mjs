@@ -102,6 +102,28 @@ test('replacement entry shows inspiration without discarding drafts or polling t
   assert.match(await page.$eval('.replacement-inspiration-overview', node => node.textContent), /场景原视频.*场景替换素材.*场景模仿视频/s);
   assert.equal(await page.$eval('.replacement-ai-enabled', node => node.textContent.trim()), '已启用 AI 优化');
   assert.equal(await page.$$eval('.replacement-instruction-actions button', nodes => nodes.length), 0);
+  assert.ok(await page.$('.replacement-instruction-card .prompt-editor'), '替换要求复用视频生成的提示词编辑器');
+  for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
+    await page.setViewport(viewport);
+    const promptLayout = await page.$eval('.replacement-instruction-card', card => {
+      const editor = card.querySelector('.prompt-editor');
+      const input = card.querySelector('.prompt-editor-inline');
+      const footer = card.querySelector('.prompt-editor-footer');
+      const contentRight = card.getBoundingClientRect().right - parseFloat(getComputedStyle(card).paddingRight);
+      return {
+        editorWidth: editor.getBoundingClientRect().width,
+        inputWidth: input.getBoundingClientRect().width,
+        footerWidth: footer.getBoundingClientRect().width,
+        rightOverflow: Math.max(input.getBoundingClientRect().right, footer.getBoundingClientRect().right) - contentRight,
+        horizontalScroll: editor.scrollWidth - editor.clientWidth,
+        boxSizing: getComputedStyle(input).boxSizing,
+      };
+    });
+    assert.ok(Math.abs(promptLayout.editorWidth - promptLayout.inputWidth) <= 1 && Math.abs(promptLayout.editorWidth - promptLayout.footerWidth) <= 1, `替换提示词输入与底栏在 ${viewport.width}px 保持同宽`);
+    assert.ok(promptLayout.rightOverflow <= 1 && promptLayout.horizontalScroll <= 1, `替换提示词在 ${viewport.width}px 不溢出卡片`);
+    assert.equal(promptLayout.boxSizing, 'border-box');
+  }
+  await page.setViewport({ width: 1440, height: 1000 });
   for (const ratio of ['3:4', '9:16', '16:9', '4:3', '1:1']) {
     await page.click('.replacement-preset-field [aria-label="画面比例"]');
     await page.evaluate(ratio => [...document.querySelectorAll('.replacement-preset-menu button')].find(n => n.querySelector('b')?.textContent === ratio).click(), ratio);

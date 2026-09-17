@@ -163,9 +163,9 @@ function AnalysisResult({ result, notify }) {
     <div className="decompose-report-grid">{sections.map(([key, title]) => <section className="decompose-report-card" key={key}><header><h3>{title}</h3></header><p>{Array.isArray(result.analysis[key]) ? result.analysis[key].join("；") : result.analysis[key]}</p></section>)}</div>
     <section className="decompose-prompt-card">
       <header><div><ImageIcon/><span><small>可用于生成</small><h3>完整提示词</h3></span></div><CopyButton value={result.prompt} notify={notify}/></header>
-      <p>{result.prompt}</p>
+      <p className="prompt-content-surface">{result.prompt}</p>
     </section>
-    {result.negativePrompt && <section className="decompose-report-card decompose-negative"><header><h3>负面提示词</h3><CopyButton value={result.negativePrompt} notify={notify}/></header><p>{result.negativePrompt}</p></section>}
+    {result.negativePrompt && <section className="decompose-report-card decompose-negative"><header><h3>负面提示词</h3><CopyButton value={result.negativePrompt} notify={notify}/></header><p className="prompt-content-surface">{result.negativePrompt}</p></section>}
     <section className="decompose-evidence">
       <b>信息可信度说明</b>
       <span><i className="verified"/> 文件尺寸、格式和分段位置来自本地读取</span>

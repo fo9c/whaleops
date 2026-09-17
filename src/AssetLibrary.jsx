@@ -240,7 +240,7 @@ export function AssetDetail({ asset, run, onClose, onDelete, onRecreate, onAddTo
         <header><div><h2>{asset.kind === "video" ? "视频生成详情" : "图像生成详情"}</h2><p>{asset.model} · {formatTime(asset.createdAt)}</p></div><button type="button" className="asset-detail-close" aria-label="关闭详情" onClick={onClose}><X/></button></header>
         <section className="asset-prompt-card">
           <header><span>核心提示词</span><button type="button" className={copied ? "copied" : ""} onClick={copyPrompt}>{copied ? <Check/> : <Copy/>}{copied ? "已复制" : "复制"}</button></header>
-          <p>{prompt}</p>
+          <p className="prompt-content-surface">{prompt}</p>
         </section>
         {referenceMedia.length > 0 && <section className="asset-reference-card">
           <header><span>{asset.kind === "video" ? "参考素材" : "参考图像"}</span><small>{referenceMedia.length} 项 · 本次调用输入</small></header>

@@ -75,11 +75,7 @@
 .replacement-output-card:has([aria-expanded="true"]) { z-index: 20; }
 .replacement-options label > span { color: #858f9c; font-size: var(--video-caption-size, 12px); }
 .replacement-options select { width: 100%; color: #45515f; background: transparent; border: 0; outline: 0; font-size: var(--video-caption-size, 12px); }
-.replacement-instruction-card textarea { width: 100%; min-height: 86px; margin-top: 9px; padding: 9px 10px; resize: vertical; color: #3f4854; background: #fbfcfe; border: 1px solid #dfe4eb; border-radius: 7px; outline: 0; font: inherit; font-size: var(--video-caption-size, 12px); line-height: 1.55; }
-.replacement-instruction-card textarea:focus { border-color: #aebee7; box-shadow: 0 0 0 3px rgba(83,116,208,.08); }
-.replacement-instruction-card textarea::placeholder { color: #9aa3af; }
-.replacement-instruction-actions { min-height: 27px; margin-top: 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.replacement-instruction-actions > span { color: #9aa3af; font-size: var(--video-caption-size, 12px); }
+.replacement-instruction-card > .prompt-editor { margin-top: 9px; }
 .replacement-instruction-actions button, .replacement-analysis-footer button { min-height: 28px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; color: #4662aa; background: #f2f5ff; border: 1px solid #d4def6; border-radius: 6px; cursor: pointer; font-size: var(--video-caption-size, 12px); font-weight: 680; }
 .replacement-instruction-actions button:hover:not(:disabled), .replacement-analysis-footer button:hover { background: #e9efff; border-color: #bac9ee; }
 .replacement-instruction-actions button:disabled { opacity: .68; cursor: wait; }

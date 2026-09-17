@@ -1,9 +1,14 @@
-.prompt-editor { min-width: 0; }
+.prompt-editor {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
 .model-tool-workspace .text-input-card:has(> .prompt-editor) { padding-bottom: 6px; }
 .prompt-editor > textarea.prompt-editor-inline {
   display: block; width: 100%; max-width: 100%; box-sizing: border-box; resize: none;
   padding: 13px; color: var(--text, #262b32); background: #fafbfc; border: 1px solid #e3e7eb; border-radius: 8px;
-  font-family: inherit; font-size: 13px; line-height: 1.65; outline: none; overflow-wrap: anywhere;
+  font-family: inherit; font-size: var(--type-body, 14px); line-height: var(--type-body-leading, 1.7); outline: none; overflow-wrap: anywhere;
 }
 .prompt-editor > textarea.prompt-editor-inline:focus, .prompt-editor-expanded-input:focus { border-color: #a9baf5; box-shadow: 0 0 0 3px rgba(79,117,244,.08); background: #fff; }
 .prompt-editor-footer { min-width: 0; margin-top: 4px; display: flex; align-items: center; gap: 10px; }
@@ -30,6 +35,27 @@
 .prompt-editor-dialog > footer b { color: #7c8490; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .prompt-editor-done { min-height: 36px; padding: 7px 18px; color: #fff; background: var(--brand-600); border: 0; border-radius: 8px; font-family: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
 .prompt-editor-done:hover { background: var(--brand-700); }
+
+/* Read-only prompts keep the same full-width content surface as PromptEditor
+   without adding editing controls to archived records or generated results. */
+.prompt-content-surface {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 13px;
+  color: var(--text, #262b32);
+  background: #fafbfc;
+  border: 1px solid #e3e7eb;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: var(--type-body, 14px);
+  line-height: var(--type-body-leading, 1.7);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 @media (prefers-reduced-motion: reduce) {
   .prompt-editor-dialog[open], .prompt-editor-dialog[open]::backdrop { animation: none; }
 }

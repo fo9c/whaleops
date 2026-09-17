@@ -42,7 +42,7 @@ export function RemakeSavedEvidence({ project, stage, onPreview }) {
     <section className="remake-report-card"><header><ScanLine/><h3>原片识别结果</h3></header><p>{project.analysis?.summary || '这条记录未保存可展示的识别概括。'}</p></section>
     <TextCard title="原视频文案">{project.transcript}</TextCard>
     <section className="remake-report-card"><header><Layers3/><h3>原片关键帧</h3></header>{project.keyframeIds.length ? <div className="remake-saved-keyframes">{project.keyframeIds.map(id => { const item = project.materials.find(media => media.id === id); return <figure key={id}><SavedImage item={item} label={`${id}原片关键帧`} onPreview={onPreview}/><figcaption>{timeLabel(item?.time)}</figcaption></figure>; })}</div> : <p>这条记录未保存原片关键帧。</p>}</section>
-    <section className="remake-report-card remake-prompt"><header><FileText/><h3>识别后的仿制提示词</h3></header><pre>{project.basePrompt || '这条记录未保存识别提示词。'}</pre></section>
+    <section className="remake-report-card remake-prompt"><header><FileText/><h3>识别后的仿制提示词</h3></header><pre className="prompt-content-surface">{project.basePrompt || '这条记录未保存识别提示词。'}</pre></section>
   </div>;
   const frames = savedTurboFrames(project);
   const copyText = project.revision?.copyText ?? (project.changes.copy.enabled ? project.changes.copy.text : project.transcript);
@@ -51,6 +51,6 @@ export function RemakeSavedEvidence({ project, stage, onPreview }) {
     <section className="remake-report-card"><header><ImagePlus/><h3>已生成的目标分镜</h3></header><p>原片截图与本条记录保存的目标图对照，点击图片可放大查看。</p>{frames.length ? <div className="turbo-frames">{frames.map((frame, index) => <figure key={frame.id}><figcaption>{index + 1}. {frame.title} · {timeLabel(frame.time)}</figcaption><div className="turbo-comparison"><div><SavedImage item={frame.source} label={`历史原片分镜 ${index + 1}`} onPreview={onPreview}/><small>原片截图</small></div><div><SavedImage item={frame.target} label={`历史目标分镜 ${index + 1}`} onPreview={onPreview}/><small>{frame.target ? '已保存的目标图' : frame.status === 'completed' ? '目标图归档缺失' : '尚无已归档的目标图'}</small></div></div></figure>)}</div> : <p className="remake-note">这条记录未保存目标分镜，不会自动补生成。</p>}</section>
     {project.revision?.changeSummary?.length > 0 && <TextCard title="本次修改">{Array.isArray(project.revision.changeSummary) ? project.revision.changeSummary.join('；') : project.revision.changeSummary}</TextCard>}
     <TextCard title="修改后的口播文案">{copyText || '没有独立的口播文案，具体声音要求见下方已保存提示词。'}</TextCard>
-    <section className="remake-report-card remake-prompt"><header><FileText/><h3>修改后的提示词</h3></header><pre>{project.finalPrompt || '这条记录未保存修改后的提示词。'}</pre></section>
+    <section className="remake-report-card remake-prompt"><header><FileText/><h3>修改后的提示词</h3></header><pre className="prompt-content-surface">{project.finalPrompt || '这条记录未保存修改后的提示词。'}</pre></section>
   </div>;
 }
