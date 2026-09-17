@@ -83,9 +83,12 @@ async function snapshot(page) {
       control: box(node), header: box(node.querySelector('header')), slider: box(input),
       bubble: output ? { ...box(output), text: output.textContent, transition: getComputedStyle(output).transitionDuration, whiteSpace: getComputedStyle(output).whiteSpace, lineHeight: getComputedStyle(output).lineHeight } : null,
       value: Number(input.value), disabled: input.disabled,
+      min: input.min, max: input.max, ariaMin: input.getAttribute('aria-valuemin'), ariaMax: input.getAttribute('aria-valuemax'),
+      ariaText: input.getAttribute('aria-valuetext'), progress: parseFloat(input.style.getPropertyValue('--video-duration-progress')),
       readout: node.querySelector('.video-duration-readout')?.textContent,
       markers: [...node.querySelectorAll('.video-duration-markers small')].map(marker => ({
         ...box(marker), text: marker.textContent, visibility: getComputedStyle(marker).visibility, opacity: getComputedStyle(marker).opacity,
+        tick: box(marker.parentElement.querySelector('em')),
       })),
     };
   });
@@ -117,7 +120,10 @@ async function selectDurationMode(page, label) {
 }
 
 function verifyGeometry(actual, active, baseline) {
-  assert.deepEqual(actual.markers.map(marker => marker.text), ['5s', '10s', '15s', '20s', '25s', '30s']);
+  assert.equal(actual.min, '0', 'the visible scale starts at zero');
+  assert.equal(actual.max, '30', 'the visible scale remains 30 seconds');
+  assert.equal(actual.ariaMin, '2', 'assistive technology receives the actual selectable minimum');
+  assert.deepEqual(actual.markers.map(marker => marker.text), ['0s', '5s', '10s', '15s', '20s', '25s', '30s']);
   for (const marker of actual.markers) {
     assert.equal(marker.visibility, 'visible', `${marker.text} remains visible near the thumb`);
     assert.equal(Number(marker.opacity), 1);
@@ -133,7 +139,7 @@ function verifyGeometry(actual, active, baseline) {
   if (baseline) assert.ok(Math.abs(actual.control.height - baseline.control.height) < 0.5, 'showing or hiding the bubble never changes layout height');
 }
 
-test('video duration shows a temporary drag or keyboard bubble and preserves limits and stable compact layout', { skip: !executablePath, timeout: 90000 }, async context => {
+test('video duration uses a zero-to-30 scale with a two-second minimum, temporary bubble and audio row feedback', { skip: !executablePath, timeout: 90000 }, async context => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'jingyu-video-duration-ui-'));
   const errors = [], writes = [], blocked = [], unexpected = [], evidence = [];
   let browser, vite;
@@ -207,7 +213,6 @@ test('video duration shows a temporary drag or keyboard bubble and preserves lim
     await page.mouse.move(destination.x, destination.y, { steps: 6 });
     await visibleBubble(page, true);
     const dragged = await snapshot(page);
-    await capture('dragging');
     assert.equal(dragged.value, 11, 'the live bubble follows the actual unsnapped drag value');
     assert.match(dragged.bubble.text, /11/);
     verifyGeometry(dragged, true, baseline);
@@ -217,6 +222,89 @@ test('video duration shows a temporary drag or keyboard bubble and preserves lim
     assert.equal(released.value, 10, 'normal pointer release keeps the existing near-marker snap');
     assert.match(released.readout, /10\s*秒/);
     verifyGeometry(released, false, baseline);
+  });
+
+  await context.test('zero and one-second pointer positions always retain a two-second selectable minimum', async () => {
+    await reset();
+    const baseline = await snapshot(page);
+    for (const target of [0, 1, 0, 1]) {
+      const position = await sliderPoint(page, target);
+      await page.mouse.move(position.x, position.y);
+      await page.mouse.down();
+      await visibleBubble(page, true);
+      const active = await snapshot(page);
+      assert.equal(active.value, 2, `clicking ${target}s clamps the actual range value to 2s even when state is already 2`);
+      assert.match(active.readout, /^2\s*秒$/);
+      assert.match(active.ariaText, /^2\s*秒$/);
+      verifyGeometry(active, true, baseline);
+      await page.mouse.up();
+      await visibleBubble(page, false);
+      assert.equal((await snapshot(page)).value, 2, 'release cannot restore the invalid native range value');
+    }
+    await setByKeyboard(page, 5);
+    const start = await sliderPoint(page, 5);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    for (const target of [1, 0, 1, 0]) {
+      const position = await sliderPoint(page, target);
+      await page.mouse.move(position.x, position.y, { steps: 3 });
+      assert.equal((await snapshot(page)).value, 2, `dragging through ${target}s keeps the thumb at 2s`);
+    }
+    await page.mouse.up();
+    await visibleBubble(page, false);
+    assert.equal((await snapshot(page)).value, 2);
+    await page.focus(slider);
+    for (const key of ['Home', 'Home', 'ArrowLeft', 'ArrowLeft']) {
+      await page.keyboard.down(key);
+      await visibleBubble(page, true);
+      assert.equal((await snapshot(page)).value, 2, `${key} remains at 2s when already at the minimum`);
+      await page.keyboard.up(key);
+      await visibleBubble(page, false);
+    }
+  });
+
+  await context.test('five and fifteen seconds map to their positions on the zero-based scale', async () => {
+    await reset();
+    for (const value of [5, 15]) {
+      const position = await sliderPoint(page, value);
+      await page.mouse.move(position.x, position.y);
+      await page.mouse.down();
+      await visibleBubble(page, true);
+      const actual = await snapshot(page);
+      assert.equal(actual.value, value, `${value}s selects the corresponding linear position`);
+      assert.ok(Math.abs(actual.progress - value / 30 * 100) < 0.001, 'the filled track uses the zero-based progress');
+      const marker = actual.markers.find(entry => entry.text === `${value}s`);
+      assert.ok(Math.abs(marker.tick.x + marker.tick.width / 2 - position.x) < 1.5, 'the marker aligns with the native thumb center');
+      assert.ok(Math.abs(actual.bubble.x + actual.bubble.width / 2 - position.x) < 1.5, 'the bubble aligns with the chosen second');
+      await page.mouse.up();
+      await visibleBubble(page, false);
+      assert.equal((await snapshot(page)).value, value);
+    }
+  });
+
+  await context.test('generation audio changes the entire row between pale blue and white', async () => {
+    await reset();
+    const audioRow = '.video-basic-audio .image-toggle-parameter';
+    async function audioState() {
+      return page.$eval(audioRow, node => ({
+        checked: node.getAttribute('aria-checked'), enabled: node.parentElement.classList.contains('enabled'),
+        background: getComputedStyle(node).backgroundColor, border: getComputedStyle(node).borderTopColor,
+        switchOn: node.querySelector('i').classList.contains('on'), label: node.querySelector('code').textContent,
+      }));
+    }
+    assert.deepEqual(await audioState(), { checked: 'true', enabled: true, background: 'rgb(242, 245, 255)', border: 'rgb(206, 217, 245)', switchOn: true, label: '生成声音' });
+    await page.click(audioRow);
+    await settle(page);
+    const off = await audioState();
+    assert.equal(off.checked, 'false');
+    assert.equal(off.enabled, false);
+    assert.equal(off.switchOn, false);
+    assert.equal(off.background, 'rgb(255, 255, 255)', 'the whole disabled audio row is white');
+    assert.notEqual(off.border, 'rgb(206, 217, 245)', 'the inactive row loses its selected border');
+    await capture('audio-off');
+    await page.click(audioRow);
+    await settle(page);
+    assert.deepEqual(await audioState(), { checked: 'true', enabled: true, background: 'rgb(242, 245, 255)', border: 'rgb(206, 217, 245)', switchOn: true, label: '生成声音' });
   });
 
   await context.test('keyboard adjusts one second, cleans up on blur and ignores unrelated keys', async () => {
@@ -285,7 +373,6 @@ test('video duration shows a temporary drag or keyboard bubble and preserves lim
         const active = await snapshot(page);
         assert.equal(active.value, key === 'Home' ? 2 : 30);
         evidence.push({ width, key, ...active });
-        await capture(`${width}-${key.toLowerCase()}`);
         verifyGeometry(active, true, baseline);
         await page.keyboard.up(key);
         await visibleBubble(page, false);
@@ -308,6 +395,7 @@ test('video duration shows a temporary drag or keyboard bubble and preserves lim
     await visibleBubble(page, false);
     assert.equal((await snapshot(page)).value, 16, 'the non-marker maximum remains reachable with End');
     assert.equal(await page.$eval(slider, node => node.max), '30');
+    assert.equal(await page.$eval(slider, node => node.getAttribute('aria-valuemax')), '16');
     await page.keyboard.press('ArrowRight');
     assert.equal((await snapshot(page)).value, 16);
     const start = await sliderPoint(page, 16);

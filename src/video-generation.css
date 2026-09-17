@@ -197,7 +197,7 @@
 .video-duration-compact .video-duration-axis input::-webkit-slider-runnable-track { height: 6px; border: 0; }
 .video-duration-compact .video-duration-axis input::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -5px; border-width: 2px; box-shadow: 0 1px 4px rgba(31,48,86,.18); }
 .video-duration-compact .video-duration-axis input:hover:not(:disabled)::-webkit-slider-thumb { transform: none; }
-.video-duration-compact .video-duration-axis input:focus-visible { outline: 2px solid #a6b9ed; outline-offset: 2px; border-radius: 6px; }
+.video-duration-compact .video-duration-axis input:focus-visible { outline: 2px solid #a6b9ed; outline-offset: -4px; border-radius: 6px; }
 .video-duration-compact .video-duration-value { top: -20px; width: 44px; min-width: 44px; min-height: 20px; padding: 0 6px; border: 0; color: #fff; background: #354b79; border-radius: 5px; box-shadow: 0 2px 5px rgba(31,48,86,.12); font-size: 12px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; z-index: 6; opacity: 0; visibility: hidden; transform: translate(-50%,3px); transition: opacity .12s ease, transform .12s ease, visibility .12s; }
 .video-duration-compact .video-duration-value::after { width: 4px; height: 4px; bottom: -2px; background: #354b79; border: 0; }
 .video-duration-compact.adjusting .video-duration-value { opacity: 1; visibility: visible; transform: translate(-50%,0); }
@@ -228,7 +228,8 @@
 .video-choice-row button.active { color: #3456a7; background: #eef3ff; border-color: #aebeed; box-shadow: inset 0 0 0 1px rgba(77,109,203,.08); font-weight: 700; }
 .video-choice-row button:disabled { opacity: .36; cursor: not-allowed; }
 .video-basic-audio { margin-top: 9px; display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; align-items: stretch; }
-.video-basic-audio .image-toggle-parameter { cursor: pointer; text-align: left; }
+.video-basic-audio .image-toggle-parameter { cursor: pointer; text-align: left; background: #fff; }
+.video-basic-audio.enabled .image-toggle-parameter { background: #f2f5ff; border-color: #ced9f5; }
 .video-basic-audio .image-toggle-parameter > i { width: 34px; height: 20px; flex: 0 0 34px; padding: 2px; position: relative; background: #cfd4db; border-radius: 999px; transition: background .16s ease; }
 .video-basic-audio .image-toggle-parameter > i em { width: 16px; height: 16px; display: block; background: #fff; border-radius: 50%; box-shadow: 0 1px 3px rgba(21,27,36,.2); transition: transform .16s ease; }
 .video-basic-audio .image-toggle-parameter > i.on { background: var(--blue); }
