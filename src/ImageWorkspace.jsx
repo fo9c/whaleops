@@ -35,6 +35,7 @@ import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost } from "./credit-preview.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
 import { ModelResultHeader } from "./ModelResultHeader.jsx";
+import { InputCardHeading } from "./InputCardHeading.jsx";
 
 const GENERATED_IMAGE_DRAG_TYPE = "application/x-yingyan-generated-image";
 const IMAGE_PENDING_STORAGE_KEY = "yingyan.image.pending-generations";
@@ -891,7 +892,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       <div className="text-input-scroll" ref={inputScroll}>
         {inputStage === "basic" && <div className="text-stage-content" key="image-basic">
           <section className="text-input-card image-quick-settings-card" ref={presetMenuRoot}>
-            <div className="text-card-title"><span><Settings2/></span><div><b>常用输出</b></div></div>
+            <InputCardHeading icon={Settings2} title="常用输出"/>
             <div className="image-compact-presets">
               <div className="image-popover-field">
                 <button type="button" className="image-popover-trigger ratio-popover-trigger" aria-haspopup="menu" aria-expanded={presetMenu === "aspect"} onClick={() => setPresetMenu((current) => current === "aspect" ? null : "aspect")}><AspectRatioGlyph ratio={selectedAspect?.id || "custom"}/><span><i>图像比例</i><b>{selectedAspect ? `${selectedAspect.label} · ${selectedAspect.name}` : "自定义比例"}</b><small>{autoImageSize ? "根据提示词自动决定" : normalizedSize ? normalizedSize.replace("*", " × ") : "检查 size"}</small></span><ChevronDown/></button>
@@ -914,7 +915,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
           </section>
 
           <section className="text-input-card image-reference-card">
-            <div className="text-card-title"><span><Images/></span><div><b>参考图像</b></div></div>
+            <InputCardHeading icon={Images} title="参考图像"/>
             <div className="image-reference-source-tabs" role="group" aria-label="参考图来源">
               <button type="button" onClick={() => referenceInput.current?.click()}><UploadCloud/>本地上传</button>
               <button type="button" className={libraryPickerOpen ? "active" : ""} aria-haspopup="dialog" aria-expanded={libraryPickerOpen} onClick={() => setLibraryPickerOpen(true)}><FolderOpen/>从素材库选择<ChevronRight/></button>
@@ -928,14 +929,14 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
           </section>
 
           <section className="text-input-card prompt-card image-prompt-card">
-            <div className="text-card-title"><span><WandSparkles/></span><div><b>图像提示词</b></div></div>
+            <InputCardHeading icon={WandSparkles} title="图像提示词"/>
             <PromptEditor label="图像提示词" value={prompt} onChange={(event) => setPrompt(event.target.value)} onPaste={handleReferencePaste} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述希望生成的画面；也可以直接粘贴图片，自动加入参考图…" minHeight={164}/>
           </section>
         </div>}
 
         {inputStage === "advanced" && <div className="text-stage-content" key="image-advanced">
           <section className="text-input-card options-card developer-options image-options-card image-model-card" ref={modelMenuRoot}>
-            <div className="text-card-title"><span><Settings2/></span><div><b>模型与输出参数</b></div><button className="model-refresh-button" type="button" onClick={() => refreshImageModels()} aria-label="刷新图像模型目录">{modelsLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}</button></div>
+            <InputCardHeading icon={Settings2} title="模型与输出参数" actions={<button className="model-refresh-button" type="button" onClick={() => refreshImageModels()} aria-label="刷新图像模型目录">{modelsLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}</button>}/>
             <div className="image-popover-field image-model-selector">
               <span className="image-model-field-label"><b>图像模型</b><small>{imageModels.length} 个稳定型号</small></span>
               <button type="button" className="text-model-popover-trigger image-model-trigger" aria-haspopup="menu" aria-expanded={modelMenuOpen} onClick={() => setModelMenuOpen((open) => { if (!open) setModelGroupView(selectedModel.group === "compatibility" ? "compatibility" : "recommended"); return !open; })}><span><b>{selectedModel.name}<em>{selectedModel.badge}</em></b><small>{model}</small></span><ChevronDown/></button>
@@ -958,7 +959,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
           </section>
 
           <section className="text-input-card options-card developer-options image-options-card">
-            <div className="text-card-title"><span><Settings2/></span><div><b>生成控制</b></div></div>
+            <InputCardHeading icon={Settings2} title="生成控制"/>
             <label className="image-negative-field"><span><code>negative_prompt</code><small>可选 · 留空不发送</small></span><textarea value={negativePrompt} onChange={(event) => setNegativePrompt(event.target.value)} placeholder="不希望出现的画面内容"/></label>
             <div className="developer-parameter-grid image-main-parameters">
               <NumberParameter label="seed" value={seed} onChange={setSeed} min="0" max="2147483647" hint="可复现随机种子"/>
@@ -967,7 +968,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
           </section>
 
           <section className="text-input-card options-card developer-options image-options-card">
-            <div className="text-card-title"><span><Code2/></span><div><b>高级兼容参数</b></div></div>
+            <InputCardHeading icon={Code2} title="高级兼容参数"/>
             <div className="developer-parameter-grid">
               <label className="developer-parameter"><span><code>protocol</code><small>端点策略</small></span><select value={protocol} onChange={(event) => setProtocol(event.target.value)}><option value="auto">auto · 自动判断</option><option value="bailian-native">bailian-native</option><option value="openai-compatible">openai-compatible</option></select></label>
             </div>

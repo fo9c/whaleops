@@ -33,6 +33,7 @@ import { formatJsonResponse } from "./text-response-format.js";
 import { CreditCost } from "./credit-preview.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
 import { ModelResultHeader } from "./ModelResultHeader.jsx";
+import { InputCardHeading } from "./InputCardHeading.jsx";
 
 const FALLBACK_MODELS = [
   { id: "qwen3.8-flash", ownedBy: "system", capabilities: { chat: true, thinking: "optional", vision: false } },
@@ -436,7 +437,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
       <div className="text-input-scroll">
         {inputStage === "basic" && <div className="text-stage-content" key="basic">
           <section className="text-input-card upload-card">
-            <div className="text-card-title"><span><Paperclip/></span><b>参考素材</b></div>
+            <InputCardHeading icon={Paperclip} title="参考素材"/>
             <button
               type="button"
               className={`text-dropzone ${dragging ? "dragging" : ""}`}
@@ -458,7 +459,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
           </section>
 
           <section className="text-input-card prompt-card">
-            <div className="text-card-title"><span><MessageSquareText/></span><b>用户消息</b></div>
+            <InputCardHeading icon={MessageSquareText} title="用户消息"/>
             <PromptEditor
               label="用户消息"
               value={prompt}
@@ -476,7 +477,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
 
         {inputStage === "advanced" && <div className="text-stage-content" key="advanced">
           <section className="text-input-card options-card developer-options model-card curated-model-card" ref={modelMenuRoot}>
-            <div className="text-card-title"><span><Bot/></span><b>模型</b><button className="model-refresh-button" type="button" onClick={() => refreshModels()} aria-label="刷新模型目录">{modelsLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}</button></div>
+            <InputCardHeading icon={Bot} title="模型" actions={<button className="model-refresh-button" type="button" onClick={() => refreshModels()} aria-label="刷新模型目录">{modelsLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}</button>}/>
             <div className="text-model-selector">
               <span className="text-model-field-label"><b>精选模型</b><small>从 {models.length} 个目录型号中筛选</small></span>
               <button type="button" className="text-model-popover-trigger" aria-haspopup="menu" aria-expanded={modelMenuOpen} onClick={() => setModelMenuOpen((open) => !open)}>
@@ -501,12 +502,12 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
           </section>
 
           <section className="text-input-card system-card">
-            <div className="text-card-title"><span><ShieldCheck/></span><b>系统消息</b></div>
+            <InputCardHeading icon={ShieldCheck} title="系统消息"/>
             <PromptEditor label="系统消息" value={systemPrompt} onChange={(event) => setSystemPrompt(event.target.value)} placeholder="留空则不发送系统消息" minHeight={98} countLimit={4000}/>
           </section>
 
           <section className="text-input-card options-card developer-options">
-            <div className="text-card-title"><span><Settings2/></span><b>生成参数</b></div>
+            <InputCardHeading icon={Settings2} title="生成参数"/>
             <div className="developer-parameter-grid">
               <NumberParameter label="temperature" value={temperature} onChange={setTemperature} min="0" max="1.99" hint="0 ≤ x < 2"/>
               <NumberParameter label="top_p" value={topP} onChange={setTopP} min="0.01" max="1" hint="0 < x ≤ 1"/>
@@ -522,7 +523,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
           </section>
 
           <section className="text-input-card options-card developer-options">
-            <div className="text-card-title"><span><Code2/></span><b>高级兼容参数</b></div>
+            <InputCardHeading icon={Code2} title="高级兼容参数"/>
             <div className="developer-parameter-grid">
               <NumberParameter label="presence_penalty" value={presencePenalty} onChange={setPresencePenalty} min="-2" max="2" hint="部分 Qwen"/>
               <NumberParameter label="frequency_penalty" value={frequencyPenalty} onChange={setFrequencyPenalty} min="-2" max="2" hint="兼容扩展"/>
@@ -532,11 +533,11 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
             <label className="stop-field"><span><code>stop</code><small>逗号分隔，最多 4 个</small></span><input value={stop} onChange={(event) => setStop(event.target.value)} placeholder="END, ###"/></label>
           </section>
           <section className="text-input-card parameter-guide-card">
-            <div className="text-card-title"><span><CircleHelp/></span><b>调用规则</b></div>
+            <InputCardHeading icon={CircleHelp} title="调用规则"/>
             <div className="parameter-compatibility-note"><CircleHelp/><span>{thinkingSupport === "optional" ? "当前模型默认明确发送 enable_thinking: false；只有手动切换为 on 才会启用思考。" : "当前模型未确认支持 Thinking，因此完全不发送相关字段，避免兼容性错误。"} 其他留空参数也不会出现在请求中。</span></div>
           </section>
           <section className="text-input-card parameter-guide-card">
-            <div className="text-card-title"><span><FileText/></span><b>参数说明</b></div>
+            <InputCardHeading icon={FileText} title="参数说明"/>
             <div className="parameter-reference">
               <p><code>temperature / top_p</code><span>都控制随机性，通常只调其中一个；留空时由当前模型决定默认值。</span></p>
               <p><code>max_tokens</code><span>只限制最大输出，实际可用上限取决于模型。</span></p>

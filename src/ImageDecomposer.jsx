@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { apiRequest } from "./api.js";
 import { CreditCost } from "./credit-preview.jsx";
+import { InputCardHeading } from "./InputCardHeading.jsx";
 
 const ANALYSIS_TYPES = [
   ["auto", "智能识别", "自动判断商品图、详情长图或常规画面"],
@@ -229,7 +230,7 @@ export function ImageDecomposer({ notify }) {
     <aside className="decompose-input-panel">
       <div className="decompose-input-scroll">
         <section className="decompose-card">
-          <header><h2>分析图片</h2></header>
+          <InputCardHeading icon={ImageIcon} title="分析图片"/>
           {!source ? <button className={`decompose-dropzone ${dragging ? "is-dragging" : ""}`} type="button" onClick={() => inputRef.current?.click()} onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={event => { event.preventDefault(); setDragging(false); acceptFile(event.dataTransfer.files?.[0]); }}>
             <span><UploadCloud/></span><b>拖入或选择图片</b><small>支持普通图片与电商详情长图 · 最大 20MB</small>
           </button> : <>
@@ -248,12 +249,12 @@ export function ImageDecomposer({ notify }) {
           {source && <button className="decompose-replace" type="button" onClick={() => inputRef.current?.click()}>更换图片</button>}
         </section>
         <section className="decompose-card">
-          <header><h2>拆解方式</h2></header>
+          <InputCardHeading icon={ScanSearch} title="拆解方式"/>
           <div className="decompose-choice-row"><ChoicePopover label="分析类型" value={analysisType} setValue={setAnalysisType} options={ANALYSIS_TYPES}/><ChoicePopover label="分析精度" value={depth} setValue={setDepth} options={DEPTHS}/></div>
           <p className="decompose-cost-note">精细拆解会读取更多长图片段，识别更完整，但调用时间与模型用量也会增加。</p>
         </section>
         {source && <section className="decompose-card decompose-file-facts">
-          <header><h2>图片信息</h2><em>{prepared?.isLong ? "长图" : "常规"}</em></header>
+          <InputCardHeading icon={FileImage} title="图片信息" meta={prepared?.isLong ? "长图" : "常规"}/>
           <dl><div><dt>原始尺寸</dt><dd>{source.width} × {source.height}</dd></div><div><dt>宽高关系</dt><dd>{ratioLabel}</dd></div><div><dt>文件格式</dt><dd>{source.file.type.replace("image/", "").toUpperCase()}</dd></div><div><dt>分析片段</dt><dd>{prepared?.isLong ? `${prepared.slices.length} 段 + 整图` : "整图"}</dd></div></dl>
         </section>}
       </div>

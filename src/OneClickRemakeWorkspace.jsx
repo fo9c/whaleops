@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, Copy, FileText, Film, Histor
 import { apiRequest, apiUrl, createClientId, deleteLongVideoProject, fetchAuthenticatedMedia, getLongVideoProjects, getProvider, saveLongVideoProject, updateLongVideoProject, uploadLongVideoProjectMedia } from "./api.js";
 import { useMediaUrl } from "./AssetLibrary.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
+import { InputCardHeading } from "./InputCardHeading.jsx";
 import { RecognitionPipeline } from "./RecognitionPipeline.jsx";
 import { RemakeVideoComparison } from "./RemakeVideoComparison.jsx";
 import { RemakeInspiration } from "./RemakeInspiration.jsx";
@@ -503,7 +504,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     {turboPreview && <div className="turbo-lightbox" role="dialog" aria-modal="true" aria-label="目标分镜大图" onClick={() => setTurboPreview(null)} onKeyDown={event => { if (event.key === "Escape") setTurboPreview(null); }}><button type="button" autoFocus onClick={() => setTurboPreview(null)} aria-label="关闭大图"><X/></button><ArchivedImage item={turboPreview} alt="目标分镜完整大图"/></div>}
     <aside className="remake-input">
       <nav className={`remake-steps${readOnly ? ' is-review' : ''}`} aria-label="同款制作步骤">{STAGES.map((label, index) => <button type="button" key={label} title={readOnly ? `查看已保存的${label}` : undefined} className={stage === index + 1 ? "active" : (readOnly ? index < 2 : stage > index + 1) ? "done" : ""} aria-current={stage === index + 1 ? "step" : undefined} disabled={Boolean(busy) || (!readOnly && (submitted || index + 1 > stage))} onClick={() => { setResultView("work"); if (readOnly) { setRecordStage(index + 1); setTurboPreview(null); } else if (project) { edit({ stage: index + 1 }); saveDraft(); } }}><i>{(readOnly ? index < 2 && stage !== index + 1 : stage > index + 1) ? <Check/> : index + 1}</i><span>{label}</span></button>)}</nav>
-      <VideoWorkspaceHeading as="header" className="remake-input-title" icon={stage === 1 ? Video : stage === 2 ? RefreshCw : Settings2} title={stage === 1 ? "原视频" : stage === 2 ? readOnly ? "本次替换内容" : "是否需要替换内容？" : "常用输出"} description={readOnly ? "已保存的制作过程 · 只读查看" : stage === 1 ? "识别镜头、文案与原片节奏" : stage === 2 ? "两项可以分别选择，也可以全部保留" : "确认提示词和参数后生成"}/>
+      <InputCardHeading className="remake-input-title" icon={stage === 1 ? Video : stage === 2 ? RefreshCw : Settings2} title={stage === 1 ? "原视频" : stage === 2 ? readOnly ? "本次替换内容" : "是否需要替换内容？" : "常用输出"} description={readOnly ? "已保存的制作过程 · 只读查看" : stage === 1 ? "识别镜头、文案与原片节奏" : stage === 2 ? "两项可以分别选择，也可以全部保留" : "确认提示词和参数后生成"}/>
       <div className="remake-input-scroll" ref={inputScrollRef}>
         {readOnly ? <RemakeSavedInputs project={project} stage={stage} sourceUrl={sourceUrl} videoRef={videoRef} onPreview={setTurboPreview}/> : <>
         {stage === 1 && <>

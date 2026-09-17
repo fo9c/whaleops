@@ -1,0 +1,42 @@
+/* Card headings are intentionally compact. Only feature-intro cards get a
+   large icon tile; these selectors do not touch result headers or dialogs. */
+.app-shell .input-card-heading {
+  position: relative; display: flex; flex: 0 0 auto; align-items: flex-start;
+  justify-content: flex-start; flex-wrap: wrap; gap: 4px 8px; min-width: 0; min-height: 22px;
+  margin: 0 0 12px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  font-family: inherit; line-height: 1.5;
+}
+.app-shell .input-card-heading > .input-card-heading-icon {
+  display: grid; place-items: center; flex: 0 0 18px; width: 18px; height: 22px;
+  margin: 0; padding: 0; color: #536ca5; background: transparent; border: 0; border-radius: 0; box-shadow: none;
+}
+.app-shell .input-card-heading > .input-card-heading-icon > svg { width: 17px; height: 17px; }
+.app-shell .input-card-heading > .input-card-heading-number {
+  flex-basis: 22px; width: 22px; height: 22px; color: var(--brand-700); background: var(--brand-50);
+  border: 1px solid var(--brand-200); border-radius: 6px; font-size: 12px; font-weight: 600;
+}
+.app-shell .input-card-heading > .input-card-heading-copy {
+  display: block; flex: 1 1 100px; min-width: 0; gap: 0;
+}
+.app-shell .input-card-heading .input-card-heading-copy > h3 {
+  margin: 0; padding: 0; color: #384351; font-family: inherit; font-size: 14px; font-weight: 650; line-height: 22px;
+  letter-spacing: normal; overflow-wrap: anywhere;
+}
+.app-shell .input-card-heading.input-card-heading--field .input-card-heading-copy > h3 { font-size: 13px; }
+.app-shell .input-card-heading .input-card-heading-copy > p {
+  margin: 3px 0 0; padding: 0; color: #8993a0; font-family: inherit; font-size: 12px; font-weight: 400; line-height: 1.55;
+  letter-spacing: normal; overflow-wrap: anywhere;
+}
+.app-shell .input-card-heading > .input-card-heading-extra {
+  display: flex; flex: 0 1 auto; align-items: center; justify-content: flex-end; flex-wrap: wrap;
+  gap: 4px 8px; min-width: 0; max-width: 100%; min-height: 22px; margin-left: auto;
+}
+.app-shell .input-card-heading .input-card-heading-meta { margin: 0; color: #8993a0; font-size: 12px; font-weight: 400; line-height: 22px; overflow-wrap: anywhere; }
+.app-shell .input-card-heading .input-card-heading-meta > :is(em, i) { font: inherit; }
+
+/* Equal card-edge insets, without changing their scrolling/preview behavior. */
+.app-shell :is(.text-input-card, .audio-input-card, .decompose-card, .replacement-card) { padding: 16px; border-radius: 11px; }
+.app-shell .dh-create-scroll { padding: 16px; }
+.app-shell .input-card-heading.remake-input-title { margin: 0; padding: 16px 16px 12px; }
+/* Old per-tool top margins must not add another gap below the shared header. */
+.app-shell .input-card-heading + :is(.replacement-dropzone, .replacement-type-switch, .replacement-options, textarea) { margin-top: 0; }

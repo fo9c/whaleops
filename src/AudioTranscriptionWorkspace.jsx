@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { apiRequest, apiUrl, fetchAuthenticatedMedia, getProvider, uploadBinary } from "./api.js";
 import { CreditCost } from "./credit-preview.jsx";
+import { InputCardHeading } from "./InputCardHeading.jsx";
 
 const FALLBACK_TEMPLATE = {
   provider: { id: "bailian", label: "阿里云百炼", description: "百炼 OpenAI 兼容接口" },
@@ -440,7 +441,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
       <div className="audio-input-scroll">
         {inputStage === "basic" ? <div className="text-stage-content">
           {!isRealtime && <section className="audio-input-card">
-            <header><span><AudioLines/></span><b>识别模式</b></header>
+            <InputCardHeading icon={AudioLines} title="识别模式"/>
             <div className="audio-mode-grid">
               {RECOGNITION_MODES.map((item) => {
                 const Icon = item.icon;
@@ -452,7 +453,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
             </div>
           </section>}
           {!isRealtime ? <section className="audio-input-card">
-            <header><span><Paperclip/></span><b>识别素材</b></header>
+            <InputCardHeading icon={Paperclip} title="识别素材"/>
             {!file ? <button type="button" className={`audio-dropzone ${dragging ? "dragging" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
               <UploadCloud/><b>拖入文件或点击选择</b><small>{mode === "audio" ? "MP3 / WAV / M4A / FLAC / OGG" : "音频或 MP4 / WebM"} · {Math.round(selectedMaxBytes / 1024 / 1024)}MB / {formatLimit(selectedMaxDurationSeconds)}</small>
             </button> : <article className={`audio-source-file ${fileIssue ? "invalid" : ""}`}>
@@ -461,24 +462,24 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
             {fileIssue && <p className="audio-file-issue"><CircleHelp/>{fileIssue}</p>}
             <input ref={inputRef} className="sr-only" type="file" accept={mode === "audio" ? "audio/*,.mp3,.wav,.m4a,.flac,.ogg,.aac" : "audio/*,video/mp4,video/webm,.mp3,.wav,.m4a,.flac,.ogg,.aac,.mp4,.webm"} onChange={(event) => { chooseFile(event.target.files?.[0]); event.target.value = ""; }}/>
           </section> : <section className="audio-input-card audio-realtime-card">
-            <header><span><Radio/></span><b>实时听写</b><i className={realtimeSession ? "recording" : ""}>{realtimeSession ? "录音中" : "等待开始"}</i></header>
+            <InputCardHeading icon={Radio} title="实时听写" meta={<i className={realtimeSession ? "recording" : ""}>{realtimeSession ? "录音中" : "等待开始"}</i>}/>
             <div className="audio-realtime-visual"><span><Mic2/></span><b>{realtimeSession ? `${String(Math.floor(realtimeSeconds / 60)).padStart(2, "0")}:${String(realtimeSeconds % 60).padStart(2, "0")}` : "麦克风实时输入"}</b><small>16 kHz · 单声道 · 服务端自动断句</small></div>
             <div className="audio-realtime-live">{realtimeTranscript || (realtimeSession ? "正在聆听，识别文字会实时显示在这里…" : "开始后，临时结果与最终断句会同步显示。")}</div>
           </section>}
         </div> : <div className="text-stage-content">
           <section className="audio-input-card audio-model-card">
-            <header><span><Mic2/></span><b>识别模型</b></header>
+            <InputCardHeading icon={Mic2} title="识别模型"/>
             <ModelMenu groups={template.tool.modelGroups} groupId={modelGroup} setGroupId={setModelGroup} model={model} setModel={setModel} open={modelMenuOpen} setOpen={setModelMenuOpen} rootRef={modelRoot}/>
             <div className="audio-model-meta"><span><Database/>{template.provider.label}</span><span className={isRealtime ? "realtime" : "ready"}>{isRealtime ? <Radio/> : <CircleCheck/>}{isRealtime ? "实时会话" : `${Math.round(selectedMaxBytes / 1024 / 1024)}MB · ${formatLimit(selectedMaxDurationSeconds)}`}</span></div>
           </section>
           <section className="audio-input-card">
-            <header><span><Settings2/></span><b>{template.provider.label}参数</b></header>
+            <InputCardHeading icon={Settings2} title={`${template.provider.label}参数`}/>
             <div className="audio-provider-fields">
               {template.tool.advancedFields.map((field) => <ProviderField key={field.key} field={field} value={advancedValues[field.key] ?? field.defaultValue ?? ""} onChange={(value) => setAdvancedValues((current) => ({ ...current, [field.key]: value }))}/>)}
             </div>
           </section>
           <section className="audio-input-card audio-adapter-card">
-            <header><span><Languages/></span><b>服务商适配</b></header>
+            <InputCardHeading icon={Languages} title="服务商适配"/>
             <p><b>{template.provider.description}</b><span>当前页面只提交这家服务商模板声明支持的字段。以后切换服务商时加载对应模板，通用素材、结果和历史结构保持不变。</span></p>
           </section>
         </div>}

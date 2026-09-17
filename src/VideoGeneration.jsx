@@ -13,6 +13,7 @@ import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost } from "./credit-preview.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
 import { ModelResultHeader } from "./ModelResultHeader.jsx";
+import { InputCardHeading } from "./InputCardHeading.jsx";
 
 function VideoAssetPreview({ asset, onOpen }) {
   const source = useAssetMediaUrl(asset);
@@ -761,7 +762,7 @@ export function VideoGeneration({ notify, openAssets }) {
       <div className="text-input-scroll" ref={inputScroll}>
         {inputStage === "basic" && <div className="text-stage-content" key="video-basic">
           <section className="text-input-card video-mode-card video-popover-card" ref={(node) => { popoverRoots.current.mode = node; }}>
-            <div className="text-card-title"><span><WandSparkles/></span><div><b>调用模式</b></div></div>
+            <InputCardHeading icon={WandSparkles} title="调用模式"/>
             <div className="image-popover-field video-call-mode-field">
               <button type="button" className="image-popover-trigger video-mode-trigger" aria-haspopup="menu" aria-expanded={openMenu === "mode"} onClick={() => setOpenMenu((current) => current === "mode" ? null : "mode")}><i><SelectedModeIcon/></i><span><b>{selectedMode.label}</b><small>{selectedMode.short}</small></span><ChevronDown/></button>
               {openMenu === "mode" && <div className="image-preset-menu video-mode-menu" role="menu" aria-label="选择视频调用模式">{MODES.map((item) => { const Icon = item.icon; return <button type="button" role="menuitemradio" aria-checked={mode === item.id} className={mode === item.id ? "active" : ""} key={item.id} onClick={() => switchMode(item.id)}><i><Icon/></i><span><b>{item.label}</b><small>{item.short}</small></span>{mode === item.id && <Check/>}</button>; })}</div>}
@@ -769,7 +770,7 @@ export function VideoGeneration({ notify, openAssets }) {
           </section>
 
           {mode !== "text" && <section className="text-input-card video-media-card">
-            <div className="text-card-title"><span><UploadCloud/></span><div><b>参考素材</b></div></div>
+            <InputCardHeading icon={UploadCloud} title="参考素材"/>
             {mode === "reference" ? <>
               <button type="button" className={`text-dropzone image-dropzone video-reference-dropzone ${draggingReference ? "dragging" : ""}`} onClick={() => referenceInput.current?.click()} onDragOver={(event) => { event.preventDefault(); setDraggingReference(true); }} onDragLeave={() => setDraggingReference(false)} onDrop={(event) => { event.preventDefault(); setDraggingReference(false); addReferenceFiles(event.dataTransfer.files); }}><UploadCloud/><b>拖入参考素材或点击选择</b><small>支持多选图片、视频和音频</small></button>
               <input ref={referenceInput} className="sr-only" type="file" multiple accept="image/jpeg,image/png,image/bmp,image/webp,video/mp4,video/quicktime,audio/wav,audio/mpeg" onChange={(event) => { addReferenceFiles(event.target.files); event.target.value = ""; }}/>
@@ -778,12 +779,12 @@ export function VideoGeneration({ notify, openAssets }) {
           </section>}
 
           <section className="text-input-card prompt-card video-prompt-card">
-            <div className="text-card-title"><span><Video/></span><div><b>视频提示词</b></div></div>
+            <InputCardHeading icon={Video} title="视频提示词"/>
             <PromptEditor label="视频提示词" value={prompt} minHeight={154} maxLength={20000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述主体、动作、镜头、光线、声音或编辑 / 延长意图；可按“图1 / 视频1 / 音频1”引用素材…"/>
           </section>
 
           <section className="text-input-card video-output-card video-popover-card" ref={(node) => { popoverRoots.current.output = node; }}>
-            <div className="text-card-title"><span><Film/></span><div><b>常用输出</b></div></div>
+            <InputCardHeading icon={Film} title="常用输出"/>
             <div className="image-compact-presets video-output-presets">
               <div className="image-popover-field">
                 <button type="button" className="image-popover-trigger ratio-popover-trigger" disabled={mode === "extend"} aria-label="视频比例" aria-haspopup="menu" aria-expanded={openMenu === "ratio"} onClick={() => setOpenMenu((current) => current === "ratio" ? null : "ratio")}><AspectRatioGlyph ratio={selectedRatio.id}/><span><b>{selectedRatio.label}</b><small>{mode === "extend" ? "延长模式固定自适应画幅" : selectedRatio.hint}</small></span><ChevronDown/></button>
@@ -809,7 +810,7 @@ export function VideoGeneration({ notify, openAssets }) {
 
         {inputStage === "advanced" && <div className="text-stage-content" key="video-advanced">
           <section className="text-input-card options-card developer-options video-options-card video-popover-card" ref={(node) => { popoverRoots.current.model = node; }}>
-            <div className="text-card-title"><span><Settings2/></span><div><b>模型版本</b></div></div>
+            <InputCardHeading icon={Settings2} title="模型版本"/>
             <div className="image-popover-field video-model-selector">
               <span><b>推荐视频模型</b><small>可反复切换</small></span>
               <button type="button" className="text-model-popover-trigger video-model-trigger" aria-haspopup="menu" aria-expanded={openMenu === "model"} onClick={() => setOpenMenu((current) => current === "model" ? null : "model")}><span><b>{selectedModel.label}<em>{selectedModel.badge}</em></b><small>{model}</small></span><ChevronDown/></button>
@@ -820,13 +821,13 @@ export function VideoGeneration({ notify, openAssets }) {
           </section>
 
           <section className="text-input-card options-card developer-options video-options-card">
-            <div className="text-card-title"><span><Settings2/></span><div><b>地域与服务</b></div></div>
+            <InputCardHeading icon={Settings2} title="地域与服务"/>
             <label className="developer-parameter video-region-field"><span><code>region</code><small>模型、Workspace 与 API Key 同地域</small></span><select value={region} onChange={(event) => setRegion(event.target.value)}>{REGIONS.map(([value, label]) => <option value={value} key={value}>{value} · {label}</option>)}</select></label>
             <div className="parameter-compatibility-note"><CircleHelp/><span><code>region</code> 选择百炼服务所在地域，必须与 Workspace 和 API Key 的开通地域一致。它只决定请求端点，不会写进模型生成参数。</span></div>
           </section>
 
           <section className="text-input-card options-card developer-options video-options-card">
-            <div className="text-card-title"><span><Zap/></span><div><b>生成优化</b></div></div>
+            <InputCardHeading icon={Zap} title="生成优化"/>
             <div className="image-toggle-grid video-toggle-grid video-generation-toggle-grid">
               <ToggleParameter label="prompt_extend" checked={promptExtend} onChange={setPromptExtend} hint="自动补全提示词细节"/>
               <ToggleParameter label="watermark" checked={watermark} onChange={setWatermark} hint="在结果中添加平台水印"/>
@@ -835,7 +836,7 @@ export function VideoGeneration({ notify, openAssets }) {
           </section>
 
           <section className="text-input-card options-card developer-options video-options-card">
-            <div className="text-card-title"><span><Code2/></span><div><b>高级兼容参数</b></div></div>
+            <InputCardHeading icon={Code2} title="高级兼容参数"/>
             <NumberParameter label="seed" value={seed} onChange={setSeed} min="0" max="2147483647" hint="可选 · 留空不发送"/>
             <label className="image-extra-field"><span><code>extra_parameters</code><small>JSON 对象 · 后端透传</small></span><textarea value={extraParameters} onChange={(event) => setExtraParameters(event.target.value)} placeholder={'{\n  "provider_specific_field": true\n}'}/></label>
             <div className="parameter-reference">
