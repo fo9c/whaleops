@@ -44,7 +44,7 @@ const workspaces = [
   { nav: '图像提示词拆解', root: '.decompose-workspace', input: '.decompose-input-panel', titles: ['分析图片', '拆解方式'] },
   { nav: '视频内容替换', root: '.video-replacement-workspace', input: '.video-replacement-input', titles: ['原视频', '替换素材', '本次替换要求', '常用输出'], intro: '视频内容替换' },
   { nav: '数字人口播', root: '.dh-workspace', input: '.dh-create-column', titles: ['主体人物', '口播稿', '生成参数'], intro: '数字人口播' },
-  { nav: '一键做同款', root: '.remake-workspace', input: '.remake-input', titles: ['原视频'] },
+  { nav: '一键做同款', root: '.remake-workspace', input: '.remake-input', titles: [], intro: '一键做同款' },
 ];
 
 async function settle(page) {
@@ -174,7 +174,7 @@ test('input cards share compact accessible headings while preserving workflow co
     await page.setViewport({ width, height: 1000 });
     for (const tool of workspaces) {
       await page.click(`.sidebar [aria-label="${tool.nav}"]`);
-      await page.waitForSelector(`${tool.root} ${tool.input} .input-card-heading`, { visible: true });
+      await page.waitForSelector(`${tool.root} ${tool.input}`, { visible: true });
       if (tool.advanced) await setStage(page, tool, '基础参数');
       await settle(page);
       const actual = await headings(page, `${tool.root} ${tool.input}`);
@@ -194,7 +194,8 @@ test('input cards share compact accessible headings while preserving workflow co
       }
       if (tool.nav === '一键做同款') {
         assert.match(await page.$eval('.remake-upload', node => node.textContent), /2–30 秒 · 最大 150MB/, 'source upload limits remain unchanged');
-        assert.equal(actual[0].description, '识别镜头、文案与原片节奏');
+        assert.equal(await page.$('.remake-input-title'), null, 'new first step does not repeat the old source title and description');
+        assert.doesNotMatch(await page.$eval('.remake-input', node => node.textContent), /识别镜头、文案与原片节奏/);
       }
       if (tool.nav === '视频内容替换') {
         assert.match(await page.$eval('.replacement-source-dropzone', node => node.textContent), /文件不超过 100MB/, 'replacement upload keeps its own limit');

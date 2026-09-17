@@ -3,18 +3,19 @@
 .remake-workspace button { cursor: pointer; font: inherit; }
 .remake-workspace button:disabled { cursor: not-allowed; opacity: .5; }
 .remake-workspace svg { width: 17px; height: 17px; flex-shrink: 0; }
+.remake-create-column { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; container: remake-input / inline-size; }
+.remake-create-column > .remake-input { flex: 1; }
 .remake-input, .remake-output { min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 14px; background: #fff; box-shadow: var(--shadow); }
-.remake-steps { display: flex; align-items: center; gap: 9px; min-height: 54px; padding: 11px 14px; border-bottom: 1px solid #edf0f4; }
-.remake-steps button { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: #87909b; font-size: 12px; white-space: nowrap; }
-.remake-steps button:not(:last-child)::after { content: '›'; padding-left: 3px; color: #c1c8d1; }
-.remake-steps i { display: grid; place-items: center; width: 23px; height: 23px; background: #f0f2f5; border-radius: 50%; font-size: 11px; font-style: normal; }
-.remake-steps .active { color: var(--brand-700); font-weight: 650; }
+.remake-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; flex: 0 0 auto; gap: 8px; min-height: 54px; padding: 10px 12px; border-bottom: 1px solid #edf0f4; }
+.app-shell .remake-workspace .remake-steps button { position: relative; min-width: 0; min-height: 32px; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #87909b; font-family: inherit; font-size: 12px; line-height: 20px; white-space: nowrap; }
+.remake-steps button:not(:last-child)::after { content: '›'; position: absolute; right: -6px; color: #c1c8d1; font-weight: 400; }
+.remake-steps i { display: grid; place-items: center; flex: 0 0 22px; width: 22px; height: 22px; background: #f0f2f5; border-radius: 50%; font-size: 12px; font-style: normal; }
+.app-shell .remake-workspace .remake-steps .active { color: var(--brand-700); font-weight: 650; }
 .remake-steps .active i, .remake-steps .done i { background: var(--brand-600); color: #fff; }
 .remake-steps i svg { width: 13px; height: 13px; }
 .remake-steps.is-review button { min-height: 32px; color: #667085; }
-.remake-steps.is-review button.active { color: var(--brand-700); }
-.remake-steps.is-review button:not(:disabled):hover { color: var(--brand-600); }
-.remake-steps.is-review button:focus-visible { outline: 2px solid var(--brand-600); outline-offset: 3px; border-radius: 5px; }
+.app-shell .remake-workspace .remake-steps button:not(:disabled):hover { color: var(--brand-600); }
+.remake-steps button:focus-visible { outline: 2px solid var(--brand-600); outline-offset: 2px; }
 .remake-saved-facts { margin: 0; }
 .remake-saved-facts > div { display: grid; grid-template-columns: 85px minmax(0,1fr); gap: 12px; padding: 14px 0; border-bottom: 1px solid #edf0f4; font-size: 13px; line-height: 1.6; }
 .remake-saved-facts dt { color: #8a929e; }
@@ -37,6 +38,12 @@
 .remake-input h2, .remake-output h2 { margin: 0; font-size: 15px; line-height: 1.5; }
 .remake-input-title p, .remake-output-heading p { margin: 3px 0 0; color: #8b939f; font-size: 12px; line-height: 1.5; }
 .remake-input-scroll { flex: 1; min-height: 0; overflow: auto; padding: 8px 16px 20px; }
+.remake-steps + .remake-input-scroll { padding-top: 16px; }
+@container remake-input (max-width: 310px) {
+  .app-shell .remake-workspace .remake-steps button { flex-direction: column; justify-content: flex-start; gap: 3px; white-space: normal; }
+  .remake-steps button > span { max-width: 100%; line-height: 18px; overflow-wrap: anywhere; text-wrap: balance; }
+  .remake-steps button:not(:last-child)::after { top: 12px; }
+}
 .remake-upload { display: flex; width: 100%; min-height: 190px; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 20px 12px; border: 1px dashed #cdd4df; border-radius: 11px; background: #fafbfc; color: #48515e; text-align: center; }
 .remake-upload:hover { border-color: var(--brand-300); background: var(--brand-50); }
 .remake-upload>svg { width: 26px; height: 26px; }
@@ -153,7 +160,7 @@
 .remake-delete-confirm p { margin: 0 0 10px; font-size: 12px; line-height: 1.7; }
 .remake-delete-confirm>div { display: flex; justify-content: flex-end; gap: 8px; }
 .remake-delete-confirm button { padding: 6px 11px; border: 1px solid #edc7be; border-radius: 7px; background: #fff; color: #984d3f; font-size: 12px; }
-@media (max-width: 1100px) { .remake-workspace { grid-template-columns: minmax(315px,.85fr) minmax(390px,1.25fr); gap: 12px; } .remake-steps { gap: 6px; padding: 11px 10px; } .remake-steps button { font-size: 11px; } .remake-output>header { align-items: flex-start; flex-wrap: wrap; } .remake-header-actions { margin-left: auto; } }
+@media (max-width: 1100px) { .remake-workspace { grid-template-columns: minmax(315px,.85fr) minmax(390px,1.25fr); gap: 12px; } .remake-output>header { align-items: flex-start; flex-wrap: wrap; } .remake-header-actions { margin-left: auto; } }
 @media (max-width: 980px) { .main-shell.one-click-remake-main { overflow-y: auto; } .remake-workspace { height: auto; display: flex; flex-direction: column; } .remake-input { min-height: 610px; } .remake-output { min-height: 620px; } .remake-input-scroll, .remake-result-scroll { overflow: visible; } .remake-all-shots>div { grid-template-columns: repeat(3,minmax(0,1fr)); } .remake-source-player video { max-height: 340px; } }
 .turbo-frames { display: grid; gap: 16px; margin-top: 16px; }
 .turbo-frames figure { margin: 0; padding: 12px; background: #f5f7fa; border-radius: 12px; }

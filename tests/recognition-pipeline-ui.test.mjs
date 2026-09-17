@@ -215,12 +215,13 @@ test('shared recognition pipeline stays unframed, readable and state-correct in 
   await page.setViewport({ width: 1440, height: 1000 });
   await page.goto(origin, { waitUntil: 'networkidle0' });
   const workflows = [
-    { nav: '视频提示词拆解', selector: '.shot-test-workspace .recognition-pipeline', steps: shotSteps, name: 'shot' },
-    { nav: '一键做同款', selector: '.remake-workspace .recognition-pipeline', steps: remakeSteps, name: 'remake' },
+    { nav: '视频提示词拆解', root: '.shot-test-workspace', selector: '.shot-test-workspace .recognition-pipeline', steps: shotSteps, name: 'shot' },
+    { nav: '一键做同款', root: '.remake-workspace', selector: '.remake-workspace .recognition-pipeline', steps: shotSteps, name: 'remake' },
   ];
   for (const width of [1440, 1100, 390]) {
     await page.setViewport({ width, height: 1000 });
     const measurements = [];
+    const intros = [];
     for (const workflow of workflows) {
       await page.click(`.sidebar [aria-label="${workflow.nav}"]`);
       await page.waitForSelector(workflow.selector, { visible: true });
@@ -228,15 +229,53 @@ test('shared recognition pipeline stays unframed, readable and state-correct in 
       const actual = await pipelineLayout(page, workflow.selector);
       evidence.push({ width, workflow: workflow.name, ...actual });
       measurements.push(actual);
-      verifyPipeline(actual, workflow.steps, width, workflow.name === 'shot');
+      verifyPipeline(actual, workflow.steps, width, true);
+      assert.equal(await page.$eval(`${workflow.root} [role="progressbar"]`, node => node.getAttribute('aria-valuenow')), '0', 'both new workflows begin with an honest idle estimate');
+      assert.doesNotMatch(await page.$eval(`${workflow.root} .shot-recognition-progress`, node => node.textContent), /点击下方按钮后开始识别/, 'the redundant idle hint is removed from both tools');
+      const intro = await page.$eval(`${workflow.root} .video-workspace-intro`, node => {
+        const style = getComputedStyle(node), title = node.querySelector('h2'), description = node.querySelector('p'), icon = node.querySelector('.video-workspace-heading-icon');
+        return { title: title.textContent, width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height,
+          iconWidth: icon.getBoundingClientRect().width, titleFont: getComputedStyle(title).fontSize, descriptionFont: getComputedStyle(description).fontSize,
+          padding: ['Top', 'Right', 'Bottom', 'Left'].map(side => style[`padding${side}`]), radius: style.borderRadius, minHeight: style.minHeight,
+        };
+      });
+      assert.equal(intro.title, workflow.nav);
+      assert.equal(intro.iconWidth, 34);
+      intros.push(intro);
+      if (workflow.name === 'remake') {
+        const steps = await page.$eval('.remake-steps', node => {
+          const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+          return { left: rect.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth), right: rect.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth),
+            overflow: node.scrollWidth - node.clientWidth,
+            buttons: [...node.querySelectorAll('button')].map(button => { const box = button.getBoundingClientRect(); return { left: box.left, right: box.right, width: box.width,
+              contentFits: [...button.children].every(child => { const content = child.getBoundingClientRect(); return content.left >= box.left - 1 && content.right <= box.right + 1; }),
+            }; }),
+          };
+        });
+        assert.equal(steps.buttons.length, 3);
+        assert.ok(Math.abs(steps.buttons[0].left - steps.left) <= 1 && Math.abs(steps.buttons.at(-1).right - steps.right) <= 1, `three steps fill the available row at ${width}px`);
+        assert.ok(steps.overflow <= 1 && steps.buttons.every(button => Math.abs(button.width - steps.buttons[0].width) <= 1 && button.contentFits), `steps have equal widths and readable content at ${width}px: ${JSON.stringify(steps)}`);
+        assert.equal(await page.$('.remake-input-title'), null, 'the creation upload step does not repeat the source heading');
+        if (width > 980) {
+          const initialViewport = await page.$eval('.remake-create-column', node => {
+            const intro = node.querySelector('.video-workspace-intro').getBoundingClientRect(), track = node.querySelector('.shot-progress-track').getBoundingClientRect(), submit = node.querySelector('.remake-submit').getBoundingClientRect(), output = document.querySelector('.remake-output').getBoundingClientRect();
+            return { introTop: intro.top, trackBottom: track.bottom, submitTop: submit.top, submitBottom: submit.bottom, outputTop: output.top, outputRight: output.right, height: innerHeight };
+          });
+          assert.ok(initialViewport.introTop >= 0 && initialViewport.submitBottom <= initialViewport.height + 1, 'desktop feature introduction and fixed submit button are visible on entry');
+          assert.ok(initialViewport.trackBottom <= initialViewport.submitTop, 'empty-state progress fits above the fixed submit area');
+          assert.ok(Math.abs(initialViewport.introTop - initialViewport.outputTop) <= 1 && initialViewport.outputRight <= width + 1, 'desktop input and result columns remain aligned inside the viewport');
+        }
+      }
       if (process.env.JINGYU_TEST_ARTIFACT_DIR) {
         fs.mkdirSync(process.env.JINGYU_TEST_ARTIFACT_DIR, { recursive: true });
         await (await page.$(workflow.selector)).screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, `recognition-pipeline-${workflow.name}-${width}.png`) });
+        if (workflow.name === 'remake') await (await page.$('.remake-create-column')).screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, `remake-create-column-${width}.png`) });
       }
     }
     assert.ok(Math.abs(measurements[0].width - measurements[1].width) <= 1, `both tools use the same pipeline column width at ${width}px`);
     assert.deepEqual(measurements[0].padding, measurements[1].padding, 'both tools use identical unframed padding');
     assert.equal(measurements[0].headerHeight, measurements[1].headerHeight, 'both tools use the same pipeline header anatomy');
+    for (const property of ['width', 'minHeight', 'iconWidth', 'titleFont', 'descriptionFont', 'padding', 'radius', ...(width > 980 ? ['height'] : [])]) assert.deepEqual(intros[1][property], intros[0][property], `both feature intros share ${property} at ${width}px`);
   }
 
   // Render only the shared UI in a virtual Vite page to validate active/done

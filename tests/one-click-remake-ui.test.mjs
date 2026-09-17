@@ -57,10 +57,13 @@ function fixtureApi() {
     if (route === "/api/audio/transcriptions") return send({ run: { id: "fixture-asr-run", taskStatus: "completed", transcriptText: transcript, segments: [
       { start: 0, end: 1, text: spoken[0] }, { start: 1, end: 3, text: spoken[1] }, { start: 3, end: 6, text: spoken[2] },
     ] } });
-    if (route === "/api/shot-timeline/analyze") return send({ replicaPrompt: basePrompt, summary: "测试片的真实非等距三镜头", sections: json.shots.map((shot, i) => ({
+    if (route === "/api/shot-timeline/analyze") {
+      if (state.analyzeBarrier) await state.analyzeBarrier;
+      return send({ replicaPrompt: basePrompt, summary: "测试片的真实非等距三镜头", sections: json.shots.map((shot, i) => ({
       id: `section-${i + 1}`, title: ["开场", "演示", "收束"][i] || "镜头", start: shot.start, end: shot.end,
       shotIds: [shot.id], visual: "测试片实际提取的彩色画面", spokenText: shot.transcript,
-    })), evidenceWarnings: [] });
+      })), evidenceWarnings: [] });
+    }
     if (route === "/api/one-click-remake/revise") return send({ prompt: revisedPrompt, sections: json.analysis.sections, changeSummary: ["替换目标产品", "调整主题和口播"], model: "fixture-visual-model", usage: { prompt_tokens: 64, completion_tokens: 32, total_tokens: 96 }, providerCallCount: 1, latencyMs: 20, requestId: "fixture-revision-request" });
     if (route === "/api/images/generate") {
       const id = `edited-${calls.filter(c => c.route === route).length}`;
@@ -153,8 +156,9 @@ async function snapshot(page, name) {
 
 test("one-click remake real browser: decode first, revise only changes, generate and recover history", { skip: !browserPath, timeout: 120000 }, async context => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-remake-ui-"));
-  let browser, vite;
+  let browser, vite, releaseAnalyze;
   context.after(async () => {
+    releaseAnalyze?.();
     await browser?.close();
     await vite?.close();
     fs.rmSync(scratch, { recursive: true, force: true });
@@ -192,6 +196,11 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('yingyan.workspace-session.fixture-user')).activeTool),'one-click-remake','old Turbo session maps to the unified workspace');
   assert.equal(await page.$(".page-header"), null);
   assert.equal(await page.$$eval("button", nodes => nodes.some(node => node.textContent.trim() === "使用指南")), false);
+  assert.equal(await page.$eval('.remake-create-column > .video-workspace-intro h2', node => node.textContent), '一键做同款');
+  assert.equal(await page.$('.remake-input-title'), null, 'new source-upload step has no duplicate source heading');
+  assert.deepEqual(await page.$$eval('.remake-input .recognition-pipeline-title', nodes => nodes.map(node => node.textContent)), ['本地处理', '文案识别', '画面分析与提示词整理']);
+  assert.equal(await page.$eval('.remake-input [role="progressbar"]', node => node.getAttribute('aria-valuenow')), '0');
+  assert.doesNotMatch(await page.$eval('.remake-input', node => node.textContent), /点击下方按钮后开始识别/);
   await page.waitForSelector('.remake-inspiration .remake-compare-stage');
   assert.equal(await page.$eval('.remake-output h2', n => n.textContent), '灵感');
   assert.equal(await page.$eval('[aria-label="删除同款记录"]', n => n.disabled), true);
@@ -213,8 +222,20 @@ test("one-click remake real browser: decode first, revise only changes, generate
   await page.waitForSelector('.remake-inspiration .remake-compare-stage');
   assert.ok(await page.$('.remake-source-player video'), 'entering inspiration preserves uploaded source');
   assert.deepEqual([...fixture.projects.values()][0], draftBeforeInspiration, 'inspiration is view-only');
+  fixture.state.analyzeBarrier = new Promise(resolve => { releaseAnalyze = resolve; });
   await clickText(page, "识别并生成提示词");
+  await page.waitForFunction(() => document.querySelector('.remake-input .shot-recognition-progress')?.dataset.status === 'running'
+    && document.querySelector('.remake-input .recognition-pipeline-step[aria-current="step"] .recognition-pipeline-title')?.textContent === '正在分析与整理提示词'
+    && Number(document.querySelector('.remake-input [role="progressbar"]')?.getAttribute('aria-valuenow')) > 0);
+  const liveEstimate = await page.$eval('.remake-input [role="progressbar"]', node => ({ value: Number(node.getAttribute('aria-valuenow')), label: node.getAttribute('aria-valuetext') }));
+  assert.ok(liveEstimate.value < 100, 'recognition never reports completion while the model response is pending');
+  assert.match(liveEstimate.label, /预计.*不代表实际完成比例/);
+  await snapshot(page, 'remake-recognition-running');
+  releaseAnalyze();
+  fixture.state.analyzeBarrier = null;
   await page.waitForFunction(() => document.querySelector(".remake-prompt pre")?.textContent.includes("原片行动号召。"));
+  await page.waitForFunction(() => document.querySelector('.remake-input [role="progressbar"]')?.getAttribute('aria-valuenow') === '100');
+  assert.equal(await page.$eval('.remake-input .shot-recognition-progress', node => node.dataset.status), 'completed');
   const recognizedPrompt = await page.$eval(".remake-prompt pre", node => node.textContent);
   assert.equal(recognizedPrompt, enforceRemakeNoSubtitles(basePrompt));
   assertNoSubtitleDirections(recognizedPrompt);
@@ -222,6 +243,15 @@ test("one-click remake real browser: decode first, revise only changes, generate
   assert.match(recognizedPrompt, /产品居中/);
   await clickText(page, "复制", ".remake-prompt");
   assert.equal(await page.evaluate(() => window.__fixtureCopiedPrompt), recognizedPrompt, "copy uses the same sanitized recognition prompt shown on screen");
+  const analyzedRecord = structuredClone([...fixture.projects.values()][0]);
+  const callsBeforeAnalyzedRestore = fixture.calls.filter(call => call.method !== 'GET').length;
+  await page.reload({ waitUntil: 'networkidle0' });
+  await clickText(page, '同款记录');
+  await clickText(page, 'fixture-three-unequal-shots.mp4', '.remake-history-menu');
+  await page.waitForFunction(() => document.querySelector('.remake-input [role="progressbar"]')?.getAttribute('aria-valuenow') === '100');
+  assert.equal(await page.$eval('.remake-input .shot-recognition-progress', node => node.dataset.status), 'completed', 'restored editable analysis displays its saved completion, not a new animation');
+  assert.deepEqual(fixture.projects.get(analyzedRecord.id), analyzedRecord, 'reading saved analysis does not rewrite the production record');
+  assert.equal(fixture.calls.filter(call => call.method !== 'GET').length, callsBeforeAnalyzedRestore, 'restoring analysis never restarts recognition or issues a record write');
   await clickText(page, "下一步：选择替换内容");
   await waitStage(page, "替换内容");
   const visualCall = fixture.calls.find(call => call.route === "/api/shot-timeline/analyze");
@@ -458,7 +488,8 @@ test("one-click remake real browser: decode first, revise only changes, generate
     await clickText(page,step,`${turboScope} .remake-steps`);
     assert.equal(await page.$$eval(`${turboScope} input, ${turboScope} textarea`,nodes=>nodes.length),0);
     assert.equal(await page.$$eval(`${turboScope} button`,nodes=>nodes.some(n=>/重新识别|重新上传|重新编辑|返回修改|确认并生成|生成目标图/.test(n.textContent))),false);
-    assert.match(await page.$eval(`${turboScope} .remake-input-title`,n=>n.textContent),/只读查看/);
+    assert.match(await page.$eval(`${turboScope} .video-workspace-intro`,n=>n.textContent),/只读查看/);
+    assert.equal(await page.$(`${turboScope} .shot-recognition-progress`), null, 'saved read-only steps do not simulate a new recognition task');
   }
   assert.equal(await page.$$eval(`${turboScope} img[alt^="历史目标分镜"]`,nodes=>nodes.length),3);
   await page.click(`${turboScope} [aria-label="放大历史目标分镜 1"]`);
@@ -596,7 +627,8 @@ test("one-click remake real browser: decode first, revise only changes, generate
     for (const step of ["识别原片", "替换内容", "设置与生成"]) {
       await clickText(page, step, `${scope} .remake-steps`);
       assert.equal(await page.$$eval(`${scope} input, ${scope} textarea`, nodes => nodes.length), 0);
-      assert.match(await page.$eval(`${scope} .remake-input-title`, n => n.textContent), /只读查看/);
+      assert.match(await page.$eval(`${scope} .video-workspace-intro`, n => n.textContent), /只读查看/);
+      assert.equal(await page.$(`${scope} .shot-recognition-progress`), null);
     }
     assert.equal(fixture.calls.filter(c => c.method !== "GET").length, before);
     assert.deepEqual(fixture.projects.get(foreign.id), foreign);
@@ -631,7 +663,8 @@ test("one-click remake real browser: decode first, revise only changes, generate
       await clickText(page, step, `${turboScope} .remake-steps`);
       assert.equal(await page.$$eval(`${turboScope} input, ${turboScope} textarea`, nodes => nodes.length), 0,
         "delete permission never grants editing or billable continuation");
-      assert.match(await page.$eval(`${turboScope} .remake-input-title`, n => n.textContent), /只读查看/);
+      assert.match(await page.$eval(`${turboScope} .video-workspace-intro`, n => n.textContent), /只读查看/);
+      assert.equal(await page.$(`${turboScope} .shot-recognition-progress`), null);
     }
     assert.equal(fixture.calls.filter(c => c.method !== "GET").length, writesBeforeDelete);
     await page.click('[aria-label="删除同款记录"]');
@@ -654,7 +687,7 @@ test("one-click remake real browser: decode first, revise only changes, generate
       assert.deepEqual(fixture.projects.get(id), foreign, "a delete error must not change production status or metadata");
       assert.deepEqual(fixture.calls.filter(c => c.method !== "GET").slice(writesBeforeDelete).map(c => c.method), ["DELETE"],
         "a failed deletion must not fall through the task error handler and PUT a failed production status");
-      assert.ok(await page.$(`${turboScope} .remake-input-title`), "failed deletion leaves a usable record view");
+      assert.ok(await page.$(`${turboScope} .video-workspace-intro`), "failed deletion leaves a usable record view");
       assert.deepEqual(errors, [], "failed deletion must not blank the React workspace");
     }
     await clickText(page, "确认删除", ".remake-delete-confirm");
