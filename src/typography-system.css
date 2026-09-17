@@ -578,6 +578,15 @@
 .app-shell .breakdown-keep-lines > div > span,
 .app-shell .breakdown-transcript-timeline span { font-size: var(--type-section-title); }
 
+/* Compact rails and nested insight cards use a deliberately smaller copy
+   level so they do not compete with their card and section headings. */
+.app-shell .data-record-copy b,
+.app-shell .breakdown-strength-grid article > p,
+.app-shell .breakdown-keep-lines > div > span { font-size: var(--type-description); }
+.app-shell .breakdown-strength-grid article > span,
+.app-shell .breakdown-keep-lines > div > b { font-size: var(--type-section-title); }
+.app-shell .data-social-metrics dd.unavailable { font-size: var(--type-meta); }
+
 /* Parsing cards need a visible title -> option -> explanation hierarchy. */
 .app-shell .data-collector-mode-head b { font-size: var(--type-body); }
 .app-shell .data-collector-mode-head small,

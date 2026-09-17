@@ -465,8 +465,7 @@ function ErrorResult({ error, retry }) {
 function RecordRail({ records, selectedRecordId, loading, onSelect }) {
   return <section className="data-records" aria-label="解析记录">
     <div className="data-records-label">
-      <span><History />解析记录</span>
-      <small>{loading ? "读取中" : `${records.length} 条`}</small>
+      <span><History />解析记录<small>{loading ? "读取中" : `${records.length} 条`}</small></span>
     </div>
     <div className="data-records-rail">
       {loading && records.length === 0
@@ -513,11 +512,11 @@ function VideoResult({ result, onDownload, downloading, onDelete, deleting }) {
     : { nickname: String(result.author || "未知作者"), uniqueId: "", signature: "" };
   const statistics = result.statistics && typeof result.statistics === "object" ? result.statistics : {};
   const socialMetrics = [
-    [Eye, "播放", statistics.playCount],
-    [Heart, "点赞", statistics.likeCount],
-    [MessageCircle, "评论", statistics.commentCount],
-    [Bookmark, "收藏", statistics.collectCount],
-    [Share2, "分享", statistics.shareCount],
+    { Icon: Eye, label: "播放", value: statistics.playCount, unavailable: !(Number(statistics.playCount) > 0) },
+    { Icon: Heart, label: "点赞", value: statistics.likeCount },
+    { Icon: MessageCircle, label: "评论", value: statistics.commentCount },
+    { Icon: Bookmark, label: "收藏", value: statistics.collectCount },
+    { Icon: Share2, label: "分享", value: statistics.shareCount },
   ];
   return <div className="data-video-result">
     <div className="data-media-stage">
@@ -553,7 +552,7 @@ function VideoResult({ result, onDownload, downloading, onDelete, deleting }) {
         {author.uniqueId && <code title={author.uniqueId}>抖音号 {author.uniqueId}</code>}
       </div>
       <dl className="data-social-metrics">
-        {socialMetrics.map(([Icon, label, value]) => <div key={label}><dt><Icon />{label}</dt><dd>{formatCount(value)}</dd></div>)}
+        {socialMetrics.map(({ Icon, label, value, unavailable }) => <div key={label}><dt><Icon />{label}</dt><dd className={unavailable ? "unavailable" : ""}>{unavailable ? "暂不可用" : formatCount(value)}</dd></div>)}
       </dl>
       <dl className="data-result-metrics">
         <div><dt><Clock3 />视频时长</dt><dd>{formatDuration(result.durationMs)}</dd></div>
@@ -2789,7 +2788,6 @@ function VideoBreakdown({ notify, currentUser }) {
     <aside className="video-breakdown-input">
       <header className="breakdown-intro-card">
         <div><span><Scissors/></span><div><h2>爆款视频拆解</h2><p>上传视频，深度识别文案与剧情结构</p></div></div>
-        <small>AI 深度解析</small>
       </header>
       <section className="breakdown-card">
         {file && source ? <div className={`breakdown-upload-preview ${dragging ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
@@ -2810,7 +2808,6 @@ function VideoBreakdown({ notify, currentUser }) {
       <header className="breakdown-result-head">
         <div><span><FileImage/></span><div><h2>解析结果</h2><p>{segments.length ? `${segments.length} 个${semanticTimelineReady ? "语义内容板块" : "历史拆解片段 · 重新解析后按语义板块更新"} · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : file ? "视频已上传，点击 AI 深度解析后开始整体识别" : "等待上传视频"}</p></div></div>
         <div className="breakdown-result-head-meta">
-          {segments.length > 0 && <b>{analysisStage === "ready" ? "拆解已完成" : analysisStage === "failed" ? "分析失败，可重试" : "解析中"}</b>}
           {history.length > 0 && <details className="breakdown-history-menu">
             <summary><History/><span>拆解记录</span><small>{history.length}</small><ChevronDown/></summary>
             <nav aria-label="爆款视频拆解记录">{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={(event) => { openHistory(record); event.currentTarget.closest("details")?.removeAttribute("open"); }}><b title={record.sourceName}>{record.sourceName}</b><small>{record.ownerDisplayName ? `${record.ownerDisplayName} · ` : ""}{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</nav>
@@ -3404,7 +3401,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
             <button type="button" className={collectorMode === "smart" ? "active" : ""} aria-pressed={collectorMode === "smart"} disabled={processing || Boolean(loginAction)} onClick={() => { loginPollId.current += 1; setLoginDialog(null); setCollectorMode("smart"); }}><Sparkles/><span><b>智能模式</b><small>CDP 无头浏览器</small></span></button>
             <button type="button" className={collectorMode === "traditional" ? "active" : ""} aria-pressed={collectorMode === "traditional"} disabled={processing || Boolean(loginAction)} onClick={() => { loginPollId.current += 1; setLoginDialog(null); setCollectorMode("traditional"); }}><Link2/><span><b>传统模式</b><small>页面渲染解析</small></span></button>
           </div>
-          <p>{collectorMode === "smart" ? "两种模式共享当前用户登录态。智能模式通过 CDP 优先获取详情接口与真实媒体流。" : "两种模式共享当前用户登录态。传统模式仅使用页面渲染与 DOM 规则作为兼容回退。"}</p>
+          <p>{collectorMode === "smart" ? "共享当前登录态；CDP 优先读取详情接口与真实媒体流。" : "共享当前登录态；传统模式使用页面渲染与 DOM 规则回退。"}</p>
           <div className="data-login-actions">
             <button type="button" disabled={loginChecking} onClick={refreshPlatformLoginStatus}>{loginChecking ? <LoaderCircle className="data-spinner"/> : <RefreshCw/>}检测登录状态</button>
             <button type="button" className="danger" disabled={loginChecking || loginPlatform !== "douyin"} onClick={clearLoginAndRelogin}>{loginAction === "clearing" ? <LoaderCircle className="data-spinner"/> : <X/>}清除并重新登录</button>
