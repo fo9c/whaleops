@@ -20,14 +20,14 @@
 .shot-upload small { color: var(--muted); font-size: 11px; }
 .shot-video-card { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: #101216; }
 .shot-video-card video { width: 100%; height: 230px; display: block; object-fit: contain; }
-.shot-video-card > div { min-height: 55px; padding: 9px 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #fff; }
-.shot-video-card > div > span { min-width: 0; display: flex; align-items: center; gap: 9px; }
-.shot-video-card > div > span > svg { width: 17px; color: var(--brand-600); }
-.shot-video-card p { min-width: 0; margin: 0; display: flex; flex-direction: column; gap: 3px; }
-.shot-video-card p b { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.shot-video-card p small { color: var(--muted); font-size: 11px; }
-.shot-video-card button { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 8px; background: #fff; cursor: pointer; }
-.shot-video-card button svg { width: 14px; }
+.shot-video-info { min-width: 0; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--surface); }
+.shot-video-meta { min-width: 0; display: flex; align-items: flex-start; gap: 12px; line-height: 20px; }
+.shot-video-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #667085; font-size: 13px; font-weight: 500; }
+.shot-video-facts { flex: 0 1 auto; max-width: 60%; color: #8b939f; font-size: 12px; text-align: right; overflow-wrap: anywhere; }
+.shot-video-reupload { width: 100%; min-height: 36px; padding: 7px 10px; display: flex; align-items: center; justify-content: center; gap: 7px; color: #475467; font-family: inherit; font-size: 13px; line-height: 20px; font-weight: 500; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.shot-video-reupload > svg { width: 16px; height: 16px; flex: 0 0 16px; }
+.shot-video-reupload:hover { color: var(--brand-700); border-color: var(--brand-300); background: var(--brand-50); }
+.shot-video-reupload:focus-visible { outline: 2px solid var(--brand-600); outline-offset: 2px; }
 .shot-provider-warning, .shot-warning { margin-top: 10px; padding: 10px 11px; display: flex; align-items: center; gap: 9px; text-align: left; color: #8a5b09; background: #fff9ed; border: 1px solid #f2dfb9; border-radius: 10px; }
 .shot-provider-warning { width: 100%; cursor: pointer; }
 .shot-provider-warning svg, .shot-warning svg { width: 17px; flex: 0 0 17px; }

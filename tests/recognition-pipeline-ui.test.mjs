@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -277,6 +278,50 @@ test('shared recognition pipeline stays unframed, readable and state-correct in 
     assert.equal(measurements[0].headerHeight, measurements[1].headerHeight, 'both tools use the same pipeline header anatomy');
     for (const property of ['width', 'minHeight', 'iconWidth', 'titleFont', 'descriptionFont', 'padding', 'radius', ...(width > 980 ? ['height'] : [])]) assert.deepEqual(intros[1][property], intros[0][property], `both feature intros share ${property} at ${width}px`);
   }
+
+  // Actual local preview/replacement, with all model and persistence writes
+  // still forbidden by the fixture. Long Chinese and unbroken names must fit.
+  const videoPath = path.join(scratch, `${'长文件名的视频提示词拆解预览测试'.repeat(4)}.mp4`);
+  execFileSync(process.env.JINGYU_TEST_FFMPEG || 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=steelblue:s=160x90:r=12:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', videoPath]);
+  const otherVideoPath = path.join(scratch, `${'A1B2C3D4'.repeat(20)}.mp4`);
+  fs.copyFileSync(videoPath, otherVideoPath);
+  await page.click('.sidebar [aria-label="视频提示词拆解"]');
+  await (await page.$('.shot-test-input input[type="file"]')).uploadFile(videoPath);
+  await page.waitForFunction(() => document.querySelector('.shot-video-card video')?.readyState >= 1);
+  for (const width of [1440, 1100, 390]) {
+    await page.setViewport({ width, height: 1000 });
+    await settle(page);
+    const layout = await page.$eval('.shot-video-card', card => {
+      const name = card.querySelector('.shot-video-name'), facts = card.querySelector('.shot-video-facts'), button = card.querySelector('.shot-video-reupload'), meta = card.querySelector('.shot-video-meta');
+      const rect = node => { const r = node.getBoundingClientRect(); return { x: r.x, right: r.right, width: r.width }; };
+      return { card: rect(card), name: rect(name), facts: rect(facts), button: rect(button), meta: rect(meta), title: name.title, factsText: facts.textContent, buttonText: button.textContent,
+        fonts: [name, facts, button].map(node => getComputedStyle(node).fontSize), ellipsis: getComputedStyle(name).textOverflow, whiteSpace: getComputedStyle(name).whiteSpace,
+        nameClipped: name.scrollWidth > name.clientWidth, overflow: card.scrollWidth - card.clientWidth, iconCount: meta.querySelectorAll('svg').length, uploadIcon: !!button.querySelector('.lucide-cloud-upload'), fit: getComputedStyle(card.querySelector('video')).objectFit };
+    });
+    evidence.push({ width, preview: layout });
+    assert.equal(layout.title, path.basename(videoPath));
+    assert.match(layout.factsText, /2\.00 秒 · 160×90/);
+    assert.deepEqual(layout.fonts, ['13px', '12px', '13px']);
+    assert.equal(layout.ellipsis, 'ellipsis'); assert.equal(layout.whiteSpace, 'nowrap'); assert.equal(layout.nameClipped, true);
+    assert.ok(layout.name.width > 0 && layout.facts.x - layout.name.right >= 11.5, 'the filename cannot touch or squeeze the right-hand metadata');
+    assert.ok(layout.facts.right <= layout.meta.right + 1 && layout.card.right <= width + 1 && layout.overflow <= 1, 'even narrow previews remain contained');
+    assert.ok(Math.abs(layout.button.x - layout.meta.x) <= 1 && Math.abs(layout.button.width - layout.meta.width) <= 1, 'reupload fills the row beneath both metadata columns');
+    assert.equal(layout.buttonText, '重新上传'); assert.equal(layout.uploadIcon, true); assert.equal(layout.iconCount, 0); assert.equal(layout.fit, 'contain');
+    if (process.env.JINGYU_TEST_ARTIFACT_DIR) await (await page.$('.shot-video-card')).screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, `shot-source-preview-${width}.png`) });
+  }
+  await page.setViewport({ width: 1440, height: 1000 });
+  const sourceBefore = await page.$eval('.shot-video-card video', node => node.src);
+  let [chooser] = await Promise.all([page.waitForFileChooser(), page.click('.shot-video-reupload')]);
+  await chooser.cancel();
+  assert.equal(await page.$eval('.shot-video-card video', node => node.src), sourceBefore, 'cancel is not deletion');
+  [chooser] = await Promise.all([page.waitForFileChooser(), page.click('.shot-video-reupload')]);
+  await chooser.accept([videoPath]);
+  await page.waitForFunction(old => document.querySelector('.shot-video-card video')?.src !== old && document.querySelector('.shot-video-card video')?.readyState >= 1, {}, sourceBefore);
+  [chooser] = await Promise.all([page.waitForFileChooser(), page.click('.shot-video-reupload')]);
+  await chooser.accept([otherVideoPath]);
+  await page.waitForFunction(name => document.querySelector('.shot-video-name')?.title === name && document.querySelector('.shot-video-card video')?.readyState >= 1, {}, path.basename(otherVideoPath));
+  assert.equal(await page.$eval('.shot-recognition-progress', node => node.dataset.status), 'idle', 'reupload never starts recognition');
+  assert.equal(await page.$eval('.shot-test-input input[type="file"]', node => node.value), '', 'same-file replacement remains possible');
 
   // Render only the shared UI in a virtual Vite page to validate active/done
   // states without uploading media, creating records or invoking any models.

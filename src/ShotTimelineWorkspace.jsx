@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, AudioLines, ChevronDown, Clipboard, Eye, FileVideo2, Images, Layers3, LoaderCircle, ScanLine, Sparkles, Upload, Video, X } from "lucide-react";
+import { AlertTriangle, AudioLines, ChevronDown, Clipboard, Eye, Images, Layers3, LoaderCircle, ScanLine, Sparkles, Upload, UploadCloud, Video } from "lucide-react";
 import { apiRequest, getProvider } from "./api.js";
 import { estimateCreditCost, useCreditPricing } from "./credit-preview.jsx";
 import { formatTimelineTime, selectTimelineAsrModel, shotAnalysisCallCount } from "./shot-timeline.js";
@@ -142,13 +142,16 @@ export function ShotTimelineWorkspace({ notify, openSettings }) {
       <VideoWorkspaceHeading as="header" intro icon={Video} title="视频提示词拆解" description="上传原视频，识别镜头与口播并生成提示词"/>
     <article className="shot-test-input">
       <div className="shot-input-scroll">
-        <input ref={inputRef} type="file" accept="video/mp4,video/quicktime,video/webm" hidden onChange={event => selectFile(event.target.files?.[0])}/>
+        <input ref={inputRef} type="file" accept="video/mp4,video/quicktime,video/webm" hidden onChange={event => { selectFile(event.target.files?.[0]); event.target.value = ""; }}/>
         {!file ? <button type="button" className="shot-upload" onClick={() => inputRef.current?.click()}><Upload/><b>上传需要仿制的视频</b><small>MP4、MOV、WebM · 最大 150MB</small></button> : <div className="shot-video-card">
           <video ref={videoRef} src={url} controls preload="metadata" onLoadedMetadata={event => {
             setDuration(Number(event.currentTarget.duration) || 0);
             setDimensions({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight });
           }}/>
-          <div><span><FileVideo2/><p><b title={file.name}>{file.name}</b><small>{duration ? `${duration.toFixed(2)} 秒 · ${dimensions.width}×${dimensions.height}` : "正在读取视频"}</small></p></span><button type="button" title="更换视频" onClick={() => inputRef.current?.click()}><X/></button></div>
+          <div className="shot-video-info">
+            <div className="shot-video-meta"><span className="shot-video-name" title={file.name}>{file.name}</span><small className="shot-video-facts">{duration ? `${duration.toFixed(2)} 秒 · ${dimensions.width}×${dimensions.height}` : "正在读取视频"}</small></div>
+            <button type="button" className="shot-video-reupload" aria-label="重新上传视频" onClick={() => inputRef.current?.click()}><UploadCloud aria-hidden="true"/><span>重新上传</span></button>
+          </div>
         </div>}
 
         <ShotRecognitionProgress state={recognitionProgress.state}/>
