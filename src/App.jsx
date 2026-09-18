@@ -121,12 +121,14 @@ function IconButton({ label, children, className = "", onClick }) {
 }
 
 function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, dataMode, setDataMode, currentUser, onLogout }) {
+  const [libraryOpen, setLibraryOpen] = useState(true);
   const [textOpen, setTextOpen] = useState(true);
   const [imageOpen, setImageOpen] = useState(true);
   const [videoOpen, setVideoOpen] = useState(true);
   const [dataOpen, setDataOpen] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
   const textSectionOpen = expanded && textOpen;
+  const librarySectionOpen = expanded && libraryOpen;
   const imageSectionOpen = expanded && imageOpen;
   const videoSectionOpen = expanded && videoOpen;
   const dataSectionOpen = expanded && dataOpen;
@@ -174,9 +176,12 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
       <nav aria-label="全局功能导航">
         <div className="nav-primary">
           <button className="nav-item" aria-label="首页" title="首页" onClick={() => future("首页")}><House/><span>首页</span></button>
-          <button className={`nav-item ${activeTool === "assets" ? "active" : ""}`} aria-label="资产库" title="资产库" onClick={() => setActiveTool("assets")}><FolderOpen/><span>资产库</span></button>
-          <button className={`nav-item ${activeTool === "materials" ? "active" : ""}`} aria-label="素材库" title="素材库" onClick={() => setActiveTool("materials")}><Layers3/><span>素材库</span></button>
-          <button className={`nav-item ${activeTool === "characters" ? "active" : ""}`} aria-label="角色库" title="角色库" onClick={() => setActiveTool("characters")}><Users/><span>角色库</span></button>
+          <button className={`nav-item nav-section ${["assets", "materials", "characters"].includes(activeTool) ? "section-active" : ""}`} aria-label="素材管理" title="素材管理" aria-expanded={librarySectionOpen} aria-controls="nav-library-children" onClick={() => toggleSection(setLibraryOpen)}><FolderOpen/><span>素材管理</span><ChevronDown className="nav-tail"/></button>
+          <div id="nav-library-children" className={`nav-children-shell ${librarySectionOpen ? "is-open" : ""}`} aria-hidden={!librarySectionOpen} inert={!librarySectionOpen ? true : undefined}><div className="nav-children">
+            <button className={activeTool === "assets" ? "active" : ""} aria-label="资产库" title="资产库" onClick={() => setActiveTool("assets")}><FolderOpen/><span>资产库</span></button>
+            <button className={activeTool === "materials" ? "active" : ""} aria-label="素材库" title="素材库" onClick={() => setActiveTool("materials")}><Layers3/><span>素材库</span></button>
+            <button className={activeTool === "characters" ? "active" : ""} aria-label="角色库" title="角色库" onClick={() => setActiveTool("characters")}><Users/><span>角色库</span></button>
+          </div></div>
           <div className="nav-rule" />
         </div>
         <div className="nav-scroll-region" ref={navRef}>
