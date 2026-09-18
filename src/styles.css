@@ -71,6 +71,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
   scrollbar-width: none;
 }
 .nav-scroll-region::-webkit-scrollbar { width: 0; height: 0; }
+.nav-scroll-region > * { flex-shrink: 0; }
 .nav-item, .nav-children button {
   width: 100%; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center;
   color: #4e5662; border-radius: 9px; transition: color .14s ease, background .14s ease;
@@ -86,10 +87,12 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .nav-section[aria-expanded="true"] .nav-tail { transform: rotate(180deg); }
 .nav-children-shell {
   min-height: 0; display: grid; grid-template-rows: 0fr; opacity: 0; transform: translateY(-4px);
-  transition: grid-template-rows .2s cubic-bezier(.22,.8,.24,1), opacity .14s ease, transform .2s cubic-bezier(.22,.8,.24,1);
+  overflow: hidden; margin-block: 0;
+  transition: grid-template-rows .2s cubic-bezier(.22,.8,.24,1), margin .2s cubic-bezier(.22,.8,.24,1), opacity .14s ease, transform .2s cubic-bezier(.22,.8,.24,1);
 }
-.nav-children-shell.is-open { grid-template-rows: 1fr; opacity: 1; transform: none; }
-.nav-children { min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 5px 0 10px; }
+.nav-children-shell.is-open { grid-template-rows: 1fr; opacity: 1; transform: none; margin-block: 5px 10px; }
+.nav-children { min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; }
+.nav-children > button { flex-shrink: 0; }
 .nav-children button { min-height: 38px; padding: 0 10px 0 37px; gap: 9px; font-size: 13px; }
 .nav-children button svg { width: 16px; height: 16px; flex: 0 0 16px; }
 .nav-children button.active { color: var(--blue-dark); background: var(--blue-soft); font-weight: 680; }
