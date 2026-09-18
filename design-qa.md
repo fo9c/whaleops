@@ -1,5 +1,21 @@
 # Digital Human Workflow Design QA
 
+## 2026-09-18 Image and video prompt-decomposition workspace alignment
+
+- Source visual truth: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-657da53f-6e76-440b-8f1e-5c8f271a39e4.png`.
+- Implementation: `http://127.0.0.1:5174/`, inspected in the Codex in-app browser at a 1280 × 720 CSS viewport.
+- The image prompt-decomposition page no longer renders the page-level title, introduction, or guide action highlighted in the source. The first input card now begins at the top of the content workspace without a reserved header gap.
+- Browser measurement confirmed `.page-header` count is `0`, `.decompose-workspace` begins at `y=14`, and the desktop image-decomposition input column is exactly `430px` wide. The result column absorbs the remaining width; the layout switches to one column at 980px and below.
+- The image prompt-decomposition idle action now reads `开始拆解`; the video prompt-decomposition idle action uses the same label. Running and failure states retain their real stage-specific copy.
+- Accessibility-tree inspection confirmed both actions are semantic buttons and remain disabled before a valid image or video is supplied. No model request or billing action was triggered during QA.
+- `npm run build` and the focused whitespace check passed; the existing Vite large-chunk advisory is non-blocking and unrelated.
+
+No actionable P0, P1, or P2 visual or interaction mismatch remains in the requested regions.
+
+final result: passed
+
+---
+
 ## 2026-09-18 Video mode source-asset correction
 
 - Source: authenticated visible menu at https://jimeng.jianying.com/ai-tool/home/?type=video ; original 24-unit SVG paths, rendered at 16px. Full-reference and first/last-frame paths are reused without geometric edits. Text-video and first-frame modes have no corresponding source entry and use Lucide library assets instead.

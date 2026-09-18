@@ -261,7 +261,7 @@ export function ImageDecomposer({ notify }) {
         </section>}
       </div>
       <footer className="decompose-submit video-generation-submit">
-        <button type="button" className={`video-generation-primary ${busy ? "is-busy" : ""}`} disabled={!source || busy} onClick={analyze}>{busy ? <LoaderCircle/> : <Zap/>}<span>{busy ? "正在拆解" : "开始图像提示词拆解"}</span></button>
+        <button type="button" className={`video-generation-primary ${busy ? "is-busy" : ""}`} disabled={!source || busy} onClick={analyze}>{busy ? <LoaderCircle/> : <Zap/>}<span>{busy ? "正在拆解" : "开始拆解"}</span></button>
         <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{source && !busy && <><span aria-hidden="true">·</span><CreditCost action="model.image.decompose" details={{ model: imageDecomposeModels(depth).visionModel, providerCallCount }}/></>}</p>
       </footer>
     </aside>

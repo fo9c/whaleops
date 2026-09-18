@@ -454,7 +454,7 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
       </div>
     </article>
       {historyRecord ? <div className="shot-submit-area"><button type="button" className="shot-recognize" disabled={busy || detailLoading || savingRecord || deletingRecord} onClick={startNewUpload}><RefreshCw aria-hidden="true"/><span>重新创作</span></button></div> : <div className="shot-submit-area">
-        {status === "failed" && activeRecordId ? <button type="button" className="shot-recognize" disabled={detailLoading || savingRecord} onClick={() => readHistoryRecord(activeRecordId)}><RefreshCw/><span>读取已保存记录</span></button> : <button type="button" className="shot-recognize" disabled={!file || !duration || busy || savingRecord || detailLoading || !provider?.hasApiKey} onClick={recognize}>{busy ? <LoaderCircle className="shot-spinner"/> : <Zap aria-hidden="true"/>}<span>{busy ? stageLabel : "开始生成"}</span></button>}
+        {status === "failed" && activeRecordId ? <button type="button" className="shot-recognize" disabled={detailLoading || savingRecord} onClick={() => readHistoryRecord(activeRecordId)}><RefreshCw/><span>读取已保存记录</span></button> : <button type="button" className="shot-recognize" disabled={!file || !duration || busy || savingRecord || detailLoading || !provider?.hasApiKey} onClick={recognize}>{busy ? <LoaderCircle className="shot-spinner"/> : <Zap aria-hidden="true"/>}<span>{busy ? stageLabel : "开始拆解"}</span></button>}
         <p className="shot-generation-caption"><i aria-hidden="true"/>鲸鱼AI{status === "failed" && activeRecordId ? " · 读取记录不消耗积分" : estimatedPoints !== null ? ` · 预计消耗 ${estimatedPoints} 积分` : ""}</p>
       </div>}
     </div>
