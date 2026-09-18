@@ -130,12 +130,11 @@ export function createImageDecomposeHistoryStore({ dataDirectory, databasePath =
         throw error;
       }
     },
-    list(ownerUserId, { limit = 200, offset = 0 } = {}) {
-      if (!ownerUserId) throw fail("缺少图像拆解记录归属");
+    list(ownerUserId = null, { limit = 200, offset = 0 } = {}) {
       const count = Math.max(1, Math.min(500, Math.floor(Number(limit) || 200)));
       const skip = Math.max(0, Math.floor(Number(offset) || 0));
-      return database.prepare("SELECT record_json FROM image_decompose_records WHERE owner_user_id = ? AND status != 'deleted' ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?")
-        .all(ownerUserId, count, skip)
+      return database.prepare("SELECT record_json FROM image_decompose_records WHERE (? IS NULL OR owner_user_id = ?) AND status != 'deleted' ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?")
+        .all(ownerUserId, ownerUserId, count, skip)
         .map(row => publicRecord(unpack(row), { summary: true }));
     },
     remove(id, ownerUserId) {

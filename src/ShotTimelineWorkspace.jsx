@@ -450,7 +450,7 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
         {sourceError && <div className="shot-warning"><AlertTriangle/>{sourceError}</div>}
         {viewWarning && <div className="shot-warning"><AlertTriangle/>{viewWarning}</div>}
         {historyRecord?.errorMessage && <div className="shot-warning"><AlertTriangle/>{historyRecord.errorMessage}</div>}
-        {viewArchiveError && <div className="shot-save-warning" role="status"><div><AlertTriangle/><span><b>识别结果尚未保存</b><p>{viewArchiveError}</p><small>重试保存仅归档已有结果，不会再次调用模型。</small></span></div>{(!historyRecord || !historyRecord.viewerReadOnly) && <button type="button" disabled={savingRecord} onClick={() => retrySave(historyRecord?.id || activeRecordId)}><RefreshCw className={savingRecord ? "shot-spinner" : ""}/>{savingRecord ? "正在保存结果" : "重试保存结果"}</button>}</div>}
+        {viewArchiveError && <div className="shot-save-warning" role="status"><div><AlertTriangle/><span><b>识别结果尚未保存</b><p>{viewArchiveError}</p><small>重试保存仅归档已有结果，不会再次调用模型。</small></span></div>{<button type="button" disabled={savingRecord} onClick={() => retrySave(historyRecord?.id || activeRecordId)}><RefreshCw className={savingRecord ? "shot-spinner" : ""}/>{savingRecord ? "正在保存结果" : "重试保存结果"}</button>}</div>}
       </div>
     </article>
       {historyRecord ? <div className="shot-submit-area"><button type="button" className="shot-recognize" disabled={busy || detailLoading || savingRecord || deletingRecord} onClick={startNewUpload}><RefreshCw aria-hidden="true"/><span>重新创作</span></button></div> : <div className="shot-submit-area">

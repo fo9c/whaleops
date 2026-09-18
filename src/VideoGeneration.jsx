@@ -220,8 +220,8 @@ function VideoTaskPlaceholder({ run, refreshing, onRefresh, onEdit, onViewDetail
       {!failed && <div className="video-pending-progress" aria-hidden="true"><i/></div>}
     </div>
     <div className="video-asset-meta"><span>{taskDuration === -1 || run.smartDuration ? "智能时长" : `${taskDuration || 5}s`}</span><span>{taskRatio}</span><span>{taskResolution}</span></div>
-    <footer><div><b>{run.prompt || "未填写视频提示词"}</b><small>{run.model} · {modeLabel(run.mode)} · {formatTime(run.createdAt)}</small></div>
-      {!run.local && !run.viewerReadOnly && !failed && <button type="button" className="video-card-refresh-action" disabled={refreshing} onClick={() => onRefresh(run.id)}><RefreshCw className={refreshing ? "rotating" : ""}/>刷新</button>}
+    <footer><div><b>{run.prompt || "未填写视频提示词"}</b><small>{run.recordVisibility === "internal" ? "流程内部 · " : ""}{run.model} · {modeLabel(run.mode)} · {formatTime(run.createdAt)}</small></div>
+      {!run.local && !failed && <button type="button" className="video-card-refresh-action" disabled={refreshing} onClick={() => onRefresh(run.id)}><RefreshCw className={refreshing ? "rotating" : ""}/>刷新</button>}
       <button type="button" onClick={() => onEdit(run)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" title="查看详情" onClick={() => onViewDetails(run)}><Maximize2/></button>
       {run.local && !failed && <em>正在提交</em>}
     </footer>
@@ -634,7 +634,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
   }
 
   const runningRunKey = [...new Set([lastRun, ...runs]
-    .filter((run) => run?.id && !run.viewerReadOnly && RUNNING_STATUSES.has(run.taskStatus))
+    .filter((run) => run?.id && RUNNING_STATUSES.has(run.taskStatus))
     .map((run) => run.id))].join("|");
 
   useEffect(() => {
@@ -869,7 +869,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
           {orderedAssets.map((asset) => {
           return <article className="video-asset-card" key={asset.id}>
             <VideoAssetPreview asset={asset} onOpen={openAsset}/>
-            <footer><div><b title={asset.prompt || asset.title || "未命名视频"}>{asset.prompt || asset.title || "未命名视频"}</b><small>生成于 {formatTime(asset.createdAt)}</small></div><button type="button" onClick={() => openRun(asset.sourceRunId)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" onClick={() => openAsset(asset)}><Maximize2/></button></footer>
+            <footer><div><b title={asset.prompt || asset.title || "未命名视频"}>{asset.prompt || asset.title || "未命名视频"}</b><small>{asset.recordVisibility === "internal" ? "流程内部 · " : ""}生成于 {formatTime(asset.createdAt)}</small></div><button type="button" onClick={() => openRun(asset.sourceRunId)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" onClick={() => openAsset(asset)}><Maximize2/></button></footer>
           </article>;
         })}</div> : <div className="video-assets-empty"><span><Film/></span><h3>最近生成的视频会出现在这里</h3><p>点击生成后会先显示任务卡片与生成中画面，视频完成后原位替换为真实作品。</p><button type="button" onClick={openAssets}><Archive/>查看全局资产库</button></div>}
       </div>

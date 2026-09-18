@@ -20,7 +20,7 @@ const EMPTY_PROVIDER = {
 const SECTION_META = {
   local: { eyebrow: "LOCAL STORAGE", title: "本地数据", description: "查看本机数据库位置，以及对话、消息和各类模型调用记录。" },
   security: { eyebrow: "SECURITY & PRIVACY", title: "安全与隐私", description: "了解密钥、本地记录和外部模型请求的存储边界。" },
-  credits: { eyebrow: "CREDITS & BILLING", title: "积分与激活码", description: "查看当前余额、兑换激活码，并了解本地模型调用的计费规则。" },
+  credits: { eyebrow: "CREDITS & BILLING", title: "积分与激活码", description: "查看工作台共享余额、兑换激活码，并了解模型调用的计费规则。" },
 };
 
 const CREDIT_LABELS = {
@@ -160,7 +160,7 @@ export function SettingsPage({ notify }) {
 
   return <div className="settings-page-layout">
     <aside className="settings-nav-panel">
-      <div><span>SETTINGS</span><h2>应用设置</h2><p>查看本地数据、安全边界与个人积分。</p></div>
+      <div><span>SETTINGS</span><h2>应用设置</h2><p>查看本地数据、安全边界与共享积分。</p></div>
       <nav>
         <button className="settings-admin-entry" onClick={() => window.dispatchEvent(new Event('yingyan:admin'))}><LockKeyhole/><span><b>管理员登录</b><small>固定账号、系统配置与审计记录</small></span></button>
         <button className={activeSection === "local" ? "active" : ""} onClick={() => setActiveSection("local")}><Database/><span><b>本地数据</b><small>对话与运行数据</small></span></button>
@@ -223,7 +223,7 @@ function CreditsSettings({ credits, redeemCode, setRedeemCode, redeeming, redeem
   return <div className="credits-settings-view">
     <section className="credit-balance-card">
       <div className="credit-balance-icon"><Coins/></div>
-      <div><span>当前可用积分</span><strong>{account ? account.balance.toLocaleString(undefined, { maximumFractionDigits: 6 }) : "—"}</strong><small>{account?.currency || "CNY"} · 10 积分 = 1 元</small></div>
+      <div><span>工作台共享积分</span><strong>{account ? account.balance.toLocaleString(undefined, { maximumFractionDigits: 6 }) : "—"}</strong><small>所有账号共用 · 10 积分 = 1 元</small></div>
       <div className="credit-redeem-form"><label><Ticket/><input value={redeemCode} onChange={(event) => setRedeemCode(event.target.value)} onKeyDown={(event) => event.key === "Enter" && redeem()} placeholder="输入产品激活码 / 礼品卡"/></label><button type="button" className="primary-action" disabled={redeeming} onClick={redeem}>{redeeming ? <LoaderCircle className="rotating"/> : <Check/>}兑换</button></div>
     </section>
     <section className="credit-columns">

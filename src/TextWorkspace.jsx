@@ -181,8 +181,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   const [conversationId, setConversationId] = useState(savedSession.conversationId || null);
   const [sending, setSending] = useState(false);
   const selectedConversation = conversationId ? conversations.find(item => item.id === conversationId) : null;
-  const readOnly = Boolean(selectedConversation?.viewerReadOnly);
-  const canDeleteConversation = Boolean(selectedConversation && (selectedConversation.viewerCanDelete ?? !selectedConversation.viewerReadOnly));
+  const canDeleteConversation = Boolean(selectedConversation);
   const [dragging, setDragging] = useState(false);
   const [streamInfo, setStreamInfo] = useState({ chunks: 0, firstTokenMs: null });
   const fileInput = useRef(null);
@@ -303,7 +302,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   }
 
   async function submit() {
-    if (!prompt.trim() || sending || readOnly) return;
+    if (!prompt.trim() || sending) return;
     if (!provider?.hasApiKey) {
       notify("请先在设置中配置服务商 API Key");
       openSettings();
@@ -552,8 +551,8 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
         </div>}
       </div>
       <footer className="text-submit-footer">
-        <button type="button" disabled={!prompt.trim() || sending || readOnly} onClick={submit}>
-          {sending ? <LoaderCircle className="rotating"/> : <Zap/>}<span className="submit-credit-label"><b>{readOnly ? "他人记录只读 · 请新建对话" : sending ? "正在接收流式响应" : "开始流式调用"}</b><CreditCost action="model.text.generate" details={{ model }}/></span><ArrowUp/>
+        <button type="button" disabled={!prompt.trim() || sending} onClick={submit}>
+          {sending ? <LoaderCircle className="rotating"/> : <Zap/>}<span className="submit-credit-label"><b>{sending ? "正在接收流式响应" : "开始流式调用"}</b><CreditCost action="model.text.generate" details={{ model }}/></span><ArrowUp/>
         </button>
         <small><i className={provider?.hasApiKey ? "connected" : ""}/>{provider?.hasApiKey ? `${provider.name} · ${model}` : "服务商尚未配置"}</small>
       </footer>
@@ -572,7 +571,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
             const previewTitle = conversationPreviewTitle(item);
             return <button type="button" className={item.id === conversationId ? "active" : ""} key={item.id} onClick={() => openConversation(item.id)}>
               <b title={previewTitle}>{previewTitle}</b>
-              <small title={item.model || ""}>{item.ownerDisplayName ? `${item.ownerDisplayName} · ` : ""}{item.model || "未知模型"}</small>
+              <small title={item.model || ""}>{item.recordVisibility === "internal" ? "流程内部 · " : ""}{item.ownerDisplayName ? `${item.ownerDisplayName} · ` : ""}{item.model || "未知模型"}</small>
             </button>;
           })}</div>
         </div>}

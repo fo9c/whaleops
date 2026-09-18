@@ -57,8 +57,8 @@ test('inspiration copies are authenticated, independent and expose only the sele
   const sharedProjects = (await (await request('/api/long-video/projects')).json()).projects;
   assert.equal(sharedProjects.length, 1, 'video project history is shared with the workspace account');
   assert.equal(sharedProjects[0].id, 'private-production');
-  assert.equal(sharedProjects[0].viewerReadOnly, true);
-  assert.equal((await request('/api/long-video/projects/private-production/media/source')).status, 404, 'private project inputs remain inaccessible');
+  assert.equal(sharedProjects[0].viewerReadOnly, false);
+  assert.equal((await request('/api/long-video/projects/private-production/media/source')).status, 404, 'a record without an archived source cannot advertise missing media');
   for (const [role, bytes] of [['source', 'original-video-bytes'], ['result', 'generated-video-bytes']]) {
     const mediaUrl = publicResult.inspiration[`${role}Url`];
     assert.equal((await request(mediaUrl, {})).status, 401);

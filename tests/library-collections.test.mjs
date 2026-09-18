@@ -16,27 +16,20 @@ function close(server) {
   return new Promise((resolve) => server.close(resolve));
 }
 
-async function createIdentity(baseUrl, name, deviceId) {
+async function loginIdentity(baseUrl, admin, deviceId) {
   const deviceHeaders = {
     origin: "null",
     "user-agent": "Mozilla/5.0 Electron/44.0.0",
     "x-auth-transport": "header",
     "x-device-id": deviceId,
   };
-  const identityResponse = await fetch(`${baseUrl}/api/auth/users`, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...deviceHeaders },
-    body: JSON.stringify({ name }),
-  });
-  assert.equal(identityResponse.status, 201);
-  const user = (await identityResponse.json()).user;
   const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
     method: "POST",
     headers: { "content-type": "application/json", ...deviceHeaders },
-    body: JSON.stringify({ userId: user.id }),
+    body: JSON.stringify({ admin, password: "jingyu123" }),
   });
   assert.equal(loginResponse.status, 200);
-  const { sessionToken } = await loginResponse.json();
+  const { sessionToken, user } = await loginResponse.json();
   assert.ok(sessionToken);
   return {
     user,
@@ -54,7 +47,7 @@ async function jsonRequest(baseUrl, route, headers, { method = "GET", body } = {
   return { response, payload };
 }
 
-test("asset filters and owned material and character libraries preserve independent local media", async (context) => {
+test("asset filters and shared material and character libraries preserve independent local media", async (context) => {
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-library-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
@@ -62,7 +55,7 @@ test("asset filters and owned material and character libraries preserve independ
   const errorLogs = [];
   console.error = (...parts) => errorLogs.push(parts.map(String).join(" "));
 
-  const { handleApi } = await import(`../server/app.mjs?library-test=${Date.now()}`);
+  const { handleApi, closeApiResources } = await import(`../server/app.mjs?library-test=${Date.now()}`);
   const {
     listAssetsBySource,
     listAuditEvents,
@@ -75,17 +68,19 @@ test("asset filters and owned material and character libraries preserve independ
   context.after(async () => {
     console.error = originalConsoleError;
     await close(api);
+    await closeApiResources();
     if (previousDataDirectory === undefined) delete process.env.YINGYAN_DATA_DIR;
     else process.env.YINGYAN_DATA_DIR = previousDataDirectory;
     fs.rmSync(dataDirectory, { recursive: true, force: true });
   });
 
-  const alice = await createIdentity(baseUrl, "Library Alice", "library-alice-device");
-  const bob = await createIdentity(baseUrl, "Library Bob", "library-bob-device");
-  const charlie = await createIdentity(baseUrl, "Library Charlie", "library-charlie-device");
+  const alice = await loginIdentity(baseUrl, true, "library-alice-device");
+  const bob = await loginIdentity(baseUrl, false, "library-bob-device");
+  const charlie = await loginIdentity(baseUrl, false, "library-charlie-device");
   assert.equal(alice.user.role, "admin");
   assert.equal(bob.user.role, "member");
   assert.equal(charlie.user.role, "member");
+  assert.equal(bob.user.id, charlie.user.id, "multiple devices share the fixed workspace identity");
 
   const generatedBytes = Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -205,12 +200,10 @@ test("asset filters and owned material and character libraries preserve independ
   assert.deepEqual(materialUpdate.payload.material.tags, ["video", "approved"]);
   const bobMaterialUpdate = await jsonRequest(baseUrl, `/api/materials/${uploadedMaterialId}`, bob.headers, {
     method: "PUT",
-    body: { title: "Bob must not overwrite" },
+    body: { title: "Workspace shared update" },
   });
-  assert.equal(bobMaterialUpdate.response.status, 403);
-  assert.equal(bobMaterialUpdate.payload.code, "OWNER_REQUIRED");
-  const bobMaterialDelete = await jsonRequest(baseUrl, `/api/materials/${uploadedMaterialId}`, bob.headers, { method: "DELETE" });
-  assert.equal(bobMaterialDelete.response.status, 403);
+  assert.equal(bobMaterialUpdate.response.status, 200);
+  assert.equal(bobMaterialUpdate.payload.material.ownerUserId, alice.user.id);
 
   const bobOwnedDraft = await jsonRequest(baseUrl, "/api/materials", bob.headers, {
     method: "POST",
@@ -219,10 +212,9 @@ test("asset filters and owned material and character libraries preserve independ
   const bobOwnedId = bobOwnedDraft.payload.material.id;
   const memberCrossWrite = await jsonRequest(baseUrl, `/api/materials/${bobOwnedId}`, charlie.headers, {
     method: "PUT",
-    body: { title: "Charlie must not overwrite" },
+    body: { title: "Same account on another device" },
   });
-  assert.equal(memberCrossWrite.response.status, 403);
-  assert.equal(memberCrossWrite.payload.code, "OWNER_REQUIRED");
+  assert.equal(memberCrossWrite.response.status, 200);
   const adminWrite = await jsonRequest(baseUrl, `/api/materials/${bobOwnedId}`, alice.headers, {
     method: "PUT",
     body: { title: "Admin reviewed draft" },
@@ -273,17 +265,18 @@ test("asset filters and owned material and character libraries preserve independ
   assert.equal(characterUpdate.payload.character.name, "Ava Studio");
   const bobCharacterUpdate = await jsonRequest(baseUrl, `/api/characters/${characterId}`, bob.headers, {
     method: "PUT",
-    body: { name: "Forbidden" },
+    body: { name: "Shared character update" },
   });
-  assert.equal(bobCharacterUpdate.response.status, 403);
+  assert.equal(bobCharacterUpdate.response.status, 200);
+  assert.equal(bobCharacterUpdate.payload.character.ownerUserId, alice.user.id);
 
-  const deleteCharacterResponse = await jsonRequest(baseUrl, `/api/characters/${characterId}`, alice.headers, { method: "DELETE" });
+  const deleteCharacterResponse = await jsonRequest(baseUrl, `/api/characters/${characterId}`, bob.headers, { method: "DELETE" });
   assert.equal(deleteCharacterResponse.response.status, 200);
   assert.equal(deleteCharacterResponse.payload.localFileRemoved, true);
   const deletedCharacterMedia = await fetch(`${baseUrl}/api/characters/${characterId}/media`, { headers: alice.headers });
   assert.equal(deletedCharacterMedia.status, 404);
 
-  const deleteMaterialResponse = await jsonRequest(baseUrl, `/api/materials/${uploadedMaterialId}`, alice.headers, { method: "DELETE" });
+  const deleteMaterialResponse = await jsonRequest(baseUrl, `/api/materials/${uploadedMaterialId}`, bob.headers, { method: "DELETE" });
   assert.equal(deleteMaterialResponse.response.status, 200);
   assert.equal(deleteMaterialResponse.payload.localFileRemoved, true);
   const deletedMaterialMedia = await fetch(`${baseUrl}/api/materials/${uploadedMaterialId}/media`, { headers: alice.headers });
@@ -304,5 +297,5 @@ test("asset filters and owned material and character libraries preserve independ
     assert.ok(audits.some((event) => event.action === action), `missing audit action ${action}`);
   }
   assert.doesNotMatch(JSON.stringify(audits), /RANGE-SECRET-BYTES/);
-  assert.ok(errorLogs.some((line) => line.includes("OWNER_REQUIRED") || line.includes("无权修改")));
+  assert.ok(errorLogs.some((line) => line.includes("系统默认角色为只读")));
 });

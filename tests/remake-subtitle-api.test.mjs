@@ -35,8 +35,9 @@ test("the real video API enforces subtitle-free remake prompts without changing 
     throw new Error(`Unexpected external request in isolated remake test: ${new URL(url).origin}`);
   };
   const { handleApi, closeApiResources } = await import(`../server/app.mjs?remake-subtitle-test=${Date.now()}`);
-  const { saveProvider, getVideoRun, listVideoRuns, listCreditLedger, getCreditAccount } = await import("../server/store.mjs");
+  const { saveProvider, getVideoRun, listVideoRuns, listCreditLedger, getCreditAccount, grantCredits } = await import("../server/store.mjs");
   saveProvider({ name: "Subtitle policy test", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", defaultModel: "wan3.0-video", apiKey: "isolated-test-key" });
+  grantCredits("admin", 1000, { description: "Isolated subtitle policy test budget" });
   const server = http.createServer(handleApi);
   context.after(async () => {
     await close(server);

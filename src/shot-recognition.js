@@ -232,7 +232,7 @@ async function request(path, options, scope, timeoutMs = 20000) {
   }
 }
 
-async function transcribeVideo(file, duration, asrModel, scope, setRunId, remakeProjectId) {
+async function transcribeVideo(file, duration, asrModel, scope, setRunId, remakeProjectId, workflowType, recordId) {
   let model = asrModel;
   if (!model) {
     const template = await request("/api/tool-templates/audio-transcription", {}, scope);
@@ -244,6 +244,9 @@ async function transcribeVideo(file, duration, asrModel, scope, setRunId, remake
     method: "POST",
     body: file,
     headers: {
+      "X-Record-Visibility": "internal",
+      "X-Workflow-Type": workflowType || (remakeProjectId ? "one-click-remake-turbo" : "shot-timeline"),
+      ...((recordId || remakeProjectId) ? { "X-Parent-Record-Id": recordId || remakeProjectId } : {}),
       ...(remakeProjectId ? { 'X-Remake-Project-Id': remakeProjectId } : {}),
       "Content-Type": file.type || "application/octet-stream",
       "X-Audio-Model": encodeURIComponent(model),
@@ -280,7 +283,7 @@ export async function recognizeSourceVideo({ file, source, model, visionModel, t
     update("scanning", 0);
     // Attach both outcomes immediately: ASR may fail before local scanning
     // finishes, and that failure must remain evidence rather than a page error.
-    const speechPromise = transcribeVideo(file, duration, asrModel, scope, id => { transcriptionRunId = id; }, remakeProjectId)
+    const speechPromise = transcribeVideo(file, duration, asrModel, scope, id => { transcriptionRunId = id; }, remakeProjectId, workflowType, recordId)
       .then(value => ({ value }), error => ({ error }));
     const visual = await scanEveryShot(decoder.video, duration, update, scope);
     scope.check();

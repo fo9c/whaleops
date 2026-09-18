@@ -199,7 +199,7 @@ function readLegacyRecords() {
   return [];
 }
 function storeRecords(records) {
-  try { window.sessionStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(records.filter((record) => !record.sample && !record.viewerReadOnly))); } catch {}
+  try { window.sessionStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(records.filter((record) => !record.sample))); } catch {}
 }
 function hydratePersistentRecord(record) {
   const hydrated = { ...record };
@@ -350,7 +350,7 @@ function RuleSelect({ label, value, options, onChange, disabled }) {
 function DetailPage({ record, back, editInputs, updateRules, confirmRules, confirmStoryboard, retry, returnToRules, refreshVideo, deleteRecord, busy }) {
   const [promptOpen, setPromptOpen] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const editableRules = record.status === "rules-review" && !record.viewerReadOnly;
+  const editableRules = record.status === "rules-review";
   const hasStoryboard = Boolean(record.storyboardUrl) || ["storyboarding", "storyboard-review", "video-generating", "completed"].includes(record.status) || (record.status === "failed" && record.errorStage === "storyboard");
   const hasVideoStage = ["video-generating", "completed"].includes(record.status) || (record.status === "failed" && record.errorStage === "video");
   const settings = record.settings || DEFAULT_SETTINGS;
@@ -358,11 +358,11 @@ function DetailPage({ record, back, editInputs, updateRules, confirmRules, confi
     <section className="dh-review-card dh-source-review"><header><div><UserRound/><span><b>输入内容</b><small>用户上传的人物 A 与原始口播稿 T</small></span></div><em>01 · 内容整理</em></header><div className="dh-source-grid"><img src={record.avatarUrl || "./assets/whale-ai-logo.png"} alt="主体人物 A"/><div className="dh-source-copy"><span>主体人物 A</span><p>{record.script}</p><div><i>{settings.ratio}</i><i>{resolutionOption(settings.resolution).label}</i><i>{settings.storyboardDuration}s 分镜</i><i>{settings.audio ? "生成声音" : "无声视频"}</i></div></div></div></section>
     <section className={`dh-review-card dh-rule-review ${record.status === "analyzing" ? "is-pending" : ""}`}><header><div><FileText/><span><b>整理后的演绎规则</b><small>文本模型结合人物图与口播目的生成，可在确认前调整</small></span></div>{record.storyboardPrompt && <button type="button" onClick={() => setPromptOpen((value) => !value)}>{promptOpen ? "收起模板" : "查看分镜模板"}</button>}</header>{record.status === "analyzing" ? <div className="dh-inline-loading"><LoaderCircle className="rotating"/><div><b>正在识别人物与口播意图</b><small>分析人物特征、演绎身份、内容类型、表达目的和自然动作范围</small></div></div> : <><div className="dh-analysis-summary"><span><small>人物特征</small><b>{record.rules.personFeatures}</b></span><span><small>内容判断</small><b>{record.rules.contentType}</b></span><span><small>表达目的</small><b>{record.rules.purpose}</b></span></div><div className="dh-rule-fields"><RuleSelect label="演绎身份" value={record.rules.speakerRole} options={ROLE_OPTIONS} disabled={!editableRules} onChange={(value) => updateRules(record.id, { speakerRole: value })}/><RuleSelect label="动作频率" value={record.rules.motionFrequency} options={FREQUENCY_OPTIONS} disabled={!editableRules} onChange={(value) => updateRules(record.id, { motionFrequency: value })}/><RuleSelect label="演绎风格" value={record.rules.performanceStyle} options={STYLE_OPTIONS} disabled={!editableRules} onChange={(value) => updateRules(record.id, { performanceStyle: value })}/></div><div className="dh-rule-chips"><span>{record.rules.tone}</span><span>{record.rules.gazePolicy}</span>{record.rules.actionNotes.map((item) => <span key={item}>{item}</span>)}</div>{promptOpen && <p className="dh-full-prompt prompt-content-surface">{record.storyboardPrompt || buildDigitalHumanStoryboardPrompt(record.script, record.rules, record.settings)}</p>}</>}</section>
     <section className={`dh-review-card dh-storyboard-review ${!hasStoryboard ? "is-locked" : ""}`}><header><div><ImageIcon/><span><b>动作分镜审核</b><small>系统图片 B · 四个动作节点保持与所选画面比例一致</small></span></div><em>02 · 动作分镜</em></header>{!hasStoryboard ? <div className="dh-locked-stage"><span>2</span><div><b>确认演绎规则后生成</b><small>系统会把确认后的身份、频率和风格套入对应比例的四格模板。</small></div></div> : record.status === "storyboarding" ? <div className="dh-storyboard-loading"><LoaderCircle className="rotating"/><b>正在生成动作分镜 B</b><small>已锁定演绎规则，正在保持人物身份并生成四个动作节点</small></div> : record.status === "failed" && record.errorStage === "storyboard" ? <div className="dh-storyboard-loading is-error"><CircleAlert/><b>分镜生成未完成</b><small>{record.error || "请重新创建分镜"}</small><button type="button" onClick={() => retry(record, "storyboard")}>重新生成</button></div> : <div className="dh-storyboard-layout"><div className="dh-storyboard-media" style={{ aspectRatio: ratioCss(settings.ratio) }}><img src={record.storyboardUrl} alt="四宫格动作分镜 B"/><span>系统图片 B · 2×2 · 每格 {settings.ratio}</span></div><ol>{record.scenes.map(([title, description, time], index) => <li key={`${title}-${index}`}><span>{index + 1}</span><div><b>{title}<em>{time}</em></b><small>{description}</small></div></li>)}</ol></div>}</section>
-    <section className={`dh-review-card dh-video-stage ${!hasVideoStage ? "is-locked" : ""}`}><header><div><Video/><span><b>视频生成</b><small>确认分镜后创建真实异步视频任务并持续查询结果</small></span></div><em>03 · 视频生成</em></header>{!hasVideoStage ? <div className="dh-locked-stage"><span>3</span><div><b>确认动作分镜后开始</b><small>人物 A、分镜 B、口播稿和生成参数将组成不可变的视频生成清单。</small></div></div> : record.status === "video-generating" ? <div className="dh-video-generating"><span><LoaderCircle className="rotating"/></span><div><b>视频正在生成</b><small>{record.videoTaskId ? `任务 ${record.videoTaskId}` : "异步任务已经提交"} · 完成后会在当前记录中自动出现</small><button type="button" disabled={record.viewerReadOnly} onClick={() => refreshVideo(record)}><RefreshCw/>查询最新状态</button></div></div> : record.status === "failed" && record.errorStage === "video" ? <div className="dh-storyboard-loading is-error"><CircleAlert/><b>视频生成未完成</b><small>{record.error || "请重新创建视频任务"}</small><button type="button" disabled={record.viewerReadOnly} onClick={() => retry(record, "video")}>重新生成视频</button></div> : record.videoUrl ? <div className="dh-final-video"><video src={record.videoUrl} controls autoPlay muted playsInline/><div><CheckCircle2/><span><b>视频已完成</b><small>{settings.ratio} · {settings.resolution} · {settings.storyboardDuration}s · {settings.audio ? "生成声音" : "无声视频"}</small></span></div></div> : null}</section>
+    <section className={`dh-review-card dh-video-stage ${!hasVideoStage ? "is-locked" : ""}`}><header><div><Video/><span><b>视频生成</b><small>确认分镜后创建真实异步视频任务并持续查询结果</small></span></div><em>03 · 视频生成</em></header>{!hasVideoStage ? <div className="dh-locked-stage"><span>3</span><div><b>确认动作分镜后开始</b><small>人物 A、分镜 B、口播稿和生成参数将组成不可变的视频生成清单。</small></div></div> : record.status === "video-generating" ? <div className="dh-video-generating"><span><LoaderCircle className="rotating"/></span><div><b>视频正在生成</b><small>{record.videoTaskId ? `任务 ${record.videoTaskId}` : "异步任务已经提交"} · 完成后会在当前记录中自动出现</small><button type="button" onClick={() => refreshVideo(record)}><RefreshCw/>查询最新状态</button></div></div> : record.status === "failed" && record.errorStage === "video" ? <div className="dh-storyboard-loading is-error"><CircleAlert/><b>视频生成未完成</b><small>{record.error || "请重新创建视频任务"}</small><button type="button" onClick={() => retry(record, "video")}>重新生成视频</button></div> : record.videoUrl ? <div className="dh-final-video"><video src={record.videoUrl} controls autoPlay muted playsInline/><div><CheckCircle2/><span><b>视频已完成</b><small>{settings.ratio} · {settings.resolution} · {settings.storyboardDuration}s · {settings.audio ? "生成声音" : "无声视频"}</small></span></div></div> : null}</section>
   </div></div><footer className="dh-detail-actions">
     {!record.sample && <div className="dh-delete-record">{!confirmingDelete ? <button type="button" className="danger" onClick={() => setConfirmingDelete(true)}><Trash2/>删除本条记录</button> : <div className="dh-delete-confirm"><span><CircleAlert/><span><b>确认删除这条口播生产记录？</b><small>人物原图归档会一并移除；已产生的模型调用和审计记录仍会保留。</small></span></span><div><button type="button" disabled={busy} onClick={() => setConfirmingDelete(false)}>取消</button><button type="button" className="danger" disabled={busy} onClick={() => deleteRecord(record)}><Trash2/>确认删除</button></div></div>}</div>}
     <div className="dh-detail-primary-actions">
-    {record.viewerReadOnly ? <><span>{record.ownerDisplayName} · 只读查看</span><button type="button" className="secondary" onClick={back}>返回记录列表</button></> : <>
+    <>
     {record.status === "rules-review" && <><button type="button" className="secondary" onClick={() => editInputs(record)}>修改输入内容</button><button type="button" className="primary" disabled={busy} onClick={() => confirmRules(record)}><ImageIcon/><span className="submit-credit-label"><b>确认规则，生成分镜</b><CreditCostGroup items={[{ action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }, { action: "model.image.generate", details: { model: "qwen-image-3.0", n: 1, size: ratioOption(settings.ratio).size } }]}/></span></button></>}
     {record.status === "storyboarding" && <button type="button" className="primary" disabled><LoaderCircle className="rotating"/>分镜生成中</button>}
     {record.status === "storyboard-review" && <><button type="button" className="secondary" onClick={() => returnToRules(record)}>修改演绎规则</button><button type="button" className="primary" disabled={busy} onClick={() => confirmStoryboard(record)}><Mic2/><span className="submit-credit-label"><b>确认分镜，生成视频</b><CreditCostGroup items={[{ action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }, { action: "model.video.generate", details: { model: "wan3.0-video", duration: settings.storyboardDuration, resolution: settings.resolution } }]}/></span></button></>}
@@ -370,7 +370,7 @@ function DetailPage({ record, back, editInputs, updateRules, confirmRules, confi
     {record.status === "completed" && <><button type="button" className="secondary" onClick={back}>返回记录列表</button><a className="primary" href={record.videoUrl} target="_blank" rel="noreferrer"><Play/>打开生成视频</a></>}
     {record.status === "failed" && <><button type="button" className="secondary" onClick={back}>返回记录列表</button><button type="button" className="primary" disabled={busy} onClick={() => retry(record, record.errorStage || "storyboard")}><RefreshCw/><span className="submit-credit-label"><b>重新尝试</b>{record.errorStage === "video" ? <CreditCostGroup items={[{ action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }, { action: "model.video.generate", details: { model: "wan3.0-video", duration: settings.storyboardDuration, resolution: settings.resolution } }]}/> : <CreditCostGroup items={[{ action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }, { action: "model.image.generate", details: { model: "qwen-image-3.0", n: 1, size: ratioOption(settings.ratio).size } }]}/>}</span></button></>}
     {record.status === "analyzing" && <button type="button" className="primary" disabled><LoaderCircle className="rotating"/>内容整理中</button>}
-    </>}
+    </>
     </div>
   </footer></section>;
 }
@@ -407,13 +407,13 @@ export function DigitalHumanWorkspace({ notify, openSettings }) {
     return () => { cancelled = true; };
   }, []);
   const queuePersistence = (record) => {
-    if (!record || record.sample || record.viewerReadOnly) return;
+    if (!record || record.sample) return;
     const previous = persistenceQueue.current.get(record.id) || Promise.resolve();
     const next = previous.catch(() => {}).then(() => savePersistentRecord(record)).catch(() => null);
     persistenceQueue.current.set(record.id, next);
   };
   const updateRecord = (id, patch) => setRecords((current) => current.map((record) => {
-    if (record.id !== id || record.viewerReadOnly) return record;
+    if (record.id !== id) return record;
     const next = normalizeRecord({ ...record, ...patch });
     queuePersistence(next);
     return next;
@@ -434,7 +434,7 @@ export function DigitalHumanWorkspace({ notify, openSettings }) {
     try {
       const persistedRecord = await createPersistentRecord(pendingRecord);
       setRecords((current) => current.map((record) => record.id === id ? persistedRecord : record));
-      const result = await apiRequest("/api/chat", { method: "POST", body: JSON.stringify({ systemPrompt: ANALYSIS_SYSTEM_PROMPT, prompt: buildAnalysisPrompt(pendingRecord.script, nextSettings), attachments: [{ name: avatar.name, type: avatar.type || "image/png", size: avatar.size, kind: "image", dataUrl: avatar.dataUrl }], model: TASK_MODELS.visionQuality, temperature: "0.15", topP: "0.8", maxTokens: "1800", thinking: "off", responseFormat: "json_object", history: [] }) });
+      const result = await apiRequest("/api/chat", { method: "POST", body: JSON.stringify({ recordVisibility: "internal", workflowType: "digital-human", parentRecordId: pendingRecord.id, systemPrompt: ANALYSIS_SYSTEM_PROMPT, prompt: buildAnalysisPrompt(pendingRecord.script, nextSettings), attachments: [{ name: avatar.name, type: avatar.type || "image/png", size: avatar.size, kind: "image", dataUrl: avatar.dataUrl }], model: TASK_MODELS.visionQuality, temperature: "0.15", topP: "0.8", maxTokens: "1800", thinking: "off", responseFormat: "json_object", history: [] }) });
       const answer = result.conversation?.messages?.at(-1)?.content || result.response?.choices?.[0]?.message?.content;
       const analyzedRules = normalizeRules(parseJsonAnswer(answer));
       updateRecord(id, { status: "rules-review", rules: analyzedRules, analysisConversationId: result.conversation?.id || null, actionScript: null, scenes: defaultScenes(nextSettings.storyboardDuration, analyzedRules), storyboardPrompt: "", videoPrompt: "" });
@@ -447,13 +447,13 @@ export function DigitalHumanWorkspace({ notify, openSettings }) {
     updateRecord(record.id, { status: "storyboarding", rules, storyboardPrompt: "", videoPrompt: "", error: "", errorStage: "" });
     setBusy(true);
     try {
-      const actionResult = await apiRequest("/api/chat", { method: "POST", body: JSON.stringify({ systemPrompt: ACTION_SCRIPT_SYSTEM_PROMPT, prompt: buildActionScriptPrompt(record.script, rules, record.settings), model: TASK_MODELS.textQuality, temperature: "0.2", topP: "0.8", maxTokens: "2200", thinking: "off", responseFormat: "json_object", history: [] }) });
+      const actionResult = await apiRequest("/api/chat", { method: "POST", body: JSON.stringify({ recordVisibility: "internal", workflowType: "digital-human", parentRecordId: record.id, systemPrompt: ACTION_SCRIPT_SYSTEM_PROMPT, prompt: buildActionScriptPrompt(record.script, rules, record.settings), model: TASK_MODELS.textQuality, temperature: "0.2", topP: "0.8", maxTokens: "2200", thinking: "off", responseFormat: "json_object", history: [] }) });
       const actionAnswer = actionResult.conversation?.messages?.at(-1)?.content || actionResult.response?.choices?.[0]?.message?.content;
       const actionScript = normalizeActionScript(parseJsonAnswer(actionAnswer), rules);
       const prompt = buildDigitalHumanStoryboardPrompt(record.script, rules, record.settings, actionScript);
       updateRecord(record.id, { actionScript, actionConversationId: actionResult.conversation?.id || null, storyboardPrompt: prompt, scenes: scenesFromActionScript(actionScript, rules) });
       const avatarDataUrl = await ensureDataUrl(record.avatarUrl);
-      const result = await apiRequest("/api/images/generate", { method: "POST", body: JSON.stringify({ digitalHumanRecordId: record.id, prompt, images: [{ name: record.avatarName || "主体人物.png", type: record.avatarType || "image/png", size: record.avatarSize, dataUrl: avatarDataUrl }], model: "qwen-image-3.0", size: ratioOption(record.settings.ratio).size, n: 1, negativePrompt: STORYBOARD_NEGATIVE_PROMPT, promptExtend: false, watermark: false, protocol: "bailian-native" }) });
+      const result = await apiRequest("/api/images/generate", { method: "POST", body: JSON.stringify({ recordVisibility: "internal", workflowType: "digital-human", parentRecordId: record.id, digitalHumanRecordId: record.id, prompt, images: [{ name: record.avatarName || "主体人物.png", type: record.avatarType || "image/png", size: record.avatarSize, dataUrl: avatarDataUrl }], model: "qwen-image-3.0", size: ratioOption(record.settings.ratio).size, n: 1, negativePrompt: STORYBOARD_NEGATIVE_PROMPT, promptExtend: false, watermark: false, protocol: "bailian-native" }) });
       const resultAsset = result.assets?.[0];
       const storyboardUrl = resultAsset?.isLocal && resultAsset?.id ? apiUrl(`/api/assets/${encodeURIComponent(resultAsset.id)}/media`) : resultAsset?.mediaUrl || result.run?.resultImages?.[0] || "";
       if (!storyboardUrl) throw new Error("分镜已返回，但没有可显示的图像");
@@ -467,7 +467,7 @@ export function DigitalHumanWorkspace({ notify, openSettings }) {
     updateRecord(record.id, { status: "video-generating", error: "", errorStage: "" });
     setBusy(true);
     try {
-      const promptResult = await apiRequest("/api/chat", { method: "POST", body: JSON.stringify({ systemPrompt: VIDEO_PROMPT_SYSTEM_PROMPT, prompt: buildVideoPromptTranslationInput(record), model: TASK_MODELS.textQuality, temperature: "0.3", topP: "0.85", maxTokens: "1800", thinking: "off", history: [] }) });
+      const promptResult = await apiRequest("/api/chat", { method: "POST", body: JSON.stringify({ recordVisibility: "internal", workflowType: "digital-human", parentRecordId: record.id, systemPrompt: VIDEO_PROMPT_SYSTEM_PROMPT, prompt: buildVideoPromptTranslationInput(record), model: TASK_MODELS.textQuality, temperature: "0.3", topP: "0.85", maxTokens: "1800", thinking: "off", history: [] }) });
       const translatedPrompt = String(promptResult.conversation?.messages?.at(-1)?.content || promptResult.response?.choices?.[0]?.message?.content || "").trim();
       const videoPrompt = translatedPrompt || buildDigitalHumanVideoPrompt(record);
       updateRecord(record.id, { videoPrompt, videoPromptConversationId: promptResult.conversation?.id || null });
@@ -478,7 +478,7 @@ export function DigitalHumanWorkspace({ notify, openSettings }) {
     } catch (error) { updateRecord(record.id, { status: "failed", errorStage: "video", error: error.message }); notify(error.message); } finally { setBusy(false); }
   }
   async function refreshVideo(record, silent = false) {
-    if (!record.videoRunId || record.viewerReadOnly) return;
+    if (!record.videoRunId) return;
     try {
       const run = await apiRequest(`/api/video-runs/${encodeURIComponent(record.videoRunId)}/refresh`, { method: "POST" });
       if (run.taskStatus === "SUCCEEDED" && run.videoUrl) { updateRecord(record.id, { status: "completed", videoTaskStatus: run.taskStatus, videoUrl: run.videoUrl }); if (!silent) notify("数字人口播视频已完成"); }

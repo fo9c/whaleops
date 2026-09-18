@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { initializeRecordVisibility } from "./record-visibility-store.mjs";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dataDirectory = process.env.YINGYAN_DATA_DIR || path.join(projectRoot, ".data");
@@ -210,6 +211,15 @@ database.exec(`
   CREATE TABLE IF NOT EXISTS credit_accounts (
     user_id TEXT PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
     balance_micros INTEGER NOT NULL DEFAULT 0 CHECK (balance_micros >= 0),
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS workspace_credit_account (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    balance_micros INTEGER NOT NULL CHECK (balance_micros >= 0),
+    migration_version TEXT NOT NULL,
+    legacy_accounts_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
 
@@ -461,6 +471,8 @@ database.exec(`
   PRAGMA optimize;
 `);
 
+initializeRecordVisibility(database);
+
 const modelRunColumns = database.prepare("PRAGMA table_info(model_runs)").all();
 if (!modelRunColumns.some((column) => column.name === "request_json")) {
   database.exec("ALTER TABLE model_runs ADD COLUMN request_json TEXT");
@@ -700,31 +712,57 @@ function creditError(message, code = "CREDIT_ERROR", statusCode = 400, details =
   return error;
 }
 
+function initializeWorkspaceCreditAccount() {
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    if (!database.prepare("SELECT 1 FROM workspace_credit_account WHERE id = 1").get()) {
+      // Freeze the original per-user balances and ledger in place for audit.
+      // This one-time opening balance is the only live wallet after migration;
+      // never count the legacy snapshots again or grant a second welcome bonus.
+      const legacyAccounts = database.prepare(`
+        SELECT user_id AS userId, balance_micros AS balanceMicros, updated_at AS updatedAt
+        FROM credit_accounts ORDER BY user_id
+      `).all();
+      const balanceMicros = legacyAccounts.length
+        ? legacyAccounts.reduce((total, account) => assertCreditBalance(total + Number(account.balanceMicros)), 0)
+        : INITIAL_CREDIT_MICROS;
+      const now = new Date().toISOString();
+      database.prepare(`
+        INSERT INTO workspace_credit_account (
+          id, balance_micros, migration_version, legacy_accounts_json, created_at, updated_at
+        ) VALUES (1, ?, 'shared-workspace-credits-v1', ?, ?, ?)
+      `).run(balanceMicros, JSON.stringify(legacyAccounts), now, now);
+      if (!legacyAccounts.length && balanceMicros > 0) {
+        insertCreditLedger({
+          userId: "admin", deltaMicros: balanceMicros, balanceAfterMicros: balanceMicros,
+          entryType: "grant", referenceId: "initial-balance", description: "工作台初始积分",
+          metadata: { source: "initial_balance" },
+        });
+      }
+    }
+    database.exec("COMMIT");
+  } catch (error) {
+    try { database.exec("ROLLBACK"); } catch {}
+    throw error;
+  }
+}
+
 function ensureCreditAccount(userId) {
   const id = String(userId || "").trim();
   if (!id) throw creditError("积分账户缺少用户 ID", "CREDIT_USER_REQUIRED", 400);
-  const inserted = database.prepare(`
-    INSERT OR IGNORE INTO credit_accounts (user_id, balance_micros, updated_at)
-    VALUES (?, ?, ?)
-  `).run(id, INITIAL_CREDIT_MICROS, new Date().toISOString());
-  if (inserted.changes && INITIAL_CREDIT_MICROS > 0) {
-    insertCreditLedger({
-      userId: id,
-      deltaMicros: INITIAL_CREDIT_MICROS,
-      balanceAfterMicros: INITIAL_CREDIT_MICROS,
-      entryType: "grant",
-      referenceId: "initial-balance",
-      description: "初始积分",
-      metadata: { source: "initial_balance" },
-    });
-  }
-  return database.prepare("SELECT user_id AS userId, balance_micros AS balanceMicros, updated_at AS updatedAt FROM credit_accounts WHERE user_id = ?").get(id);
+  const account = database.prepare(`
+    SELECT balance_micros AS balanceMicros, updated_at AS updatedAt
+    FROM workspace_credit_account WHERE id = 1
+  `).get();
+  return { ...account, userId: id };
 }
 
 function mapCreditAccount(row) {
   if (!row) return null;
   return {
     userId: row.userId,
+    accountId: "workspace",
+    scope: "workspace",
     balance: creditsToNumber(row.balanceMicros),
     balanceMicros: Number(row.balanceMicros || 0),
     currency: CREDIT_CURRENCY,
@@ -746,24 +784,27 @@ function insertCreditLedger({ userId, deltaMicros, balanceAfterMicros, entryType
   `).run(
     crypto.randomUUID(), userId, deltaMicros, balanceAfterMicros,
     entryType, referenceId, String(description || "").slice(0, 240),
-    JSON.stringify(metadata && typeof metadata === "object" ? metadata : {}),
+    JSON.stringify({
+      ...(metadata && typeof metadata === "object" ? metadata : {}),
+      creditScope: "workspace", accountId: "workspace", actorUserId: userId,
+    }),
     new Date().toISOString(),
   );
 }
 
-for (const [id] of DEFAULT_USERS) ensureCreditAccount(id);
+initializeWorkspaceCreditAccount();
 
 export function listCreditLedger(userId, limit = 50) {
+  void userId;
   const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
   return database.prepare(`
-    SELECT id, delta_micros AS deltaMicros, balance_after_micros AS balanceAfterMicros,
+    SELECT id, user_id AS userId, delta_micros AS deltaMicros, balance_after_micros AS balanceAfterMicros,
            entry_type AS entryType, reference_id AS referenceId,
            description, metadata_json AS metadataJson, created_at AS createdAt
     FROM credit_ledger
-    WHERE user_id = ?
     ORDER BY created_at DESC, rowid DESC
     LIMIT ?
-  `).all(userId, safeLimit).map(({ metadataJson, deltaMicros, balanceAfterMicros, ...entry }) => ({
+  `).all(safeLimit).map(({ metadataJson, deltaMicros, balanceAfterMicros, ...entry }) => ({
     ...entry,
     delta: creditsToNumber(deltaMicros),
     balanceAfter: creditsToNumber(balanceAfterMicros),
@@ -772,26 +813,27 @@ export function listCreditLedger(userId, limit = 50) {
 }
 
 export function listCreditAdminAccounts() {
+  const sharedAccount = getCreditAccount("admin");
   return database.prepare(`
     SELECT u.id AS userId, u.display_name AS name, u.role, u.is_active AS isActive,
            c.username, COALESCE(c.status, 'legacy') AS status,
-           COALESCE(a.balance_micros, 0) AS balanceMicros,
            COALESCE(SUM(CASE WHEN l.delta_micros < 0 THEN -l.delta_micros ELSE 0 END), 0) AS consumedMicros,
            COALESCE(SUM(CASE WHEN l.delta_micros > 0 THEN l.delta_micros ELSE 0 END), 0) AS creditedMicros,
-           COUNT(l.id) AS ledgerCount, MAX(l.created_at) AS lastActivityAt,
-           a.updated_at AS updatedAt
+           COUNT(l.id) AS ledgerCount, MAX(l.created_at) AS lastActivityAt
     FROM app_users u
     LEFT JOIN account_credentials c ON c.user_id = u.id
-    LEFT JOIN credit_accounts a ON a.user_id = u.id
     LEFT JOIN credit_ledger l ON l.user_id = u.id
-    GROUP BY u.id, u.display_name, u.role, u.is_active, c.username, c.status,
-             a.balance_micros, a.updated_at
+    WHERE u.id IN ('admin', 'workspace-user') AND u.is_active = 1
+    GROUP BY u.id, u.display_name, u.role, u.is_active, c.username, c.status
     ORDER BY CASE COALESCE(c.status, 'legacy') WHEN 'approved' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
              COALESCE(MAX(l.created_at), u.created_at) DESC
-  `).all().map(({ balanceMicros, consumedMicros, creditedMicros, isActive, ...row }) => ({
+  `).all().map(({ consumedMicros, creditedMicros, isActive, ...row }) => ({
     ...row,
     isActive: Boolean(isActive),
-    balance: creditsToNumber(balanceMicros),
+    accountId: sharedAccount.accountId,
+    scope: sharedAccount.scope,
+    balance: sharedAccount.balance,
+    updatedAt: sharedAccount.updatedAt,
     consumed: creditsToNumber(consumedMicros),
     credited: creditsToNumber(creditedMicros),
   }));
@@ -821,9 +863,9 @@ export function getCreditAdminSummary() {
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   const totals = database.prepare(`
-    SELECT COALESCE(SUM(balance_micros), 0) AS balanceMicros,
-           (SELECT COUNT(*) FROM app_users) AS accountCount
-    FROM credit_accounts
+    SELECT balance_micros AS balanceMicros,
+           (SELECT COUNT(*) FROM app_users WHERE is_active = 1 AND id IN ('admin', 'workspace-user')) AS accountCount
+    FROM workspace_credit_account WHERE id = 1
   `).get();
   const usage = database.prepare(`
     SELECT COALESCE(SUM(CASE WHEN delta_micros < 0 THEN -delta_micros ELSE 0 END), 0) AS consumedMicros,
@@ -831,6 +873,8 @@ export function getCreditAdminSummary() {
     FROM credit_ledger
   `).get(todayStart.toISOString());
   return {
+    accountId: "workspace",
+    scope: "workspace",
     balance: creditsToNumber(totals.balanceMicros),
     consumed: creditsToNumber(usage.consumedMicros),
     todayConsumed: creditsToNumber(usage.todayConsumedMicros),
@@ -849,7 +893,7 @@ export function grantCredits(userId, amount, { entryType = "grant", referenceId 
   try {
     const current = ensureCreditAccount(user.id);
     const nextBalance = assertCreditBalance(Number(current.balanceMicros || 0) + amountMicros);
-    database.prepare("UPDATE credit_accounts SET balance_micros = ?, updated_at = ? WHERE user_id = ?").run(nextBalance, new Date().toISOString(), user.id);
+    database.prepare("UPDATE workspace_credit_account SET balance_micros = ?, updated_at = ? WHERE id = 1").run(nextBalance, new Date().toISOString());
     insertCreditLedger({ userId: user.id, deltaMicros: amountMicros, balanceAfterMicros: nextBalance, entryType, referenceId, description, metadata });
     database.exec("COMMIT");
     return getCreditAccount(user.id);
@@ -860,7 +904,8 @@ export function grantCredits(userId, amount, { entryType = "grant", referenceId 
 }
 
 export function hasCreditCharge(userId, referenceId) {
-  return Boolean(database.prepare("SELECT id FROM credit_ledger WHERE user_id = ? AND reference_id = ? AND entry_type = 'consume'").get(userId, referenceId));
+  void userId;
+  return Boolean(database.prepare("SELECT id FROM credit_ledger WHERE reference_id = ? AND entry_type = 'consume'").get(referenceId));
 }
 
 export function consumeCredits(userId, amount, { referenceId = null, description = "模型调用", metadata = {}, duplicatePolicy = null } = {}) {
@@ -869,7 +914,7 @@ export function consumeCredits(userId, amount, { referenceId = null, description
   if (!user) throw creditError("用户不存在或已停用", "USER_NOT_FOUND", 404);
   database.exec("BEGIN IMMEDIATE");
   try {
-    if (duplicatePolicy && referenceId && database.prepare("SELECT id FROM credit_ledger WHERE user_id = ? AND reference_id = ? AND entry_type = 'consume'").get(userId, referenceId)) {
+    if (duplicatePolicy && referenceId && hasCreditCharge(userId, referenceId)) {
       if (duplicatePolicy === 'reject') throw creditError('该同款任务已扣费提交，请查看历史记录，勿重复生成', 'REMAKE_ALREADY_CHARGED', 409);
       database.exec('COMMIT');
       return { account: getCreditAccount(userId), amount: 0, amountMicros: 0, duplicate: true };
@@ -877,13 +922,13 @@ export function consumeCredits(userId, amount, { referenceId = null, description
     const current = ensureCreditAccount(user.id);
     const balance = Number(current.balanceMicros || 0);
     if (balance < amountMicros) {
-      throw creditError("积分余额不足，请在设置中兑换激活码", "CREDIT_INSUFFICIENT_BALANCE", 402, {
+      throw creditError("工作台共享积分余额不足，请联系管理员充值", "CREDIT_INSUFFICIENT_BALANCE", 402, {
         creditBalance: creditsToNumber(balance),
         creditRequired: creditsToNumber(amountMicros),
       });
     }
     const nextBalance = balance - amountMicros;
-    database.prepare("UPDATE credit_accounts SET balance_micros = ?, updated_at = ? WHERE user_id = ?").run(nextBalance, new Date().toISOString(), user.id);
+    database.prepare("UPDATE workspace_credit_account SET balance_micros = ?, updated_at = ? WHERE id = 1").run(nextBalance, new Date().toISOString());
     insertCreditLedger({ userId: user.id, deltaMicros: -amountMicros, balanceAfterMicros: nextBalance, entryType: "consume", referenceId, description, metadata });
     database.exec("COMMIT");
     return { account: getCreditAccount(user.id), amount: creditsToNumber(amountMicros), amountMicros };
@@ -1025,11 +1070,11 @@ export function redeemCreditActivationCode(userId, code) {
         AND redeemed_count < max_redemptions
     `).get(hashActivationCode(normalized), now);
     if (!activation) throw creditError("激活码无效、已过期或已兑换完", "CREDIT_CODE_INVALID", 400);
-    const duplicate = database.prepare("SELECT 1 FROM credit_redemptions WHERE code_id = ? AND user_id = ?").get(activation.id, user.id);
-    if (duplicate) throw creditError("当前用户已经兑换过这个激活码", "CREDIT_CODE_ALREADY_REDEEMED", 409);
+    const duplicate = database.prepare("SELECT 1 FROM credit_redemptions WHERE code_id = ?").get(activation.id);
+    if (duplicate) throw creditError("当前工作台已经兑换过这个激活码", "CREDIT_CODE_ALREADY_REDEEMED", 409);
     const current = ensureCreditAccount(user.id);
     const nextBalance = assertCreditBalance(Number(current.balanceMicros || 0) + Number(activation.amountMicros || 0));
-    database.prepare("UPDATE credit_accounts SET balance_micros = ?, updated_at = ? WHERE user_id = ?").run(nextBalance, now, user.id);
+    database.prepare("UPDATE workspace_credit_account SET balance_micros = ?, updated_at = ? WHERE id = 1").run(nextBalance, now);
     database.prepare("UPDATE credit_activation_codes SET redeemed_count = redeemed_count + 1 WHERE id = ?").run(activation.id);
     database.prepare("INSERT INTO credit_redemptions (id, code_id, user_id, amount_micros, redeemed_at) VALUES (?, ?, ?, ?, ?)").run(crypto.randomUUID(), activation.id, user.id, activation.amountMicros, now);
     insertCreditLedger({ userId: user.id, deltaMicros: activation.amountMicros, balanceAfterMicros: nextBalance, entryType: "grant", referenceId: activation.id, description: "兑换激活码", metadata: { codeHint: `••••${activation.codeHint || ""}` } });
@@ -1654,19 +1699,27 @@ if (!providerRow() && providerSeedPath && fs.existsSync(providerSeedPath)) {
   }
 }
 
-export function listConversations(ownerUserId = null) {
+function historyVisibilityPredicate(typeSql, idSql, includeInternal, recordVisibility) {
+  const internal = `EXISTS (SELECT 1 FROM record_visibility v WHERE v.record_type = ${typeSql} AND v.record_id = ${idSql} AND v.visibility = 'internal')`;
+  if (recordVisibility === "internal") return includeInternal ? internal : "0";
+  if (!includeInternal || recordVisibility === "workspace") return `NOT ${internal}`;
+  return "1";
+}
+
+export function listConversations(ownerUserId = null, { includeInternal = true, recordVisibility = "all" } = {}) {
   const statement = database.prepare(`
     SELECT c.id, c.title, c.model, c.owner_user_id AS ownerUserId,
            c.created_at AS createdAt, c.updated_at AS updatedAt,
            COUNT(m.id) AS messageCount
     FROM conversations c
     LEFT JOIN messages m ON m.conversation_id = c.id
-    ${ownerUserId ? "WHERE c.owner_user_id = ?" : ""}
+    WHERE (? IS NULL OR c.owner_user_id = ?)
+      AND ${historyVisibilityPredicate("'conversation'", "c.id", includeInternal, recordVisibility)}
     GROUP BY c.id
     ORDER BY c.updated_at DESC
     LIMIT 50
   `);
-  return ownerUserId ? statement.all(ownerUserId) : statement.all();
+  return statement.all(ownerUserId, ownerUserId);
 }
 
 export function getConversation(id) {
@@ -1684,7 +1737,7 @@ export function getConversation(id) {
     attachments: JSON.parse(attachmentsJson || "[]"),
   }));
   const runs = database.prepare(`
-    SELECT id, model, request_json AS requestJson, parameters_json AS parametersJson,
+    SELECT id, model, owner_user_id AS ownerUserId, request_json AS requestJson, parameters_json AS parametersJson,
            response_json AS responseJson, usage_json AS usageJson,
            latency_ms AS latencyMs, request_id AS requestId, created_at AS createdAt
     FROM model_runs WHERE conversation_id = ? ORDER BY created_at ASC
@@ -1702,13 +1755,6 @@ export function saveExchange({ conversationId, title, model, systemPrompt = "", 
   const id = conversationId || crypto.randomUUID();
   const now = new Date().toISOString();
   const exists = database.prepare("SELECT id, owner_user_id AS ownerUserId FROM conversations WHERE id = ?").get(id);
-
-  if (exists?.ownerUserId && ownerUserId && exists.ownerUserId !== ownerUserId) {
-    const error = new Error("无权续写其他用户的对话");
-    error.code = "OWNER_REQUIRED";
-    error.statusCode = 403;
-    throw error;
-  }
 
   if (exists) {
     database.prepare("UPDATE conversations SET model = ?, system_prompt = ?, owner_user_id = COALESCE(owner_user_id, ?), updated_at = ? WHERE id = ?")
@@ -2085,8 +2131,9 @@ export function getVideoBreakdownRecordByAsrRunId(asrRunId) {
   `).get(normalizedRunId));
 }
 
-export function listDeletedVideoBreakdownRecordIds(ownerUserId) {
-  return database.prepare("SELECT id FROM deleted_video_breakdown_records WHERE owner_user_id = ?").all(ownerUserId).map(row => row.id);
+export function listDeletedVideoBreakdownRecordIds(ownerUserId = null) {
+  return database.prepare("SELECT id FROM deleted_video_breakdown_records WHERE (? IS NULL OR owner_user_id = ?)")
+    .all(ownerUserId, ownerUserId).map(row => row.id);
 }
 
 export function saveVideoBreakdownRecord(input = {}) {
@@ -2117,7 +2164,7 @@ export function saveVideoBreakdownRecord(input = {}) {
   // A different browser may still have a snapshot or an in-flight analysis.
   // Never revive a deleted record through background migration/save. A fresh
   // explicit analysis uses a new id and can reuse the same source video.
-  if (database.prepare("SELECT 1 FROM deleted_video_breakdown_records WHERE owner_user_id = ? AND id = ?").get(ownerUserId, id)) {
+  if (database.prepare("SELECT 1 FROM deleted_video_breakdown_records WHERE id = ?").get(id)) {
     throw Object.assign(new Error("该拆解记录已删除，请重新上传后创建新的解析"), { statusCode: 410, code: "BREAKDOWN_RECORD_DELETED" });
   }
   const now = new Date().toISOString();
@@ -2422,8 +2469,9 @@ export function listKnowledgeEntries(ownerUserId, { status = null, limit = 100 }
   return rows.map(mapKnowledgeEntry);
 }
 
-export function getKnowledgeEntry(id, ownerUserId) {
-  return mapKnowledgeEntry(database.prepare(`SELECT ${KNOWLEDGE_COLUMNS} FROM knowledge_entries WHERE id = ? AND owner_user_id = ?`).get(id, ownerUserId));
+export function getKnowledgeEntry(id, ownerUserId = null) {
+  return mapKnowledgeEntry(database.prepare(`SELECT ${KNOWLEDGE_COLUMNS} FROM knowledge_entries
+    WHERE id = ? AND (? IS NULL OR owner_user_id = ?)`).get(id, ownerUserId, ownerUserId));
 }
 
 export function saveKnowledgeEntry(input = {}) {
@@ -2446,14 +2494,14 @@ export function saveKnowledgeEntry(input = {}) {
   const now = new Date().toISOString();
   const existing = database.prepare("SELECT owner_user_id AS ownerUserId FROM knowledge_entries WHERE id = ?").get(id);
   const entryId = existing && existing.ownerUserId !== ownerUserId ? crypto.randomUUID() : id;
-  const ownedSource = sourceRecordId
+  const sourceRecord = sourceRecordId
     ? database.prepare(`
       SELECT id, facts_json AS factsJson
       FROM video_breakdown_records
-      WHERE id = ? AND owner_user_id = ?
-    `).get(sourceRecordId, ownerUserId)
+      WHERE id = ?
+    `).get(sourceRecordId)
     : null;
-  const sourceDuration = positiveNumber(parseJson(ownedSource?.factsJson, {})?.duration);
+  const sourceDuration = positiveNumber(parseJson(sourceRecord?.factsJson, {})?.duration);
   // Knowledge entries are user-editable and can be created from imported
   // breakdown snapshots. Apply the same privacy boundary as breakdown facts:
   // credentials are dropped, inline media is replaced with a marker, and
@@ -2483,7 +2531,7 @@ export function saveKnowledgeEntry(input = {}) {
   `).run(
     entryId,
     ownerUserId,
-    ownedSource?.id || null,
+    sourceRecord?.id || null,
     String(sourceName || "").slice(0, 240),
     String(domain || "短视频运营").slice(0, 120),
     String(title || "").slice(0, 240),
@@ -2505,8 +2553,8 @@ export function updateKnowledgeEntryStatus(id, ownerUserId, status, reviewedByUs
   const changed = database.prepare(`
     UPDATE knowledge_entries
     SET status = ?, reviewed_by_user_id = ?, reviewed_at = ?, updated_at = ?
-    WHERE id = ? AND owner_user_id = ?
-  `).run(status, reviewedByUserId || null, new Date().toISOString(), new Date().toISOString(), id, ownerUserId);
+    WHERE id = ? AND (? IS NULL OR owner_user_id = ?)
+  `).run(status, reviewedByUserId || null, new Date().toISOString(), new Date().toISOString(), id, ownerUserId, ownerUserId);
   return changed.changes ? getKnowledgeEntry(id, ownerUserId) : null;
 }
 
@@ -2532,7 +2580,7 @@ function mapImageRun(row) {
   };
 }
 
-export function listImageRuns(ownerUserId = null) {
+export function listImageRuns(ownerUserId = null, { includeInternal = true, recordVisibility = "all" } = {}) {
   const statement = database.prepare(`
     SELECT id, prompt, model, mode, protocol, owner_user_id AS ownerUserId,
            result_images_json AS resultImagesJson,
@@ -2541,11 +2589,12 @@ export function listImageRuns(ownerUserId = null) {
            request_id AS requestId,
            created_at AS createdAt
     FROM image_runs
-    ${ownerUserId ? "WHERE owner_user_id = ?" : ""}
+    WHERE (? IS NULL OR owner_user_id = ?)
+      AND ${historyVisibilityPredicate("'image_run'", "image_runs.id", includeInternal, recordVisibility)}
     ORDER BY created_at DESC
     LIMIT 50
   `);
-  return (ownerUserId ? statement.all(ownerUserId) : statement.all()).map((row) => {
+  return statement.all(ownerUserId, ownerUserId).map((row) => {
     const resultImages = parseJson(row.resultImagesJson, []);
     return {
       id: row.id,
@@ -2710,15 +2759,16 @@ const AUDIO_TRANSCRIPTION_RUN_COLUMNS = `
   created_at AS createdAt, updated_at AS updatedAt
 `;
 
-export function listAudioTranscriptionRuns(ownerUserId = null) {
+export function listAudioTranscriptionRuns(ownerUserId = null, { includeInternal = true, recordVisibility = "all" } = {}) {
   const statement = database.prepare(`
     SELECT ${AUDIO_TRANSCRIPTION_RUN_COLUMNS}
     FROM audio_transcription_runs
-    ${ownerUserId ? "WHERE owner_user_id = ?" : ""}
+    WHERE (? IS NULL OR owner_user_id = ?)
+      AND ${historyVisibilityPredicate("'audio_transcription_run'", "audio_transcription_runs.id", includeInternal, recordVisibility)}
     ORDER BY created_at DESC
     LIMIT 50
   `);
-  return (ownerUserId ? statement.all(ownerUserId) : statement.all()).map(mapAudioTranscriptionRun);
+  return statement.all(ownerUserId, ownerUserId).map(mapAudioTranscriptionRun);
 }
 
 export function getAudioTranscriptionRun(id) {
@@ -2833,15 +2883,16 @@ const VIDEO_RUN_COLUMNS = `
   updated_at AS updatedAt
 `;
 
-export function listVideoRuns(ownerUserId = null) {
+export function listVideoRuns(ownerUserId = null, { includeInternal = true, recordVisibility = "all" } = {}) {
   const statement = database.prepare(`
     SELECT ${VIDEO_RUN_COLUMNS}
     FROM video_runs
-    ${ownerUserId ? "WHERE owner_user_id = ?" : ""}
+    WHERE (? IS NULL OR owner_user_id = ?)
+      AND ${historyVisibilityPredicate("'video_run'", "video_runs.id", includeInternal, recordVisibility)}
     ORDER BY created_at DESC
     LIMIT 50
   `);
-  return (ownerUserId ? statement.all(ownerUserId) : statement.all()).map(mapVideoRun);
+  return statement.all(ownerUserId, ownerUserId).map(mapVideoRun);
 }
 
 export function getVideoRun(id) {
@@ -3165,6 +3216,8 @@ export function listAssets(kind = "all", ownerUserId = null, {
   createdFrom = null,
   createdTo = null,
   limit = 300,
+  includeInternal = true,
+  recordVisibility = "all",
 } = {}) {
   const filtered = kind === "image" || kind === "video";
   const filters = [];
@@ -3177,6 +3230,7 @@ export function listAssets(kind = "all", ownerUserId = null, {
     filters.push("owner_user_id = ?");
     values.push(ownerUserId);
   }
+  filters.push(historyVisibilityPredicate("assets.kind || '_run'", "assets.source_run_id", includeInternal, recordVisibility));
   const keyword = typeof q === "string" ? q.trim().slice(0, 120) : "";
   if (keyword) {
     filters.push("(title LIKE ? OR prompt LIKE ? OR model LIKE ?)");
@@ -3642,7 +3696,7 @@ export function getDatabaseStats() {
     localAssets: database.prepare("SELECT COUNT(*) AS count FROM assets WHERE local_file IS NOT NULL").get().count,
     materials: database.prepare("SELECT COUNT(*) AS count FROM materials").get().count,
     characters: database.prepare("SELECT COUNT(*) AS count FROM characters").get().count,
-    creditAccounts: database.prepare("SELECT COUNT(*) AS count FROM credit_accounts").get().count,
+    creditAccounts: database.prepare("SELECT COUNT(*) AS count FROM workspace_credit_account").get().count,
     creditLedgerEntries: database.prepare("SELECT COUNT(*) AS count FROM credit_ledger").get().count,
     databaseBytes: fs.statSync(databasePath).size,
   };

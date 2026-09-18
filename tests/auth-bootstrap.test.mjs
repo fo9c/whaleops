@@ -16,59 +16,56 @@ function close(server) {
   return new Promise((resolve) => server.close(resolve));
 }
 
-test("only a loopback device can bootstrap the first audit administrator", async (context) => {
+test("fixed accounts reject local and remote registration while password login works remotely", async (context) => {
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const previousTrustProxy = process.env.YINGYAN_TRUST_PROXY;
-  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-auth-bootstrap-"));
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-auth-bootstrap-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
   process.env.YINGYAN_TRUST_PROXY = "1";
-
-  const { handleApi } = await import(`../server/app.mjs?auth-bootstrap=${Date.now()}`);
+  const { handleApi, closeApiResources } = await import("../server/app.mjs?auth-bootstrap=" + Date.now());
   const store = await import("../server/store.mjs");
   const api = http.createServer(handleApi);
-  const port = await listen(api);
-  const baseUrl = `http://127.0.0.1:${port}`;
-
+  const baseUrl = "http://127.0.0.1:" + await listen(api);
   context.after(async () => {
     await close(api);
+    await closeApiResources();
     if (previousDataDirectory === undefined) delete process.env.YINGYAN_DATA_DIR;
     else process.env.YINGYAN_DATA_DIR = previousDataDirectory;
     if (previousTrustProxy === undefined) delete process.env.YINGYAN_TRUST_PROXY;
     else process.env.YINGYAN_TRUST_PROXY = previousTrustProxy;
     fs.rmSync(dataDirectory, { recursive: true, force: true });
   });
-
-  const remoteCreate = await fetch(`${baseUrl}/api/auth/users`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-device-id": "remote-first-device",
-      "x-forwarded-for": "203.0.113.24",
-    },
-    body: JSON.stringify({ name: "远程首位使用者", role: "admin" }),
+  const deviceHeaders = (id, ip) => ({
+    "content-type": "application/json", "x-device-id": id, "x-forwarded-for": ip,
+    origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header",
   });
-  assert.equal(remoteCreate.status, 201);
-  assert.equal((await remoteCreate.json()).user.role, "member");
-  assert.equal(store.hasBoundAdminIdentity(), false);
-
-  const localCreate = await fetch(`${baseUrl}/api/auth/users`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-device-id": "local-owner-device" },
-    body: JSON.stringify({ name: "本机管理员" }),
-  });
-  assert.equal(localCreate.status, 201);
-  assert.equal((await localCreate.json()).user.role, "admin");
-  assert.equal(store.hasBoundAdminIdentity(), true);
-
-  const laterRemoteCreate = await fetch(`${baseUrl}/api/auth/users`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-device-id": "remote-later-device",
-      "x-forwarded-for": "198.51.100.42",
-    },
-    body: JSON.stringify({ name: "后续远程使用者", role: "admin" }),
-  });
-  assert.equal(laterRemoteCreate.status, 201);
-  assert.equal((await laterRemoteCreate.json()).user.role, "member");
+  for (const [id, ip] of [["remote-first", "203.0.113.24"], ["local", "127.0.0.1"], ["remote-later", "198.51.100.42"]]) {
+    for (const route of ["/api/auth/users", "/api/auth/register"]) {
+      const response = await fetch(baseUrl + route, { method: "POST", headers: deviceHeaders(id, ip), body: JSON.stringify({ name: id, role: "admin", password: "any" }) });
+      assert.equal(response.status, 403);
+      assert.equal((await response.json()).code, "FIXED_ACCOUNT_MODE");
+    }
+  }
+  assert.deepEqual(store.accountList().map(user => user.id).sort(), ["admin", "workspace-user"]);
+  const login = async (id, admin) => {
+    const headers = deviceHeaders(id, "203.0.113.24");
+    const response = await fetch(baseUrl + "/api/auth/login", { method: "POST", headers, body: JSON.stringify({ admin, password: "jingyu123" }) });
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    assert.equal(payload.user.id, admin ? "admin" : "workspace-user");
+    return { ...headers, "x-session-token": payload.sessionToken };
+  };
+  const remoteAdmin = await login("remote-admin", true);
+  const remoteMember = await login("remote-member", false);
+  const accounts = await fetch(baseUrl + "/api/admin/users", { headers: remoteAdmin });
+  assert.equal(accounts.status, 200);
+  assert.deepEqual((await accounts.json()).users.map(user => user.id).sort(), ["admin", "workspace-user"]);
+  assert.equal((await fetch(baseUrl + "/api/admin/users", { headers: remoteMember })).status, 403);
+  assert.equal((await fetch(baseUrl + "/api/assets", { headers: remoteMember })).status, 200);
+  const createByAdmin = await fetch(baseUrl + "/api/admin/users", { method: "POST", headers: remoteAdmin, body: JSON.stringify({ name: "third", password: "any" }) });
+  assert.equal(createByAdmin.status, 405);
+  assert.equal((await createByAdmin.json()).code, "FIXED_ACCOUNT_MODE");
+  const promote = await fetch(baseUrl + "/api/admin/users/workspace-user", { method: "PATCH", headers: remoteAdmin, body: JSON.stringify({ role: "admin" }) });
+  assert.equal(promote.status, 400);
+  assert.equal(store.getAppUser("workspace-user").role, "member", "the workspace identity cannot acquire administrator access");
 });

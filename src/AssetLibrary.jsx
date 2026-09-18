@@ -363,10 +363,10 @@ export function AssetLibrary({ currentUser, notify }) {
     <div className="asset-library-content">
       {loading ? <div className="asset-library-empty"><LoaderCircle className="rotating"/><h3>正在读取资产库</h3></div> : visibleAssets.length ? <div className="asset-library-grid">{visibleAssets.map((asset) => <button type="button" className="asset-library-card" key={asset.id} onClick={() => openAsset(asset)}>
         <AssetPreview asset={asset}/>
-        <div className="asset-library-copy"><b>{asset.prompt || asset.title || "未命名资产"}</b><span>{asset.model || "未知模型"}</span><small>{formatTime(asset.createdAt)} · {asset.kind === "video" ? "视频" : `图像 ${asset.sourceIndex + 1}`}</small></div>
+        <div className="asset-library-copy"><b>{asset.prompt || asset.title || "未命名资产"}</b><span>{asset.recordVisibility === "internal" ? "流程内部 · " : ""}{asset.model || "未知模型"}</span><small>{formatTime(asset.createdAt)} · {asset.kind === "video" ? "视频" : `图像 ${asset.sourceIndex + 1}`}</small></div>
       </button>)}</div> : <div className="asset-library-empty"><FolderArchive/><h3>这里还没有匹配的资产</h3><p>完成图像或视频模型调用后，真实输出会自动出现在这里。</p></div>}
     </div>
     <footer className="asset-library-footer"><span><Database/>资产索引保存在本地 SQLite</span><b>{visibleLocalCount}/{visibleAssets.length} 已保存原始文件</b></footer>
-    <AssetDetail asset={selected} run={runDetail} notify={notify} onDelete={selected && currentUser && (selected.kind === "video" || currentUser.role === "admin" || selected.ownerUserId === currentUser.id) ? deleteSelected : null} onAddToMaterials={addToMaterials} materialState={selected ? materialStates[selected.id] : "idle"} onClose={() => setSelected(null)}/>
+    <AssetDetail asset={selected} run={runDetail} notify={notify} onDelete={selected && currentUser ? deleteSelected : null} onAddToMaterials={addToMaterials} materialState={selected ? materialStates[selected.id] : "idle"} onClose={() => setSelected(null)}/>
   </section>;
 }

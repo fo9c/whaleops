@@ -116,7 +116,11 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   const current = useRef(null);
   function apiRequest(path, options = {}) {
     const billable = ['/api/one-click-remake/revise', '/api/images/generate', '/api/videos/tasks'].includes(path);
-    return baseApiRequest(path, { ...options, headers: { ...options.headers, ...(billable && current.current?.id ? { 'X-Remake-Project-Id': current.current.id } : {}) } });
+    const internal = ['/api/one-click-remake/revise', '/api/images/generate'].includes(path);
+    return baseApiRequest(path, { ...options, headers: { ...options.headers,
+      ...(internal ? { 'X-Record-Visibility': 'internal', 'X-Workflow-Type': REMAKE_WORKFLOW_TYPE } : {}),
+      ...(billable && current.current?.id ? { 'X-Remake-Project-Id': current.current.id, 'X-Parent-Record-Id': current.current.id } : {}),
+    } });
   }
   const files = useRef(new Map());
   const taskLock = useRef(false);
@@ -130,7 +134,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
   const historyRef = useRef(null);
   const navigationVersion = useRef(0);
   const deletedIds = useRef(new Set());
-  const readOnly = Boolean(project?.viewerReadOnly) || hasSubmittedRemake(project) || isLegacyRemake(project);
+  const readOnly = hasSubmittedRemake(project) || isLegacyRemake(project);
   const canDeleteSelected = resultView === "work" && canDeleteRemake(project);
   const deleting = busy === "正在删除记录";
 
@@ -139,7 +143,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     setProjects(items => [next, ...items.filter(item => item.id !== next.id)].sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt)));
   }
   async function persist(next, create = false) {
-    if (next.viewerReadOnly || deletedIds.current.has(next.id)) return next;
+    if (deletedIds.current.has(next.id)) return next;
     if (next.localDraft && !create) {
       if (current.current?.id === next.id) setCurrent(next);
       return next;
@@ -182,7 +186,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     edit({ changes: { ...value.changes, [type]: { ...value.changes[type], ...patch } } });
   }
   async function withTask(label, callback, saveError = true, revealResult = true) {
-    if (taskLock.current || current.current?.viewerReadOnly) return;
+    if (taskLock.current) return;
     if (revealResult) setResultView("work");
     taskLock.current = true; setBusy(label);
     try { await callback(); }
@@ -494,7 +498,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
       refreshing = true;
       try {
         for (const item of recordsRef.current.filter(entry => entry.status === "generating" && entry.videoRunId)) {
-          const value = await apiRequest(`/api/video-runs/${encodeURIComponent(item.videoRunId)}${item.viewerReadOnly ? "" : "/refresh"}`, { method: item.viewerReadOnly ? "GET" : "POST", timeoutMs: 20_000 }).catch(() => null);
+          const value = await apiRequest(`/api/video-runs/${encodeURIComponent(item.videoRunId)}/refresh`, { method: "POST", timeoutMs: 20_000 }).catch(() => null);
           if (disposed || !value || deletedIds.current.has(item.id)) continue;
           if (current.current?.id === item.id) setRun(value);
           let patch;
@@ -503,8 +507,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
           if (patch) {
             const latest = current.current?.id === item.id ? current.current : recordsRef.current.find(entry => entry.id === item.id);
             if (latest?.videoRunId === item.videoRunId) {
-              if (latest.viewerReadOnly) { const updated = { ...latest, ...patch }; remember(updated); if (current.current?.id === item.id) setCurrent(updated); }
-              else await persist({ ...latest, ...patch }).catch(() => {});
+              await persist({ ...latest, ...patch }).catch(() => {});
             }
           }
         }
@@ -607,7 +610,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
           </button>
         </div>
       </header>
-      {confirmDelete && project && <div id="remake-delete-confirm" className="remake-delete-confirm" role="alert"><p>删除“{project.title}”{project.viewerReadOnly ? `（归属：${project.ownerDisplayName || "其他账号"}）` : ""}的制作记录和归档输入？生成作品会保留在资产库；已提交的模型任务不会因此取消。</p><div><button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(false)}>取消</button><button type="button" disabled={!canDeleteSelected || Boolean(busy)} onClick={remove}>{busy || "确认删除"}</button></div></div>}
+      {confirmDelete && project && <div id="remake-delete-confirm" className="remake-delete-confirm" role="alert"><p>删除“{project.title}”{project.ownerDisplayName ? `（创建：${project.ownerDisplayName}）` : ""}的制作记录和归档输入？生成作品会保留在资产库；已提交的模型任务不会因此取消。</p><div><button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(false)}>取消</button><button type="button" disabled={!canDeleteSelected || Boolean(busy)} onClick={remove}>{busy || "确认删除"}</button></div></div>}
       <div className="remake-result-scroll" ref={resultScrollRef}>
         <div hidden={resultView !== "inspiration"}><RemakeInspiration active={active && resultView === "inspiration"}/></div>
         {resultView === "inspiration" ? null : <>

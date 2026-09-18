@@ -7,7 +7,7 @@ import { createImageDecomposeHistoryStore } from "../server/image-decompose-hist
 
 const PNG_HEADER = "iVBORw0KGgo=";
 
-test("image decomposition history keeps owner-scoped completed records", () => {
+test("image decomposition history supports shared listing while retaining creator attribution", () => {
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "image-decompose-history-"));
   const store = createImageDecomposeHistoryStore({ dataDirectory });
   const id = "11111111-2222-4333-8444-555555555555";
@@ -24,11 +24,14 @@ test("image decomposition history keeps owner-scoped completed records", () => {
     assert.equal(saved.status, "completed");
     assert.equal(store.list("owner-a").length, 1);
     assert.equal(store.list("owner-b").length, 0);
+    assert.equal(store.list(null).length, 1);
+    assert.equal(store.list(null)[0].ownerUserId, "owner-a");
     assert.equal(store.publicRecord(store.requireOwner(id, "owner-a")).result.prompt, "商品长图提示词");
     assert.throws(() => store.requireOwner(id, "owner-b"), error => error.statusCode === 403);
 
     store.remove(id, "owner-a");
     assert.equal(store.list("owner-a").length, 0);
+    assert.equal(store.list(null).length, 0);
     assert.equal(store.get(id), null);
     assert.equal(fs.existsSync(path.join(store.directory, `${id}.png`)), true, "soft delete retains archived media for audit lineage");
   } finally {

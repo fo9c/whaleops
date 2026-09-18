@@ -16,12 +16,13 @@ test('completed checkmarks are independent of the viewed step and do not mutate 
   assert.deepEqual(remakeCompletedSteps({legacyAnalysis:{}}), [true, false, false]);
 });
 
-test('explicit deletion permission is independent of read-only history review', () => {
+test('shared saved records remain deletable despite legacy owner capability flags', () => {
   assert.equal(canDeleteRemake(null), false);
-  assert.equal(canDeleteRemake({ viewerReadOnly: true }), false);
+  assert.equal(canDeleteRemake({ localDraft: true }), false);
+  assert.equal(canDeleteRemake({ viewerReadOnly: true }), true);
   assert.equal(canDeleteRemake({ viewerReadOnly: true, viewerCanDelete: true }), true);
-  assert.equal(canDeleteRemake({ viewerReadOnly: false, viewerCanDelete: false }), false);
-  assert.equal(canDeleteRemake({ viewerReadOnly: false }), true, 'older owner records retain their delete action');
+  assert.equal(canDeleteRemake({ viewerReadOnly: false, viewerCanDelete: false }), true);
+  assert.equal(canDeleteRemake({ viewerReadOnly: false }), true);
   for (const status of ['review', 'ready', 'generating', 'completed']) {
     assert.equal(canDeleteRemake({ viewerReadOnly: true, viewerCanDelete: true, status }), true);
   }

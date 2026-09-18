@@ -23,7 +23,7 @@ const evidence = {
   shots: [{ id: "shot-1", start: 0, end: 6, time: 2, transcript: "这是原话。", frame }],
 };
 
-test("shot history archives only its own workflow, survives restart, and shares read-only media without model calls", async context => {
+test("shot history shares workflow operations, survives restart, and reads archived media without model calls", async context => {
   const previousDirectory = process.env.YINGYAN_DATA_DIR;
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-shot-history-api-"));
   process.env.YINGYAN_DATA_DIR = directory;
@@ -92,17 +92,18 @@ test("shot history archives only its own workflow, survives restart, and shares 
   assert.equal((await upload(id)).status, 200, "Identical upload retry reuses the record");
   assert.equal(fs.readdirSync(path.join(directory, "shot-timeline-inputs")).length, 1);
   assert.equal((await upload(id, { body: Buffer.concat([video, Buffer.from("other")]) })).status, 409);
-  assert.equal((await upload(id, { auth: userHeaders })).status, 403);
+  assert.equal((await upload(id, { auth: userHeaders })).status, 200, "Either account may retry the same shared upload");
   assert.equal(fs.readdirSync(path.join(directory, "shot-timeline-inputs")).length, 1);
   assert.equal((await upload(crypto.randomUUID(), { body: Buffer.from("not video") })).status, 415);
 
-  await context.test("owner-only mutation rejects admin writes to member records too", async () => {
+  await context.test("either account can operate a shared record without changing its creator", async () => {
     const memberId = crypto.randomUUID();
     assert.equal((await upload(memberId, { auth: userHeaders })).status, 201);
     for (const [recordId, auth] of [[memberId, adminHeaders], [id, userHeaders]]) {
       assert.equal((await request(`/api/shot-timeline/records/${recordId}`, { auth })).status, 200);
-      assert.equal((await request("/api/shot-timeline/analyze", { method: "POST", auth, body: { ...evidence, recordId } })).status, 403);
-      assert.equal((await request(`/api/shot-timeline/records/${recordId}/fail`, { method: "POST", auth, body: { errorMessage: "取消" } })).status, 403);
+      const failed = await request(`/api/shot-timeline/records/${recordId}/fail`, { method: "POST", auth, body: { errorMessage: "取消" } });
+      assert.equal(failed.status, 200);
+      assert.equal(failed.data.record.ownerUserId, recordId === memberId ? "workspace-user" : "admin");
     }
     assert.equal(calls.length, 0);
   });
@@ -116,17 +117,18 @@ test("shot history archives only its own workflow, survives restart, and shares 
       assert.equal((await request("/api/shot-timeline/analyze", { method: "POST", body: { ...evidence, recordId: id, shots: [shot] } })).status, 400);
     }
     assert.equal(calls.length, 0);
-    assert.equal((await request(`/api/shot-timeline/records/${id}`)).data.record.status, "pending");
+    assert.equal((await request(`/api/shot-timeline/records/${id}`)).data.record.status, "failed");
   });
 
   const beforeLedger = store.listCreditLedger("admin", 100).length;
-  result = await request("/api/shot-timeline/analyze", { method: "POST", body: { ...evidence, recordId: id } });
+  result = await request("/api/shot-timeline/analyze", { method: "POST", auth: userHeaders, body: { ...evidence, recordId: id } });
   assert.equal(result.status, 200, JSON.stringify(result.data));
   assert.equal(result.data.recordId, id);
   assert.equal(calls.length, 2, "Only existing visual batch and synthesis calls occur");
   const completed = (await request(`/api/shot-timeline/records/${id}`, { auth: userHeaders })).data.record;
   assert.equal(completed.status, "completed");
-  assert.equal(completed.viewerReadOnly, true);
+  assert.equal(completed.viewerReadOnly, false);
+  assert.equal(completed.ownerUserId, "admin");
   assert.equal(completed.prompt, result.data.replicaPrompt);
   assert.equal(completed.shots[0].text, "这是原话。");
   assert.equal(completed.shots[0].time, 2);
@@ -135,7 +137,11 @@ test("shot history archives only its own workflow, survives restart, and shares 
   assert.doesNotMatch(JSON.stringify(completed), /data:image|localFile|source_hash|isolated-test-key/);
   assert.equal(store.listCreditLedger("admin", 100).length, beforeLedger + 2);
   assert.equal(store.listLongVideoProjects(null).length, 0, "No remake records are created");
-  assert.equal(store.listConversations(null).length, 0, "No text conversations are created");
+  assert.equal(store.listConversations(null, { includeInternal: false }).length, 0, "Workflow calls stay out of ordinary text history");
+  const internalHistory = await request("/api/conversations", { auth: adminHeaders });
+  assert.equal(internalHistory.data.conversations.length, 2, "Admin may inspect both workflow model calls");
+  assert.ok(internalHistory.data.conversations.every(record => record.recordVisibility === "internal" && record.parentRecordId === id));
+  assert.equal((await request("/api/conversations", { auth: userHeaders })).data.conversations.length, 0);
 
   await context.test("history detail, list, and media are shared reads with zero new model calls", async () => {
     const ledger = store.listCreditLedger("admin", 100).length;
@@ -213,14 +219,14 @@ test("shot history archives only its own workflow, survives restart, and shares 
       assert.equal(detail.status, "failed");
       assert.equal(detail.analysis.replicaPrompt, response.data.replicaPrompt);
       assert.equal(detail.archiveError, response.data.archiveError);
-      assert.equal((await request(`/api/shot-timeline/records/${archiveId}/retry-save`, { method: "POST", auth: userHeaders })).status, 403);
+      assert.equal((await request(`/api/shot-timeline/records/${archiveId}/retry-save`, { method: "POST", auth: userHeaders })).status, 503, "The disk failure applies equally to both accounts, not an owner restriction");
       assert.equal((await request(`/api/shot-timeline/records/${archiveId}/retry-save`, { method: "POST" })).status, 503);
       const replay = await request("/api/shot-timeline/analyze", { method: "POST", body: { ...evidence, recordId: archiveId } });
       assert.equal(replay.status, 200);
       assert.equal(replay.data.reusedSavedAnalysis, true);
       assert.ok(replay.data.archiveError);
       database.exec("DROP TRIGGER fail_shot_completion");
-      const saved = await request(`/api/shot-timeline/records/${archiveId}/retry-save`, { method: "POST" });
+      const saved = await request(`/api/shot-timeline/records/${archiveId}/retry-save`, { method: "POST", auth: userHeaders });
       assert.equal(saved.status, 200, JSON.stringify(saved.data));
       assert.equal(saved.data.record.status, "completed");
       assert.equal(saved.data.record.prompt, response.data.replicaPrompt);

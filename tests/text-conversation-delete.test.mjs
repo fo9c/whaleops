@@ -53,7 +53,7 @@ async function login(baseUrl, { admin = false, deviceId }) {
   return { deviceId, sessionToken: payload.sessionToken, user: payload.user };
 }
 
-test("text conversations expose delete separately from continuation and cascade on delete", async (context) => {
+test("text conversations allow both fixed accounts to continue or delete, with cascading cleanup", async (context) => {
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-text-delete-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
@@ -94,24 +94,24 @@ test("text conversations expose delete separately from continuation and cascade 
 
   const adminList = await jsonRequest(baseUrl, "/api/conversations", admin);
   const adminView = adminList.payload.conversations.find((item) => item.id === conversation.id);
-  assert.equal(adminView.viewerReadOnly, true, "administrator cannot continue another account's conversation");
+  assert.equal(adminView.viewerReadOnly, false, "administrator may continue the shared conversation");
   assert.equal(adminView.viewerCanDelete, true, "administrator may still delete the selected text record");
 
-  const ownerCannotDeleteAnotherConversation = store.saveExchange({
+  const adminConversation = store.saveExchange({
     title: "Admin text record",
     model: "test-model",
     prompt: "admin",
-    answer: "private",
+    answer: "shared",
     ownerUserId: admin.user.id,
   });
-  const forbidden = await jsonRequest(baseUrl, `/api/conversations/${ownerCannotDeleteAnotherConversation.id}`, workspace, { method: "DELETE" });
-  assert.equal(forbidden.response.status, 403);
+  const memberDelete = await jsonRequest(baseUrl, `/api/conversations/${adminConversation.id}`, workspace, { method: "DELETE" });
+  assert.equal(memberDelete.response.status, 200);
 
   const deleted = await jsonRequest(baseUrl, `/api/conversations/${conversation.id}`, admin, { method: "DELETE" });
   assert.equal(deleted.response.status, 200);
   assert.equal(store.getConversation(conversation.id), null);
   const stats = store.getDatabaseStats();
-  assert.equal(stats.conversations, 1);
-  assert.equal(stats.messages, 2);
-  assert.equal(stats.modelRuns, 1);
+  assert.equal(stats.conversations, 0);
+  assert.equal(stats.messages, 0);
+  assert.equal(stats.modelRuns, 0);
 });

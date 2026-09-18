@@ -8,10 +8,10 @@ export function isLegacyRemake(project) {
   return project?.workflowType === 'one-click-remake';
 }
 
-// Delete is a separate server-granted capability; read-only review must not
-// grant editing, but an administrator can explicitly remove a foreign record.
+// Saved workspace records are shared. Lifecycle read-only review does not
+// prevent explicitly deleting a record; local drafts are not server records.
 export function canDeleteRemake(project) {
-  return Boolean(project && !project.localDraft && (project.viewerCanDelete ?? !project.viewerReadOnly));
+  return Boolean(project && !project.localDraft);
 }
 
 export function remakeHistory(projects) {
