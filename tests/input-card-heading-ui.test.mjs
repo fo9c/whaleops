@@ -38,7 +38,7 @@ createRoot(document.getElementById('fixture')).render(<Fixture/>);
 
 const workspaces = [
   { nav: '文本模型调用', root: '.text-tool-layout:not(.image-playground):not(.video-playground)', input: '.text-input-panel', titles: ['参考素材', '用户消息'], advanced: ['模型', '系统消息', '生成参数', '高级兼容参数'], refresh: '刷新模型目录' },
-  { nav: '图像生成', root: '.image-playground', input: '.text-input-panel', titles: ['常用输出', '参考图像', '图像提示词'], advanced: ['模型与输出参数', '生成控制', '高级兼容参数'], refresh: '刷新图像模型目录' },
+  { nav: '图像生成', root: '.image-playground', input: '.text-input-panel', titles: ['生成参数', '参考图像', '图像提示词'], advanced: ['模型与输出参数', '生成控制'], refresh: '刷新图像模型目录' },
   { nav: '视频生成', root: '.video-playground', input: '.text-input-panel', titles: ['调用模式', '参考素材', '视频提示词', '常用输出'], advanced: ['模型版本', '地域与服务', '生成优化', '高级兼容参数'] },
   { nav: '音频转文字', root: '.audio-tool-layout', input: '.audio-input-panel', titles: ['识别模式', '识别素材'], advanced: ['识别模型', '阿里云百炼参数', '服务商适配'] },
   { nav: '图像提示词拆解', root: '.decompose-workspace', input: '.decompose-input-panel', titles: ['分析图片', '拆解方式'] },

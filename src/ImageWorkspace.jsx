@@ -6,7 +6,6 @@ import {
   ChevronRight,
   CircleCheck,
   CircleHelp,
-  Code2,
   Database,
   Download,
   FileImage,
@@ -949,46 +948,18 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
                 </div>
               </div>}
             </div>
-            <label className="model-field image-model-field image-custom-model-field"><span><code>model</code><small>测试其他服务商或新模型时可直接编辑</small></span><div><input value={model} onChange={(event) => setModel(event.target.value)} placeholder="qwen-image-3.0-pro"/></div></label>
             <div className="model-capability-row"><span className="supported"><Check/>目录实时同步</span><span><Images/>{imageModels.length} 个稳定模型</span><span><Sparkles/>默认性价比模型</span></div>
             <div className="developer-parameter-grid image-main-parameters">
               <label className="developer-parameter image-size-field"><span><code>size</code><small>宽*高</small></span><input value={size} onChange={(event) => updateManualSize(event.target.value)} list="image-sizes" placeholder="1024*1024"/></label>
               <NumberParameter label="n" value={n} onChange={setN} min="1" max={effectiveProtocol === "bailian-native" ? "6" : "10"} hint={effectiveProtocol === "bailian-native" ? "1–6 张" : "1–10 张"}/>
             </div>
             <datalist id="image-sizes">{Object.values(SIZE_PRESET_MATRIX).flatMap((values) => Object.values(values)).map((presetSize) => <option key={presetSize} value={presetSize}/>)}</datalist>
-            <div className={`image-final-size ${normalizedSize || autoImageSize ? "valid" : "invalid"}`}><ImageIcon/><span><b>最终发送</b><code>{autoImageSize ? "不发送 size" : normalizedSize || size || "尚未填写"}</code></span><small>{autoImageSize ? "模型自动推荐分辨率" : normalizedSize ? `${normalizedSize.split("*").join(" × ")} px` : "请输入例如 1024*1024"}</small></div>
           </section>
 
           <section className="text-input-card options-card developer-options image-options-card">
             <InputCardHeading icon={Settings2} title="生成控制"/>
             <label className="image-negative-field"><span><code>negative_prompt</code><small>可选 · 留空不发送</small></span><textarea value={negativePrompt} onChange={(event) => setNegativePrompt(event.target.value)} placeholder="不希望出现的画面内容"/></label>
-            <div className="developer-parameter-grid image-main-parameters">
-              <NumberParameter label="seed" value={seed} onChange={setSeed} min="0" max="2147483647" hint="可复现随机种子"/>
-            </div>
             <div className="image-toggle-grid"><ToggleParameter label="prompt_extend" checked={promptExtend} onChange={setPromptExtend} hint="提示词智能扩写"/><ToggleParameter label="watermark" checked={watermark} onChange={setWatermark} hint="输出水印"/></div>
-          </section>
-
-          <section className="text-input-card options-card developer-options image-options-card">
-            <InputCardHeading icon={Code2} title="高级兼容参数"/>
-            <div className="developer-parameter-grid">
-              <label className="developer-parameter"><span><code>protocol</code><small>端点策略</small></span><select value={protocol} onChange={(event) => setProtocol(event.target.value)}><option value="auto">auto · 自动判断</option><option value="bailian-native">bailian-native</option><option value="openai-compatible">openai-compatible</option></select></label>
-            </div>
-            {effectiveProtocol === "openai-compatible" && <>
-              <div className="developer-parameter-grid image-openai-grid">
-                <label className="developer-parameter"><span><code>quality</code><small>GPT Image</small></span><select value={quality} onChange={(event) => setQuality(event.target.value)}><option value="">不发送</option><option value="auto">auto</option><option value="high">high</option><option value="medium">medium</option><option value="low">low</option><option value="hd">hd</option><option value="standard">standard</option></select></label>
-                <label className="developer-parameter"><span><code>background</code><small>GPT Image</small></span><select value={background} onChange={(event) => setBackground(event.target.value)}><option value="">不发送</option><option value="auto">auto</option><option value="opaque">opaque</option><option value="transparent">transparent</option></select></label>
-                <label className="developer-parameter"><span><code>output_format</code><small>GPT Image</small></span><select value={outputFormat} onChange={(event) => setOutputFormat(event.target.value)}><option value="">不发送</option><option value="png">png</option><option value="jpeg">jpeg</option><option value="webp">webp</option></select></label>
-                <label className="developer-parameter"><span><code>response_format</code><small>兼容模型</small></span><select value={responseFormat} onChange={(event) => setResponseFormat(event.target.value)}><option value="">不发送</option><option value="url">url</option><option value="b64_json">b64_json</option></select></label>
-                <label className="developer-parameter"><span><code>moderation</code><small>GPT Image</small></span><select value={moderation} onChange={(event) => setModeration(event.target.value)}><option value="">不发送</option><option value="auto">auto</option><option value="low">low</option></select></label>
-                <label className="developer-parameter"><span><code>input_fidelity</code><small>编辑模式</small></span><select value={inputFidelity} onChange={(event) => setInputFidelity(event.target.value)} disabled={!references.length}><option value="">不发送</option><option value="high">high</option><option value="low">low</option></select></label>
-                <NumberParameter label="output_compression" value={outputCompression} onChange={setOutputCompression} min="0" max="100" hint="0–100"/>
-                <label className="developer-parameter"><span><code>user</code><small>终端用户 ID</small></span><input value={user} onChange={(event) => setUser(event.target.value)} placeholder="不发送"/></label>
-              </div>
-              {references.length > 0 && <div className="image-mask-row"><button type="button" onClick={() => maskInput.current?.click()}><UploadCloud/>{mask ? "更换 mask" : "上传可选 mask"}</button>{mask && <span><b>{mask.name}</b><small>{formatBytes(mask.size)}</small><button type="button" aria-label="移除 mask" onClick={() => setMask(null)}><X/></button></span>}<input ref={maskInput} className="sr-only" type="file" accept="image/*" onChange={(event) => { addMask(event.target.files?.[0]); event.target.value = ""; }}/></div>}
-            </>}
-            <label className="image-extra-field"><span><code>extra_parameters</code><small>JSON 对象 · 后端透传</small></span><textarea value={extraParameters} onChange={(event) => setExtraParameters(event.target.value)} placeholder={'{\n  "provider_specific_field": true\n}'}/></label>
-            <div className="parameter-reference"><p><code>Qwen native</code><span>常用参数写入 parameters。</span></p><p><code>OpenAI Images</code><span>编辑使用 /images/edits，生成使用 /images/generations。</span></p><p><code>extra_parameters</code><span>适配新模型或服务商扩展字段。</span></p></div>
-            <div className="parameter-compatibility-note"><CircleHelp/><span>文字与图像复用设置页 API Key。百炼 Qwen-Image 自动使用 Workspace 原生多模态端点。</span></div>
           </section>
         </div>}
       </div>
