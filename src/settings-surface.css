@@ -1,0 +1,121 @@
+/* Settings follows the workspace surface and typography contract. */
+.app-shell .settings-page-layout {
+  grid-template-columns: 248px minmax(0, 1fr);
+  gap: 14px;
+}
+.app-shell .settings-page-layout .settings-nav-panel {
+  display: flex;
+  padding: 18px 12px 12px;
+  border-color: #e2e7ef;
+  box-shadow: 0 2px 6px rgba(28, 43, 65, .025);
+}
+.app-shell .settings-page-layout .settings-nav-panel > div:first-child {
+  padding: 2px 12px 18px;
+  border-bottom: 0;
+}
+.app-shell .settings-page-layout .settings-nav-panel h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 24px;
+}
+.app-shell .settings-page-layout .settings-nav-panel > div:first-child p {
+  font-size: 12px;
+  line-height: 18px;
+  color: #7b8595;
+}
+.app-shell .settings-page-layout .settings-nav-panel nav {
+  margin: 0;
+  gap: 6px;
+}
+.app-shell .settings-page-layout .settings-nav-panel nav button {
+  min-height: 64px;
+  padding: 11px 12px;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: #687385;
+  transition: background-color 160ms, border-color 160ms, color 160ms;
+}
+.app-shell .settings-page-layout .settings-nav-panel nav button > svg {
+  width: 19px;
+  height: 19px;
+  justify-self: center;
+}
+.app-shell .settings-page-layout .settings-nav-panel nav button span { min-width: 0; gap: 3px; }
+.app-shell .settings-page-layout .settings-nav-panel nav button b {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.app-shell .settings-page-layout .settings-nav-panel nav button small {
+  font-size: 12px;
+  line-height: 18px;
+  color: #8791a1;
+}
+.app-shell .settings-page-layout .settings-nav-panel nav button:hover { background: #f6f8fb; }
+.app-shell .settings-page-layout .settings-nav-panel nav button.active {
+  color: var(--brand-600);
+  background: #eef3ff;
+  border-color: #dce5ff;
+}
+.app-shell .settings-page-layout .settings-nav-panel nav button.active small { color: #7284ae; }
+.app-shell .settings-page-layout .settings-nav-panel nav button.settings-admin-entry {
+  margin: 0 0 10px;
+  background: #fafbfe;
+  border-color: #e2e7f1;
+  color: #3c4e70;
+}
+.app-shell .settings-page-layout .settings-nav-panel nav button.settings-admin-entry > svg { color: #6078ac; }
+.app-shell .settings-page-layout .settings-nav-panel nav button.settings-admin-entry:hover {
+  background: #f1f5ff;
+  border-color: #cbd8f5;
+}
+.app-shell .settings-page-layout button:focus-visible { outline: 2px solid var(--brand-500); outline-offset: 3px; }
+.app-shell .settings-page-layout .settings-local-note {
+  margin-top: auto;
+  padding: 14px 12px 4px;
+  grid-template-columns: 17px minmax(0, 1fr);
+  gap: 9px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.app-shell .settings-page-layout .settings-local-note > svg { width: 16px; height: 16px; margin-top: 2px; color: #8c97a8; }
+.app-shell .settings-page-layout .settings-local-note b { font-size: 12px; font-weight: 500; color: #758196; }
+.app-shell .settings-page-layout .settings-local-note small { font-size: 12px; line-height: 18px; color: #919aaa; }
+.app-shell .settings-page-layout .settings-content-panel { padding: 22px; box-shadow: 0 2px 6px rgba(28, 43, 65, .025); }
+.app-shell .settings-page-layout .settings-content-panel > header { min-height: 0; padding-bottom: 20px; align-items: center; }
+.app-shell .settings-page-layout .settings-content-panel > header h2 { margin: 0 0 6px; font-size: 16px; line-height: 24px; font-weight: 650; }
+.app-shell .settings-page-layout .settings-content-panel > header p { font-size: 12px; line-height: 19px; color: #8791a1; }
+.app-shell .settings-page-layout .credits-settings-view { margin-top: 0; }
+.app-shell .settings-page-layout .credit-balance-card { padding: 22px; background: #f8faff; border-color: #e1e8f8; gap: 16px; }
+.app-shell .settings-page-layout .credit-balance-icon { box-shadow: none; width: 48px; height: 48px; border-radius: 12px; background: #eaf0ff; color: var(--brand-600); }
+.app-shell .settings-page-layout .credit-balance-card strong { font-size: 32px; letter-spacing: -.8px; font-variant-numeric: tabular-nums; }
+.app-shell .settings-page-layout .credit-panel > header { padding: 16px 18px; }
+.app-shell .settings-page-layout .credit-panel header p { font-size: 12px; line-height: 18px; }
+.app-shell .settings-page-layout .credit-ledger-row { padding: 13px 18px; grid-template-columns: 156px minmax(0, 1fr); column-gap: 18px; }
+.app-shell .settings-page-layout .credit-ledger-row b { font-size: 13px; font-weight: 500; }
+.app-shell .settings-page-layout .credit-ledger-row small { font-size: 12px; line-height: 18px; }
+@media (max-width: 1180px) and (min-width: 901px) {
+  .app-shell .settings-page-layout { grid-template-columns: 224px minmax(0, 1fr); }
+}
+@media (max-width: 900px) {
+  .app-shell .settings-page-layout { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .app-shell .settings-page-layout .settings-nav-panel { padding: 14px; }
+  .app-shell .settings-page-layout .settings-nav-panel > div:first-child { padding: 0 4px 12px; }
+  .app-shell .settings-page-layout .settings-nav-panel nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .app-shell .settings-page-layout .settings-nav-panel nav button.settings-admin-entry { margin: 0; }
+  .app-shell .settings-page-layout .settings-local-note { display: none; }
+  .app-shell .settings-page-layout .settings-content-panel { overflow: visible; padding: 16px; }
+}
+@media (max-width: 560px) {
+  .app-shell .settings-page-layout .settings-nav-panel nav { grid-template-columns: minmax(0, 1fr); }
+  .app-shell .settings-page-layout .settings-content-panel > header { align-items: flex-start; }
+  .app-shell .settings-page-layout .credit-balance-card { padding: 16px; }
+  .app-shell .settings-page-layout .credit-ledger-row { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell .settings-page-layout .settings-nav-panel nav button { transition: none; }
+}
