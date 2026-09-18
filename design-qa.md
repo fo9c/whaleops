@@ -61,6 +61,25 @@ final result: passed
 
 ---
 
+## 2026-09-18 Image-generation mode-note removal
+
+- Source visual truth: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-f79d9a7b-e090-473f-be0e-9fadc0a9e643.png` (3024 × 1726 source pixels, desktop browser capture).
+- Implementation screenshot: Codex in-app browser capture of `http://127.0.0.1:5174/` at the live 1280 × 720 CSS viewport, device scale 1; captured inline during this QA run.
+- State: image generation, basic parameters, no reference image selected.
+- Full-view comparison: the highlighted `文生图 · 无参考图` explanation card is absent; the reference upload card closes immediately after the upload area and the remaining cards retain their established alignment.
+- Focused-region comparison: the reference-image card was inspected in the browser accessibility tree and screenshot; neither `文生图 · 无参考图` nor `上传参考图后自动切换为图像编辑模式` remains visible.
+- Fonts and typography: unchanged established application stack and hierarchy.
+- Spacing and layout rhythm: removal leaves no reserved gap, orphaned divider, or misaligned card edge.
+- Colors and visual tokens: unchanged cold-white/silver/cobalt product tokens.
+- Image quality and asset fidelity: existing generated-image thumbnails remain uncropped and unaffected.
+- Copy and content: only the requested mode explanation was removed; upload actions and automatic reference-image behavior remain.
+- Interaction verification: opened 图像生成 in the running local application; basic/reference/prompt controls remained present; browser console returned no warnings or errors.
+- Comparison history: first pass found no actionable P0/P1/P2 issue after removal.
+
+final result: passed
+
+---
+
 ## 2026-09-18 Image-generation parameter card
 
 - Source visual truth: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-c496119f-0d3a-4d00-872f-ba9e29f6ab02.png`; previous image-tool state: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-27374b1c-073d-4f62-a6dd-688cd6d89247.png`.
