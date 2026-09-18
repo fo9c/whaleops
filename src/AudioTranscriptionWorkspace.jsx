@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AudioLines, Check, ChevronDown, CircleCheck, CircleHelp, Clock3, Copy,
+  AudioLines, AudioWaveform, Headphones, RadioTower, Timer, Check, ChevronDown, CircleCheck, CircleHelp, Clock3, Copy,
   Database, FileAudio, FileVideo, Gauge, Languages, LoaderCircle, Mic2,
   Paperclip, Radio, Settings2, Trash2, UploadCloud, X, Zap,
 } from "lucide-react";
@@ -28,16 +28,41 @@ const FALLBACK_TEMPLATE = {
 };
 
 const RECOGNITION_MODES = [
-  { id: "classic", label: "经典模式", description: "短音频与视频音轨", model: "qwen3-asr-flash", inputMode: "media", icon: FileAudio },
-  { id: "long", label: "长音频识别", description: "长录音与大文件转写", model: "qwen-audio-3.0-asr-flash-filetrans", inputMode: "media", icon: Clock3 },
-  { id: "complex", label: "复杂环境音频", description: "音乐与环境声识别", model: "qwen-audio-3.0-asr-flash", inputMode: "media", icon: AudioLines },
-  { id: "realtime", label: "实时流式", description: "麦克风实时听写", model: "qwen3-asr-flash-realtime", inputMode: "audio", icon: Radio },
+  { id: "classic", label: "经典模式", description: "短音频与视频音轨", model: "qwen3-asr-flash", inputMode: "media", icon: Headphones },
+  { id: "long", label: "长音频识别", description: "长录音与大文件转写", model: "qwen-audio-3.0-asr-flash-filetrans", inputMode: "media", icon: Timer },
+  { id: "complex", label: "复杂环境音频", description: "音乐与环境声识别", model: "qwen-audio-3.0-asr-flash", inputMode: "media", icon: AudioWaveform },
+  { id: "realtime", label: "实时流式", description: "麦克风实时听写", model: "qwen3-asr-flash-realtime", inputMode: "audio", icon: RadioTower },
 ];
 
 function formatBytes(value) {
   if (!value) return "0 KB";
   if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`;
   return `${Math.max(1, Math.round(value / 1024))} KB`;
+}
+
+function RecognitionModeMenu({ model, onSelect }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef(null);
+  const trigger = useRef(null);
+  const selected = RECOGNITION_MODES.find((item) => item.model === model);
+  const Icon = selected?.icon || Mic2;
+  useEffect(() => {
+    if (!open) return;
+    const close = (event) => {
+      if (event.key === "Escape") { setOpen(false); trigger.current?.focus(); }
+      else if (event.type === "pointerdown" && !root.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", close); };
+  }, [open]);
+  return <div className="image-popover-field audio-recognition-selector" ref={root}>
+    <button ref={trigger} type="button" className="image-popover-trigger video-mode-trigger" aria-label="识别模式" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}><i><Icon/></i><span><b>{selected?.label || "自选模型"}</b><small>{selected?.description || "高级参数中已选择"}</small></span><ChevronDown/></button>
+    {open && <div className="image-preset-menu video-mode-menu" role="menu" aria-label="选择识别模式">{RECOGNITION_MODES.map((item) => {
+      const ModeIcon = item.icon;
+      return <button type="button" role="menuitemradio" aria-checked={selected?.id === item.id} className={selected?.id === item.id ? "active" : ""} key={item.id} onClick={() => { onSelect(item); setOpen(false); trigger.current?.focus(); }}><i><ModeIcon/></i><span><b>{item.label}</b><small>{item.description}</small></span>{selected?.id === item.id && <Check/>}</button>;
+    })}</div>}
+  </div>;
 }
 
 function formatDuration(milliseconds) {
@@ -440,18 +465,10 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
       </nav>
       <div className="audio-input-scroll">
         {inputStage === "basic" ? <div className="text-stage-content">
-          {!isRealtime && <section className="audio-input-card">
+          <section className="audio-input-card audio-mode-card">
             <InputCardHeading icon={AudioLines} title="识别模式"/>
-            <div className="audio-mode-grid">
-              {RECOGNITION_MODES.map((item) => {
-                const Icon = item.icon;
-                const active = selectedModel?.id === item.model || (item.id === "classic" && model === "qwen3-asr-flash");
-                return <button type="button" className={active ? "active" : ""} aria-pressed={active} key={item.id} onClick={() => { setModel(item.model); setMode(item.inputMode); setModelGroup(item.id === "long" ? "long" : item.id === "complex" ? "enhanced" : item.id === "realtime" ? "realtime" : "recommended"); }}>
-                  <Icon/><span><b>{item.label}</b><small>{item.description}</small></span>{active && <Check/>}
-                </button>;
-              })}
-            </div>
-          </section>}
+            <RecognitionModeMenu model={model} onSelect={(item) => { setModel(item.model); setMode(item.inputMode); setModelGroup(item.id === "long" ? "long" : item.id === "complex" ? "enhanced" : item.id === "realtime" ? "realtime" : "recommended"); }}/>
+          </section>
           {!isRealtime ? <section className="audio-input-card">
             <InputCardHeading icon={Paperclip} title="识别素材"/>
             {!file ? <button type="button" className={`audio-dropzone ${dragging ? "dragging" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
