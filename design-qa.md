@@ -48,3 +48,19 @@ No actionable P0, P1, or P2 differences remain.
 - P3: When real business video orchestration is connected, replace the confirmed-boundary information state with live segment-generation and composition progress from the orchestration service.
 
 final result: passed
+
+---
+
+## 2026-09-18 Image-generation parameter card
+
+- Source visual truth: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-c496119f-0d3a-4d00-872f-ba9e29f6ab02.png`; previous image-tool state: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-27374b1c-073d-4f62-a6dd-688cd6d89247.png`.
+- Implementation: `http://127.0.0.1:5174/`, inspected in the Codex in-app browser at the live desktop viewport.
+- Renamed `常用输出` to `生成参数` and reused the video parameter-card anatomy: equal two-column controls, 64px compact density, fixed icon/text/arrow columns, no hover displacement, and the shared preset-menu style.
+- Added an explicit monitor glyph for image quality. Ratio and quality now use one clear primary value and one concise secondary value; resolved pixel size remains visible without restoring the previous three-line hierarchy.
+- Verified both behavior states: intelligent composition leaves image quality disabled as `由模型决定` and omits a fixed `size`; selecting `1:1` enables quality selection and exposes `快速预览`, `标准成图`, and `精细输出` with the correct 1024, 1536, and 2048 square resolutions.
+- The quality menu was visually compared open against the supplied video reference. No duration or audio controls were introduced into image generation.
+- `npm run build` and `git diff --check` passed. The existing Vite large-chunk advisory remains non-blocking and unrelated.
+
+No actionable P0, P1, or P2 visual or interaction mismatch remains in the requested parameter card.
+
+final result: passed

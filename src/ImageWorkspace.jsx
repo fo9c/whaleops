@@ -18,6 +18,7 @@ import {
   Images,
   List,
   LoaderCircle,
+  Monitor,
   RefreshCw,
   Search,
   Settings2,
@@ -891,11 +892,11 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
       </nav>
       <div className="text-input-scroll" ref={inputScroll}>
         {inputStage === "basic" && <div className="text-stage-content" key="image-basic">
-          <section className="text-input-card image-quick-settings-card" ref={presetMenuRoot}>
-            <InputCardHeading icon={Settings2} title="常用输出"/>
-            <div className="image-compact-presets">
+          <section className="text-input-card image-quick-settings-card video-output-card" ref={presetMenuRoot}>
+            <InputCardHeading icon={Settings2} title="生成参数"/>
+            <div className="image-compact-presets video-output-presets">
               <div className="image-popover-field">
-                <button type="button" className="image-popover-trigger ratio-popover-trigger" aria-haspopup="menu" aria-expanded={presetMenu === "aspect"} onClick={() => setPresetMenu((current) => current === "aspect" ? null : "aspect")}><AspectRatioGlyph ratio={selectedAspect?.id || "custom"}/><span><i>图像比例</i><b>{selectedAspect ? `${selectedAspect.label} · ${selectedAspect.name}` : "自定义比例"}</b><small>{autoImageSize ? "根据提示词自动决定" : normalizedSize ? normalizedSize.replace("*", " × ") : "检查 size"}</small></span><ChevronDown/></button>
+                <button type="button" className="image-popover-trigger ratio-popover-trigger" aria-label="图像比例" aria-haspopup="menu" aria-expanded={presetMenu === "aspect"} onClick={() => setPresetMenu((current) => current === "aspect" ? null : "aspect")}><AspectRatioGlyph ratio={selectedAspect?.id || "custom"}/><span><b>{selectedAspect?.name || "自定义比例"}</b><small>{autoImageSize ? "自动 · 根据提示词决定" : selectedAspect ? `${selectedAspect.label} · ${normalizedSize ? normalizedSize.replace("*", " × ") : "检查 size"}` : normalizedSize ? normalizedSize.replace("*", " × ") : "检查 size"}</small></span><ChevronDown/></button>
                 {presetMenu === "aspect" && <div className="image-preset-menu ratio-preset-menu" role="menu" aria-label="选择图像比例">{visibleAspectPresets.map((preset) => {
                   const previewResolution = resolutionPreset === "custom" ? "fast" : resolutionPreset;
                   const sizeHint = preset.id === "auto" ? "根据提示词自动决定" : SIZE_PRESET_MATRIX[previewResolution][preset.id].replace("*", " × ");
@@ -904,7 +905,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
               </div>
 
               <div className="image-popover-field">
-                <button type="button" className="image-popover-trigger" disabled={aspectPreset === "auto"} aria-haspopup="menu" aria-expanded={presetMenu === "resolution"} onClick={() => setPresetMenu((current) => current === "resolution" ? null : "resolution")}><span><i>图像质量</i><b>{aspectPreset === "auto" ? "由模型决定" : selectedResolution?.label || "自定义尺寸"}</b><small>{aspectPreset === "auto" ? "智能构图不发送固定 size" : normalizedSize ? `${normalizedSize.replace("*", " × ")} px` : "检查 size"}</small></span><ChevronDown/></button>
+                <button type="button" className="image-popover-trigger" disabled={aspectPreset === "auto"} aria-label="图像质量" aria-haspopup="menu" aria-expanded={presetMenu === "resolution"} onClick={() => setPresetMenu((current) => current === "resolution" ? null : "resolution")}><span className="video-quality-glyph" aria-hidden="true"><Monitor/></span><span><b>{aspectPreset === "auto" ? "由模型决定" : selectedResolution?.label || "自定义尺寸"}</b><small>{aspectPreset === "auto" ? "智能构图 · 不发送固定 size" : normalizedSize ? `${normalizedSize.replace("*", " × ")} px` : "检查 size"}</small></span><ChevronDown/></button>
                 {presetMenu === "resolution" && <div className="image-preset-menu image-quality-menu" role="menu" aria-label="选择图像质量">{RESOLUTION_PRESETS.map((preset) => {
                   const previewAspect = aspectPreset === "custom" ? "1:1" : aspectPreset;
                   const previewSize = SIZE_PRESET_MATRIX[preset.id][previewAspect] || SIZE_PRESET_MATRIX[preset.id]["1:1"];
