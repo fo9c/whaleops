@@ -859,12 +859,21 @@ export function grantCredits(userId, amount, { entryType = "grant", referenceId 
   }
 }
 
-export function consumeCredits(userId, amount, { referenceId = null, description = "模型调用", metadata = {} } = {}) {
+export function hasCreditCharge(userId, referenceId) {
+  return Boolean(database.prepare("SELECT id FROM credit_ledger WHERE user_id = ? AND reference_id = ? AND entry_type = 'consume'").get(userId, referenceId));
+}
+
+export function consumeCredits(userId, amount, { referenceId = null, description = "模型调用", metadata = {}, duplicatePolicy = null } = {}) {
   const amountMicros = parseCreditAmount(amount);
   const user = getAppUser(userId);
   if (!user) throw creditError("用户不存在或已停用", "USER_NOT_FOUND", 404);
   database.exec("BEGIN IMMEDIATE");
   try {
+    if (duplicatePolicy && referenceId && database.prepare("SELECT id FROM credit_ledger WHERE user_id = ? AND reference_id = ? AND entry_type = 'consume'").get(userId, referenceId)) {
+      if (duplicatePolicy === 'reject') throw creditError('该同款任务已扣费提交，请查看历史记录，勿重复生成', 'REMAKE_ALREADY_CHARGED', 409);
+      database.exec('COMMIT');
+      return { account: getCreditAccount(userId), amount: 0, amountMicros: 0, duplicate: true };
+    }
     const current = ensureCreditAccount(user.id);
     const balance = Number(current.balanceMicros || 0);
     if (balance < amountMicros) {
@@ -1788,8 +1797,8 @@ export function getCollectorRecord(id, ownerUserId) {
   return mapCollectorRecord(database.prepare(`
     SELECT ${COLLECTOR_RECORD_COLUMNS}
     FROM collector_records
-    WHERE id = ? AND owner_user_id = ?
-  `).get(id, ownerUserId));
+    WHERE id = ? AND (? IS NULL OR owner_user_id = ?)
+  `).get(id, ownerUserId, ownerUserId));
 }
 
 export function collectorAssetReferenceCount(assetId, ownerUserId = null) {
@@ -2062,6 +2071,18 @@ export function getVideoBreakdownRecord(id, ownerUserId) {
     FROM video_breakdown_records
     WHERE id = ? AND (? IS NULL OR owner_user_id = ?)
   `).get(id, ownerUserId, ownerUserId));
+}
+
+export function getVideoBreakdownRecordByAsrRunId(asrRunId) {
+  const normalizedRunId = String(asrRunId || "").trim();
+  if (!normalizedRunId) return null;
+  return mapBreakdownRecord(database.prepare(`
+    SELECT ${BREAKDOWN_COLUMNS}
+    FROM video_breakdown_records
+    WHERE asr_run_id = ?
+    ORDER BY updated_at DESC
+    LIMIT 1
+  `).get(normalizedRunId));
 }
 
 export function listDeletedVideoBreakdownRecordIds(ownerUserId) {
@@ -2622,6 +2643,7 @@ export function deleteImageRun(id) {
   }
   return deleted;
 }
+
 
 function mapVideoRun(row) {
   if (!row) return null;

@@ -1,11 +1,12 @@
-// Credits are expressed as RMB-equivalent points. One point currently equals
-// one CNY. Rules are resolved once by the backend so every model entry point
-// uses the same pricing decision and future changes do not touch tool code.
+// Product convention: 10 credits represent one CNY. Individual rules are
+// product prices rather than a live reflection of temporary provider rebates.
+// Rules are resolved once by the backend so every model entry point uses the
+// same pricing decision and future changes do not touch tool code.
 const MICRO = 1_000_000;
 
 export const CREDIT_SCALE = MICRO;
 export const CREDIT_CURRENCY = "CNY";
-export const CREDIT_POINTS_PER_YUAN = 1;
+export const CREDIT_POINTS_PER_YUAN = 10;
 
 const DEFAULT_CREDIT_PRICING_RULES = {
   "model.text.generate": { basePoints: 0.1, description: "文本模型调用基准", models: {} },
@@ -13,7 +14,14 @@ const DEFAULT_CREDIT_PRICING_RULES = {
   "model.audio.realtime.start": { basePoints: 0.1, perMinutePoints: 0.1, description: "实时听写，结束时长按分钟计费", models: {} },
   "model.image.generate": { basePoints: 1, qualityMultipliers: { "1K": 1, "2K": 2, auto: 1 }, description: "图像生成，按输出张数与画质档位计费", models: {} },
   "model.image.decompose": { perProviderCallPoints: 0.5, description: "图像提示词拆解，每次视觉模型调用计费", models: {} },
-  "model.video.generate": { perSecondPoints: 0.2, qualityMultipliers: { "720P": 1, "1080P": 2, "2K": 3 }, description: "视频生成，按输出秒数与分辨率计费", models: {} },
+  "model.video.generate": {
+    perSecondPoints: 5,
+    qualityMultipliers: { "480P": 1, "720P": 2, "1080P": 3, auto: 2 },
+    description: "Wan 3.0 按输入视频与输出视频合计秒数、分辨率计费",
+    models: {
+      "wan3.0-video-prime": { perSecondPoints: 7.5 },
+    },
+  },
 };
 
 const PRICING_NUMBER_FIELDS = new Set(["basePoints", "perMinutePoints", "perProviderCallPoints", "perSecondPoints"]);
@@ -59,8 +67,8 @@ function readPricingOverrides() {
 const pricingOverrides = readPricingOverrides();
 const requestedPricingVersion = String(process.env.YINGYAN_CREDIT_PRICING_VERSION || "").trim();
 const requestedPricingSource = String(process.env.YINGYAN_CREDIT_PRICING_SOURCE || "").trim();
-export const CREDIT_PRICING_VERSION = (requestedPricingVersion || "initial-2026-09").slice(0, 64);
-export const CREDIT_PRICING_SOURCE = (requestedPricingSource || (Object.keys(pricingOverrides).length ? "deployment-config" : "initial-default")).slice(0, 120);
+export const CREDIT_PRICING_VERSION = (requestedPricingVersion || "wan3-rate-card-2026-09-18").slice(0, 64);
+export const CREDIT_PRICING_SOURCE = (requestedPricingSource || (Object.keys(pricingOverrides).length ? "deployment-config" : "product-rate-card")).slice(0, 120);
 export const CREDIT_PRICING_RULES = Object.freeze(Object.fromEntries(
   Object.entries(DEFAULT_CREDIT_PRICING_RULES).map(([action, rule]) => [action, sanitizeRule(rule, pricingOverrides[action])]),
 ));
@@ -83,7 +91,18 @@ function qualityKey(value) {
   if (text.includes("1K") || text.includes("1024")) return "1K";
   if (text.includes("1080")) return "1080P";
   if (text.includes("720")) return "720P";
+  if (text.includes("480")) return "480P";
   return "auto";
+}
+
+function inputVideoSeconds(details = {}) {
+  const explicit = finite(details.inputVideoDuration ?? details.referenceVideoDuration, NaN);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  return (Array.isArray(details.references) ? details.references : []).reduce((total, item) => {
+    if (item?.type !== "reference_video") return total;
+    const duration = finite(item.durationSeconds, 0);
+    return duration > 0 ? total + duration : total;
+  }, 0);
 }
 
 function pointsResult(ruleKey, points, explanation) {
@@ -109,10 +128,15 @@ export function calculateCreditCost(action, details = {}) {
     // task reports that length, reserve the same 5-second baseline as the UI
     // default rather than accidentally charging for one second.
     const requestedSeconds = finite(details.duration, 5);
-    const seconds = Math.max(1, Math.min(3600, requestedSeconds > 0 ? requestedSeconds : 5));
+    const outputSeconds = Math.max(1, Math.min(3600, requestedSeconds > 0 ? requestedSeconds : 5));
+    const inputSeconds = Math.max(0, Math.min(3600, inputVideoSeconds(details)));
+    const seconds = outputSeconds + inputSeconds;
     const quality = qualityKey(details.resolution || details.quality);
     const multiplier = rule.qualityMultipliers?.[quality] ?? 1;
-    return pointsResult(action, rule.perSecondPoints * seconds * multiplier, `${seconds} 秒 · ${quality === "auto" ? "标准画质" : quality}`);
+    const durationExplanation = inputSeconds > 0
+      ? `输入 ${inputSeconds} 秒 + 输出 ${outputSeconds} 秒`
+      : `输出 ${outputSeconds} 秒`;
+    return pointsResult(action, Math.ceil(rule.perSecondPoints * seconds * multiplier), `${durationExplanation} · ${quality === "auto" ? "720P" : quality} · 积分向上取整`);
   }
   if (action === "model.audio.transcribe" || action === "model.audio.realtime.start") {
     const minutes = Math.max(0, finite(details.durationMs ?? details.sourceDurationMs, 0) / 60_000);

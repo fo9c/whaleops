@@ -1,5 +1,15 @@
 # Digital Human Workflow Design QA
 
+## 2026-09-18 Video mode source-asset correction
+
+- Source: authenticated visible menu at https://jimeng.jianying.com/ai-tool/home/?type=video ; original 24-unit SVG paths, rendered at 16px. Full-reference and first/last-frame paths are reused without geometric edits. Text-video and first-frame modes have no corresponding source entry and use Lucide library assets instead.
+- Implementation: http://127.0.0.1:5174/ ; live screenshots of source and implementation inspected together in the same browser-tool result. Local viewport 736 x 863, DPR 2, with no viewport override.
+- Layout: existing two-column menu and card geometry preserved. Typography: existing title/subtitle hierarchy preserved. Color: intentional cold-white/cobalt adaptation of the dark source. Assets: no gray backplate, clipped edges, or added strokes on filled source paths. Interaction: menu opens, selecting reference updates trigger and checked state, switching back restores text-video; no generation submitted.
+- Intentional sizing adaptation: local menu icons 18px, trigger 20px versus source 16px. This is not a full-page clone or a claim that all four assets exist on Jimeng.
+- Build and git diff whitespace checks passed. Existing history media playback warnings are outside this icon-only change.
+
+Scoped final result: passed for inspected menu and trigger states; no broader responsive or generation-flow validation claimed.
+
 - Source visual truth: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-35d35ec1-44c2-4925-ae58-03f588903037.png`
 - Home implementation: `/Users/fo9c/Documents/ChatGPT/电商AI视频平台/qa/digital-human-home.png`
 - Detail implementation: `/Users/fo9c/Documents/ChatGPT/电商AI视频平台/qa/digital-human-detail.png`
@@ -62,5 +72,80 @@ final result: passed
 - `npm run build` and `git diff --check` passed. The existing Vite large-chunk advisory remains non-blocking and unrelated.
 
 No actionable P0, P1, or P2 visual or interaction mismatch remains in the requested parameter card.
+
+final result: passed
+
+---
+
+## 2026-09-18 Data-collection independent input cards
+
+- Source visual: `codex-clipboard-67981947-27d4-4104-8370-53f747a75b19.png`.
+- Replaced the left-side nested panel with five sibling regions: compact feature-description card, URL input card, recognition result card, parsing-mode card, and submit card.
+- Standardized the sibling-card rhythm to 12px gaps, 14px outer radii, consistent borders/shadows, and 14–16px internal padding without changing URL recognition, login/CDP state, or extraction behavior.
+- Kept the paste action inside the URL textarea at the lower-right corner; kept the primary parse action as one full-width button in its own bottom card.
+- Updated modal background isolation and responsive selectors to target the new input-column structure.
+- Verified the running local page in the Codex in-app browser: the cards are visually separated, the URL and recognition rows do not overflow, the two mode options remain on one row, and the login actions remain usable at the narrow viewport.
+- `npm run build` passed. The existing Vite large-chunk advisory remains non-blocking and unrelated to this layout change.
+
+No actionable P0, P1, or P2 visual difference remains in the requested left input area.
+
+final result: passed
+
+---
+
+## 2026-09-18 Data-collection workspace density
+
+- Source visual: `codex-clipboard-2a91b964-a5c6-429e-b3ea-3d408daf6d4a.png`.
+- Reduced the desktop input column from 420px to 360px so the result and video area receive the recovered width.
+- Removed duplicated helper copy from the input header, URL label, parse-mode heading, mode choices, mode explanation, and submit footer while retaining the URL, normalized-link facts, mode selection, login status, login controls, and primary action.
+- Increased the desktop media stage from a 320px minimum to a 390px minimum and a 52vh preferred height. Existing contain behavior preserves the complete portrait video without cropping.
+- Verified the live collected-video record in the Codex in-app browser. The narrow responsive state remains single-column, the condensed mode controls stay readable, header actions stay inside the result panel, and the larger video stage renders without horizontal overflow.
+- `npm run build` passed.
+- No actionable P0, P1, or P2 issue remains in the requested regions.
+
+final result: passed
+
+---
+
+## 2026-09-18 Data-collection detail actions
+
+- Source visual: `codex-clipboard-b20f8be0-e51d-4f74-b0f6-659e516c6493.png`.
+- Moved all three record actions from the bottom of the detail body to the right side of the `视频详情` header.
+- Confirmed requested order: `查看原作品`, `下载视频`, `删除记录`.
+- Preserved the existing external-link, download disabled/loading, and custom delete-confirmation behavior.
+- Verified the live result record in the Codex in-app browser. At the narrow 425px viewport, the actions collapse to three ordered 34px icon buttons and remain within the 235px result-header boundary with no horizontal overflow. Desktop retains labels.
+- `npm run build` passed after the final responsive adjustment.
+- No actionable P0, P1, or P2 difference remains in the requested action area.
+
+final result: passed
+
+---
+
+## 2026-09-18 Video-replacement strict shared submit and integer credits
+
+- Source visual truth: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-3ea27d3c-d68c-4a6e-a0d3-04f59134dbd7.png`.
+- Live implementation: `http://127.0.0.1:5174/`, compared between `视频内容替换` and `一键做同款` without a viewport override.
+- Both features now consume the same `video-generation-submit`, `video-generation-primary`, and `video-generation-caption` implementation from `src/video-workspace.css`; there is no feature-local approximation.
+- Browser-computed values match exactly in both features: 44px button height, `rgb(77, 107, 254)` background, `1px solid rgb(54, 87, 231)` border, 10px radius, `14px / 600 / 20px` label, `10px 14px` padding, 8px icon gap, and 18px Lucide icon.
+- Both submit containers compute to 14px padding and 10px gap. Both captions compute to `12px / 400 / 18px` with a 6px internal gap.
+- Frontend estimates and backend charges both apply `Math.ceil` to the final video-credit amount. The regression case `13s output + 13.43333s input at 720P` resolves from 264.3333 raw credits to 265 displayed and charged credits.
+- `node --test tests/credits.test.mjs` passed 4/4 after the local API restart. `npm run build` passed; the existing Vite large-chunk advisory remains non-blocking.
+- The executable standard is recorded in `docs/ui-design-system.md` and mirrored as a durable decision in `AGENTS.md`.
+
+No actionable P0, P1, or P2 difference remains in the requested submit and credit regions.
+
+final result: passed
+
+---
+
+## 2026-09-18 Digital-human left-column refinement
+
+- Source visuals: `codex-clipboard-350e4826-9a70-41e3-8380-100da651b1a7.png`, `codex-clipboard-ce6dafee-0b26-4f80-aec5-63a2b2da0194.png`, and `codex-clipboard-e639c373-e9ad-410b-9b09-aeffecd6cebf.png`.
+- Verified in the Codex in-app browser against the running local application at the real desktop viewport.
+- The `主体人物` and `口播稿` cards now use the supplied icon-plus-title anatomy instead of numbered headings and secondary heading copy.
+- The empty upload area keeps its dashed boundary stable; hover/drag emphasis is inset so the animation no longer paints beyond the dropzone edge. The upload icon no longer has an unrelated tile behind it.
+- The storyboard-duration control now matches the video-generation compact timeline: inline current value, 0–30 second visual axis, five-second labels, thin track, small handle, and a transient value bubble only during pointer or keyboard adjustment. The selectable minimum remains 2 seconds.
+- Browser inspection confirmed the left column remains inside its 430px workspace, cards align to the same edge, the duration labels fit without clipping, and no horizontal overflow or console-facing rendering failure appeared.
+- No actionable P0, P1, or P2 visual difference remains for the requested regions.
 
 final result: passed

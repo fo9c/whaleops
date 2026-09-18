@@ -16,6 +16,7 @@ import {
 import { apiRequest } from "./api.js";
 import { CreditCost } from "./credit-preview.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
+import { imageDecomposeModels } from "../shared/task-model-routing.mjs";
 
 const ANALYSIS_TYPES = [
   ["auto", "智能识别", "自动判断商品图、详情长图或常规画面"],
@@ -26,8 +27,8 @@ const ANALYSIS_TYPES = [
 ];
 
 const DEPTHS = [
-  ["fast", "快速分析", "整图 + 关键分段", "qwen3.5-omni-flash"],
-  ["precise", "精细拆解", "完整分段 + 深度汇总", "qwen3-vl-plus"],
+  ["fast", "快速分析", "整图 + 关键分段"],
+  ["precise", "精细拆解", "完整分段 + 深度汇总"],
 ];
 
 const SECTION_LABELS = {
@@ -212,11 +213,11 @@ export function ImageDecomposer({ notify }) {
       setTimeout(() => { setStage("合并结果并生成提示词"); setProgress(82); }, 3600),
     ];
     try {
-      const selectedDepth = DEPTHS.find(item => item[0] === depth) || DEPTHS[0];
+      const selectedModels = imageDecomposeModels(depth);
       const payload = await apiRequest("/api/images/decompose", {
         method: "POST",
         body: JSON.stringify({
-          model: selectedDepth[3], analysisType, depth,
+          ...selectedModels, analysisType, depth,
           image: { name: source.file.name, type: source.file.type, size: source.file.size, width: source.width, height: source.height, dataUrl: prepared.overview },
           slices: prepared.slices,
         }),
@@ -261,7 +262,7 @@ export function ImageDecomposer({ notify }) {
       </div>
       <footer className="decompose-submit video-generation-submit">
         <button type="button" className={`video-generation-primary ${busy ? "is-busy" : ""}`} disabled={!source || busy} onClick={analyze}>{busy ? <LoaderCircle/> : <Zap/>}<span>{busy ? "正在拆解" : "开始图像提示词拆解"}</span></button>
-        <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{source && !busy && <><span aria-hidden="true">·</span><CreditCost action="model.image.decompose" details={{ model: depth === "precise" ? "qwen3-vl-plus" : "qwen3.5-omni-flash", providerCallCount }}/></>}</p>
+        <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{source && !busy && <><span aria-hidden="true">·</span><CreditCost action="model.image.decompose" details={{ model: imageDecomposeModels(depth).visionModel, providerCallCount }}/></>}</p>
       </footer>
     </aside>
     <section className="decompose-result-panel">

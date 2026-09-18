@@ -232,7 +232,7 @@ async function request(path, options, scope, timeoutMs = 20000) {
   }
 }
 
-async function transcribeVideo(file, duration, asrModel, scope, setRunId) {
+async function transcribeVideo(file, duration, asrModel, scope, setRunId, remakeProjectId) {
   let model = asrModel;
   if (!model) {
     const template = await request("/api/tool-templates/audio-transcription", {}, scope);
@@ -244,6 +244,7 @@ async function transcribeVideo(file, duration, asrModel, scope, setRunId) {
     method: "POST",
     body: file,
     headers: {
+      ...(remakeProjectId ? { 'X-Remake-Project-Id': remakeProjectId } : {}),
       "Content-Type": file.type || "application/octet-stream",
       "X-Audio-Model": encodeURIComponent(model),
       "X-Audio-Mode": encodeURIComponent("media"),
@@ -265,7 +266,7 @@ async function transcribeVideo(file, duration, asrModel, scope, setRunId) {
 }
 
 /** Shared real shot/ASR/visual pipeline. Uses its own decoder, never the preview. */
-export async function recognizeSourceVideo({ file, source, model, asrModel, workflowType, recordId, onProgress, onEvidence, valid, signal }) {
+export async function recognizeSourceVideo({ file, source, model, visionModel, textModel, asrModel, workflowType, recordId, remakeProjectId, onProgress, onEvidence, valid, signal }) {
   const scope = recognitionScope({ valid, signal });
   const update = (stage, value) => { scope.check(); onProgress?.(stage, value); };
   let decoder;
@@ -279,7 +280,7 @@ export async function recognizeSourceVideo({ file, source, model, asrModel, work
     update("scanning", 0);
     // Attach both outcomes immediately: ASR may fail before local scanning
     // finishes, and that failure must remain evidence rather than a page error.
-    const speechPromise = transcribeVideo(file, duration, asrModel, scope, id => { transcriptionRunId = id; })
+    const speechPromise = transcribeVideo(file, duration, asrModel, scope, id => { transcriptionRunId = id; }, remakeProjectId)
       .then(value => ({ value }), error => ({ error }));
     const visual = await scanEveryShot(decoder.video, duration, update, scope);
     scope.check();
@@ -298,8 +299,13 @@ export async function recognizeSourceVideo({ file, source, model, asrModel, work
     update("analyzing", 0);
     const analysis = await request("/api/shot-timeline/analyze", {
       method: "POST",
+      headers: remakeProjectId ? { 'X-Remake-Project-Id': remakeProjectId } : {},
       body: JSON.stringify({
-        duration, width, height, model, transcript,
+        duration, width, height, transcript,
+        // `model` remains a compatibility fallback for older packaged clients.
+        ...(model ? { model } : {}),
+        ...(visionModel ? { visionModel } : {}),
+        ...(textModel ? { textModel } : {}),
         ...(workflowType ? { workflowType } : {}),
         // Archive only this explicitly created history record. Shared remake
         // recognition keeps its existing persistence and billing path.

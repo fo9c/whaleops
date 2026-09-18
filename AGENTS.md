@@ -1,5 +1,21 @@
 # Prototype Instructions
 
+- 图像生成“参考图像”卡只保留来源切换、上传区和已选参考图，不再显示“文生图 · 无参考图 / 图像编辑 · N 张参考图”模式说明卡；上传参考图后的接口模式切换逻辑继续自动处理，不用额外状态卡解释。
+
+- 视频生成（0）仅首帧生视频模式：上传后的参考图片预览隐藏左上角数字编号，舞台采用 4:3 且最小高度 220px，图片完整居中 contain；保留放大预览、更换及文件信息，其他模式编号和尺寸不变。
+
+- 视频功能 1–4 进入动画统一跟随 0：200ms、cubic-bezier(.22,.8,.24,1)、透明度 .65→1、向上归位 5px。通过可见路由 CSS 触发，不重挂载工作区或播放器，不改变尺寸、进度或任务状态；后台数据更新不得重播进入动画，遵守系统减少动态效果设置。
+
+- 视频生成（0）高级参数界面只保留生成优化设置；不展示模型版本卡、手动 model ID 输入及说明、地域与服务卡、高级兼容参数卡（seed、extra_parameters 及说明）。此为界面精简，保留底层参数兼容和既有默认值，不更改计费。
+
+- 视频内容替换（2）的原视频/替换素材空上传区、视频提示词拆解（4）的空上传区统一使用 UploadCloud 云朵上传图标，与其他视频上传区一致；不改变上传行为和布局。
+
+- 共享视频删除权限覆盖视频生成详情和资产库中的 video 作品，所有已登录用户可显式确认删除，包括旧账号或缺失归属的历史视频。前端不得按 owner 禁用入口，后端视频资产 DELETE 不要求 owner；保留确认、实际操作者审计、原归属和模型调用记录。非视频资产及他人记录编辑、付费续作权限不变。
+
+- 一键做同款的“识别原片 / 替换内容 / 设置与生成”三步导航置于左侧制作卡片最底部，位于内容滚动区之后、独立提交卡片之前；使用上分隔线，三个入口等宽。保留实际完成标志、只读回看及原有步骤切换权限，不改变生成流程。
+
+- 视频生成调用模式图标优先使用已核验的真实来源素材：全模态参考、首尾帧使用即梦可见菜单的原始 SVG 路径；原站没有对应项的文生视频、首帧生视频使用 Lucide Clapperboard、Image。不得恢复手绘拼接或灰色图标底座；原始填充路径禁止叠加 stroke，保留现有白蓝主题与四个模式逻辑。
+
 - Account access uses exactly two fixed identities: the built-in `admin` administrator and one `workspace-user` member whose internal username is `user`. Both default to password `jingyu123` unless explicitly overridden by deployment configuration. The ordinary login form asks only for the workspace password; account registration, additional accounts, approval, disabling, deletion, and role promotion are not available. `admin` may log in remotely to the administrator console and may also return to the workspace, while `workspace-user` can never access administrator APIs. Keep passwords hashed or process-local and never include them in audit details; changing the workspace password revokes that account's active sessions.
 - All authenticated users see one shared read-only history for video-oriented workflows, including video generation, long-video/remake projects, video breakdown and knowledge records, digital-human records, and collected-video records and media. Preserve the original `ownerUserId` for billing, audit, deletion rules, and historical lineage. Creating, updating, uploading to, refreshing, or deleting another owner's records remains forbidden unless a narrower administrator deletion rule is already explicitly defined. Text conversations, audio-transcription history, and other non-video private records retain their existing owner boundaries.
 - Keep the account gate and administrator console in the same cold-white, silver, and cobalt internal-platform design language as the product shell. The administrator console uses a persistent left navigation with overview, account management, and audit sections beside a responsive data workspace; mobile layouts collapse the navigation into a drawer and keep wide tables horizontally scrollable. Avoid sub-11px administrative text.
@@ -16,6 +32,137 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 ## Durable product design decisions
 
 - 图像提示词拆解底部提交区复用视频生成的 `video-generation-submit`、`video-generation-primary` 与 `video-generation-caption`：闲置使用 Zap 闪电图标，运行中使用旋转载入图标，下方绿点显示“鲸鱼AI”并在具备图片输入时展示预计积分；保留原拆解调用、长图分段和忙碌禁用逻辑。
+
+- 1（数字人口播）新建底部同样复用共享生成提交卡：闪电+开始生成、绿点鲸鱼AI，有输入条件时展示原动作预计积分；删除参数摘要和右箭头，不改变先整理人物/演绎规则与生成分镜的工作流或计费。
+
+- 0底部生成区复用其他视频功能的独立提交卡与video-generation-primary/caption：闪电+开始生成，无右侧箭头，下方绿点鲸鱼AI；具备提交条件才显示原规则预计积分，不展示服务商/API Key说明，不改计费和提交逻辑。
+
+- 3（一键做同款）与4（视频提示词拆解）的底部生成/重新创作区，与2一样作为左栏独立同级卡片，不嵌在输入面板内部；沿用12px卡间距、14px内边距与圆角、白底细边框，保留所有步骤按钮、状态和积分逻辑。
+
+- 0/1/2生成参数卡统一由共享 video-output-card 样式管理：白底、16px内边距、14px圆角，标题后12px、双列间10px、时长前12px、声音前9px；声音行统一VideoAudioSetting，2允许不同业务文案但不得另写样式。2当前保留原音频仅为提示词要求，两种状态都提交audio:true，不得描述为保证原音轨一致或后期合成。
+
+- 用户沟通中的视频功能编号固定为：0＝视频生成，1＝数字人口播，2＝视频内容替换，3＝一键做同款，4＝视频提示词拆解。编号仅作沟通简称，不替换导航正式名称；当前界面 UI 标准以4（视频提示词拆解）为准。
+
+- 调用模式图标优先保证22–24px下的辨识度：多素材叠帧、文字画框、单幅图像、并列双帧；禁止堆叠音符、小播放框、微型箭头等过密细节，统一24px画布与1.65线宽，无底座。
+
+- 视频生成内容卡片与主面板的外轮廓统一使用 --surface-card-radius（14px），由 layout-system.css 集中管理并覆盖旧10px/11px定义；控件、媒体裁切和圆形图标不混入内容卡片圆角规则。
+
+- 视频生成新建调用模式仅显示全模态参考、文生视频、首帧生视频、首尾帧四项，使用 VideoModeGlyph 的语义化无底座线条图标（素材组合、文字播放、单帧播放、起止双帧），触发器与菜单共用。隐藏其他新建入口但保留底层能力和历史识别，不改变默认文生视频及上传参考后自动切换逻辑。
+
+- 视频生成新建默认文生视频且提示词为空，保留图片/视频/音频参考上传区；有效参考素材上传成功后自动切为全模态参考，取消或失败不切换。全模态参考无有效素材仍不可生成，其他模式与历史回填不受影响。
+
+- 视频生成调用模式的触发器与下拉选项使用无底座纯线条图标，不显示灰色或蓝色图标方块；触发器24px、菜单22px、线宽1.65，保留图标列留白及选中项整体浅蓝背景。
+
+- 视频生成调用模式使用64px紧凑选择框，图标、左对齐标题/说明、右侧箭头三列固定布局；下拉与触发器等宽、桌面双列、极窄屏单列，说明简短且不得省略截断。选中浅蓝底蓝字及勾选，悬浮不位移，复用轻量菜单淡入与减少动态效果规则，不改变模式顺序和默认值。
+
+- 数据采集创建页左栏不使用大白卡再嵌套子卡：功能说明、链接输入、URL 识别结果、解析模式与底部提交各为同级独立卡片，统一 12px 卡间距、14px 外层圆角及 14–16px 内边距。链接粘贴按钮悬浮在输入框内，“开始解析”保留为底部独立卡中的满宽长按钮；不因视觉拆卡改动 URL 识别、登录/CDP 状态或解析逻辑。
+
+- 数字人口播与视频生成的生成参数必须使用相同共享控件与样式，不允许功能专属字号、描述、间距覆盖。“生成声音”统一复用 VideoAudioSetting，说明固定为“开启生成声音，关闭生成无声视频”；业务参数值与支持能力仍按各自接口保留。
+
+- 视频生成提示词默认空白，示例仅以“例如：……”占位提示显示，不计入字数、不作为请求内容；用户输入及历史重新创作回填保持原样。
+
+- 视频生成与视频内容替换的输出参数卡统一称“生成参数”，内容替换复用视频生成的比例/画质双列卡、图标、副文案、菜单、紧凑时长条与音频开关样式。保留各自智能时长及音频语义，不将“保留原音频”改成生成声音开关。
+
+- 视频生成任务详情的“删除记录”入口放在详情标题下方，不埋在参数或上游响应之后；保留明确确认与失败反馈，删除成功同步移除列表卡片，删除中禁止重复操作和关闭，不自动删除历史或撤销上游任务。
+
+- 视频内容替换左侧卡片使用容器gap统一12px间距，不叠加卡片margin；滚动区不额外留右/下padding，首尾卡片与介绍卡、提交区通过外层12px间距衔接。
+
+- 视频功能桌面左栏统一固定430px（视频生成、数字人口播、内容替换、同款、视频提示词拆解），不使用fr比例或随导航收缩改变左宽；右栏minmax(0,1fr)吸收剩余空间，移除1560px总宽上限。980px及以下统一单列；输入卡片占满所在左栏，内部留白保持16px，视频生成不额外添加滚动区右缩进。覆盖旧的比例分栏及视频380px断点规则。
+
+- 视频生成作品卡删除时长/比例独立横栏；底部标题单行省略、悬停可看全名，下方仅显示生成日期时间，不显示模型名，保留再次创作与详情操作及后台元数据。
+
+- 作品详情弹窗不展示模型、内部模式及参数/Request/Response技术JSON区域；保留媒体预览、提示词、参考素材、基本文件信息和操作。仅精简展示，原始参数、调用响应与审计不删除，重新创作仍读取真实数据。
+
+- 一键做同款“仅看成片/原片对比”按钮宽度参考视频内容替换查看方式：112px最小宽度、18px横向内边距，两项等宽。不要为此改动视频内容替换原有宽度。
+
+- 视频内容替换灵感的品类与查看方式按钮统一112px最小宽、34px高、18px横向内边距，底轨42px；顶部按钮组与视频舞台及底部播放控件共用14px桌面/12px手机内侧对齐线，两组保持左/右对齐并在空间不足时换行。
+
+- 数字人口播删除左侧“其余步骤由系统处理”说明卡；创建页右侧默认灵感流程，展示人物与口播稿、确认演绎规则、审核动作分镜、生成口播视频四步，明确两次人工确认，不伪造生成案例。右上保留历史生成记录切换及原筛选，不改变真实任务与计费。
+
+- 常用输出内双列比例/画质行与下方时长、声音栏左右边界一致：整行100%宽、无横向额外缩进、minmax(0,1fr)等宽列。图标留白仅在按钮内部设置，覆盖旧的整行收窄约定，并同步共用参数区。
+
+- 参数预设下拉菜单统一image-preset-menu规范：12px圆角、轻阴影、标题13px/600、说明12px/400、列表项54px、灰蓝默认/浅蓝选中、右侧勾选、160ms轻淡入，长菜单内部滚动；比例网格保留，详情见docs/ui-design-system.md。
+
+- 文本输入卡统一以“本次替换要求”为样式基准：视频内容替换、视频生成、图像生成、文本用户/系统消息、数字人口播稿标题采用SquarePen铅笔图标，复用PromptEditor的自增高输入、左字数/右灰蓝展开编辑及30px居中底栏，底部10px留白。标题与占位按用途保留，口播稿仍为口播稿，不改变输入限制、粘贴、快捷键或模型语义。
+
+- 灵感采用稳定播放器占位，不以高度不同的加载页替换；同款灵感在当前工作区内保留挂载，切历史隐藏并暂停，导航不通过entryVersion重建。进入时绘制前切回灵感；加载就绪、缓冲、失败、单音轨和离开暂停遵守共享播放器逻辑，不跨账号持久缓存授权媒体。规范见docs/ui-design-system.md。
+
+- 视频内容替换提示词底栏保留适量呼吸空间：30px最小行高、内容垂直居中、上下3px及左右2px内边距，卡片底部10px留白；字数居左、展开编辑居右，覆盖此前6px底部留白约定。
+
+- 视频内容替换要求卡片底栏沿输入区左右边界对齐，字数居左、展开编辑居右，底部仅保留6px内边距，避免底栏下方多余空白；不改变输入框自适应增高和其他参数卡片留白。
+
+- 视频生成常用输出标题用 Settings2 调节图标；其双列比例/画质、紧凑时间轴与单行声音作为参数区规范，记录于 docs/ui-design-system.md。数字人口播生成参数同步比例值/分辨率副文案、Monitor画质图标、居中留白和声音配色，保留固定分镜时长及口播声音语义，不新增智能模式。
+
+- Wan 3.0 视频生成不跟随云服务商的限时折扣：标准版按 480P=5、720P=10、1080P=15 积分/秒计算，Prime 按官方 1.5 倍倍率计算为 7.5、15、22.5 积分/秒。计费时长为输入参考视频与输出视频秒数之和；文字与图片输入不折算时长，失败调用不扣费。全局仍使用 1 元=10 积分的账务换算约定，但上述为产品销售价，不得被临时采购优惠自动覆盖。
+- “一键做同款”与“视频内容替换”的底部生成区必须严格复用 `video-generation-submit` / `video-generation-primary` / `video-generation-caption`，不允许参考后另写近似样式。标准为：14px 提交区内边距、10px 内部间距、44px 按钮高度、10px 圆角、brand-500 背景/brand-600 边框、14px/600/20px 白字、18px Zap 图标；下方 12px 灰字及 6px `#25ac84` 绿点。文案为“鲸鱼AI · 预计消耗 N 积分”。视频预估与服务端实际扣费都必须对最终积分使用 `Math.ceil` 向上取整，禁止显示或扣除小数积分。完整实现记录在 `docs/ui-design-system.md`。
+
+- 同款底部主按钮与视频提示词拆解共用唯一提交样式：brand-500默认、brand-600悬浮与边框、禁用透明度0.55、14px/600文字、18px图标、44px最小高度、10px圆角、无位移阴影，聚焦描边一致。上传同款原片不自动切换右侧灵感为工作结果，本地预览URL在绘制前更新，输入区关闭滚动锚定，避免上传闪跳。
+
+- 视频内容替换“本次替换要求”不再显示“已启用 AI 优化”标签，仅移除展示、不改实际提示词整理逻辑；该功能的“展开编辑”文字与图标使用低强调灰蓝色，悬浮适度加深。
+
+- 视频生成常用输出的比例/画质卡片悬浮保持位置不动，不做 translateY 上浮；仅保留背景、边框和阴影的状态反馈。
+
+- 视频生成比例/画质卡片图标左侧保留16px留白、图文间距10px；副文案仅显示所选比例值（自适应为“跟随参考素材”）或分辨率（如720p/1080p），不显示推荐用途或画质说明，菜单选项内容保持不变。
+
+- 视频内容替换灵感顶部的纯分段按钮采用宽松横向尺寸：品类项最小86px、查看方式项最小112px、左右18px内边距；保持原高度和两组左右对齐，不使用紧挤的小按钮。
+
+- 视频内容替换灵感顶部只保留两组紧凑分段按钮，删除“灵感品类/查看方式”可见标题及外层卡片背景、边框、内边距；人物/产品/场景靠左，素材与结果/原片对比靠右，不拉伸铺满，窄屏自然换行且保持两侧对齐。保留可访问组名称与现有分段按钮状态样式。
+
+- 视频内容替换灵感的对比播放器底栏沿用同款共享内边距与全宽分隔线，不对内部 controls 使用负边距；通过播放器整体抵消外卡片内边距，避免 overflow 裁切按钮、轨道或背景，移动端同步处理，底部圆角保持完整。
+
+- 视频生成常用输出的比例/画质选择卡保持双列并适度收窄，使用64px紧凑高度及“固定图标列/弹性文字列/箭头列”居中布局；比例图标不使用纵向偏移，画质补充显示器图标，不改变时长、声音及菜单选项逻辑。
+
+- 视频内容替换灵感品类、查看方式及同款“仅看成片/原片对比”分段按钮与左侧替换素材共用 video-workspace.css 样式：34px 按钮、12px 字号、550/选中650 字重、14px 图标，浅灰底轨、白色轻阴影选中态、蓝色选中文字，统一悬浮/焦点/禁用及160ms颜色背景阴影过渡；保留原布局和切换逻辑。
+
+- 视频内容替换的灵感及历史成片对比同步一键做同款的精简样式：隐藏列标题辅助小字与底部静态同步说明，保留加载/错误反馈；同步播放默认 brand-500、悬浮 brand-600、白字及 brand-600 边框，通过共享对比播放器样式维护。
+
+- 一键做同款对比播放器不显示“动作与节奏参考”“同款效果”等列标题辅助说明及底部静态同步说明，保留加载和错误反馈。同步播放按钮与左下主按钮一致：默认 brand-500、brand-600 边框，悬浮 brand-600、白字；不改变播放逻辑或其他功能的对比说明。
+
+- 逐镜证据与原片口播折叠卡复用 ExpandableCard：外框统一 14px 圆角并裁切内部背景，展开/收起采用约 280ms 高度与淡入淡出过渡，内容保留挂载以支持收起动画，关闭内容不可聚焦；禁用滚动锚定避免瞬间位移，遵守减少动态效果设置。
+
+- 折叠栏目标题固定采用“左侧图标 + 标题 + 数量（如有），最右侧展开箭头”的结构，参考逐镜证据；原片口播与时间码保留原名称及内容，数量用真实时间码段数，没有数量时省略。统一标题行尺寸、字体与间距，隐藏原生三角标记，箭头展开旋转并遵守减少动态效果设置。
+
+- 一键做同款历史详情左侧底部统一为满宽 RefreshCw 循环箭头加“重新创作”，复用开始生成按钮样式，替代只读状态与查看成片入口；点击复用空白新建流程，不打开文件选择、不创建记录或调用模型，不删除历史。新建中的正常步骤按钮保持不变。
+
+- 一键做同款步骤导航的完成标志由实际已保存的处理结果决定，与当前查看的 1/2/3 步骤独立；已完成步骤即使被选中仍显示勾选，切换只改变当前高亮。视频生成中或失败不显示第三步已完成，历史回看不改写任务状态或触发调用。
+
+- 三个视频业务功能（拆解、同款、内容替换）的历史入口统一固定 164px 宽与 3ch 计数槽；空记录显示 0，100 条及以上显示“99+”，计数位始终保留，不影响菜单内部布局。
+
+- 视频提示词拆解右上角历史生成记录按钮固定 164px 宽，计数预留 3ch 并采用等宽数字；0–99 显示真实数量，100 条及以上显示“99+”，位数变化不推动相邻按钮。
+
+- 视频提示词拆解历史详情底部仅保留满宽“重新创作”，复用开始生成的 shot-submit-area/shot-recognize 样式及悬浮、聚焦、禁用细节，图标用 RefreshCw 循环箭头；替代重新加载与上传新视频两个按钮，点击回到空白新建界面，不直接调用模型或扣费。
+
+- 视频提示词拆解、同款、视频内容替换的历史弹层顶部统一提供 Plus 加号图标与“重新创作”，回到新建输入界面且关闭弹层，不自动打开文件选择、不创建任务、不调用模型或扣费；原有历史不删除。列表仍在打开时加载，拆解不再显示“刷新列表”按钮。
+
+- 同款历史弹层对齐视频提示词拆解的图文列表：真实归档关键帧缩略图、三行名称/分辨率时长/创建时间用户、独立状态标签，缺图明确占位；保留制作新同款入口，不显示逐条删除图标。两个功能的灵感切换按钮与右侧删除记录使用一致的 12px 字号和 500 字重。
+
+- 视频提示词拆解历史条目使用三行信息：文件名（灰蓝色、省略超长名称）、视频分辨率与时长、记录创建时间与创建用户；不再显示记录短 ID，缺失元数据明确标注未记录。
+
+- 一键做同款选择/更换原视频仅建立当前页面本地草稿，不创建服务端任务、不归档媒体、不增加历史记录；第一次明确点击“开始生成”并通过模型配置检查后，才创建记录、归档原视频并开始识别。创建成功前失败不产生本地虚假历史；已创建记录重试复用原 ID，本地未提交草稿不可作为历史记录删除。
+
+- 同款、视频内容替换、视频提示词拆解的结果栏历史与删除按钮共用 video-workspace.css 的精确标题栏选择器：12px 字号、20px 行高、6px/9px 内边距、6px 图文间距、14px 图标、8px 圆角，数量无独立底色；删除的普通/悬浮/禁用颜色一致，不影响历史弹层内部条目。
+
+- 视频内容替换右上角操作对齐同款：历史入口称“历史生成记录”，使用 History 图标、数量与下拉箭头；灵感选中态使用同款浅蓝底与浅蓝描边，删除按钮使用同款内边距和状态色。底部主操作为闪电图标加“开始生成”，沿用同款按钮尺寸与主题色，不修改模型和收费规则。
+
+- 视频提示词拆解的“删除记录”使用产品内自定义确认对话框，不调用浏览器系统 `confirm`；对话框明确展示记录名称、归属与保留范围，提供取消和确认删除，点击遮罩空白处、关闭按钮或按 Escape 可退出，实际删除请求进行中不得重复提交或误关闭。
+
+- 最新视频权限约定（覆盖下方旧的 owner-only/admin-only 删除约定）：所有已登录用户均可查看并显式确认删除共享的视频记录，包括视频生成/内容替换、同款/长视频、视频提示词拆解、爆款拆解、数字人口播和视频采集记录；保留原 owner、实际操作者审计及计费归属。他人记录的编辑、上传、刷新上游任务与付费续作不因此放开，非视频私有记录保持原规则。同款历史列表不显示逐条小垃圾桶，仅通过选中记录后的主“删除记录”按钮确认删除。
+
+- 一键做同款与视频提示词拆解的历史入口统一命名“历史生成记录”；同款底部提交区与拆解保持相同满宽分隔线、14px 内边距及生成按钮高度。打开同款历史列表刷新服务端权限，每条记录提供独立删除入口，读取最新权限后进入确认，不绕过原 owner 与 admin 删除规则，不直接删除。
+
+- 视频提示词拆解历史操作统一称为“重新加载”，仅重新读取已保存记录，不重新识别或扣费；右侧仿制提示词标题栏复用视频业务共享 80px 标题栏，与同款灵感的留白和分隔线对齐。视频提示词拆解与一键做同款的左上角介绍卡图标分别与导航的 ScanSearch、WandSparkles 保持一致。
+
+- 一键做同款新计费规则：计费秒数 ceil(最终输出秒数)，整套积分 ceil((计费秒数 * 10 + 20) / 5) * 5，1 元 = 10 积分。默认 Wan 3.0、720P、短边 512 分镜请求不变。新规则首次模型处理收一次 20 积分基础费（识别、文案、分镜），最终视频扣剩余部分；同记录基础费不可重复收取，最终提交重复请求拒绝，不重算历史账单。账单记录项目、计费秒数、规则版本与整套金额。底部生成按钮使用闪电与“开始生成”，主题蓝默认、深蓝悬浮，绿点“鲸鱼AI”，具备生成条件才显示整套预计积分。
+
+- 视频提示词拆解未上传视频或时长尚未就绪时，生成按钮下方仅显示小绿点与“鲸鱼AI”，不显示预计积分占位或分隔点；取得有效时长后才追加预计积分。
+
+- 视频提示词拆解历史页“← 上传新视频”只返回空白上传初始页，不直接打开文件选择器；清理当前预览、识别结果与预计进度，保留服务端历史，用户再次点击上传区域才选择文件。
+
+- 视频提示词拆解右上角以垃圾桶图标加“删除记录”替换复制入口；选中可删除记录时红色，未选中、他人只读记录或忙碌时灰色禁用。删除需确认记录与归属，服务端校验 owner；使用逻辑删除保留归档媒体、调用与审计，不重新调用模型，结果区内复制提示词功能保留。
+
+- 视频提示词拆解预计积分先将原视频秒数按 15 秒向上取整，再按秒数 / 3 + 5 展示，即 ceil(秒数 / 15) * 5 + 5；仅展示估算，不改变实际扣费。历史说明卡删除“返回当前拆解”，底部“上传新视频”使用向左箭头；生成与上传按钮使用与视频生成一致的 brand-500 主色、brand-600 边框。
+
+- 视频提示词拆解底部使用满宽钴蓝“小闪电 + 开始生成”按钮，删除左侧独立预计积分与调用量，下方居中显示小绿点与“鲸鱼AI · 预计消耗 x 积分”。展示估算按视频秒数 / 3 + 5，最多两位小数，未上传显示破折号；此展示调整不自动迁移后端扣费。读取历史失败后的重试保留不调用模型、不扣费的独立语义。
 
 - 积分定价统一采用“1 人民币元 = 10 积分”；各功能正在分别重新核算人民币金额，先确定该功能的人民币费率，再换算为积分。不得把旧积分数直接当作人民币单价或据此批量重定价；未明确确认的功能费率只作为建议，不自动修改扣费、历史账单或余额。此为新的定价约定，不能把尚未迁移的旧实现描述为已生效。
 
@@ -231,6 +378,7 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 - Add `图像提示词拆解` as an independent page under Image Tools. It must support ordinary images and unusually tall e-commerce detail images: read intrinsic dimensions locally, keep a scrollable full-height preview, analyze a whole-page overview plus ordered overlapping pixel slices, merge and deduplicate section text and selling points, and produce a reusable generation prompt. Clearly separate local file facts from visual-model inference, and never present model, Seed, sampler, or other pixel-inferable guesses as original parameters.
 - In Image Decomposition, render the left input as independent cards directly on the workspace background instead of nesting them inside one outer white panel. After upload, show the source as a large square media stage inside the left `分析图片` card, fit the complete image in front, and fill unused space with a restrained iridescent liquid-glass treatment derived from the same image. Keep the right `拆解结果` workspace report-only with no duplicate source preview.
 - In Image Generation, name the basic ratio/quality card `生成参数` and reuse the compact video parameter-card anatomy: equal two-column 64px controls, fixed ratio/quality icon columns, clear primary and secondary values, and the shared preset-menu treatment. Preserve image-specific intelligent composition and resolved-size behavior; do not add video duration or audio controls.
+- In Image Generation advanced settings, do not expose the manual model-ID input, final-size transmission notice, seed field, or the entire compatibility/protocol/extra-parameters card. Keep the curated model selector, size/count controls, negative prompt, prompt expansion, and watermark controls; retain backend compatibility for historical records without surfacing these administrator-only fields.
 - Keep the Image Decomposition waiting-result icon on a neutral white/silver surface with only the foreground glyph in cobalt; avoid blue-on-blue empty-state icon treatments. Loading may retain the pale-blue active treatment.
 - This rule applies to every Codex conversation, task, agent, and worktree developing this repository, including parallel sessions: after completing and proportionately verifying one feature, automatically create a focused Git commit before starting another feature or handing off. Keep unrelated or unfinished work out of that commit, never wait to bundle several finished features into one broad checkpoint, and do not require the user to remind each conversation separately.
 - Failed video task details and digital-human full record pages expose explicit, confirmed deletion. Deleting a failed video run removes that run and its archived inputs; deleting a digital-human record removes only the workflow record and its archived person image. Preserve linked model runs, generated assets, and append-only audit history unless the employee separately deletes those outputs.
@@ -263,4 +411,3 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 - In Data Collection video detail, keep a confirmed `删除记录` action immediately beside `下载视频`. Deletion is owner-scoped, selects the nearest remaining record, restores the empty state when none remain, and removes only locally archived media no longer referenced by another saved collection record.
 - Data Collection deletion confirmation must use the product's own responsive dialog rather than the browser or operating system's native `confirm`. Keep keyboard focus contained, allow Escape/backdrop cancellation while idle, show the target record, and lock actions with visible progress during deletion.
 - Data Collection accepts full platform share copy as well as bare URLs. For Douyin app shares, extract the single `https://v.douyin.com/...` URL, follow only allowlisted HTTPS redirects, accept the official `iesdouyin.com/share/video/<numeric-id>` intermediary, and normalize it to `https://www.douyin.com/video/<numeric-id>` before login or collection. Never broaden this redirect handling to arbitrary hosts or non-video paths.
-- In Image Generation advanced settings, do not expose the manual model-ID input, final-size transmission notice, seed field, or the entire compatibility/protocol/extra-parameters card. Keep the curated model selector, size/count controls, negative prompt, prompt expansion, and watermark controls; retain backend compatibility for historical records without surfacing these administrator-only fields.

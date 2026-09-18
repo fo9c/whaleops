@@ -155,10 +155,12 @@ test("shared recognition submits real cut-aligned frames and timestamped speech 
     submitted = JSON.parse(options.body);
     return { replicaPrompt: "两个真实镜头", sections: [{ id: "section-1" }], providerCallCount: 2 };
   });
-  const recognized = await recognizeSourceVideo({ file: sourceFile(), source: { duration: 30, width: 1, height: 1 }, model: "visual-model", asrModel: "asr-model" });
+  const recognized = await recognizeSourceVideo({ file: sourceFile(), source: { duration: 30, width: 1, height: 1 }, visionModel: "visual-model", textModel: "text-model", asrModel: "asr-model" });
   assert.equal(submitted.duration, 2, "fresh metadata supersedes stale stored metadata");
   assert.equal(submitted.width, 1920);
-  assert.equal(submitted.model, "visual-model");
+  assert.equal(submitted.visionModel, "visual-model");
+  assert.equal(submitted.textModel, "text-model");
+  assert.equal(submitted.model, undefined);
   assert.deepEqual(submitted.shots.map(({ start, end, transcript }) => ({ start, end, transcript })), [
     { start: 0, end: 1, transcript: "先讲痛点，" },
     { start: 1, end: 2, transcript: "再展示产品。" },

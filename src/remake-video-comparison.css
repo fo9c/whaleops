@@ -68,3 +68,9 @@
 @media (prefers-reduced-motion: reduce) {
   .remake-video-review .remake-result-view button, .remake-video-review .remake-compare-transport button { transition: none; }
 }
+.remake-workspace .remake-compare-grid figcaption small,
+.video-replacement-workspace .remake-compare-grid figcaption small,
+.remake-workspace .remake-compare-hint,
+.video-replacement-workspace .remake-compare-hint { display: none; }
+:is(.remake-workspace, .video-replacement-workspace) .remake-video-review .remake-compare-transport .remake-compare-play { background: var(--brand-500); border-color: var(--brand-600); color: #fff; }
+:is(.remake-workspace, .video-replacement-workspace) .remake-video-review .remake-compare-transport .remake-compare-play:hover:not(:disabled) { background: var(--brand-600); border-color: var(--brand-600); color: #fff; }

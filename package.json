@@ -54,6 +54,7 @@
     "files": [
       "dist/client/**/*",
       "server/**/*",
+      "shared/**/*",
       "electron/**/*",
       "package.json",
       "node_modules/ws/**/*",
@@ -62,6 +63,7 @@
     ],
     "asarUnpack": [
       "server/**/*",
+      "shared/**/*",
       "node_modules/ws/**/*",
       "node_modules/puppeteer-core/**/*",
       "build-assets/provider-seed.json"

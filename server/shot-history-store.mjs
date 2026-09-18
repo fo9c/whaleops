@@ -75,7 +75,7 @@ export function createShotHistoryStore({ dataDirectory, databasePath = path.join
 
   const rowFor = id => database.prepare("SELECT * FROM shot_timeline_records WHERE id = ?").get(id);
   const unpack = row => row ? JSON.parse(row.record_json) : null;
-  const get = id => unpack(rowFor(id));
+  const get = id => { const row = rowFor(id); return row?.status === "deleted" ? null : unpack(row); };
   const requireOwner = (id, ownerUserId) => {
     const record = get(id);
     if (!record) throw error("识别记录不存在", 404, "NOT_FOUND");
@@ -112,11 +112,18 @@ export function createShotHistoryStore({ dataDirectory, databasePath = path.join
     get,
     requireOwner,
     publicRecord,
+    remove(id, ownerUserId) {
+      const record = requireOwner(id, ownerUserId);
+      if (record.status === "analyzing" || activeAnalyses.has(id)) throw error("识别处理中，暂不能删除记录", 409);
+      save({ ...record, status: "deleted", deletedAt: new Date().toISOString() });
+      pendingSaves.delete(id);
+      return record;
+    },
     pendingResult(id) { return pendingSaves.get(id) || null; },
     list({ limit = 200, offset = 0 } = {}) {
       const count = Math.max(1, Math.min(500, Math.floor(Number(limit) || 200)));
       const skip = Math.max(0, Math.floor(Number(offset) || 0));
-      return database.prepare("SELECT record_json FROM shot_timeline_records ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?").all(count, skip).map(row => {
+      return database.prepare("SELECT record_json FROM shot_timeline_records WHERE status != 'deleted' ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?").all(count, skip).map(row => {
         const record = publicRecord(unpack(row));
         const { analysis, shots, transcript, transcriptSegments, prompt, ...summary } = record;
         return { ...summary, thumbnailUrl: shots[0]?.frame || "", frameCount: shots.length, sectionCount: analysis?.sections?.length || 0, model: analysis?.model || "" };

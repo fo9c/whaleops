@@ -459,7 +459,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
           </section>
 
           <section className="text-input-card prompt-card">
-            <InputCardHeading icon={MessageSquareText} title="用户消息"/>
+            <InputCardHeading icon={SquarePen} title="用户消息"/>
             <PromptEditor
               label="用户消息"
               value={prompt}
@@ -502,7 +502,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
           </section>
 
           <section className="text-input-card system-card">
-            <InputCardHeading icon={ShieldCheck} title="系统消息"/>
+            <InputCardHeading icon={SquarePen} title="系统消息"/>
             <PromptEditor label="系统消息" value={systemPrompt} onChange={(event) => setSystemPrompt(event.target.value)} placeholder="留空则不发送系统消息" minHeight={98} countLimit={4000}/>
           </section>
 
@@ -605,3 +605,4 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
     </section>
   </div>;
 }
+import { SquarePen } from "lucide-react";

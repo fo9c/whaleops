@@ -8,6 +8,7 @@ COPY index.html vite.config.mjs ./
 COPY public ./public
 COPY src ./src
 COPY server ./server
+COPY shared ./shared
 COPY scripts ./scripts
 COPY worker ./worker
 COPY .openai ./.openai
@@ -28,6 +29,7 @@ WORKDIR /app
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY package.json ./
 COPY server ./server
+COPY shared ./shared
 COPY --from=builder /app/dist/client /usr/share/nginx/html
 COPY docker/nginx-single.conf /etc/nginx/conf.d/default.conf
 COPY docker/entrypoint.sh /entrypoint.sh

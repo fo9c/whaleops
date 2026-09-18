@@ -37,6 +37,7 @@ function InspirationMedia({ example, active, view }) {
   const resultUrl = useMediaUrl(resultPath, String(example?.resultUrl || '').startsWith('/api/'));
 
   if (!sourceUrl || !targetUrl || !resultUrl) {
+    if (view === 'compare') return <div className="replacement-inspiration-comparison"><RemakeVideoComparison loading initialCompare showHeader={false} active={false}/></div>;
     return <div className="replacement-inspiration-empty"><LoaderCircle className="rotating"/><h3>正在载入案例素材</h3><p>原视频、替换素材和生成视频就绪后会自动显示。</p></div>;
   }
   if (view === 'compare') {
@@ -88,7 +89,6 @@ export function ReplacementInspiration({ active = true }) {
     <div className="replacement-inspiration-list"><article className="replacement-inspiration-card">
       <div className="replacement-inspiration-controls">
         <div className="replacement-inspiration-control">
-          <span>灵感品类</span>
           <div className="replacement-inspiration-types" role="tablist" aria-label="灵感替换类型">
             {TYPES.map(item => {
               const Icon = item.icon;
@@ -97,7 +97,6 @@ export function ReplacementInspiration({ active = true }) {
           </div>
         </div>
         <div className="replacement-inspiration-control replacement-inspiration-toolbar">
-          <span>查看方式</span>
           <div role="group" aria-label="灵感查看方式">
             <button type="button" aria-pressed={view === 'overview'} onClick={() => setView('overview')}><Film/>素材与结果</button>
             <button type="button" aria-pressed={view === 'compare'} onClick={() => setView('compare')}><Columns2/>原片对比</button>

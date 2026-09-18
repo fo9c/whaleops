@@ -5,6 +5,10 @@
   box-sizing: border-box;
 }
 .model-tool-workspace .text-input-card:has(> .prompt-editor) { padding-bottom: 6px; }
+.app-shell :is(.text-input-card, .image-card, .video-card, .dh-input-card, .replacement-card):has(> .prompt-editor) { padding-bottom: 10px; }
+.app-shell .prompt-editor-footer { min-height: 30px; margin-top: 6px; padding: 3px 2px; box-sizing: border-box; align-items: center; }
+.app-shell .prompt-editor-expand { color: #7b8594; }
+.app-shell .prompt-editor-expand:hover:not(:disabled) { color: #526781; }
 .prompt-editor > textarea.prompt-editor-inline {
   display: block; width: 100%; max-width: 100%; box-sizing: border-box; resize: none;
   padding: 13px; color: var(--text, #262b32); background: #fafbfc; border: 1px solid #e3e7eb; border-radius: 8px;

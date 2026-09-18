@@ -223,7 +223,7 @@ function CreditsSettings({ credits, redeemCode, setRedeemCode, redeeming, redeem
   return <div className="credits-settings-view">
     <section className="credit-balance-card">
       <div className="credit-balance-icon"><Coins/></div>
-      <div><span>当前可用积分</span><strong>{account ? account.balance.toLocaleString(undefined, { maximumFractionDigits: 6 }) : "—"}</strong><small>{account?.currency || "CNY"} · 1 积分 = 1 元</small></div>
+      <div><span>当前可用积分</span><strong>{account ? account.balance.toLocaleString(undefined, { maximumFractionDigits: 6 }) : "—"}</strong><small>{account?.currency || "CNY"} · 10 积分 = 1 元</small></div>
       <div className="credit-redeem-form"><label><Ticket/><input value={redeemCode} onChange={(event) => setRedeemCode(event.target.value)} onKeyDown={(event) => event.key === "Enter" && redeem()} placeholder="输入产品激活码 / 礼品卡"/></label><button type="button" className="primary-action" disabled={redeeming} onClick={redeem}>{redeeming ? <LoaderCircle className="rotating"/> : <Check/>}兑换</button></div>
     </section>
     <section className="credit-columns">

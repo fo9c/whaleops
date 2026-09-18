@@ -11,7 +11,7 @@ export function isLegacyRemake(project) {
 // Delete is a separate server-granted capability; read-only review must not
 // grant editing, but an administrator can explicitly remove a foreign record.
 export function canDeleteRemake(project) {
-  return Boolean(project && (project.viewerCanDelete ?? !project.viewerReadOnly));
+  return Boolean(project && !project.localDraft && (project.viewerCanDelete ?? !project.viewerReadOnly));
 }
 
 export function remakeHistory(projects) {
@@ -46,4 +46,14 @@ export function savedTurboFrames(project) {
 
 export function hasSubmittedRemake(project) {
   return Boolean(project?.videoRunId || project?.submissionStartedAt || ['submitting', 'generating', 'completed'].includes(project?.status));
+}
+
+// Completion comes from saved work, never from the step currently being viewed.
+export function remakeCompletedSteps(project) {
+  const submitted = hasSubmittedRemake(project);
+  return [
+    Boolean(project?.analysis || project?.legacyAnalysis || submitted),
+    Boolean(project?.finalPrompt || submitted),
+    project?.status === 'completed',
+  ];
 }

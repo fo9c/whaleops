@@ -34,7 +34,7 @@ export function RemakeSavedInputs({ project, stage, sourceUrl, videoRef, onPrevi
     <section className="remake-saved-input"><h3><FileText/>视频文案</h3><p className="remake-note">{copy.enabled ? '已选择修改文案' : '沿用原片文案'}</p>{copy.enabled && <><dl className="remake-saved-facts"><div><dt>主题</dt><dd>{copy.topic || '未填写'}</dd></div><div><dt>产品名称</dt><dd>{copy.productName || '未填写'}</dd></div></dl><p className="remake-saved-copy">{copy.text || '未填写文案'}</p></>}</section>
   </>;
   const settings = project.settings;
-  return <><dl className="remake-saved-facts"><div><dt>生成模型</dt><dd>{settings.model}</dd></div><div><dt>画面比例</dt><dd>{settings.ratio === 'adaptive' ? '跟随原片' : settings.ratio}</dd></div><div><dt>画质</dt><dd>{settings.quality}</dd></div><div><dt>视频时长</dt><dd>{timeLabel(settings.duration)}</dd></div><div><dt>生成声音</dt><dd>{settings.audio ? '开启' : '关闭'}</dd></div></dl><p className="remake-note">以上为记录保存的参数。点击左上角步骤可回看识别结果、替换要求与目标分镜。</p>{project.videoTaskId && <p className="remake-note">任务编号：{project.videoTaskId}</p>}</>;
+  return <><dl className="remake-saved-facts"><div><dt>生成模型</dt><dd>{settings.model}</dd></div><div><dt>画面比例</dt><dd>{settings.ratio === 'adaptive' ? '跟随原片' : settings.ratio}</dd></div><div><dt>画质</dt><dd>{settings.quality}</dd></div><div><dt>视频时长</dt><dd>{timeLabel(settings.duration)}</dd></div><div><dt>生成声音</dt><dd>{settings.audio ? '开启' : '关闭'}</dd></div></dl><p className="remake-note">以上为记录保存的参数。点击左侧卡片底部步骤可回看识别结果、替换要求与目标分镜。</p>{project.videoTaskId && <p className="remake-note">任务编号：{project.videoTaskId}</p>}</>;
 }
 
 export function RemakeSavedEvidence({ project, stage, onPreview }) {

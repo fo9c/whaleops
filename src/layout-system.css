@@ -85,7 +85,7 @@
   .asset-library-card,
   .collection-library-shell,
   .collection-card,
-  .data-input-panel,
+  .data-input-column,
   .data-result-panel,
   .data-result-body,
   .video-breakdown-result,
@@ -116,6 +116,44 @@
   .shot-evidence,
   .shot-cost-card,
   .shot-sections > article
+) {
+  border-radius: var(--surface-card-radius);
+}
+
+/* 0/1/2 share the generation-parameter surface; no feature-local variants. */
+.app-shell :is(.video-playground, .dh-workspace, .video-replacement-workspace) .video-output-card {
+  padding: 16px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--surface-card-radius);
+  box-shadow: none;
+  font-family: inherit;
+  line-height: 1.5;
+}
+.app-shell .video-output-card > .input-card-heading { margin-bottom: 12px; }
+.app-shell .video-output-card > .video-output-presets { margin: 0; gap: 10px; }
+.app-shell .video-output-card > .video-duration-control { margin-top: 12px; }
+.app-shell .video-output-card > .video-basic-audio { margin-top: 9px; }
+.app-shell .video-output-card .image-toggle-parameter {
+  width: 100%; min-height: 58px; padding: 9px 10px; gap: 8px;
+  border: 1px solid #e5e8ec; border-radius: 8px; line-height: 1.5;
+}
+.app-shell .video-output-card .image-toggle-parameter code {
+  font-family: ui-monospace,SFMono-Regular,Consolas,monospace;
+  font-size: var(--type-technical-label); font-weight: 680; color: #313947;
+}
+.app-shell .video-output-card .image-toggle-parameter small {
+  font-family: inherit; font-size: var(--type-technical-hint); font-weight: 400;
+  line-height: 1.4; color: #929ba7;
+}
+
+/* Video tool selectors must outrank legacy developer/input-card rules. */
+.app-shell .video-playground :is(
+  .text-input-card,
+  .text-input-panel,
+  .text-conversation-panel,
+  .text-submit-footer,
+  .video-asset-card
 ) {
   border-radius: var(--surface-card-radius);
 }

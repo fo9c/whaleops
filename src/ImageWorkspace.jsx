@@ -8,7 +8,6 @@ import {
   CircleHelp,
   Database,
   Download,
-  FileImage,
   FolderArchive,
   FolderOpen,
   FolderPlus,
@@ -925,11 +924,10 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
             </button>
             <input ref={referenceInput} className="sr-only" type="file" multiple accept="image/*" onChange={(event) => { addReferences(event.target.files); event.target.value = ""; }}/>
             {references.length > 0 && <div className="image-reference-grid">{references.map((item, index) => <article key={item.id}><img src={item.dataUrl} alt={`参考图 ${index + 1}`}/><span>{index + 1}</span><button type="button" aria-label={`移除 ${item.name}`} onClick={() => setReferences((items) => items.filter((entry) => entry.id !== item.id))}><X/></button><footer><b>{item.name}</b><small>{formatBytes(item.size)}</small></footer></article>)}</div>}
-            <div className={`image-mode-note ${references.length ? "editing" : ""}`}><FileImage/><span><b>{references.length ? `图像编辑 · ${references.length} 张参考图` : "文生图 · 无参考图"}</b><small>上传参考图后自动切换为图像编辑模式</small></span></div>
           </section>
 
           <section className="text-input-card prompt-card image-prompt-card">
-            <InputCardHeading icon={WandSparkles} title="图像提示词"/>
+            <InputCardHeading icon={SquarePen} title="图像提示词"/>
             <PromptEditor label="图像提示词" value={prompt} onChange={(event) => setPrompt(event.target.value)} onPaste={handleReferencePaste} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述希望生成的画面；也可以直接粘贴图片，自动加入参考图…" minHeight={164}/>
           </section>
         </div>}
@@ -1012,3 +1010,4 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     <AssetDetail asset={detailAsset} run={detailRun} notify={notify} onDelete={deleteDetailAsset} onRecreate={recreateImage} onAddToMaterials={addToMaterials} materialState={detailAsset ? materialStates[detailAsset.id] : "idle"} onClose={() => setDetailAsset(null)}/>
   </div>;
 }
+import { SquarePen } from "lucide-react";

@@ -58,9 +58,7 @@ test("long image decomposition analyzes ordered overlapping slices and never aud
   });
 
   const deviceHeaders = { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "decomposer-device" };
-  const identityResponse = await fetch(`http://127.0.0.1:${apiPort}/api/auth/users`, { method: "POST", headers: { "content-type": "application/json", ...deviceHeaders }, body: JSON.stringify({ name: "Decomposer Tester" }) });
-  const user = (await identityResponse.json()).user;
-  const loginResponse = await fetch(`http://127.0.0.1:${apiPort}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json", ...deviceHeaders }, body: JSON.stringify({ userId: user.id }) });
+  const loginResponse = await fetch(`http://127.0.0.1:${apiPort}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json", ...deviceHeaders }, body: JSON.stringify({ password: "jingyu123" }) });
   const { sessionToken } = await loginResponse.json();
   const authHeaders = { ...deviceHeaders, "x-session-token": sessionToken, "content-type": "application/json" };
   const imageData = "data:image/jpeg;base64,YWJj";

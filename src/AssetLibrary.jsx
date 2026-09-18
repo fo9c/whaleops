@@ -153,7 +153,6 @@ function ReferenceItem({ reference, index, onOpen }) {
 }
 
 export function AssetDetail({ asset, run, onClose, onDelete, onRecreate, onAddToMaterials, materialState = "idle", notify }) {
-  const [detailView, setDetailView] = useState("parameters");
   const [copied, setCopied] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [recreating, setRecreating] = useState(false);
@@ -162,7 +161,6 @@ export function AssetDetail({ asset, run, onClose, onDelete, onRecreate, onAddTo
   const videoRef = useRef(null);
   const resolvedAssetSource = useAssetMediaUrl(asset);
   useEffect(() => {
-    setDetailView("parameters");
     setCopied(false);
     setDeleting(false);
     setRecreating(false);
@@ -254,18 +252,10 @@ export function AssetDetail({ asset, run, onClose, onDelete, onRecreate, onAddTo
         </div> : <button type="button" className="danger" disabled={!onDelete} onClick={() => setConfirmingDelete(true)}><Trash2/>删除作品</button>}</div>
         <dl className="asset-facts">
           <div><dt>类型</dt><dd>{asset.kind === "video" ? "视频" : "图像"}</dd></div>
-          <div><dt>模型</dt><dd>{asset.model || "—"}</dd></div>
-          <div><dt>模式</dt><dd>{asset.metadata?.mode || "—"}</dd></div>
           <div><dt>文件大小</dt><dd>{formatBytes(asset.byteSize)}</dd></div>
           <div><dt>耗时</dt><dd>{asset.metadata?.latencyMs != null ? `${asset.metadata.latencyMs} ms` : "—"}</dd></div>
           <div><dt>存储</dt><dd>{asset.isLocal ? "本地持久化" : "上游临时地址"}</dd></div>
         </dl>
-        <nav className="asset-detail-tabs" aria-label="资产技术详情">
-          <button type="button" className={detailView === "parameters" ? "active" : ""} onClick={() => setDetailView("parameters")}>参数</button>
-          <button type="button" className={detailView === "request" ? "active" : ""} onClick={() => setDetailView("request")}>Request</button>
-          <button type="button" className={detailView === "response" ? "active" : ""} onClick={() => setDetailView("response")}>Response</button>
-        </nav>
-        <pre><code>{JSON.stringify(detailView === "parameters" ? parameters : detailView === "request" ? request : response, null, 2)}</code></pre>
       </aside>
     </section>
   </div>{referencePreview && <div className="asset-reference-viewer-backdrop" role="dialog" aria-modal="true" aria-label={`参考素材 ${referencePreview.index + 1} 预览`} onMouseDown={() => setReferencePreview(null)}>
@@ -377,6 +367,6 @@ export function AssetLibrary({ currentUser, notify }) {
       </button>)}</div> : <div className="asset-library-empty"><FolderArchive/><h3>这里还没有匹配的资产</h3><p>完成图像或视频模型调用后，真实输出会自动出现在这里。</p></div>}
     </div>
     <footer className="asset-library-footer"><span><Database/>资产索引保存在本地 SQLite</span><b>{visibleLocalCount}/{visibleAssets.length} 已保存原始文件</b></footer>
-    <AssetDetail asset={selected} run={runDetail} notify={notify} onDelete={selected && (currentUser?.role === "admin" || selected.ownerUserId === currentUser?.id) ? deleteSelected : null} onAddToMaterials={addToMaterials} materialState={selected ? materialStates[selected.id] : "idle"} onClose={() => setSelected(null)}/>
+    <AssetDetail asset={selected} run={runDetail} notify={notify} onDelete={selected && currentUser && (selected.kind === "video" || currentUser.role === "admin" || selected.ownerUserId === currentUser.id) ? deleteSelected : null} onAddToMaterials={addToMaterials} materialState={selected ? materialStates[selected.id] : "idle"} onClose={() => setSelected(null)}/>
   </section>;
 }

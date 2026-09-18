@@ -151,8 +151,14 @@ test("模型计价按数量、画质和时长换算为微积分", async () => {
   assert.equal(calculateCreditCost("model.image.generate", { n: 2, size: "2048x2048" }).points, 4);
   assert.match(calculateCreditCost("model.image.generate", { n: 1, size: "1024x1024" }).explanation, /1K/);
   assert.equal(calculateCreditCost("model.image.decompose", { estimatedProviderCalls: 4 }).points, 2);
-  assert.equal(calculateCreditCost("model.video.generate", { duration: 10, resolution: "1080P" }).points, 4);
-  assert.equal(calculateCreditCost("model.video.generate", { duration: -1, smartDuration: true, resolution: "720P" }).points, 1);
+  assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 10, resolution: "480P" }).points, 50);
+  assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 10, resolution: "720P" }).points, 100);
+  assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 10, resolution: "1080P" }).points, 150);
+  assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video-prime", duration: 10, resolution: "720P" }).points, 150);
+  assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 5, inputVideoDuration: 5, resolution: "720P" }).points, 100);
+  assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 5, references: [{ type: "reference_video", durationSeconds: 2.5 }], resolution: "1080P" }).points, 113);
+  assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 13, inputVideoDuration: 13.43333, resolution: "720P" }).points, 265);
+  assert.equal(calculateCreditCost("model.video.generate", { duration: -1, smartDuration: true, resolution: "720P" }).points, 50);
   assert.equal(calculateCreditCost("model.audio.transcribe", { durationMs: 90_000 }).points, 0.15);
 });
 
@@ -167,7 +173,7 @@ test("服务端可通过环境配置覆盖模型计价并保留基础倍率", as
   process.env.YINGYAN_CREDIT_PRICING_SOURCE = "official-test-catalog";
   try {
     const pricing = await import(`../server/credit-pricing.mjs?override-test=${Date.now()}`);
-    assert.equal(pricing.calculateCreditCost("model.video.generate", { model: "wan3.0-video-prime", duration: 10, resolution: "720P" }).points, 5.25);
+    assert.equal(pricing.calculateCreditCost("model.video.generate", { model: "wan3.0-video-prime", duration: 10, resolution: "720P" }).points, 6);
     assert.equal(pricing.calculateCreditCost("model.video.generate", { model: "wan3.0-video-prime", duration: 10, resolution: "1080P" }).points, 0);
     const publicRule = pricing.publicCreditPricing().find((item) => item.ruleKey === "model.video.generate");
     assert.equal(publicRule.pricingVersion, "catalog-test-1");
@@ -188,7 +194,7 @@ test("非法计价配置安全回退到默认规则", async () => {
   process.env.YINGYAN_CREDIT_PRICING_JSON = "{not-json";
   try {
     const pricing = await import(`../server/credit-pricing.mjs?invalid-config=${Date.now()}`);
-    assert.equal(pricing.calculateCreditCost("model.video.generate", { duration: 10, resolution: "720P" }).points, 2);
+    assert.equal(pricing.calculateCreditCost("model.video.generate", { duration: 10, resolution: "720P" }).points, 100);
   } finally {
     if (previous === undefined) delete process.env.YINGYAN_CREDIT_PRICING_JSON;
     else process.env.YINGYAN_CREDIT_PRICING_JSON = previous;

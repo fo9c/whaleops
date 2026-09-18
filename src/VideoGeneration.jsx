@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { VideoAudioSetting } from "./VideoAudioSetting.jsx";
+import { ReferenceModeGlyph, TextVideoModeGlyph, FirstFrameModeGlyph, FirstLastModeGlyph } from "./VideoModeGlyph.jsx";
 import { videoRecreationMode } from "./video-recreation-mode.js";
 import {
   ArrowUp, Archive, Check, ChevronDown, CircleCheck, CircleHelp, Clock3, Code2, Copy, Database, FileAudio, FileImage,
-  FileText, Film, FolderArchive, HardDrive, LoaderCircle, Maximize2,
+  FileText, Film, FolderArchive, HardDrive, LoaderCircle, Maximize2, Monitor,
   Play, RefreshCw, Settings2, Sparkles, UploadCloud, Video,
   Trash2, TriangleAlert, WandSparkles, X, Zap,
 } from "lucide-react";
@@ -52,13 +54,13 @@ const REGIONS = [
   ["us-east-1", "弗吉尼亚"],
 ];
 const MODES = [
-  { id: "reference", label: "全模态参考", short: "参考图片、视频或音频", icon: WandSparkles },
-  { id: "text", label: "文生视频", short: "只输入文字描述", icon: Sparkles },
-  { id: "first", label: "首帧生视频", short: "让一张首帧图动起来", icon: FileImage },
-  { id: "first-last", label: "首尾帧", short: "指定开始与结束画面", icon: Film },
-  { id: "edit", label: "视频编辑", short: "按提示修改已有视频", icon: Video },
-  { id: "extend", label: "视频延长", short: "自然延续已有视频", icon: RefreshCw },
-  { id: "document", label: "内容文件", short: "上传文档后生成视频", icon: FileText },
+  { id: "reference", label: "全模态参考", short: "图片 / 视频 / 音频", icon: ReferenceModeGlyph },
+  { id: "text", label: "文生视频", short: "文字描述生成", icon: TextVideoModeGlyph },
+  { id: "first", label: "首帧生视频", short: "让首帧图动起来", icon: FirstFrameModeGlyph },
+  { id: "first-last", label: "首尾帧", short: "指定起止画面", icon: FirstLastModeGlyph },
+  { id: "edit", label: "视频编辑", short: "修改已有视频", icon: Video },
+  { id: "extend", label: "视频延长", short: "延续已有视频", icon: RefreshCw },
+  { id: "document", label: "内容文件", short: "上传文档生成", icon: FileText },
 ];
 const MEDIA_TYPES = {
   first_frame: { label: "首帧图像", accept: "image/jpeg,image/png,image/bmp,image/webp", icon: FileImage, maxMb: 20 },
@@ -233,11 +235,11 @@ function VideoFailureDetail({ run, onClose, onDelete, notify }) {
 
   useEffect(() => {
     function closeOnEscape(event) {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !deleting) onClose();
     }
     document.addEventListener("keydown", closeOnEscape);
     return () => document.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
+  }, [onClose, deleting]);
 
   if (!run) return null;
   const errorText = String(run.errorMessage || run.response?.message || "上游服务未返回具体错误信息");
@@ -259,13 +261,16 @@ function VideoFailureDetail({ run, onClose, onDelete, notify }) {
     }
   }
 
-  return <div className="video-failure-backdrop" onMouseDown={onClose}>
+  return <div className="video-failure-backdrop" onMouseDown={() => { if (!deleting) onClose(); }}>
     <section className="video-failure-dialog" role="dialog" aria-modal="true" aria-label="视频任务详情" onMouseDown={(event) => event.stopPropagation()}>
       <div className="video-failure-media">
         <div className="video-failure-poster"><span><TriangleAlert/></span><b>本次视频没有生成</b><small>调用记录已保留，不会影响其他历史作品</small></div>
       </div>
       <aside className="video-failure-info">
-        <header><div><h2>视频任务详情</h2><p>{run.model || "未知模型"} · {formatTime(run.createdAt)}</p></div><button type="button" aria-label="关闭详情" onClick={onClose}><X/></button></header>
+        <header><div><h2>视频任务详情</h2><p>{run.model || "未知模型"} · {formatTime(run.createdAt)}</p></div><button type="button" aria-label="关闭详情" disabled={deleting} onClick={onClose}><X/></button></header>
+        <div className="video-failure-delete">
+          {!confirmingDelete ? <button type="button" onClick={() => setConfirmingDelete(true)}><Trash2/>删除记录</button> : <div className="video-failure-delete-confirm"><span><TriangleAlert/><span><b>确认删除这条视频任务记录？</b><small>将移除本次视频调用记录及其已归档输入素材；后台审计事件仍会保留。删除不会撤回已提交的上游任务。</small></span></span><div><button type="button" disabled={deleting} onClick={() => setConfirmingDelete(false)}>取消</button><button type="button" className="danger" disabled={deleting} onClick={async () => { setDeleting(true); try { await onDelete(run); } catch (error) { notify?.(error.message || "删除失败，请重试"); } finally { setDeleting(false); } }}>{deleting ? <LoaderCircle className="rotating"/> : <Trash2/>}{deleting ? "正在删除" : "确认删除"}</button></div></div>}
+        </div>
         <section className="video-failure-error">
           <header><span><TriangleAlert/>完整错误</span><button type="button" className={copied ? "copied" : ""} onClick={copyFailure}>{copied ? <Check/> : <Copy/>}{copied ? "已复制" : "复制错误"}</button></header>
           {run.errorCode && <code>{run.errorCode}</code>}
@@ -281,9 +286,6 @@ function VideoFailureDetail({ run, onClose, onDelete, notify }) {
         </dl>
         <section className="video-failure-parameters"><header>本次参数</header><pre>{JSON.stringify(run.parameters || {}, null, 2)}</pre></section>
         {responseText && <section className="video-failure-parameters"><header>上游响应</header><pre>{responseText}</pre></section>}
-        {!run.viewerReadOnly && <div className="video-failure-delete">
-          {!confirmingDelete ? <button type="button" onClick={() => setConfirmingDelete(true)}><Trash2/>删除本条记录</button> : <div className="video-failure-delete-confirm"><span><TriangleAlert/><span><b>确认删除这条视频任务记录？</b><small>将移除本次视频调用记录及其已归档输入素材；后台审计事件仍会保留。删除不会撤回已提交的上游任务。</small></span></span><div><button type="button" disabled={deleting} onClick={() => setConfirmingDelete(false)}>取消</button><button type="button" className="danger" disabled={deleting} onClick={async () => { setDeleting(true); try { await onDelete(run); } finally { setDeleting(false); } }}>{deleting ? <LoaderCircle className="rotating"/> : <Trash2/>}{deleting ? "正在删除" : "确认删除"}</button></div></div>}
-        </div>}
       </aside>
     </section>
   </div>;
@@ -292,6 +294,7 @@ function VideoFailureDetail({ run, onClose, onDelete, notify }) {
 export function VideoGeneration({ currentUser, notify, openAssets }) {
   const [provider, setProvider] = useState(null);
   const [runs, setRuns] = useState([]);
+  const deletedRunIds = useRef(new Set());
   const [assets, setAssets] = useState([]);
   const [selectedRunId, setSelectedRunId] = useState(null);
   const [lastRun, setLastRun] = useState(null);
@@ -304,11 +307,11 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
   const [refreshing, setRefreshing] = useState(false);
   const [uploadingIds, setUploadingIds] = useState(new Set());
   const [inputStage, setInputStage] = useState("basic");
-  const [mode, setMode] = useState("reference");
+  const [mode, setMode] = useState("text");
   const [model, setModel] = useState("wan3.0-video");
   const [region, setRegion] = useState("cn-beijing");
-  const [prompt, setPrompt] = useState(QUICK_PROMPT);
-  const [media, setMedia] = useState(() => initialMedia("reference"));
+  const [prompt, setPrompt] = useState("");
+  const [media, setMedia] = useState(() => initialMedia("text"));
   const [resolution, setResolution] = useState("720P");
   const [ratio, setRatio] = useState("adaptive");
   const [duration, setDuration] = useState("5");
@@ -371,7 +374,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
       apiRequest("/api/video-runs"),
       apiRequest("/api/assets?kind=video"),
     ]);
-    setRuns(history.runs || []);
+    setRuns((history.runs || []).filter((run) => !deletedRunIds.current.has(run.id)));
     setAssets(assetHistory.assets || []);
   }
 
@@ -422,6 +425,12 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
   }, [openMenu]);
 
   const validMedia = media.filter((item) => typeof item?.url === "string" && item.url.trim() && !item.validationError && (!item.url.startsWith("oss://") || !item.uploadedModel || item.uploadedModel === model));
+
+  useEffect(() => {
+    if (mode === "text" && media.some((item) => item.type?.startsWith("reference_") && typeof item.url === "string" && item.url.trim() && !item.validationError && (!item.url.startsWith("oss://") || !item.uploadedModel || item.uploadedModel === model))) {
+      setMode("reference");
+    }
+  }, [media, mode, model]);
 
   async function handleFile(item, file, overrides = {}) {
     if (!file) {
@@ -613,7 +622,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
     setRefreshing(true);
     try {
       const run = await apiRequest(`/api/video-runs/${encodeURIComponent(id)}/refresh`, { method: "POST" });
-      if (id === selectedRunId) setLastRun(run);
+      if (id === selectedRunId && !deletedRunIds.current.has(id)) setLastRun(run);
       await refreshRuns();
       if (!silent || !RUNNING_STATUSES.has(run.taskStatus)) notify(`任务状态：${statusLabel(run.taskStatus)}`);
       return run;
@@ -639,7 +648,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
         const refreshed = await Promise.allSettled(ids.map((id) => apiRequest(`/api/video-runs/${encodeURIComponent(id)}/refresh`, { method: "POST" })));
         if (disposed) return;
         const current = refreshed.find((result) => result.status === "fulfilled" && result.value?.id === lastRun?.id);
-        if (current?.status === "fulfilled") setLastRun(current.value);
+        if (current?.status === "fulfilled" && !deletedRunIds.current.has(current.value.id)) setLastRun(current.value);
         await refreshRuns();
       } finally {
         backgroundRefreshActive.current = false;
@@ -729,7 +738,8 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
     setFailureDetailRun(run);
     if (run.local) return;
     try {
-      setFailureDetailRun(await apiRequest(`/api/video-runs/${encodeURIComponent(run.id)}`));
+      const detail = await apiRequest(`/api/video-runs/${encodeURIComponent(run.id)}`);
+      setFailureDetailRun((current) => current?.id === run.id && !deletedRunIds.current.has(run.id) ? detail : current);
     } catch (requestError) {
       notify(requestError.message);
     }
@@ -746,6 +756,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
 
   async function deleteFailureRun(run) {
     await apiRequest(`/api/video-runs/${encodeURIComponent(run.id)}`, { method: "DELETE" });
+    deletedRunIds.current.add(run.id);
     setRuns((items) => items.filter((item) => item.id !== run.id));
     setLastRun((current) => current?.id === run.id ? null : current);
     setSelectedRunId((current) => current === run.id ? null : current);
@@ -754,8 +765,8 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
   }
 
   const missingMedia = mode !== "text" && (!media.length || media.some((item) => typeof item?.url !== "string" || !item.url.trim() || item.validationError || (item.url.startsWith("oss://") && item.uploadedModel && item.uploadedModel !== model)));
-  const canSubmit = model.trim() && durationIsValid && (prompt.trim() || validMedia.length) && !missingMedia && !uploadingIds.size && !submitting && !restoringMedia;
-  const referenceMedia = mode === "reference" ? media.filter((item) => item.url || item.name) : [];
+  const canSubmit = Boolean(model.trim() && durationIsValid && (prompt.trim() || validMedia.length) && !missingMedia && !uploadingIds.size && !submitting && !restoringMedia);
+  const referenceMedia = mode === "reference" || mode === "text" ? media.filter((item) => item.url || item.name) : [];
   const assetRunIds = new Set(assets.map((asset) => asset.sourceRunId).filter(Boolean));
   const taskEntries = visibleVideoTasks({ pendingSubmission, lastRun, runs, assetRunIds });
   const orderedAssets = newestFirst(assets);
@@ -773,33 +784,33 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
             <InputCardHeading icon={WandSparkles} title="调用模式"/>
             <div className="image-popover-field video-call-mode-field">
               <button type="button" className="image-popover-trigger video-mode-trigger" aria-haspopup="menu" aria-expanded={openMenu === "mode"} onClick={() => setOpenMenu((current) => current === "mode" ? null : "mode")}><i><SelectedModeIcon/></i><span><b>{selectedMode.label}</b><small>{selectedMode.short}</small></span><ChevronDown/></button>
-              {openMenu === "mode" && <div className="image-preset-menu video-mode-menu" role="menu" aria-label="选择视频调用模式">{MODES.map((item) => { const Icon = item.icon; return <button type="button" role="menuitemradio" aria-checked={mode === item.id} className={mode === item.id ? "active" : ""} key={item.id} onClick={() => switchMode(item.id)}><i><Icon/></i><span><b>{item.label}</b><small>{item.short}</small></span>{mode === item.id && <Check/>}</button>; })}</div>}
+              {openMenu === "mode" && <div className="image-preset-menu video-mode-menu" role="menu" aria-label="选择视频调用模式">{MODES.filter((item) => ["reference", "text", "first", "first-last"].includes(item.id)).map((item) => { const Icon = item.icon; return <button type="button" role="menuitemradio" aria-checked={mode === item.id} className={mode === item.id ? "active" : ""} key={item.id} onClick={() => switchMode(item.id)}><i><Icon/></i><span><b>{item.label}</b><small>{item.short}</small></span>{mode === item.id && <Check/>}</button>; })}</div>}
             </div>
           </section>
 
-          {mode !== "text" && <section className="text-input-card video-media-card">
+          <section className="text-input-card video-media-card">
             <InputCardHeading icon={UploadCloud} title="参考素材"/>
-            {mode === "reference" ? <>
+            {mode === "reference" || mode === "text" ? <>
               <button type="button" className={`text-dropzone image-dropzone video-reference-dropzone ${draggingReference ? "dragging" : ""}`} onClick={() => referenceInput.current?.click()} onDragOver={(event) => { event.preventDefault(); setDraggingReference(true); }} onDragLeave={() => setDraggingReference(false)} onDrop={(event) => { event.preventDefault(); setDraggingReference(false); addReferenceFiles(event.dataTransfer.files); }}><UploadCloud/><b>拖入参考素材或点击选择</b><small>支持多选图片、视频和音频</small></button>
               <input ref={referenceInput} className="sr-only" type="file" multiple accept="image/jpeg,image/png,image/bmp,image/webp,video/mp4,video/quicktime,audio/wav,audio/mpeg" onChange={(event) => { addReferenceFiles(event.target.files); event.target.value = ""; }}/>
               {referenceMedia.length > 0 && <div className="video-direct-media-grid reference-grid">{referenceMedia.map((item, index) => <DirectMediaTile key={item.id} item={item} index={index} canRemove uploading={uploadingIds.has(item.id)} currentModel={model} referenceName={referenceLabel(referenceMedia, item)} inputRef={(node) => { fileInputs.current[item.id] = node; }} onRemove={() => setMedia((items) => items.filter((entry) => entry.id !== item.id))} onSelectFile={(file) => handleFile(item, file)}/>)}</div>}
-            </> : <div className={`video-direct-media-grid ${media.length === 2 ? "two-slots" : "single-slot"}`}>{media.map((item, index) => <DirectMediaTile key={item.id} item={item} index={index} canRemove={false} uploading={uploadingIds.has(item.id)} currentModel={model} inputRef={(node) => { fileInputs.current[item.id] = node; }} onRemove={() => {}} onSelectFile={(file) => handleFile(item, file)}/>)}</div>}
-          </section>}
+            </> : <div className={`video-direct-media-grid ${mode === "first" ? "first-frame-mode" : ""} ${media.length === 2 ? "two-slots" : "single-slot"}`}>{media.map((item, index) => <DirectMediaTile key={item.id} item={item} index={index} canRemove={false} uploading={uploadingIds.has(item.id)} currentModel={model} inputRef={(node) => { fileInputs.current[item.id] = node; }} onRemove={() => {}} onSelectFile={(file) => handleFile(item, file)}/>)}</div>}
+          </section>
 
           <section className="text-input-card prompt-card video-prompt-card">
-            <InputCardHeading icon={Video} title="视频提示词"/>
-            <PromptEditor label="视频提示词" value={prompt} minHeight={154} maxLength={20000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述主体、动作、镜头、光线、声音或编辑 / 延长意图；可按“图1 / 视频1 / 音频1”引用素材…"/>
+            <InputCardHeading icon={SquarePen} title="视频提示词"/>
+            <PromptEditor label="视频提示词" value={prompt} minHeight={154} maxLength={20000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder={`例如：${QUICK_PROMPT}`}/>
           </section>
 
           <section className="text-input-card video-output-card video-popover-card" ref={(node) => { popoverRoots.current.output = node; }}>
-            <InputCardHeading icon={Film} title="常用输出"/>
+            <InputCardHeading icon={Settings2} title="生成参数"/>
             <div className="image-compact-presets video-output-presets">
               <div className="image-popover-field">
-                <button type="button" className="image-popover-trigger ratio-popover-trigger" disabled={mode === "extend"} aria-label="视频比例" aria-haspopup="menu" aria-expanded={openMenu === "ratio"} onClick={() => setOpenMenu((current) => current === "ratio" ? null : "ratio")}><AspectRatioGlyph ratio={selectedRatio.id}/><span><b>{selectedRatio.label}</b><small>{mode === "extend" ? "延长模式固定自适应画幅" : selectedRatio.hint}</small></span><ChevronDown/></button>
+                <button type="button" className="image-popover-trigger ratio-popover-trigger" disabled={mode === "extend"} aria-label="视频比例" aria-haspopup="menu" aria-expanded={openMenu === "ratio"} onClick={() => setOpenMenu((current) => current === "ratio" ? null : "ratio")}><AspectRatioGlyph ratio={selectedRatio.id}/><span><b>{selectedRatio.label}</b><small>{selectedRatio.id === "adaptive" ? "跟随参考素材" : selectedRatio.id}</small></span><ChevronDown/></button>
                 {openMenu === "ratio" && <div className="image-preset-menu ratio-preset-menu" role="menu" aria-label="选择视频画面比例">{RATIO_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={ratio === item.id} className={ratio === item.id ? "active" : ""} key={item.id} onClick={() => { setRatio(item.id); setOpenMenu(null); }}><AspectRatioGlyph ratio={item.id}/><span><b>{item.id === "adaptive" ? item.label : item.id}</b><small>{item.id === "adaptive" ? item.hint : item.label}</small></span>{ratio === item.id && <Check/>}</button>)}</div>}
               </div>
               <div className="image-popover-field">
-                <button type="button" className="image-popover-trigger" aria-label="视频画质" aria-haspopup="menu" aria-expanded={openMenu === "resolution"} onClick={() => setOpenMenu((current) => current === "resolution" ? null : "resolution")}><span><b>{selectedResolution.label}</b><small>{selectedResolution.hint}</small></span><ChevronDown/></button>
+                <button type="button" className="image-popover-trigger" aria-label="视频画质" aria-haspopup="menu" aria-expanded={openMenu === "resolution"} onClick={() => setOpenMenu((current) => current === "resolution" ? null : "resolution")}><span className="video-quality-glyph" aria-hidden="true"><Monitor/></span><span><b>{selectedResolution.label}</b><small>{selectedResolution.id.toLowerCase()}</small></span><ChevronDown/></button>
                 {openMenu === "resolution" && <div className="image-preset-menu image-quality-menu" role="menu" aria-label="选择视频画质">{RESOLUTION_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={resolution === item.id} className={resolution === item.id ? "active" : ""} key={item.id} onClick={() => { setResolution(item.id); setOpenMenu(null); }}><span><b>{item.label}</b><small>{item.hint}</small></span>{resolution === item.id && <Check/>}</button>)}</div>}
               </div>
             </div>
@@ -825,27 +836,11 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
                 <div className="video-duration-markers" aria-hidden="true">{durationMarkers.map((marker) => <i key={marker} style={{ left: `${(marker / maxDuration) * 100}%` }}><em/><small>{marker}s</small></i>)}</div>
               </div>
             </div>
-            <div className={`video-basic-audio${audio ? " enabled" : ""}`}><ToggleParameter label="生成声音" checked={audio} onChange={setAudio} hint="开启生成声音，关闭生成无声视频"/></div>
+            <VideoAudioSetting checked={audio} onChange={setAudio}/>
           </section>
         </div>}
 
         {inputStage === "advanced" && <div className="text-stage-content" key="video-advanced">
-          <section className="text-input-card options-card developer-options video-options-card video-popover-card" ref={(node) => { popoverRoots.current.model = node; }}>
-            <InputCardHeading icon={Settings2} title="模型版本"/>
-            <div className="image-popover-field video-model-selector">
-              <span><b>推荐视频模型</b><small>可反复切换</small></span>
-              <button type="button" className="text-model-popover-trigger video-model-trigger" aria-haspopup="menu" aria-expanded={openMenu === "model"} onClick={() => setOpenMenu((current) => current === "model" ? null : "model")}><span><b>{selectedModel.label}<em>{selectedModel.badge}</em></b><small>{model}</small></span><ChevronDown/></button>
-              {openMenu === "model" && <div className="image-preset-menu video-model-menu" role="menu" aria-label="选择视频模型">{MODEL_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={model === item.id} className={model === item.id ? "active" : ""} key={item.id} onClick={() => selectModel(item.id)}><span><b>{item.label}<em>{item.badge}</em></b><small>{item.hint}</small><code>{item.id}</code></span>{model === item.id && <Check/>}</button>)}</div>}
-            </div>
-            <label className="model-field video-custom-model-field"><span><code>model</code><small>需要测试其他版本时填写模型 ID</small></span><div><input value={model} onChange={(event) => setModel(event.target.value)} placeholder="wan3.0-video"/></div></label>
-            <div className="parameter-compatibility-note"><CircleHelp/><span><code>model</code> 两个版本都支持最长 30 秒输出；Prime 的功能相同但生成更快。参考视频单段及合计最多 15 秒，有视频输入时，参考视频与输出视频合计不能超过 30 秒。</span></div>
-          </section>
-
-          <section className="text-input-card options-card developer-options video-options-card">
-            <InputCardHeading icon={Settings2} title="地域与服务"/>
-            <label className="developer-parameter video-region-field"><span><code>region</code><small>模型、Workspace 与 API Key 同地域</small></span><select value={region} onChange={(event) => setRegion(event.target.value)}>{REGIONS.map(([value, label]) => <option value={value} key={value}>{value} · {label}</option>)}</select></label>
-            <div className="parameter-compatibility-note"><CircleHelp/><span><code>region</code> 选择百炼服务所在地域，必须与 Workspace 和 API Key 的开通地域一致。它只决定请求端点，不会写进模型生成参数。</span></div>
-          </section>
 
           <section className="text-input-card options-card developer-options video-options-card">
             <InputCardHeading icon={Zap} title="生成优化"/>
@@ -856,21 +851,11 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
             <div className="parameter-compatibility-note"><CircleHelp/><span><code>prompt_extend</code> 会让模型补充镜头、动作和画面细节；需要严格执行原提示词时可关闭。<code>watermark</code> 控制服务商水印，默认关闭。</span></div>
           </section>
 
-          <section className="text-input-card options-card developer-options video-options-card">
-            <InputCardHeading icon={Code2} title="高级兼容参数"/>
-            <NumberParameter label="seed" value={seed} onChange={setSeed} min="0" max="2147483647" hint="可选 · 留空不发送"/>
-            <label className="image-extra-field"><span><code>extra_parameters</code><small>JSON 对象 · 后端透传</small></span><textarea value={extraParameters} onChange={(event) => setExtraParameters(event.target.value)} placeholder={'{\n  "provider_specific_field": true\n}'}/></label>
-            <div className="parameter-reference">
-              <p><code>seed</code><span>固定随机种子便于复现相近结果；留空时由模型随机生成。不同模型不保证完全一致。</span></p>
-              <p><code>extra_parameters</code><span>用于试验服务商新增字段；只接受 JSON 对象，填写内容会原样合并到模型参数中。</span></p>
-              <p><code>异步任务</code><span>创建后约每 15 秒查询一次；任务 ID 与上游结果 URL 通常只保证 24 小时有效，成功结果会自动尝试归档。</span></p>
-            </div>
-          </section>
         </div>}
       </div>
-      <footer className="text-submit-footer video-submit-footer">
-        <button type="button" disabled={!canSubmit} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : <Zap/>}<span className="submit-credit-label"><b>{submitting ? "正在创建异步任务" : "调用视频生成模型"}</b><CreditCost action="model.video.generate" details={{ model, duration: smartDuration ? -1 : Number(duration), smartDuration, resolution }}/></span><ArrowUp/></button>
-        <small><i className={provider?.hasApiKey ? "connected" : ""}/>{provider?.hasApiKey ? `${provider.name} · 同一 API Key · ${modeLabel(mode)}` : "服务商尚未配置"}</small>
+      <footer className="video-submit-footer video-generation-submit">
+        <button type="button" className="video-generation-primary" disabled={!canSubmit} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : <Zap/>}<span>{submitting ? "正在创建任务" : "开始生成"}</span></button>
+        <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{canSubmit && <><span aria-hidden="true">·</span><CreditCost action="model.video.generate" details={{ model, duration: smartDuration ? -1 : Number(duration), smartDuration, resolution, inputVideoDuration: referenceVideoDuration }}/></>}</p>
       </footer>
     </aside>
 
@@ -882,18 +867,16 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
         {(taskEntries.length || assets.length) ? <div className="video-assets-grid">
           {taskEntries.map((run) => <VideoTaskPlaceholder run={run} refreshing={refreshing} onRefresh={refreshRun} onEdit={recreateRun} onViewDetails={openFailureDetails} key={run.id}/>)}
           {orderedAssets.map((asset) => {
-          const assetRatio = asset.metadata?.usage?.ratio || asset.metadata?.parameters?.ratio || "adaptive";
-          const assetDuration = asset.metadata?.usage?.duration ?? asset.metadata?.parameters?.duration;
           return <article className="video-asset-card" key={asset.id}>
             <VideoAssetPreview asset={asset} onOpen={openAsset}/>
-            <div className="video-asset-meta"><span>{assetDuration === -1 || assetDuration == null ? "智能时长" : `${assetDuration}s`}</span><span>{assetRatio}</span></div>
-            <footer><div><b>{asset.prompt || asset.title || "未命名视频"}</b><small>{asset.model} · {formatTime(asset.createdAt)}</small></div><button type="button" onClick={() => openRun(asset.sourceRunId)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" onClick={() => openAsset(asset)}><Maximize2/></button></footer>
+            <footer><div><b title={asset.prompt || asset.title || "未命名视频"}>{asset.prompt || asset.title || "未命名视频"}</b><small>生成于 {formatTime(asset.createdAt)}</small></div><button type="button" onClick={() => openRun(asset.sourceRunId)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" onClick={() => openAsset(asset)}><Maximize2/></button></footer>
           </article>;
         })}</div> : <div className="video-assets-empty"><span><Film/></span><h3>最近生成的视频会出现在这里</h3><p>点击生成后会先显示任务卡片与生成中画面，视频完成后原位替换为真实作品。</p><button type="button" onClick={openAssets}><Archive/>查看全局资产库</button></div>}
       </div>
       <footer className="text-workspace-footer developer-footer video-workspace-footer"><span><Database/>SQLite 已持久化 · video_runs / assets</span><b>{assets.filter((asset) => asset.isLocal).length}/{assets.length} 已保存原始视频</b></footer>
     </section>
-    <AssetDetail asset={detailAsset} run={detailRun} notify={notify} onDelete={detailAsset?.ownerUserId === currentUser?.id ? deleteDetailAsset : null} onRecreate={(asset) => openRun(asset.sourceRunId, { closeDetail: true })} onClose={() => setDetailAsset(null)}/>
+    <AssetDetail asset={detailAsset} run={detailRun} notify={notify} onDelete={detailAsset && currentUser ? deleteDetailAsset : null} onRecreate={(asset) => openRun(asset.sourceRunId, { closeDetail: true })} onClose={() => setDetailAsset(null)}/>
     <VideoFailureDetail run={failureDetailRun} notify={notify} onDelete={deleteFailureRun} onClose={() => setFailureDetailRun(null)}/>
   </div>;
 }
+import { SquarePen } from "lucide-react";

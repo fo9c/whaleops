@@ -1,6 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canDeleteRemake, hasSubmittedRemake, isLegacyRemake, remakeHistory, remakeResultSource, REMAKE_WORKFLOW_TYPE, savedTurboFrames } from '../src/remake-saved-process.js';
+import { canDeleteRemake, hasSubmittedRemake, isLegacyRemake, remakeCompletedSteps, remakeHistory, remakeResultSource, REMAKE_WORKFLOW_TYPE, savedTurboFrames } from '../src/remake-saved-process.js';
+
+test('completed checkmarks are independent of the viewed step and do not mutate saved work', () => {
+  for (const stage of [1, 2, 3]) {
+    const record = Object.freeze({stage, status:'completed'});
+    assert.deepEqual(remakeCompletedSteps(record), [true, true, true]);
+    assert.deepEqual(remakeCompletedSteps({stage, status:'generating'}), [true, true, false]);
+    assert.deepEqual(remakeCompletedSteps({stage, status:'failed', videoRunId:'run'}), [true, true, false]);
+    assert.deepEqual(remakeCompletedSteps({stage, analysis:{}, finalPrompt:'saved prompt'}), [true, true, false]);
+    assert.deepEqual(remakeCompletedSteps({stage, analysis:{}}), [true, false, false]);
+  }
+  assert.deepEqual(remakeCompletedSteps(null), [false, false, false]);
+  assert.deepEqual(remakeCompletedSteps({status:'failed'}), [false, false, false]);
+  assert.deepEqual(remakeCompletedSteps({legacyAnalysis:{}}), [true, false, false]);
+});
 
 test('explicit deletion permission is independent of read-only history review', () => {
   assert.equal(canDeleteRemake(null), false);

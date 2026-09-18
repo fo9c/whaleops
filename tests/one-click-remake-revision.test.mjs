@@ -18,7 +18,7 @@ const sourceSections = [
 ];
 const originalText = sourceSections.map((section) => section.spokenText).join("");
 const baseInput = {
-  model: "qwen3.8-flash", source: { duration: 8, width: 1080, height: 1920 },
+  visionModel: "qwen3-vl-plus", textModel: "qwen3.8-27b", source: { duration: 8, width: 1080, height: 1920 },
   analysis: { summary: "介绍水杯，再演示使用", sections: sourceSections, replicaPrompt: "保持原厨房、原人物和动作节奏。" },
   prompt: "保持原厨房、原人物和动作节奏。", transcript: originalText, changes: {},
 };
@@ -35,8 +35,12 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
   let modelResult = {};
   globalThis.fetch = async (url, options) => {
     if (String(url).includes("/chat/completions")) {
-      calls.push(JSON.parse(options.body));
-      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(modelResult) } }], usage: { total_tokens: 100 } }), {
+      const requestBody = JSON.parse(options.body);
+      calls.push(requestBody);
+      const result = requestBody.model === "qwen3-vl-plus"
+        ? { productType: "保温杯", appearance: ["银色筒身"], materials: ["金属"], colors: ["银色"], structure: ["旋盖"], visibleMarks: [], uncertainties: [] }
+        : modelResult;
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(result) } }], usage: { prompt_tokens: 60, completion_tokens: 40, total_tokens: 100 } }), {
         status: 200, headers: { "content-type": "application/json", "x-request-id": "revision-test" },
       });
     }
@@ -121,20 +125,23 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
       copy: { enabled: false, text: "禁止泄漏的新口播", topic: "禁止泄漏的主题", productName: "禁止泄漏的名称" },
     } });
     assert.equal(result.status, 200, JSON.stringify(result.data));
-    assert.equal(result.data.providerCallCount, 1);
-    assert.equal(calls.length, 1);
+    assert.equal(result.data.providerCallCount, 2);
+    assert.equal(calls.length, 2);
     assert.equal(result.data.copyText, originalText);
     assert.deepEqual(result.data.sections.map(({ id, start, end, shotIds }) => ({ id, start, end, shotIds })), sourceSections.map(({ id, start, end, shotIds }) => ({ id, start, end, shotIds })));
     assert.deepEqual(result.data.sections.map((section) => section.spokenText), sourceSections.map((section) => section.spokenText));
     assert.match(result.data.prompt, /图1仅作为新产品/);
     assert.match(result.data.prompt, /【0秒–2.8秒】/);
     assert.doesNotMatch(result.data.prompt, /999|1000|模型擅自/);
-    const upstream = calls.at(-1);
-    assert.equal(upstream.messages[1].content.filter((part) => part.type === "image_url").length, 1);
-    assert.doesNotMatch(JSON.stringify(upstream), /禁止泄漏/);
-    const charged = listCreditLedger(account.user.id).filter((entry) => entry.referenceId === result.data.operationId);
-    assert.equal(charged.length, 1);
-    assert.equal(charged[0].delta, -.1);
+    const [visionCall, textCall] = calls;
+    assert.equal(visionCall.model, "qwen3-vl-plus");
+    assert.equal(visionCall.messages[1].content.filter((part) => part.type === "image_url").length, 1);
+    assert.equal(textCall.model, "qwen3.8-27b");
+    assert.equal(Array.isArray(textCall.messages[1].content), false, "pure-text synthesis must not contain image parts");
+    assert.doesNotMatch(JSON.stringify(textCall), /禁止泄漏/);
+    const charged = listCreditLedger(account.user.id).filter((entry) => entry.referenceId?.startsWith(result.data.operationId));
+    assert.equal(charged.length, 2);
+    assert.equal(charged.reduce((sum, entry) => sum + entry.delta, 0), -.2);
     assert.ok(result.data.usage.total_tokens > 0);
     const saved = await originalFetch(`${baseUrl}/api/long-video/projects`, { method: "POST", headers, body: JSON.stringify({
       id: "revision-round-trip", workflowType: "one-click-remake", workflowVersion: 2,
@@ -157,7 +164,7 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
     };
     const result = await request({ ...baseInput, changes: { copy: { enabled: true, topic: "杯子", productName: "水杯", text: manualText }, product: { enabled: false, description: "禁止泄漏的产品描述" } } });
     assert.equal(result.status, 200, JSON.stringify(result.data));
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
     assert.equal(result.data.copyText, manualText);
     assert.deepEqual(result.data.sections.map((section) => [section.visual, section.prompt]), sourceSections.map((section) => [section.visual, section.prompt]));
     assert.doesNotMatch(result.data.prompt, /海滩/);
@@ -174,12 +181,12 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
     const result = await request({ ...baseInput, changes });
     assert.equal(result.status, 200, JSON.stringify(result.data));
     assert.equal(result.data.copyText, modelResult.copyText);
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4);
     modelResult = { sections: sourceSections, copyText: originalText, changeSummary: ["假称完成修改"] };
     const unchanged = await request({ ...baseInput, changes });
     assert.equal(unchanged.status, 502);
     assert.match(unchanged.data.error, /没有按新主题/);
-    assert.equal(calls.length, 4);
+    assert.equal(calls.length, 5);
   });
 
   await context.test("altered manual copy and incomplete sections fail without silent fallback", async () => {
@@ -191,7 +198,7 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
     const duplicate = await request({ ...baseInput, changes: { product: { enabled: true, description: "仅换为银色保温杯" } } });
     assert.equal(duplicate.status, 502);
     assert.match(duplicate.data.error, /片段标识/);
-    assert.equal(calls.length, 6);
+    assert.equal(calls.length, 7);
     const audits = JSON.stringify(listAuditEvents({ limit: 100 }));
     assert.match(audits, /model.text.one_click_remake_revise/);
     assert.doesNotMatch(audits, /data:image|iVBORw0KGgo|revision-test-key/);

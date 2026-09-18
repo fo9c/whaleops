@@ -7,7 +7,7 @@ const DEFAULT_RULES = [
   { ruleKey: "model.audio.realtime.start", basePoints: 0.1, perMinutePoints: 0.1, models: {}, modelOverrides: {} },
   { ruleKey: "model.image.generate", basePoints: 1, qualityMultipliers: { "1K": 1, "2K": 2, auto: 1 }, models: {}, modelOverrides: {} },
   { ruleKey: "model.image.decompose", perProviderCallPoints: 0.5, models: {}, modelOverrides: {} },
-  { ruleKey: "model.video.generate", perSecondPoints: 0.2, qualityMultipliers: { "720P": 1, "1080P": 2, "2K": 3 }, models: {}, modelOverrides: {} },
+  { ruleKey: "model.video.generate", perSecondPoints: 5, qualityMultipliers: { "480P": 1, "720P": 2, "1080P": 3, auto: 2 }, models: {}, modelOverrides: { "wan3.0-video-prime": { perSecondPoints: 7.5 } } },
 ];
 
 let pricingCache = null;
@@ -46,7 +46,18 @@ function qualityKey(value) {
   if (text.includes("1K") || text.includes("1024")) return "1K";
   if (text.includes("1080")) return "1080P";
   if (text.includes("720")) return "720P";
+  if (text.includes("480")) return "480P";
   return "auto";
+}
+
+function inputVideoSeconds(details = {}) {
+  const explicit = finite(details.inputVideoDuration ?? details.referenceVideoDuration, NaN);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  return (Array.isArray(details.references) ? details.references : []).reduce((total, item) => {
+    if (item?.type !== "reference_video") return total;
+    const duration = finite(item.durationSeconds, 0);
+    return duration > 0 ? total + duration : total;
+  }, 0);
 }
 
 function ruleFor(pricing, action, details) {
@@ -72,10 +83,15 @@ export function estimateCreditCost(pricing, action, details = {}) {
   }
   if (action === "model.video.generate") {
     const requestedSeconds = finite(details.duration, 5);
-    const seconds = Math.max(1, Math.min(3600, requestedSeconds > 0 ? requestedSeconds : 5));
+    const outputSeconds = Math.max(1, Math.min(3600, requestedSeconds > 0 ? requestedSeconds : 5));
+    const inputSeconds = Math.max(0, Math.min(3600, inputVideoSeconds(details)));
+    const seconds = outputSeconds + inputSeconds;
     const quality = qualityKey(details.resolution || details.quality);
     const multiplier = rule.qualityMultipliers?.[quality] ?? 1;
-    return { points: (rule.perSecondPoints || 0) * seconds * multiplier, explanation: `${seconds} 秒 · ${quality === "auto" ? "标准画质" : quality}` };
+    const durationExplanation = inputSeconds > 0
+      ? `输入 ${inputSeconds} 秒 + 输出 ${outputSeconds} 秒`
+      : `输出 ${outputSeconds} 秒`;
+    return { points: Math.ceil((rule.perSecondPoints || 0) * seconds * multiplier), explanation: `${durationExplanation} · ${quality === "auto" ? "720P" : quality} · 积分向上取整` };
   }
   if (action === "model.audio.transcribe" || action === "model.audio.realtime.start") {
     const minutes = Math.max(0, finite(details.durationMs ?? details.sourceDurationMs, 0) / 60000);

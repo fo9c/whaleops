@@ -20,8 +20,7 @@ export function RemakeInspiration({ active }) {
   const sourceUrl = useMediaUrl(example?.sourceUrl ? apiUrl(example.sourceUrl) : '', Boolean(example?.sourceUrl));
   const resultUrl = useMediaUrl(example?.resultUrl ? apiUrl(example.resultUrl) : '', Boolean(example?.resultUrl));
   return <section className="remake-inspiration" aria-label="同款灵感">
-    {loading ? <div className="remake-empty"><span><LoaderCircle className="rotating"/></span><h3>正在加载灵感案例</h3></div>
-      : sourceUrl && resultUrl ? <RemakeVideoComparison sourceUrl={sourceUrl} resultUrl={resultUrl} active={active} initialCompare statusLabel={example.title} resultCaption="同款效果"/>
+    {loading || example?.sourceUrl && example?.resultUrl ? <RemakeVideoComparison sourceUrl={sourceUrl} resultUrl={resultUrl} active={active} loading={!sourceUrl || !resultUrl} initialCompare statusLabel={sourceUrl && resultUrl ? example.title : '正在加载灵感案例…'} resultCaption="同款效果"/>
         : <div className="remake-empty"><span><Sparkles/></span><h3>灵感案例暂不可用</h3><p>{error || '暂未配置可播放的案例，不影响上传视频制作同款。'}</p><button type="button" className="remake-link" onClick={() => setRetry(value => value + 1)}><RefreshCw/>重新加载</button></div>}
   </section>;
 }
