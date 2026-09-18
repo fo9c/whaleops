@@ -6,15 +6,15 @@
 .dh-intro-card svg { width: 19px; height: 19px; }
 .dh-intro-card h2 { margin: 0; font-size: 14px; }
 .dh-intro-card p { margin: 5px 0 0; color: #8791a1; font-size: var(--video-caption-size, 12px); line-height: 1.5; }
-@media (max-width: 900px) { .main-shell.digital-human-main { overflow-y: auto; } .dh-create-column { min-height: 720px; } }
+@media (max-width: 980px) { .main-shell.digital-human-main { overflow-y: auto; } .dh-create-column { min-height: 720px; } }
 .dh-workspace {
   max-width: 1480px;
   height: 100%;
   min-height: 0;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: 430px minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: var(--tool-input-column-width) minmax(0, 1fr);
+  gap: var(--tool-workspace-gap);
   color: #242a33;
 }
 
@@ -253,13 +253,12 @@
 }
 
 @media (max-width: 1180px) {
-  .dh-workspace { grid-template-columns: 390px minmax(0, 1fr); }
   .dh-record-row { grid-template-columns: 76px minmax(0, 1fr); }
   .dh-record-poster { width: 76px; height: 84px; }
   .dh-record-progress { display: none; }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 980px) {
   .dh-workspace { height: auto; min-height: 0; grid-template-columns: 1fr; }
   .dh-create-panel { min-height: 720px; }
   .dh-records-panel { min-height: 650px; }

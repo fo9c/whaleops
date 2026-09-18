@@ -144,7 +144,7 @@
 .text-workspace-footer b { font-weight: 560; }
 
 /* Developer model playground: use normal desktop UI sizing rather than mockup-scale type. */
-.developer-playground { grid-template-columns: 410px minmax(0,1fr); }
+.developer-playground { grid-template-columns: var(--tool-input-column-width) minmax(0,1fr); }
 .developer-playground .text-input-panel { height: 100%; min-height: 0; gap: 10px; overflow: hidden; background: transparent; border: 0; border-radius: 0; box-shadow: none; }
 .developer-playground .text-input-scroll { min-height: 0; flex: 1 1 0; padding: 0 4px 0 0; overflow-y: auto; overscroll-behavior: contain; }
 .text-input-stage-tabs { min-height: 52px; padding: 5px; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; background: #fff; border: 1px solid var(--border); border-radius: 11px; box-shadow: var(--shadow); }
@@ -507,7 +507,7 @@
 
 @media (max-width: 1180px) {
   .text-tool-layout { grid-template-columns: 320px minmax(0,1fr); }
-  .text-tool-layout.developer-playground { grid-template-columns: 380px minmax(0,1fr); }
+  .text-tool-layout.developer-playground { grid-template-columns: var(--tool-input-column-width) minmax(0,1fr); }
   .settings-page-layout { grid-template-columns: 220px minmax(0,1fr); }
   .local-stats-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
 }

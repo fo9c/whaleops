@@ -35,6 +35,8 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 
 ## Durable product design decisions
 
+- 所有采用“左侧输入 / 右侧结果”的功能工作台，以视频生成为栏宽基准：桌面端左侧固定 430px，右侧占满剩余宽度，栏间距 14px，980px 及以下切换为单列。文字、音频、图像、视频模型工具，提示词拆解，数据采集，爆款拆解，数字人口播、内容替换与一键做同款统一复用 `--tool-input-column-width` 和 `--tool-workspace-gap`；全局导航、设置页导航、资产库与纯列表页不强行套用该栏宽。
+
 - 图像提示词拆解底部提交区复用视频生成的 `video-generation-submit`、`video-generation-primary` 与 `video-generation-caption`：闲置使用 Zap 闪电图标，运行中使用旋转载入图标，下方绿点显示“鲸鱼AI”并在具备图片输入时展示预计积分；保留原拆解调用、长图分段和忙碌禁用逻辑。
 
 - 1（数字人口播）新建底部同样复用共享生成提交卡：闪电+开始生成、绿点鲸鱼AI，有输入条件时展示原动作预计积分；删除参数摘要和右箭头，不改变先整理人物/演绎规则与生成分镜的工作流或计费。
