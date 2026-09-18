@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AudioLines, AudioWaveform, Headphones, RadioTower, Timer, Check, ChevronDown, CircleCheck, CircleHelp, Clock3, Copy,
-  Database, FileAudio, FileVideo, Gauge, Languages, LoaderCircle, Mic2,
-  Paperclip, Radio, Settings2, Trash2, UploadCloud, X, Zap,
+  AudioLines, AudioWaveform, Check, ChevronDown, CircleCheck, CircleHelp, Clock3, Copy,
+  Database, FileAudio, FileVideo, Gauge, Headphones, LoaderCircle, Mic2,
+  Languages, Settings2, Paperclip, Radio, Trash2, UploadCloud, X, Zap,
 } from "lucide-react";
 import { apiRequest, apiUrl, fetchAuthenticatedMedia, getProvider, uploadBinary } from "./api.js";
 import { CreditCost } from "./credit-preview.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
+import { SHORT_AUDIO_MODEL, LONG_AUDIO_MODEL, isSmartAudioModel, selectSmartAudioModel } from "../shared/audio-recognition-mode.mjs";
 
 const FALLBACK_TEMPLATE = {
   provider: { id: "bailian", label: "阿里云百炼", description: "百炼 OpenAI 兼容接口" },
@@ -28,10 +29,8 @@ const FALLBACK_TEMPLATE = {
 };
 
 const RECOGNITION_MODES = [
-  { id: "classic", label: "经典模式", description: "短音频与视频音轨", model: "qwen3-asr-flash", inputMode: "media", icon: Headphones },
-  { id: "long", label: "长音频识别", description: "长录音与大文件转写", model: "qwen-audio-3.0-asr-flash-filetrans", inputMode: "media", icon: Timer },
+  { id: "smart", label: "智能语音识别", description: "自动适配长短音频", model: SHORT_AUDIO_MODEL, inputMode: "media", icon: Headphones },
   { id: "complex", label: "复杂环境音频", description: "音乐与环境声识别", model: "qwen-audio-3.0-asr-flash", inputMode: "media", icon: AudioWaveform },
-  { id: "realtime", label: "实时流式", description: "麦克风实时听写", model: "qwen3-asr-flash-realtime", inputMode: "audio", icon: RadioTower },
 ];
 
 function formatBytes(value) {
@@ -44,7 +43,7 @@ function RecognitionModeMenu({ model, onSelect }) {
   const [open, setOpen] = useState(false);
   const root = useRef(null);
   const trigger = useRef(null);
-  const selected = RECOGNITION_MODES.find((item) => item.model === model);
+  const selected = RECOGNITION_MODES.find((item) => item.id === "smart" ? isSmartAudioModel(model) : item.model === model);
   const Icon = selected?.icon || Mic2;
   useEffect(() => {
     if (!open) return;
@@ -168,6 +167,8 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
   const [mode, setMode] = useState("media");
   const [file, setFile] = useState(null);
   const [durationMs, setDurationMs] = useState(null);
+  const [readingMedia, setReadingMedia] = useState(false);
+  const fileReadVersion = useRef(0);
   const [dragging, setDragging] = useState(false);
   const [model, setModel] = useState("qwen3-asr-flash");
   const [modelGroup, setModelGroup] = useState("recommended");
@@ -192,6 +193,18 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
   const acceptsFile = selectedModel?.acceptsFile !== false;
   const selectedMaxBytes = selectedModel?.maxBytes || template.tool.maxBytes;
   const selectedMaxDurationSeconds = selectedModel?.maxDurationSeconds || template.tool.maxDurationSeconds || null;
+  const smartMode = isSmartAudioModel(model);
+  const shortModel = allModels.find((item) => item.id === SHORT_AUDIO_MODEL);
+  const longModel = allModels.find((item) => item.id === LONG_AUDIO_MODEL);
+  const uploadMaxBytes = smartMode ? (longModel?.maxBytes || selectedMaxBytes) : selectedMaxBytes;
+  const uploadMaxDuration = smartMode ? (longModel?.maxDurationSeconds || selectedMaxDurationSeconds) : selectedMaxDurationSeconds;
+
+  useEffect(() => {
+    if (!smartMode || readingMedia) return;
+    const nextModel = selectSmartAudioModel({ byteSize: file?.size, durationMs, shortModel });
+    setModel(nextModel);
+    setModelGroup(nextModel === LONG_AUDIO_MODEL ? "long" : "recommended");
+  }, [smartMode, file, durationMs, readingMedia, shortModel]);
 
   useEffect(() => {
     const nextMode = isRealtime || selectedModel?.supportsVideo === false ? "audio" : "media";
@@ -216,8 +229,6 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
       setProvider(providerData);
       setTemplate(nextTemplate);
       setAdvancedValues(initialFieldValues(nextTemplate.tool.advancedFields));
-      const preferred = nextTemplate.tool.modelGroups.flatMap((group) => group.models).find((item) => item.acceptsFile !== false);
-      if (preferred) setModel(preferred.id);
       setRuns(history.runs || []);
       setSelectedRun(history.runs?.[0] || null);
     }).catch((error) => notify(`音频工具初始化失败：${error.message}`));
@@ -317,13 +328,17 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
     if (!nextFile) return;
     const extension = nextFile.name.split(".").pop()?.toLowerCase() || "";
     if (!template.tool.acceptedExtensions.includes(extension)) return notify(`暂不支持 .${extension || "未知"} 文件`);
-    if (nextFile.size > selectedMaxBytes) return notify(`当前模型的文件上限为 ${Math.round(selectedMaxBytes / 1024 / 1024)}MB`);
+    if (nextFile.size > uploadMaxBytes) return notify(`文件上限为 ${Math.round(uploadMaxBytes / 1024 / 1024)}MB`);
     if (mode === "audio" && nextFile.type.startsWith("video/")) return notify("音频转写模式只接收音频；请切换到音视频转写");
     if (nextFile.type.startsWith("video/") && selectedModel?.supportsVideo === false) return notify("当前模型只接受音频文件，请选择支持视频音轨的模型");
     setFile(nextFile);
+    setDurationMs(null);
+    setReadingMedia(true);
+    const version = ++fileReadVersion.current;
     const nextDuration = await readMediaDuration(nextFile);
+    if (version !== fileReadVersion.current) return;
     setDurationMs(nextDuration);
-    if (selectedMaxDurationSeconds && nextDuration > selectedMaxDurationSeconds * 1000) notify(`当前模型最长支持 ${formatLimit(selectedMaxDurationSeconds)}，请切换到长音频模型`);
+    setReadingMedia(false);
   }
 
   function releaseMicrophone() {
@@ -408,7 +423,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
 
   async function submit() {
     if (isRealtime) return realtimeSession ? stopRealtime() : startRealtime();
-    if (!file || submitting || fileIssue) return;
+    if (!file || submitting || readingMedia || fileIssue) return;
     if (!provider?.hasApiKey) {
       notify("请先在设置中配置服务商 API Key");
       openSettings();
@@ -467,14 +482,14 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
         {inputStage === "basic" ? <div className="text-stage-content">
           <section className="audio-input-card audio-mode-card">
             <InputCardHeading icon={AudioLines} title="识别模式"/>
-            <RecognitionModeMenu model={model} onSelect={(item) => { setModel(item.model); setMode(item.inputMode); setModelGroup(item.id === "long" ? "long" : item.id === "complex" ? "enhanced" : item.id === "realtime" ? "realtime" : "recommended"); }}/>
+            <RecognitionModeMenu model={model} onSelect={(item) => { setModel(item.id === "smart" ? selectSmartAudioModel({ byteSize: file?.size, durationMs, shortModel }) : item.model); setMode(item.inputMode); setModelGroup(item.id === "complex" ? "enhanced" : "recommended"); }}/>
           </section>
           {!isRealtime ? <section className="audio-input-card">
             <InputCardHeading icon={Paperclip} title="识别素材"/>
             {!file ? <button type="button" className={`audio-dropzone ${dragging ? "dragging" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
-              <UploadCloud/><b>拖入文件或点击选择</b><small>{mode === "audio" ? "MP3 / WAV / M4A / FLAC / OGG" : "音频或 MP4 / WebM"} · {Math.round(selectedMaxBytes / 1024 / 1024)}MB / {formatLimit(selectedMaxDurationSeconds)}</small>
+              <UploadCloud/><b>拖入文件或点击选择</b><small>{mode === "audio" ? "MP3 / WAV / M4A / FLAC / OGG" : "音频或 MP4 / WebM"} · {Math.round(uploadMaxBytes / 1024 / 1024)}MB / {formatLimit(uploadMaxDuration)}</small>
             </button> : <article className={`audio-source-file ${fileIssue ? "invalid" : ""}`}>
-              <span>{file.type.startsWith("video/") ? <FileVideo/> : <FileAudio/>}</span><div><b>{file.name}</b><small>{formatDuration(durationMs)} · {formatBytes(file.size)} · {file.type || "未知格式"}</small></div><button type="button" aria-label="移除识别素材" onClick={() => { setFile(null); setDurationMs(null); }}><X/></button>
+              <span>{file.type.startsWith("video/") ? <FileVideo/> : <FileAudio/>}</span><div><b>{file.name}</b><small>{formatDuration(durationMs)} · {formatBytes(file.size)} · {file.type || "未知格式"}</small></div><button type="button" aria-label="移除识别素材" onClick={() => { fileReadVersion.current += 1; setReadingMedia(false); setFile(null); setDurationMs(null); }}><X/></button>
             </article>}
             {fileIssue && <p className="audio-file-issue"><CircleHelp/>{fileIssue}</p>}
             <input ref={inputRef} className="sr-only" type="file" accept={mode === "audio" ? "audio/*,.mp3,.wav,.m4a,.flac,.ogg,.aac" : "audio/*,video/mp4,video/webm,.mp3,.wav,.m4a,.flac,.ogg,.aac,.mp4,.webm"} onChange={(event) => { chooseFile(event.target.files?.[0]); event.target.value = ""; }}/>
@@ -502,7 +517,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
         </div>}
       </div>
       <footer className="audio-submit-footer">
-        <button type="button" className={`audio-submit-button ${realtimeSession ? "stop-realtime" : ""}`} disabled={submitting || (!isRealtime && (!file || Boolean(fileIssue) || !acceptsFile))} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : isRealtime ? <Radio/> : <Zap/>}<span className="submit-credit-label"><b>{submitting ? (isRealtime ? "正在处理实时会话" : "正在上传并识别") : isRealtime ? (realtimeSession ? "结束并保存实时听写" : "开始实时听写") : selectedModel?.transport === "bailian-filetrans" ? "提交长音频任务" : "开始音频识别"}</b><CreditCost action={isRealtime ? "model.audio.realtime.start" : "model.audio.transcribe"} details={{ model, durationMs: isRealtime ? realtimeSeconds * 1000 : durationMs }} minimum={isRealtime && !realtimeSession}/></span></button>
+        <button type="button" className={`audio-submit-button ${realtimeSession ? "stop-realtime" : ""}`} disabled={submitting || readingMedia || (!isRealtime && (!file || Boolean(fileIssue) || !acceptsFile))} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : isRealtime ? <Radio/> : <Zap/>}<span className="submit-credit-label"><b>{submitting ? (isRealtime ? "正在处理实时会话" : "正在上传并识别") : isRealtime ? (realtimeSession ? "结束并保存实时听写" : "开始实时听写") : selectedModel?.transport === "bailian-filetrans" ? "提交长音频任务" : "开始音频识别"}</b><CreditCost action={isRealtime ? "model.audio.realtime.start" : "model.audio.transcribe"} details={{ model, durationMs: isRealtime ? realtimeSeconds * 1000 : durationMs }} minimum={isRealtime && !realtimeSession}/></span></button>
         <small><i className={provider?.hasApiKey ? "connected" : ""}/>{provider?.hasApiKey ? `${template.provider.label} · ${model}` : "服务商尚未配置"}</small>
       </footer>
     </aside>

@@ -49,6 +49,8 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 
 ## Durable product design decisions
 
+- 音频识别模式仅展示“智能语音识别”和“复杂环境音频”，默认智能；智能模式内部根据素材大小和时长及短模型限制选择 qwen3-asr-flash 或 qwen-audio-3.0-asr-flash-filetrans，替换为短素材时可切回短模型。上传入口按长模型上限接收，复杂环境不自动切换；元数据读取期间禁止提交。覆盖旧四模式入口约定。
+
 - 音频转文字识别模式复用视频生成调用模式的下拉触发器与双列菜单，替代常驻四卡；图标采用20px触发器/18px菜单的无底座线性图标，保留四种模式、模型联动、点击外部与Escape关闭。
 
 - 文本模型调用底部提交区严格复用视频生成的 video-generation-submit/primary/caption：闪电图标加“开始生成”，运行中为“正在生成”；去除右侧箭头，下方显示绿点鲸鱼AI，有可提交文字时展示原文本计费预计积分，保留流式请求及禁用逻辑。
