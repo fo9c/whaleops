@@ -126,6 +126,10 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
   const [videoOpen, setVideoOpen] = useState(true);
   const [dataOpen, setDataOpen] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
+  const textSectionOpen = expanded && textOpen;
+  const imageSectionOpen = expanded && imageOpen;
+  const videoSectionOpen = expanded && videoOpen;
+  const dataSectionOpen = expanded && dataOpen;
   const profileRef = useRef(null);
   const navRef = useRef(null);
   const future = (name) => toast(`${name}会沿用当前产品框架继续接入`);
@@ -176,29 +180,29 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
           <div className="nav-rule" />
         </div>
         <div className="nav-scroll-region" ref={navRef}>
-        <button className={`nav-item nav-section ${activeTool === "text-chat" || activeTool === "audio-transcription" ? "section-active" : ""}`} aria-label="文字工具" title="文字工具" aria-expanded={expanded && textOpen} onClick={() => toggleSection(setTextOpen)}><Type/><span>文字工具</span><ChevronDown className="nav-tail"/></button>
-        {expanded && textOpen && <div className="nav-children">
+        <button className={`nav-item nav-section ${activeTool === "text-chat" || activeTool === "audio-transcription" ? "section-active" : ""}`} aria-label="文字工具" title="文字工具" aria-expanded={textSectionOpen} onClick={() => toggleSection(setTextOpen)}><Type/><span>文字工具</span><ChevronDown className="nav-tail"/></button>
+        <div className={`nav-children-shell ${textSectionOpen ? "is-open" : ""}`} aria-hidden={!textSectionOpen} inert={!textSectionOpen ? true : undefined}><div className="nav-children">
           <button className={activeTool === "text-chat" ? "active" : ""} aria-label="文本模型调用" title="文本模型调用" onClick={() => setActiveTool("text-chat")}><Code2/><span>文本模型调用</span></button>
           <button className={activeTool === "audio-transcription" ? "active" : ""} aria-label="音频转文字" title="音频转文字" onClick={() => setActiveTool("audio-transcription")}><AudioLines/><span>音频转文字</span></button>
-        </div>}
-        <button className={`nav-item nav-section ${activeTool === "image-call" || activeTool === "image-decompose" ? "section-active" : ""}`} aria-label="图像工具" title="图像工具" aria-expanded={expanded && imageOpen} onClick={() => toggleSection(setImageOpen)}><Image/><span>图像工具</span><ChevronDown className="nav-tail"/></button>
-        {expanded && imageOpen && <div className="nav-children">
+        </div></div>
+        <button className={`nav-item nav-section ${activeTool === "image-call" || activeTool === "image-decompose" ? "section-active" : ""}`} aria-label="图像工具" title="图像工具" aria-expanded={imageSectionOpen} onClick={() => toggleSection(setImageOpen)}><Image/><span>图像工具</span><ChevronDown className="nav-tail"/></button>
+        <div className={`nav-children-shell ${imageSectionOpen ? "is-open" : ""}`} aria-hidden={!imageSectionOpen} inert={!imageSectionOpen ? true : undefined}><div className="nav-children">
           <button className={activeTool === "image-call" ? "active" : ""} aria-label="图像生成" title="图像生成" onClick={() => setActiveTool("image-call")}><Code2/><span>图像生成</span></button>
           <button className={activeTool === "image-decompose" ? "active" : ""} aria-label="图像提示词拆解" title="图像提示词拆解" onClick={() => setActiveTool("image-decompose")}><ScanSearch/><span>图像提示词拆解</span></button>
-        </div>}
-        <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "digital-human" || activeTool === "replicate" || activeTool === "shot-timeline-test" || activeTool === "one-click-remake" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={expanded && videoOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
-        {expanded && videoOpen && <div className="nav-children">
+        </div></div>
+        <button className={`nav-item nav-section ${activeTool === "generate" || activeTool === "digital-human" || activeTool === "replicate" || activeTool === "shot-timeline-test" || activeTool === "one-click-remake" ? "section-active" : ""}`} aria-label="视频工具" title="视频工具" aria-expanded={videoSectionOpen} onClick={() => toggleSection(setVideoOpen)}><Video/><span>视频工具</span><ChevronDown className="nav-tail"/></button>
+        <div className={`nav-children-shell ${videoSectionOpen ? "is-open" : ""}`} aria-hidden={!videoSectionOpen} inert={!videoSectionOpen ? true : undefined}><div className="nav-children">
           <button className={activeTool === "generate" ? "active" : ""} aria-label="视频生成" title="视频生成" onClick={() => setActiveTool("generate")}><Code2/><span>视频生成</span></button>
           <button className={activeTool === "digital-human" ? "active" : ""} aria-label="数字人口播" title="数字人口播" onClick={() => setActiveTool("digital-human")}><Mic2/><span>数字人口播</span></button>
           <button className={activeTool === "replicate" ? "active" : ""} aria-label="视频内容替换" title="视频内容替换" onClick={() => setActiveTool("replicate")}><RefreshCw/><span>视频内容替换</span></button>
           <button className={activeTool === "one-click-remake" ? "active" : ""} aria-label="一键做同款" title="一键做同款" onClick={() => setActiveTool("one-click-remake")}><WandSparkles/><span>一键做同款</span></button>
           <button className={activeTool === "shot-timeline-test" ? "active" : ""} aria-label="视频提示词拆解" title="视频提示词拆解" onClick={() => setActiveTool("shot-timeline-test")}><ScanSearch/><span>视频提示词拆解</span></button>
-        </div>}
-        <button className={`nav-item nav-section ${activeTool === "data-collect" ? "section-active" : ""}`} aria-label="数据工具" title="数据工具" aria-expanded={expanded && dataOpen} onClick={() => toggleSection(setDataOpen)}><Database/><span>数据工具</span><ChevronDown className="nav-tail"/></button>
-        {expanded && dataOpen && <div className="nav-children">
+        </div></div>
+        <button className={`nav-item nav-section ${activeTool === "data-collect" ? "section-active" : ""}`} aria-label="数据工具" title="数据工具" aria-expanded={dataSectionOpen} onClick={() => toggleSection(setDataOpen)}><Database/><span>数据工具</span><ChevronDown className="nav-tail"/></button>
+        <div className={`nav-children-shell ${dataSectionOpen ? "is-open" : ""}`} aria-hidden={!dataSectionOpen} inert={!dataSectionOpen ? true : undefined}><div className="nav-children">
           <button className={activeTool === "data-collect" && dataMode === "resolver" ? "active" : ""} aria-label="数据采集" title="数据采集" onClick={() => { setDataMode("resolver"); setActiveTool("data-collect"); }}><Download/><span>数据采集</span></button>
           <button className={activeTool === "data-collect" && dataMode === "breakdown" ? "active" : ""} aria-label="爆款视频拆解" title="爆款视频拆解" onClick={() => { setDataMode("breakdown"); setActiveTool("data-collect"); }}><Scissors/><span>爆款视频拆解</span></button>
-        </div>}
+        </div></div>
         <div className="nav-bottom-actions">
           <div className="nav-rule" />
           <button className={`nav-item ${activeTool === "settings" ? "active" : ""}`} aria-label="设置" title="设置" onClick={() => setActiveTool("settings")}><Settings/><span>设置</span></button>

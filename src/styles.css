@@ -84,7 +84,12 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .nav-section.section-active { color: var(--blue-dark); background: transparent; }
 .nav-tail { margin-left: auto; width: 15px !important; color: #8b919b; transition: transform .18s ease; }
 .nav-section[aria-expanded="true"] .nav-tail { transform: rotate(180deg); }
-.nav-children { display: flex; flex-direction: column; gap: 2px; margin: 5px 0 10px; }
+.nav-children-shell {
+  min-height: 0; display: grid; grid-template-rows: 0fr; opacity: 0; transform: translateY(-4px);
+  transition: grid-template-rows .2s cubic-bezier(.22,.8,.24,1), opacity .14s ease, transform .2s cubic-bezier(.22,.8,.24,1);
+}
+.nav-children-shell.is-open { grid-template-rows: 1fr; opacity: 1; transform: none; }
+.nav-children { min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 5px 0 10px; }
 .nav-children button { min-height: 38px; padding: 0 10px 0 37px; gap: 9px; font-size: 13px; }
 .nav-children button svg { width: 16px; height: 16px; flex: 0 0 16px; }
 .nav-children button.active { color: var(--blue-dark); background: var(--blue-soft); font-weight: 680; }
@@ -128,6 +133,10 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .is-compact .sidebar-footer { flex-direction: column; }
 .is-compact .user-profile { flex: none; }
 .is-compact .user-profile-trigger { width: 38px; padding: 3px; justify-content: center; }
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-children-shell, .nav-tail { transition: none; }
+}
 
 .main-shell { height: 100%; flex: 1; min-width: 0; padding: 20px 26px 28px; overflow-y: auto; overflow-x: hidden; }
 .page-header { max-width: 1480px; margin: 0 auto 16px; display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
