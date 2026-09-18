@@ -2,6 +2,7 @@
 .decompose-workspace { max-width:none; width:100%; height:100%; min-height:0; margin:0 auto; display:grid; grid-template-columns:430px minmax(0,1fr); gap:14px; }
 .decompose-input-panel,.decompose-result-panel { min-height:0; }
 .decompose-input-panel { display:flex; flex-direction:column; background:transparent; border:0; border-radius:0; box-shadow:none; overflow:visible; }
+.decompose-input-panel > .video-workspace-intro { margin-bottom:12px; }
 .decompose-result-panel { background:rgba(255,255,255,.94); border:1px solid var(--border); border-radius:12px; box-shadow:var(--shadow); overflow:hidden; }
 .decompose-input-scroll { min-height:0; flex:1; padding:1px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:#dfe3e8 transparent; }
 .decompose-card { margin-bottom:12px; padding:14px; background:#fff; border:1px solid var(--border); border-radius:10px; box-shadow:var(--shadow); }

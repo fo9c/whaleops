@@ -16,6 +16,7 @@ import {
 import { apiRequest } from "./api.js";
 import { CreditCost } from "./credit-preview.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
+import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { imageDecomposeModels } from "../shared/task-model-routing.mjs";
 
 const ANALYSIS_TYPES = [
@@ -228,8 +229,9 @@ export function ImageDecomposer({ notify }) {
   };
 
   const ratioLabel = source ? `${source.width}:${source.height}` : "—";
-  return <section className="decompose-workspace">
+  return <section className="decompose-workspace video-business-workspace">
     <aside className="decompose-input-panel">
+      <VideoWorkspaceHeading as="header" intro icon={ScanSearch} title="图像提示词拆解" description="分析普通图片与电商详情长图，整理为可复用的生成提示词"/>
       <div className="decompose-input-scroll">
         <section className="decompose-card">
           <InputCardHeading icon={ImageIcon} title="分析图片"/>

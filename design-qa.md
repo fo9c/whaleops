@@ -1,5 +1,21 @@
 # Digital Human Workflow Design QA
 
+## 2026-09-18 Image prompt-decomposition feature card
+
+- Visual source: the existing `视频提示词拆解` feature card rendered by `VideoWorkspaceHeading` in the same local application.
+- Implementation: `http://127.0.0.1:5174/`, inspected in the Codex in-app browser at a 1280 × 720 CSS viewport.
+- Added the matching compact feature card at the top of the image prompt-decomposition input column, with the shared `ScanSearch` icon, title, and one-line purpose description.
+- The image and video feature cards both measured `430 × 80px` at `x=216, y=14`; both use the same component, spacing, typography, border, radius, icon treatment, and surface tokens.
+- The page-level title, introduction, and guide remain removed. Browser inspection confirmed `.page-header` count remains `0`, so the small card does not restore the deleted upper page section.
+- The upload, decomposition controls, submit action, and right result panel remain in their existing order and state. No model request or billing action was triggered during QA.
+- `npm run build` passed; the existing Vite large-chunk advisory remains non-blocking and unrelated.
+
+No actionable P0, P1, or P2 visual or interaction mismatch remains in the requested feature card.
+
+final result: passed
+
+---
+
 ## 2026-09-18 Image and video prompt-decomposition workspace alignment
 
 - Source visual truth: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-657da53f-6e76-440b-8f1e-5c8f271a39e4.png`.
