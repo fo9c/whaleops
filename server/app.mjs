@@ -819,6 +819,18 @@ function historyRecordView(context, record) {
   };
 }
 
+function conversationRecordView(context, record) {
+  if (!record) return record;
+  return {
+    ...historyRecordView(context, record),
+    // Text conversations remain read-only outside their owner account, but
+    // the administrator delete endpoint has always been authorized to remove
+    // them. Expose that narrower capability separately so the renderer does
+    // not mistake "cannot continue" for "cannot delete".
+    viewerCanDelete: context.session.user.role === "admin" || record.ownerUserId === context.session.user.id,
+  };
+}
+
 function canDeleteLongVideoProject(context, record) {
   return Boolean(context.session?.user && record);
 }
@@ -4536,7 +4548,7 @@ export async function handleApi(request, response) {
       return json(response, 200, publicAudioToolTemplate(provider, catalog));
     }
     if (request.method === "GET" && url.pathname === "/api/conversations") {
-      return json(response, 200, { conversations: listConversations(historyOwnerUserId(context, url)).map(record => historyRecordView(context, record)) });
+      return json(response, 200, { conversations: listConversations(historyOwnerUserId(context, url)).map(record => conversationRecordView(context, record)) });
     }
     if (request.method === "GET" && url.pathname === "/api/image-runs") {
       const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
@@ -5668,7 +5680,7 @@ export async function handleApi(request, response) {
     }
     if (request.method === "GET" && url.pathname.startsWith("/api/conversations/")) {
       const conversation = requireOwnedRecord(context, getConversation(decodeURIComponent(url.pathname.split("/").pop())), "对话");
-      return json(response, 200, historyRecordView(context, conversation));
+      return json(response, 200, conversationRecordView(context, conversation));
     }
     if (request.method === "POST" && url.pathname === "/api/chat/stream") {
       let body = {};

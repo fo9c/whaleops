@@ -180,7 +180,9 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   const [conversations, setConversations] = useState([]);
   const [conversationId, setConversationId] = useState(savedSession.conversationId || null);
   const [sending, setSending] = useState(false);
-  const readOnly = Boolean(conversationId && conversations.find(item => item.id === conversationId)?.viewerReadOnly);
+  const selectedConversation = conversationId ? conversations.find(item => item.id === conversationId) : null;
+  const readOnly = Boolean(selectedConversation?.viewerReadOnly);
+  const canDeleteConversation = Boolean(selectedConversation && (selectedConversation.viewerCanDelete ?? !selectedConversation.viewerReadOnly));
   const [dragging, setDragging] = useState(false);
   const [streamInfo, setStreamInfo] = useState({ chunks: 0, firstTokenMs: null });
   const fileInput = useRef(null);
@@ -414,8 +416,8 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   }
 
   async function removeConversation() {
-    if (!conversationId || readOnly) return;
-    const conversation = conversations.find((item) => item.id === conversationId);
+    if (!conversationId || !canDeleteConversation) return;
+    const conversation = selectedConversation;
     const confirmed = window.confirm(`确定删除对话“${conversation?.title || "当前对话"}”吗？\n消息和模型运行记录会一并从 SQLite 删除。`);
     if (!confirmed) return;
     try {
@@ -559,7 +561,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
 
     <section className="text-conversation-panel">
       <ModelResultHeader title="对话记录" summary={`${conversations.length} 个对话`}>
-        <button className="danger" type="button" aria-label="删除对话" title="删除对话" disabled={!conversationId || sending || readOnly} onClick={removeConversation}><Trash2/><span className="model-action-label">删除对话</span></button>
+        <button className="danger" type="button" aria-label="删除对话" title="删除对话" disabled={!canDeleteConversation || sending} onClick={removeConversation}><Trash2/><span className="model-action-label">删除对话</span></button>
         <button type="button" aria-label="新对话" title="新对话" onClick={newConversation}><Plus/><span className="model-action-label">新对话</span></button>
       </ModelResultHeader>
 
