@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
   Clipboard,
   FileImage,
+  Gauge,
   Image as ImageIcon,
   Layers3,
   LoaderCircle,
@@ -111,15 +112,14 @@ function formatBytes(bytes) {
   return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(2)} MB` : `${Math.ceil(bytes / 1024)} KB`;
 }
 
-function ChoicePopover({ value, setValue, options, label }) {
-  const [open, setOpen] = useState(false);
+function ChoicePopover({ open, onToggle, value, setValue, options, label, icon: Icon }) {
   const selected = options.find(item => item[0] === value) || options[0];
-  return <div className="decompose-choice">
-    <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(current => !current)}>
-      <span><small>{label}</small><b>{selected[1]}</b></span><ChevronDown/>
+  return <div className="image-popover-field decompose-choice-field">
+    <button type="button" className="image-popover-trigger" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={onToggle}>
+      <span className="decompose-choice-glyph" aria-hidden="true"><Icon/></span><span><b>{selected[1]}</b><small>{selected[2]}</small></span><ChevronDown/>
     </button>
-    {open && <div className="decompose-choice-menu" role="listbox">
-      {options.map(option => <button key={option[0]} type="button" role="option" aria-selected={option[0] === value} onClick={() => { setValue(option[0]); setOpen(false); }}>
+    {open && <div className="image-preset-menu decompose-choice-menu" role="menu" aria-label={`选择${label}`}>
+      {options.map(option => <button key={option[0]} type="button" role="menuitemradio" aria-checked={option[0] === value} className={option[0] === value ? "active" : ""} onClick={() => setValue(option[0])}>
         <span>{option[1]}<small>{option[2]}</small></span>{option[0] === value && <Check/>}
       </button>)}
     </div>}
@@ -180,9 +180,11 @@ function AnalysisResult({ result, notify }) {
 
 export function ImageDecomposer({ notify }) {
   const inputRef = useRef(null);
+  const choiceMenuRoot = useRef(null);
   const [source, setSource] = useState(null);
   const [analysisType, setAnalysisType] = useState("auto");
   const [depth, setDepth] = useState("fast");
+  const [choiceMenu, setChoiceMenu] = useState(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
@@ -193,6 +195,22 @@ export function ImageDecomposer({ notify }) {
   const providerCallCount = prepared?.isLong
     ? 2 + Math.ceil(prepared.slices.length / (depth === "precise" ? 4 : 5))
     : 1;
+
+  useEffect(() => {
+    if (!choiceMenu) return undefined;
+    const closeFromOutside = event => {
+      if (!choiceMenuRoot.current?.contains(event.target)) setChoiceMenu(null);
+    };
+    const closeFromKeyboard = event => {
+      if (event.key === "Escape") setChoiceMenu(null);
+    };
+    document.addEventListener("pointerdown", closeFromOutside);
+    document.addEventListener("keydown", closeFromKeyboard);
+    return () => {
+      document.removeEventListener("pointerdown", closeFromOutside);
+      document.removeEventListener("keydown", closeFromKeyboard);
+    };
+  }, [choiceMenu]);
 
   const acceptFile = async file => {
     if (!file?.type?.startsWith("image/")) return setError("请选择 JPG、PNG、WebP 等图片文件");
@@ -254,7 +272,10 @@ export function ImageDecomposer({ notify }) {
         </section>
         <section className="decompose-card">
           <InputCardHeading icon={ScanSearch} title="拆解方式"/>
-          <div className="decompose-choice-row"><ChoicePopover label="分析类型" value={analysisType} setValue={setAnalysisType} options={ANALYSIS_TYPES}/><ChoicePopover label="分析精度" value={depth} setValue={setDepth} options={DEPTHS}/></div>
+          <div className="image-compact-presets video-output-presets decompose-choice-row" ref={choiceMenuRoot}>
+            <ChoicePopover icon={ScanSearch} label="分析类型" open={choiceMenu === "type"} onToggle={() => setChoiceMenu(current => current === "type" ? null : "type")} value={analysisType} setValue={next => { setAnalysisType(next); setChoiceMenu(null); }} options={ANALYSIS_TYPES}/>
+            <ChoicePopover icon={Gauge} label="分析精度" open={choiceMenu === "depth"} onToggle={() => setChoiceMenu(current => current === "depth" ? null : "depth")} value={depth} setValue={next => { setDepth(next); setChoiceMenu(null); }} options={DEPTHS}/>
+          </div>
           <p className="decompose-cost-note">精细拆解会读取更多长图片段，识别更完整，但调用时间与模型用量也会增加。</p>
         </section>
         {source && <section className="decompose-card decompose-file-facts">

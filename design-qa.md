@@ -1,5 +1,23 @@
 # Digital Human Workflow Design QA
 
+## 2026-09-18 Image decomposition parameter controls
+
+- Problem-state source: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-86bdb15a-2fa4-4b36-a648-8943aea2892c.png`.
+- Style source: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-daebbae2-567c-4d16-8f0d-d49f55934058.png`, specifically the video-generation `生成参数` card.
+- Implementation: `http://127.0.0.1:5174/`, inspected in the Codex in-app browser at a 1280 × 720 CSS viewport.
+- Rebuilt `拆解方式` as two equal 64px parameter selectors with the reference anatomy: semantic icon column, current value and description, and right chevron. Browser measurement confirmed both controls are 192 × 64px with identical 28px / flexible / 14px grid columns.
+- Both menus now reuse `image-preset-menu`: 12px menu radius, soft shadow, 54px option rhythm, blue selected state, check indicator, and lightweight entrance motion. Long descriptions wrap instead of clipping.
+- Interaction verification: opening analysis precision closes analysis type; selecting `精细拆解` updates the trigger and closes the menu; clicking outside closes the menu; the browser was restored to default `快速分析` afterward. Only one menu can exist at a time.
+- At the tested 720px viewport height, the menu is no longer clipped by the left scroll container or submit card; it overlays correctly and becomes internally scrollable on short screens.
+- Analysis options, depth values, API payload fields, long-image segmentation, and billing behavior were not changed.
+- `npm run build` passed; the existing Vite large-chunk advisory remains non-blocking and unrelated.
+
+No actionable P0, P1, or P2 visual or interaction mismatch remains in the requested parameter region.
+
+final result: passed
+
+---
+
 ## 2026-09-18 Image prompt-decomposition feature card
 
 - Visual source: the existing `视频提示词拆解` feature card rendered by `VideoWorkspaceHeading` in the same local application.
