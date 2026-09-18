@@ -20,7 +20,7 @@ const EMPTY_PROVIDER = {
 const SECTION_META = {
   local: { eyebrow: "LOCAL STORAGE", title: "本地数据", description: "查看本机数据库位置，以及对话、消息和各类模型调用记录。" },
   security: { eyebrow: "SECURITY & PRIVACY", title: "安全与隐私", description: "了解密钥、本地记录和外部模型请求的存储边界。" },
-  credits: { eyebrow: "CREDITS & BILLING", title: "积分与激活码", description: "查看工作台共享余额、兑换激活码，并了解模型调用的计费规则。" },
+  credits: { title: "积分与激活码", description: "查看工作台积分余额、兑换激活码与积分流水。" },
 };
 
 const CREDIT_LABELS = {
@@ -172,7 +172,7 @@ export function SettingsPage({ notify }) {
 
     <section className="settings-content-panel">
       <header>
-        <div><span>{meta.eyebrow}</span><h2>{meta.title}</h2><p>{meta.description}</p></div>
+        <div>{activeSection !== "credits" && <span>{meta.eyebrow}</span>}<h2>{meta.title}</h2><p>{meta.description}</p></div>
         {activeSection === "local" && <button type="button" disabled={localLoading} onClick={() => refreshLocalData()}>{localLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}刷新统计</button>}
         {activeSection === "credits" && <button type="button" disabled={creditsLoading} onClick={() => refreshCredits()}>{creditsLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}刷新余额</button>}
       </header>
@@ -218,17 +218,15 @@ export function SettingsPage({ notify }) {
 
 function CreditsSettings({ credits, redeemCode, setRedeemCode, redeeming, redeem }) {
   const account = credits?.account;
-  const pricing = Array.isArray(credits?.pricing) ? credits.pricing : (credits?.pricing?.pricing || []);
   const ledger = credits?.ledger || [];
   return <div className="credits-settings-view">
     <section className="credit-balance-card">
       <div className="credit-balance-icon"><Coins/></div>
-      <div><span>工作台共享积分</span><strong>{account ? account.balance.toLocaleString(undefined, { maximumFractionDigits: 6 }) : "—"}</strong><small>所有账号共用 · 10 积分 = 1 元</small></div>
+      <div><span>工作台共享积分</span><strong>{account ? account.balance.toLocaleString(undefined, { maximumFractionDigits: 6 }) : "—"}</strong></div>
       <div className="credit-redeem-form"><label><Ticket/><input value={redeemCode} onChange={(event) => setRedeemCode(event.target.value)} onKeyDown={(event) => event.key === "Enter" && redeem()} placeholder="输入产品激活码 / 礼品卡"/></label><button type="button" className="primary-action" disabled={redeeming} onClick={redeem}>{redeeming ? <LoaderCircle className="rotating"/> : <Check/>}兑换</button></div>
     </section>
-    <section className="credit-columns">
+    <section className="credit-columns credit-ledger-only">
       <article className="credit-panel"><header><div><h3>最近积分流水</h3><p>模型调用、初始赠送和激活码兑换都会记录在这里。</p></div></header>{ledger.length ? <div className="credit-ledger-list">{ledger.map((entry) => <div className="credit-ledger-row" key={entry.id}><span className={`credit-ledger-sign ${entry.delta >= 0 ? "positive" : "negative"}`}>{entry.delta >= 0 ? "+" : "−"}{Math.abs(entry.delta).toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><div><b>{entry.description || "积分变动"}</b><small>{new Date(entry.createdAt).toLocaleString()} · 余额 {entry.balanceAfter}</small></div></div>)}</div> : <div className="credit-empty">暂无流水记录</div>}</article>
-      <article className="credit-panel"><header><div><h3>计费说明</h3><p>价格规则由后端统一执行，前端不会绕过余额检查。规则版本：{credits?.pricingVersion || pricing[0]?.pricingVersion || "—"} · 来源：{credits?.pricingSource || pricing[0]?.pricingSource || "—"}</p></div></header><div className="credit-pricing-list">{pricing.map((item) => <div key={item.action || item.ruleKey}><span>{item.label || CREDIT_LABELS[item.ruleKey] || item.ruleKey}</span><b>{creditRuleSummary(item)} · {item.description || "按实际参数计费"}</b></div>)}</div></article>
     </section>
   </div>;
 }
