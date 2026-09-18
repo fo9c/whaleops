@@ -2507,7 +2507,7 @@ function VideoBreakdown({ notify, currentUser }) {
     }
     await streamApiRequest("/api/chat/stream", {
       conversationId: null,
-      systemPrompt: "你是短视频内容结构分析器。你会看到带真实时间戳的 ASR 句子和代表性画面。请先按语义把连续句子归并成内容板块，不按固定秒数、固定数量或每句拆分。模型只能返回句子索引，不得编写时间。只根据真实证据分析；不要编造平台数据、产品效果、案例数字或视频中没有的事实。输出必须是合法 JSON。",
+      systemPrompt: "你是短视频内容结构分析器。你会看到带真实时间戳的 ASR 句子和上一阶段视觉模型提取的画面证据。请先按语义把连续句子归并成内容板块，不按固定秒数、固定数量或每句拆分。模型只能返回句子索引，不得编写时间。只根据真实证据分析；不要编造平台数据、产品效果、案例数字或视频中没有的事实。输出必须是合法 JSON。",
       prompt: `请将下列视频整理为可复用的爆款视频拆解。\n板块划分规则：\n1. sections 必须覆盖第 1 句到第 ${compactSentences.length} 句，每句只能属于一个板块，板块严格按顺序、不重叠、不遗漏。\n2. 连续多句在讲同一个目的时必须合并；不要每句一段，也不要为了凑数拆分。\n3. 仅在内容目的明显转换处分板块，例如开场承诺、问题场景、产品演示、证据/对比、方法说明、行动收口。\n4. startSentenceIndex 和 endSentenceIndex 是从 1 开始的包含式索引；不要输出秒数。最终时间边界由系统映射回 ASR 时间戳。\n5. 关键帧视觉证据只用于理解画面，不决定板块边界。\n输出严格 JSON（不要 Markdown）：{"sections":[{"startSentenceIndex":1,"endSentenceIndex":3,"title":"内容板块标题","tag":"钩子|场景|证据|卖点|对比|案例|信任|CTA","summary":"结合文案与画面的板块摘要","purpose":"这一板块的内容作用"}],"overview":{"coreKernel":"一句话概括最小内核","contentMechanism":["内核成立原因1","原因2"],"hook":"脚本钩子","emotionalDriver":"情绪驱动","conversionMechanism":"转化机制"},"narrative":[{"segmentIndex":1,"label":"剧情阶段","purpose":"阶段作用"}],"replication":{"mustKeep":["必须保留"],"replaceable":["可替换"],"bonus":["加分项"],"avoid":["不适合"]}}。\n视频信息：${factsSnapshot?.width || 0}×${factsSnapshot?.height || 0}，${Math.round(factsSnapshot?.duration || 0)}秒。\nASR 逐句时间轴：${JSON.stringify(compactSentences)}\n画面候选板块：${JSON.stringify(compactSegments)}\n视觉模型提取证据：${JSON.stringify(visualEvidence)}\n完整转写：${String(transcriptText || "").slice(0, 12000)}`,
       attachments: [],
       model: TASK_MODELS.textQuality,
