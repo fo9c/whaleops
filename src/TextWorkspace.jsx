@@ -3,7 +3,6 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   Activity,
-  ArrowUp,
   Bot,
   Check,
   ChevronDown,
@@ -550,11 +549,11 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
           </section>
         </div>}
       </div>
-      <footer className="text-submit-footer">
-        <button type="button" disabled={!prompt.trim() || sending} onClick={submit}>
-          {sending ? <LoaderCircle className="rotating"/> : <Zap/>}<span className="submit-credit-label"><b>{sending ? "正在接收流式响应" : "开始流式调用"}</b><CreditCost action="model.text.generate" details={{ model }}/></span><ArrowUp/>
+      <footer className="video-submit-footer video-generation-submit">
+        <button type="button" className="video-generation-primary" disabled={!prompt.trim() || sending} onClick={submit}>
+          {sending ? <LoaderCircle className="rotating"/> : <Zap/>}<span>{sending ? "正在生成" : "开始生成"}</span>
         </button>
-        <small><i className={provider?.hasApiKey ? "connected" : ""}/>{provider?.hasApiKey ? `${provider.name} · ${model}` : "服务商尚未配置"}</small>
+        <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{prompt.trim() && !sending && <><span aria-hidden="true">·</span><CreditCost action="model.text.generate" details={{ model }}/></>}</p>
       </footer>
     </aside>
 

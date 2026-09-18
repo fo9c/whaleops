@@ -9,7 +9,7 @@
 @media (prefers-reduced-motion: reduce) {
   .workspace-route[aria-hidden="false"] .video-business-workspace { animation: none; }
 }
-.app-shell .video-playground .video-submit-footer {
+.app-shell :is(.video-playground, .developer-playground) .video-submit-footer {
   flex: 0 0 auto; margin: 0; background: #fff; border: 1px solid var(--border);
   border-radius: var(--surface-card-radius, 14px); box-shadow: var(--shadow);
 }
