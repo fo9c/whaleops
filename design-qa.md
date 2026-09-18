@@ -18,6 +18,22 @@ final result: passed
 
 ---
 
+## 2026-09-18 Image-decomposition result header and history
+
+- Source visual: `codex-clipboard-a103a5a2-8e64-4095-aec4-d5bde826ee58.png`; comparison target: the existing Video Prompt Decomposition result workspace.
+- Rebuilt the right header with the shared `VideoWorkspaceHeading` anatomy and matched its height, padding, icon treatment, and action density to the left feature-introduction card.
+- Added the fixed-width `历史生成记录` menu, stable three-character count slot, selected-record treatment, `重新创作` entry, and disabled/enabled `删除记录` behavior with a custom confirmation dialog.
+- Added owner-scoped SQLite persistence for completed image decompositions and a local archived source preview. Reading history does not invoke the model; deleting is a soft delete that keeps model-call and audit lineage.
+- Replaced the duplicated long-image explanation in the empty result with the compact video-style `上传图片后开始拆解` state and history-aware guidance.
+- Verified the live local page at `http://127.0.0.1:5174/`: top cards align, both result actions remain inside the header, the empty state is centered, the history popover opens correctly, and the restarted API returns an empty persisted history without errors.
+- `npm run build`, `git diff --check`, and `node --test tests/image-decomposer.test.mjs tests/image-decompose-history-store.test.mjs` passed. The existing Vite large-chunk advisory remains non-blocking.
+
+No actionable P0, P1, or P2 visual or interaction mismatch remains in the requested right-side workspace.
+
+final result: passed
+
+---
+
 ## 2026-09-18 Image prompt-decomposition feature card
 
 - Visual source: the existing `视频提示词拆解` feature card rendered by `VideoWorkspaceHeading` in the same local application.

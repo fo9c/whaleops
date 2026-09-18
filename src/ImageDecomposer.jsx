@@ -1,20 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
+  CircleAlert,
   Clipboard,
   FileImage,
   Gauge,
+  History,
   Image as ImageIcon,
+  Images,
   Layers3,
   LoaderCircle,
+  Plus,
   ScanSearch,
   Sparkles,
+  Trash2,
   UploadCloud,
   X,
   Zap,
 } from "lucide-react";
-import { apiRequest } from "./api.js";
+import { apiRequest, apiUrl } from "./api.js";
+import { useMediaUrl } from "./AssetLibrary.jsx";
 import { CreditCost } from "./credit-preview.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
@@ -112,6 +119,20 @@ function formatBytes(bytes) {
   return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(2)} MB` : `${Math.ceil(bytes / 1024)} KB`;
 }
 
+const dateLabel = value => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "时间未记录" : date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+};
+
+function SavedImage({ source, alt }) {
+  const resolved = useMediaUrl(source ? apiUrl(source) : "", Boolean(source));
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [source]);
+  return resolved && !failed
+    ? <img src={resolved} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)}/>
+    : <span className="shot-frame-placeholder" aria-label="暂无归档图像"><ImageIcon/></span>;
+}
+
 function ChoicePopover({ open, onToggle, value, setValue, options, label, icon: Icon }) {
   const selected = options.find(item => item[0] === value) || options[0];
   return <div className="image-popover-field decompose-choice-field">
@@ -134,12 +155,11 @@ function CopyButton({ value, notify, label = "复制" }) {
   return <button type="button" className="decompose-copy" onClick={copy} disabled={!value}><Clipboard/>{label}</button>;
 }
 
-function EmptyResult() {
+function EmptyResult({ hasHistory }) {
   return <div className="decompose-empty">
-    <span><ScanSearch/></span>
-    <h2>等待拆解图片</h2>
-    <p>上传图片后会识别画面结构、商品卖点、文字、视觉风格，并整理成可直接用于图像生成的提示词。</p>
-    <div><b>长图不会被压缩成一次识别</b><small>系统会先看整图结构，再按原始顺序重叠分段，最后统一去重汇总。</small></div>
+    <span><Images/></span>
+    <h2>上传图片后开始拆解</h2>
+    <p>{hasHistory ? "右上角“历史生成记录”可查看已保存的原图与拆解提示词，也可上传新图片开始拆解。" : "结果将包含画面结论、主体与构图、光线材质，以及可直接复制的完整提示词。"}</p>
   </div>;
 }
 
@@ -181,6 +201,9 @@ function AnalysisResult({ result, notify }) {
 export function ImageDecomposer({ notify }) {
   const inputRef = useRef(null);
   const choiceMenuRoot = useRef(null);
+  const historyRef = useRef(null);
+  const deleteButtonRef = useRef(null);
+  const deleteCancelRef = useRef(null);
   const [source, setSource] = useState(null);
   const [analysisType, setAnalysisType] = useState("auto");
   const [depth, setDepth] = useState("fast");
@@ -191,10 +214,40 @@ export function ImageDecomposer({ notify }) {
   const [dragging, setDragging] = useState(false);
   const [stage, setStage] = useState("读取图片结构");
   const [progress, setProgress] = useState(10);
+  const [records, setRecords] = useState([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [historyRecord, setHistoryRecord] = useState(null);
+  const [currentRecord, setCurrentRecord] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState("");
+  const [detailId, setDetailId] = useState("");
+  const [deletingRecord, setDeletingRecord] = useState(false);
+  const [deleteDialog, setDeleteDialog] = useState(null);
+  const [deleteError, setDeleteError] = useState("");
   const prepared = useMemo(() => source ? prepareVisualInputs(source, depth === "precise") : null, [source, depth]);
   const providerCallCount = prepared?.isLong
     ? 2 + Math.ceil(prepared.slices.length / (depth === "precise" ? 4 : 5))
     : 1;
+  const selectedRecord = historyRecord || currentRecord;
+  const selectedSource = selectedRecord?.source || (source ? { name: source.file.name, width: source.width, height: source.height } : null);
+  const canDeleteRecord = Boolean(selectedRecord?.id && !busy && !detailLoading && !deletingRecord);
+
+  const refreshHistory = async () => {
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      const data = await apiRequest("/api/image-decompose/records");
+      setRecords(Array.isArray(data.records) ? data.records : []);
+    } catch (nextError) {
+      setHistoryError(nextError.message || "历史生成记录读取失败");
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  useEffect(() => { refreshHistory(); }, []);
 
   useEffect(() => {
     if (!choiceMenu) return undefined;
@@ -212,6 +265,106 @@ export function ImageDecomposer({ notify }) {
     };
   }, [choiceMenu]);
 
+  useEffect(() => {
+    if (!historyOpen) return undefined;
+    const closeFromOutside = event => {
+      if (!historyRef.current?.contains(event.target)) setHistoryOpen(false);
+    };
+    const closeFromKeyboard = event => {
+      if (event.key === "Escape") setHistoryOpen(false);
+    };
+    document.addEventListener("pointerdown", closeFromOutside);
+    document.addEventListener("keydown", closeFromKeyboard);
+    return () => {
+      document.removeEventListener("pointerdown", closeFromOutside);
+      document.removeEventListener("keydown", closeFromKeyboard);
+    };
+  }, [historyOpen]);
+
+  useEffect(() => {
+    if (!deleteDialog) return undefined;
+    const closeFromKeyboard = event => {
+      if (event.key === "Escape" && !deletingRecord) {
+        setDeleteDialog(null);
+        setDeleteError("");
+      }
+    };
+    document.addEventListener("keydown", closeFromKeyboard);
+    requestAnimationFrame(() => deleteCancelRef.current?.focus({ preventScroll: true }));
+    return () => document.removeEventListener("keydown", closeFromKeyboard);
+  }, [deleteDialog, deletingRecord]);
+
+  const startNew = () => {
+    setHistoryOpen(false);
+    setHistoryRecord(null);
+    setCurrentRecord(null);
+    setSource(null);
+    setResult(null);
+    setError("");
+    setDetailError("");
+    setDetailId("");
+    setDeleteDialog(null);
+    setDeleteError("");
+  };
+
+  const readHistoryRecord = async id => {
+    if (!id || busy || deletingRecord) return;
+    setHistoryOpen(false);
+    setDetailId(id);
+    setDetailLoading(true);
+    setDetailError("");
+    try {
+      const data = await apiRequest(`/api/image-decompose/records/${encodeURIComponent(id)}`);
+      if (!data.record?.result) throw new Error("这条记录没有完整的拆解结果");
+      setHistoryRecord(data.record);
+      setCurrentRecord(null);
+      setResult(data.record.result);
+      setError("");
+    } catch (nextError) {
+      setDetailError(nextError.message || "拆解详情读取失败");
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const openDeleteDialog = () => {
+    if (!canDeleteRecord) return;
+    setHistoryOpen(false);
+    setDeleteError("");
+    setDeleteDialog({
+      id: selectedRecord.id,
+      name: selectedRecord.source?.name || `记录 ${selectedRecord.id.slice(-8)}`,
+      createdAt: selectedRecord.createdAt,
+    });
+  };
+
+  const closeDeleteDialog = () => {
+    if (deletingRecord) return;
+    setDeleteDialog(null);
+    setDeleteError("");
+    requestAnimationFrame(() => deleteButtonRef.current?.focus({ preventScroll: true }));
+  };
+
+  const deleteRecord = async () => {
+    if (!deleteDialog || deletingRecord) return;
+    const target = deleteDialog;
+    setDeletingRecord(true);
+    try {
+      await apiRequest(`/api/image-decompose/records/${encodeURIComponent(target.id)}`, { method: "DELETE" });
+      setRecords(current => current.filter(record => record.id !== target.id));
+      if (historyRecord?.id === target.id) setHistoryRecord(null);
+      if (currentRecord?.id === target.id) setCurrentRecord(null);
+      setResult(null);
+      setDeleteDialog(null);
+      setDeleteError("");
+      notify?.("图像拆解记录已删除");
+    } catch (nextError) {
+      setDeleteError(nextError.message || "删除失败，请重试");
+    } finally {
+      setDeletingRecord(false);
+    }
+  };
+
   const acceptFile = async file => {
     if (!file?.type?.startsWith("image/")) return setError("请选择 JPG、PNG、WebP 等图片文件");
     if (file.size > 20 * 1024 * 1024) return setError("图片不能超过 20MB");
@@ -219,6 +372,10 @@ export function ImageDecomposer({ notify }) {
       const next = await readImage(file);
       setSource({ ...next, file });
       setResult(null);
+      setHistoryRecord(null);
+      setCurrentRecord(null);
+      setDetailError("");
+      setDetailId("");
       setError("");
     } catch (nextError) { setError(nextError.message); }
   };
@@ -241,7 +398,9 @@ export function ImageDecomposer({ notify }) {
           slices: prepared.slices,
         }),
       });
-      setProgress(100); setStage("拆解完成"); setResult(payload.result); notify("图像提示词拆解完成");
+      setProgress(100); setStage("拆解完成"); setResult(payload.result); setHistoryRecord(null); setCurrentRecord(payload.record || null);
+      if (payload.record) setRecords(current => [payload.record, ...current.filter(record => record.id !== payload.record.id)]);
+      notify(payload.archiveError || "图像提示词拆解完成");
     } catch (nextError) { setError(nextError.message || "图像提示词拆解失败"); }
     finally { timers.forEach(clearTimeout); setBusy(false); }
   };
@@ -264,7 +423,7 @@ export function ImageDecomposer({ notify }) {
             </div>
             <div className="decompose-source-card">
               <div className="decompose-source-meta"><b>{source.file.name}</b><span>{source.width} × {source.height} · {formatBytes(source.file.size)}</span><small>{prepared?.isLong ? <><Layers3/> 已识别为长图</> : <><FileImage/> 常规图片</>}</small></div>
-              <button type="button" aria-label="移除图片" onClick={() => { setSource(null); setResult(null); }}><X/></button>
+              <button type="button" aria-label="移除图片" onClick={() => { setSource(null); setResult(null); setCurrentRecord(null); }}><X/></button>
             </div>
           </>}
           <input ref={inputRef} className="sr-only" type="file" accept="image/*" onChange={event => acceptFile(event.target.files?.[0])}/>
@@ -289,10 +448,39 @@ export function ImageDecomposer({ notify }) {
       </footer>
     </aside>
     <section className="decompose-result-panel">
-      <header><div><h2>拆解结果</h2><span>{result ? "已完成" : busy ? "分析中" : "等待图片"}</span></div>{source && <small>{source.width} × {source.height} · {prepared?.isLong ? "详情长图" : "常规图片"}</small>}</header>
+      <header className="video-workspace-result-header">
+        <VideoWorkspaceHeading className="decompose-result-title" icon={Sparkles} title="拆解结果" description={result && selectedSource ? `${selectedSource.width} × ${selectedSource.height} · ${result.meta?.isLong ? "详情长图" : "完整拆解结果"}` : busy ? "正在分析图像内容" : "等待完整拆解结果"}/>
+        <div className="shot-result-actions decompose-result-actions">
+          <div className="shot-history decompose-history" ref={historyRef}>
+            <button type="button" className="shot-history-toggle" aria-label="历史生成记录" aria-haspopup="dialog" aria-expanded={historyOpen} disabled={busy} onClick={() => { setHistoryOpen(current => !current); if (!historyOpen) refreshHistory(); }}><History/><span>历史生成记录</span><small>{records.length >= 100 ? "99+" : records.length}</small><ChevronDown/></button>
+            {historyOpen && <div className="shot-history-menu decompose-history-menu" role="dialog" aria-label="历史生成记录">
+              <div className="shot-history-menu-head"><b>历史生成记录</b><button type="button" disabled={busy || deletingRecord} onClick={startNew}><Plus/>重新创作</button></div>
+              {historyError && <div className="shot-history-error"><p>{historyError}</p><button type="button" onClick={refreshHistory}>重试读取</button></div>}
+              {historyLoading && <p className="shot-history-message">正在读取记录…</p>}
+              {!historyLoading && !historyError && !records.length && <p className="shot-history-message">拆解后，原图与完整提示词会保存在这里。</p>}
+              <div className="shot-history-list">{records.map(record => <button type="button" className={`shot-history-item${selectedRecord?.id === record.id ? " active" : ""}`} key={record.id} onClick={() => readHistoryRecord(record.id)}>
+                <SavedImage source={record.source?.url} alt={`${record.source?.name || "原图"}预览`}/>
+                <span className="shot-history-copy"><b title={record.source?.name}>{record.source?.name || "未命名图片"}</b><small>{record.source?.width && record.source?.height ? `${record.source.width} × ${record.source.height}` : "尺寸未记录"} · {record.input?.depth === "precise" ? "精细拆解" : "快速分析"}</small><small>{dateLabel(record.createdAt)}</small></span>
+                <span className="shot-history-status completed">已完成</span>
+              </button>)}</div>
+            </div>}
+          </div>
+          <button ref={deleteButtonRef} type="button" className="shot-delete-record" aria-haspopup="dialog" aria-expanded={Boolean(deleteDialog)} disabled={!canDeleteRecord} onClick={openDeleteDialog}><Trash2/><span>{deletingRecord ? "正在删除" : "删除记录"}</span></button>
+        </div>
+      </header>
       <div className="decompose-result-body">
-        <main>{busy ? <LoadingResult stage={stage} progress={progress} isLong={prepared?.isLong} sliceCount={prepared?.slices.length || 0}/> : result ? <AnalysisResult result={result} notify={notify}/> : error ? <div className="decompose-error"><X/><h2>暂时无法完成拆解</h2><p>{error}</p><button type="button" onClick={analyze} disabled={!source}>重新尝试</button></div> : <EmptyResult/>}</main>
+        <main>{detailLoading ? <LoadingResult stage="正在读取已保存记录" progress={70} isLong={false} sliceCount={0}/> : detailError ? <div className="decompose-error"><AlertTriangle/><h2>历史记录读取失败</h2><p>{detailError}</p><button type="button" onClick={() => readHistoryRecord(detailId)} disabled={!detailId}>重试读取</button></div> : busy ? <LoadingResult stage={stage} progress={progress} isLong={prepared?.isLong} sliceCount={prepared?.slices.length || 0}/> : result ? <AnalysisResult result={result} notify={notify}/> : error ? <div className="decompose-error"><X/><h2>暂时无法完成拆解</h2><p>{error}</p><button type="button" onClick={analyze} disabled={!source}>重新尝试</button></div> : <EmptyResult hasHistory={records.length > 0}/>}</main>
       </div>
     </section>
+    {deleteDialog && <div className="shot-delete-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) closeDeleteDialog(); }}>
+      <section className="shot-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="image-decompose-delete-title" aria-describedby="image-decompose-delete-description" onPointerDown={event => event.stopPropagation()}>
+        <button type="button" className="shot-delete-close" aria-label="关闭删除确认" disabled={deletingRecord} onClick={closeDeleteDialog}><X/></button>
+        <span className="shot-delete-icon"><CircleAlert/></span>
+        <div className="shot-delete-copy"><h2 id="image-decompose-delete-title">确认删除这条记录？</h2><p id="image-decompose-delete-description">删除后记录将从历史列表移除，已产生的模型调用与审计信息仍会保留。</p></div>
+        <div className="shot-delete-target"><ImageIcon/><span><b title={deleteDialog.name}>{deleteDialog.name}</b><small>{dateLabel(deleteDialog.createdAt)}</small></span></div>
+        {deleteError && <div className="shot-delete-error" role="alert"><AlertTriangle/><span>{deleteError}</span></div>}
+        <footer><button ref={deleteCancelRef} type="button" className="secondary" disabled={deletingRecord} onClick={closeDeleteDialog}>取消</button><button type="button" className="danger" disabled={deletingRecord} onClick={deleteRecord}>{deletingRecord ? <LoaderCircle className="shot-spinner"/> : <Trash2/>}{deletingRecord ? "正在删除" : "确认删除"}</button></footer>
+      </section>
+    </div>}
   </section>;
 }

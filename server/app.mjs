@@ -129,10 +129,12 @@ import { normalizeRemakeRevision, REMAKE_REVISION_SYSTEM, remakeRevisionModelPro
 import { enforceRemakeNoSubtitles, sanitizeRemakeVisualText } from "./remake-prompt-policy.mjs";
 import { replacementTypeRule, enforceReplacementNoSubtitles } from "./replacement-prompt.mjs";
 import { createShotHistoryStore, safeShotHistoryError, shotHistoryId, shotHistorySource } from "./shot-history-store.mjs";
+import { createImageDecomposeHistoryStore, imageDecomposeHistoryId } from "./image-decompose-history-store.mjs";
 
 const webDataCollector = createWebDataCollector({ dataDirectory: storageInfo.dataDirectory });
 const xiaohongshuWebCollector = createXiaohongshuWebCollector({ dataDirectory: storageInfo.dataDirectory });
 const shotHistory = createShotHistoryStore(storageInfo);
+const imageDecomposeHistory = createImageDecomposeHistoryStore(storageInfo);
 
 function webCollectorForPlatform(platform) {
   if (platform === "douyin") return webDataCollector;
@@ -5462,6 +5464,33 @@ export async function handleApi(request, response) {
       const run = requireExistingRecord(getVideoRun(decodeURIComponent(url.pathname.split("/").pop())), "视频调用记录");
       return json(response, 200, historyRecordView(context, publicVideoRun(run)));
     }
+    if (request.method === "GET" && url.pathname === "/api/image-decompose/records") {
+      const records = imageDecomposeHistory.list(context.session.user.id, {
+        limit: url.searchParams.get("limit"),
+        offset: url.searchParams.get("offset"),
+      });
+      return json(response, 200, { records: records.map(record => historyRecordView(context, record)) });
+    }
+    const imageDecomposeRecordMatch = url.pathname.match(/^\/api\/image-decompose\/records\/([^/]+)(?:\/(source))?$/);
+    if (imageDecomposeRecordMatch) {
+      const id = imageDecomposeHistoryId(decodeURIComponent(imageDecomposeRecordMatch[1]));
+      const record = imageDecomposeHistory.requireOwner(id, context.session.user.id);
+      if (request.method === "GET" && imageDecomposeRecordMatch[2] === "source") {
+        return sendLibraryMedia(request, response, record.sourceMedia, imageDecomposeHistory.directory, "拆解原图");
+      }
+      if (request.method === "GET" && !imageDecomposeRecordMatch[2]) {
+        return json(response, 200, { record: historyRecordView(context, imageDecomposeHistory.publicRecord(record)) });
+      }
+      if (request.method === "DELETE" && !imageDecomposeRecordMatch[2]) {
+        await audited(context, {
+          action: "image.prompt.record.delete",
+          targetType: "image_prompt_record",
+          targetId: id,
+          details: { ownerUserId: record.ownerUserId, mediaRetained: true, source: record.source },
+        }, async () => imageDecomposeHistory.remove(id, context.session.user.id));
+        return json(response, 200, { ok: true, id });
+      }
+    }
     if (request.method === "POST" && url.pathname === "/api/images/decompose") {
       let body = {};
       const operationId = crypto.randomUUID();
@@ -5518,7 +5547,25 @@ export async function handleApi(request, response) {
           },
         });
       });
-      return json(response, 200, result);
+      try {
+        const saved = imageDecomposeHistory.createCompleted({
+          id: operationId,
+          ownerUserId: context.session.user.id,
+          source: body.image,
+          previewDataUrl: body.image?.dataUrl,
+          input: {
+            analysisType: body.analysisType,
+            depth: body.depth,
+            visionModel: body.visionModel || body.model,
+            textModel: body.textModel,
+            sliceCount: Array.isArray(body.slices) ? body.slices.length : 0,
+          },
+          result: result.result,
+        });
+        return json(response, 200, { ...result, record: historyRecordView(context, imageDecomposeHistory.publicRecord(saved)) });
+      } catch (archiveFailure) {
+        return json(response, 200, { ...result, archiveError: "拆解已完成，但本地历史保存失败；当前结果仍可使用。" });
+      }
     }
     if (request.method === "POST" && url.pathname === "/api/images/generate") {
       let body = {};
@@ -5725,4 +5772,5 @@ export async function closeApiResources() {
   await webDataCollector.close();
   await xiaohongshuWebCollector.close();
   shotHistory.close();
+  imageDecomposeHistory.close();
 }
