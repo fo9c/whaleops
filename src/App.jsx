@@ -208,10 +208,6 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
           <button className={activeTool === "data-collect" && dataMode === "resolver" ? "active" : ""} aria-label="数据采集" title="数据采集" onClick={() => { setDataMode("resolver"); setActiveTool("data-collect"); }}><Download/><span>数据采集</span></button>
           <button className={activeTool === "data-collect" && dataMode === "breakdown" ? "active" : ""} aria-label="爆款视频拆解" title="爆款视频拆解" onClick={() => { setDataMode("breakdown"); setActiveTool("data-collect"); }}><Scissors/><span>爆款视频拆解</span></button>
         </div></div>
-        <div className="nav-bottom-actions">
-          <div className="nav-rule" />
-          <button className={`nav-item ${activeTool === "settings" ? "active" : ""}`} aria-label="设置" title="设置" onClick={() => setActiveTool("settings")}><Settings/><span>设置</span></button>
-        </div>
         </div>
       </nav>
       <div className="sidebar-footer">
@@ -221,6 +217,7 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
               <span className={`user-avatar tone-${authToneForUser(currentUser)}`}>{authUserInitials(currentUser?.name)}</span>
               <p><b>{currentUser?.name || "当前用户"}</b></p>
             </div>
+            <button type="button" role="menuitem" aria-current={activeTool === "settings" ? "page" : undefined} onClick={() => runProfileAction(() => setActiveTool("settings"))}><Settings/>设置</button>
             <button type="button" role="menuitem" className="logout-action" onClick={() => runProfileAction(onLogout)}><LogOut/>退出登录</button>
           </div>}
           <button className="user-profile-trigger" type="button" aria-haspopup="menu" aria-expanded={profileOpen} title={currentUser?.name || "用户"} onClick={() => setProfileOpen(value => !value)}>
