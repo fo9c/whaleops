@@ -51,6 +51,15 @@
 .decompose-input-panel>footer button.is-busy svg,.decompose-loading>span svg { animation:decompose-spin .9s linear infinite; }
 @keyframes decompose-spin { to { transform:rotate(360deg); } }
 .decompose-input-panel>footer small { display:block; margin-top:8px; color:var(--muted); text-align:center; font-size:9px; }
+.app-shell .decompose-workspace .video-generation-submit { display:flex; align-items:center; flex-wrap:wrap; gap:10px; width:100%; box-sizing:border-box; padding:14px; }
+.app-shell .decompose-workspace .video-generation-primary { min-height:44px; padding:10px 14px; display:flex; align-items:center; justify-content:center; gap:8px; flex:1 1 auto; width:100%; color:#fff; background:var(--brand-500); border:1px solid var(--brand-600); border-radius:10px; font-family:inherit; font-size:14px; font-weight:600; line-height:20px; box-shadow:none; transform:none; }
+.app-shell .decompose-workspace .video-generation-primary:hover:not(:disabled) { color:#fff; background:var(--brand-600); border-color:var(--brand-600); transform:none; }
+.app-shell .decompose-workspace .video-generation-primary:disabled { cursor:not-allowed; opacity:.55; }
+.app-shell .decompose-workspace .video-generation-primary:focus-visible { outline:2px solid var(--brand-600); outline-offset:3px; }
+.app-shell .decompose-workspace .video-generation-primary>svg { width:18px; height:18px; flex:0 0 18px; }
+.app-shell .decompose-workspace .video-generation-caption { flex:0 0 100%; min-height:18px; margin:0; display:flex; align-items:center; justify-content:center; gap:6px; color:var(--muted); font-family:inherit; font-size:12px; font-weight:400; line-height:18px; text-align:center; }
+.app-shell .decompose-workspace .video-generation-caption .submit-credit-cost { display:inline; margin:0; color:inherit; font:inherit; }
+.app-shell .decompose-workspace .video-generation-caption>i { width:6px; height:6px; flex:0 0 6px; border-radius:50%; background:#25ac84; box-shadow:0 0 0 3px #25ac8410; }
 .decompose-result-panel { display:flex; flex-direction:column; }
 .decompose-result-panel>header { min-height:52px; padding:0 16px; display:flex; align-items:center; justify-content:space-between; gap:16px; border-bottom:1px solid var(--border); }
 .decompose-result-panel>header>div { display:flex; align-items:center; gap:8px; }
