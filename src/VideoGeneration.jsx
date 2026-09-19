@@ -16,6 +16,7 @@ import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost } from "./credit-preview.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
 import { ModelResultHeader } from "./ModelResultHeader.jsx";
+import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
 
 function VideoAssetPreview({ asset, onOpen }) {
@@ -774,6 +775,8 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
   const activeTaskCount = taskEntries.filter((run) => !PROBLEM_STATUSES.has(run.taskStatus)).length;
 
   return <div className="text-tool-layout developer-playground video-playground model-tool-workspace">
+    <div className="model-create-column">
+      <VideoWorkspaceHeading as="header" intro icon={Video} title="视频生成" description="描述视频，搭配参考素材开始创作"/>
     <aside className="text-input-panel">
       <nav className="text-input-stage-tabs" aria-label="视频调用配置阶段">
         <button type="button" className={inputStage === "basic" ? "active" : ""} onClick={() => { setInputStage("basic"); setOpenMenu(null); }}><span>1</span>基础参数</button>
@@ -859,6 +862,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
         <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{canSubmit && <><span aria-hidden="true">·</span><CreditCost action="model.video.generate" details={{ model, duration: smartDuration ? -1 : Number(duration), smartDuration, resolution, inputVideoDuration: referenceVideoDuration }}/></>}</p>
       </footer>
     </aside>
+    </div>
 
     <section className="text-conversation-panel video-result-panel">
       <ModelResultHeader title="视频记录" summary={`${assets.length} 个视频 · ${runs.length} 次调用${activeTaskCount ? ` · ${activeTaskCount} 个生成中` : ""}`}>

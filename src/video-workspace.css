@@ -53,22 +53,22 @@
   box-shadow: var(--shadow);
 }
 .video-business-workspace :is(.video-replacement-input, .dh-create-column) { gap: 12px; }
-:is(.video-business-workspace, .data-collection-shell) .video-workspace-heading {
+:is(.video-business-workspace, .data-collection-shell, .model-tool-workspace) .video-workspace-heading {
   display: flex; align-items: center; justify-content: flex-start; gap: 10px; min-width: 0;
 }
-:is(.video-business-workspace, .data-collection-shell) .video-workspace-heading > .video-workspace-heading-icon {
+:is(.video-business-workspace, .data-collection-shell, .model-tool-workspace) .video-workspace-heading > .video-workspace-heading-icon {
   width: 34px; height: 34px; flex: 0 0 34px; display: grid; place-items: center;
   color: var(--brand-600); background: var(--brand-50); border: 0; border-radius: 9px;
 }
-:is(.video-business-workspace, .data-collection-shell) .video-workspace-heading-icon > svg { width: 17px; height: 17px; }
-:is(.video-business-workspace, .data-collection-shell) .video-workspace-heading-copy { display: block; min-width: 0; }
-:is(.video-business-workspace, .data-collection-shell) .video-workspace-heading h2 {
+:is(.video-business-workspace, .data-collection-shell, .model-tool-workspace) .video-workspace-heading-icon > svg { width: 17px; height: 17px; }
+:is(.video-business-workspace, .data-collection-shell, .model-tool-workspace) .video-workspace-heading-copy { display: block; min-width: 0; }
+:is(.video-business-workspace, .data-collection-shell, .model-tool-workspace) .video-workspace-heading h2 {
   margin: 0; color: var(--text); font-family: inherit; font-size: var(--video-title-size); font-weight: 700; line-height: 1.5; letter-spacing: normal;
 }
-:is(.video-business-workspace, .data-collection-shell) .video-workspace-heading p {
+:is(.video-business-workspace, .data-collection-shell, .model-tool-workspace) .video-workspace-heading p {
   margin: 3px 0 0; color: #8b939f; font-family: inherit; font-size: var(--video-caption-size); font-weight: 400; line-height: 1.5; letter-spacing: normal;
 }
-:is(.video-business-workspace, .data-collection-shell) .video-workspace-intro {
+:is(.video-business-workspace, .data-collection-shell, .model-tool-workspace) .video-workspace-intro {
   flex: 0 0 auto; min-height: var(--video-heading-height); padding: 13px var(--video-panel-padding);
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--video-panel-radius); box-shadow: var(--shadow);
 }

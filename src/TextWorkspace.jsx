@@ -32,6 +32,7 @@ import { formatJsonResponse } from "./text-response-format.js";
 import { CreditCost } from "./credit-preview.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
 import { ModelResultHeader } from "./ModelResultHeader.jsx";
+import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
 
 const FALLBACK_MODELS = [
@@ -429,6 +430,8 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   }
 
   return <div className="text-tool-layout developer-playground model-tool-workspace">
+    <div className="model-create-column">
+      <VideoWorkspaceHeading as="header" intro icon={MessageSquareText} title="文本模型调用" description="输入需求，生成与续写文字内容"/>
     <aside className="text-input-panel">
       <nav className="text-input-stage-tabs" aria-label="输入配置阶段">
         <button type="button" className={inputStage === "basic" ? "active" : ""} onClick={() => setInputStage("basic")}><span>1</span>基础参数</button>
@@ -556,6 +559,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
         <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{prompt.trim() && !sending && <><span aria-hidden="true">·</span><CreditCost action="model.text.generate" details={{ model }}/></>}</p>
       </footer>
     </aside>
+    </div>
 
     <section className="text-conversation-panel">
       <ModelResultHeader title="对话记录" summary={`${conversations.length} 个对话`}>

@@ -1,11 +1,19 @@
 /* Shared shell for the three model tools; business workflows keep their own layout. */
+.model-create-column {
+  display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0;
+}
+.model-create-column > .text-input-panel { flex: 1; min-height: 0; }
+.model-tool-workspace {
+  --video-title-size: 15px; --video-caption-size: 12px;
+  --video-heading-height: 80px; --video-panel-padding: 16px; --video-panel-radius: 14px;
+}
 .text-tool-layout.developer-playground.model-tool-workspace {
   --model-input-width: var(--tool-input-column-width);
   grid-template-columns: var(--model-input-width) minmax(0, 1fr);
   gap: var(--tool-workspace-gap);
 }
 .model-result-header {
-  flex: 0 0 auto; min-width: 0; min-height: 64px; padding: 12px 16px;
+  flex: 0 0 auto; min-width: 0; min-height: 80px; padding: 13px 16px;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   background: #fff; border-bottom: 1px solid var(--border);
 }

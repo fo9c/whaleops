@@ -33,6 +33,7 @@ import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost } from "./credit-preview.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
 import { ModelResultHeader } from "./ModelResultHeader.jsx";
+import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
 
 const GENERATED_IMAGE_DRAG_TYPE = "application/x-yingyan-generated-image";
@@ -882,6 +883,8 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   }
 
   return <div className="text-tool-layout developer-playground image-playground model-tool-workspace">
+    <div className="model-create-column">
+      <VideoWorkspaceHeading as="header" intro icon={ImageIcon} title="图像生成" description="描述画面，或上传参考图像开始创作"/>
     <aside className="text-input-panel">
       <nav className="text-input-stage-tabs" aria-label="图像调用配置阶段">
         <button type="button" className={inputStage === "basic" ? "active" : ""} onClick={() => setInputStage("basic")}><span>1</span>基础参数</button>
@@ -963,6 +966,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
         <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{prompt.trim() && model.trim() && !submitting && <><span aria-hidden="true">·</span><CreditCost action="model.image.generate" details={{ model, n, size: autoImageSize ? "" : normalizedSize || size }}/></>}</p>
       </footer>
     </aside>
+    </div>
 
     <section className="text-conversation-panel image-result-panel">
       <ModelResultHeader title="图像记录" summary={`${assets.length} 张图像 · ${runs.length} 次调用${runningGenerations.length ? ` · ${runningGenerations.length} 项制作中` : ""}`}>
