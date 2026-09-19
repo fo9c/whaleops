@@ -434,7 +434,9 @@ function CharacterDetail({ character, onClose, onSaved, onDeleted, notify }) {
     && (character.status !== "ready" || !character.mediaPath);
   return <><div className="collection-detail-backdrop" onMouseDown={requestClose}><section ref={dialogRef} className="collection-detail-dialog character-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="character-detail-title" tabIndex="-1" onMouseDown={(event) => event.stopPropagation()}>
     <div className="collection-detail-media character-detail-media"><div><CharacterMediaView character={character} detail source={source}/>{needsMediaRetry && <><button type="button" className="collection-media-retry" onClick={() => retryInput.current?.click()} disabled={busy}>{uploadingMedia ? <LoaderCircle className="rotating"/> : <Upload/>}{uploadingMedia ? "正在重传" : "重新选择参考图"}</button><input ref={retryInput} className="sr-only" type="file" accept={CHARACTER_ACCEPT} aria-label="选择需要重新上传的角色参考图" tabIndex="-1" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; retryMedia(file); }}/></>}</div></div>
-    <aside className="collection-detail-info"><header><div><h2 id="character-detail-title">角色详情</h2><p>{character.isSystem ? "默认角色 · 可直接使用" : "共享角色 · 可编辑"}</p><RecordSourceBadge record={character} link/></div><button type="button" aria-label="关闭角色详情" onClick={requestClose} disabled={busy}><X/></button></header>
+    <aside className="collection-detail-info material-info-panel"><header><div><h2 id="character-detail-title">角色详情</h2></div><button type="button" aria-label="关闭角色详情" onClick={requestClose} disabled={busy}><X/></button></header>
+      </div>
+      <div className="material-info-scroll">
       <div className={`collection-editor ${editable ? "" : "readonly"}`}><label><span>角色名称</span><input data-dialog-initial value={name} readOnly={!editable} disabled={busy} maxLength="80" onChange={(event) => setName(event.target.value)}/></label><label><span>角色类型</span><TypeSelect value={category} onChange={setCategory} options={CHARACTER_TYPES} disabled={!editable || busy} ariaLabel="角色类型"/></label><label><span>角色设定</span><textarea value={description} readOnly={!editable} disabled={busy} maxLength="1200" placeholder="描述外观、气质、服装、镜头风格和适用场景" onChange={(event) => setDescription(event.target.value)}/></label></div>
       {editable && <div className="collection-detail-primary"><button type="button" className="save" onClick={save} disabled={busy || !name.trim()}>{saving ? <LoaderCircle className="rotating"/> : <Save/>}{saving ? "正在保存" : "保存角色设定"}</button><button type="button" className="delete" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash2/>删除角色</button></div>}
     </aside>
@@ -586,7 +588,6 @@ export function CharacterLibrary({ currentUser, notify, openRecordRequest }) {
   const [loading, setLoading] = useState(true);
   const [scope, setScope] = useState("all");
   const [sourceScope, setSourceScope] = useState("all");
-  const [category, setCategory] = useState("all");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(null);
   const [creating, setCreating] = useState(false);
@@ -624,17 +625,15 @@ export function CharacterLibrary({ currentUser, notify, openRecordRequest }) {
       window.clearTimeout(timer);
       if (requestSequence.current === sequence) requestSequence.current += 1;
     };
-  }, [scope, category, query, sourceScope]);
+  }, [scope, query, sourceScope]);
 
-  const categories = useMemo(() => [...new Set(characterFacets.map((item) => item.category).filter(Boolean))], [characterFacets]);
   const visible = useMemo(() => characters.filter((item) => {
     if (!matchesRecordSource(item, sourceScope)) return false;
     if (scope === "system" && !item.isSystem) return false;
     if (scope === "custom" && item.isSystem) return false;
-    if (category !== "all" && item.category !== category) return false;
     const needle = query.trim().toLowerCase();
     return !needle || `${item.name} ${item.description} ${(item.tags || []).join(" ")} ${item.category}`.toLowerCase().includes(needle);
-  }), [characters, scope, category, query, sourceScope]);
+  }), [characters, scope, query, sourceScope]);
 
   function updateCharacter(updated) {
     requestSequence.current += 1;
@@ -645,11 +644,11 @@ export function CharacterLibrary({ currentUser, notify, openRecordRequest }) {
   }
 
   return <section className="collection-library-shell character-library-shell">
-    <header className="collection-library-toolbar"><div><span><Users/></span><div><h2>角色资料</h2><p>管理默认角色和自建人物，留存参考图、设定和稳定特征。</p></div></div><div className="collection-toolbar-actions"><label><Search/><input data-dialog-fallback value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索角色、设定或标签" aria-label="搜索角色、设定或标签"/></label><button type="button" className="primary" onClick={() => setCreating(true)}><UserPlus/>新建角色</button></div></header>
-    <div className="collection-filterbar"><nav aria-label="角色范围筛选">{[["all", "全部角色"], ["system", "默认角色"], ["custom", "自建角色"]].map(([value, label]) => <button type="button" key={value} className={scope === value ? "active" : ""} onClick={() => setScope(value)}>{label}<span>{value === "all" ? characterFacets.length : characterFacets.filter((item) => value === "system" ? item.isSystem : !item.isSystem).length}</span></button>)}</nav><div className="record-library-filters"><RecordSourceFilter value={sourceScope} onChange={setSourceScope} currentUser={currentUser} library/><div className="collection-type-filter"><Tag/><span>类型</span><TypeSelect value={category} onChange={setCategory} options={[{ value: "all", label: "全部类型" }, ...categories.map((item) => ({ value: item, label: item }))]} ariaLabel="筛选角色类型"/></div></div></div>
+    <header className="collection-library-toolbar"><div><span><Users/></span><div><h2>角色资料</h2><p>管理默认角色和自建人物，留存参考图、设定和稳定特征。</p></div></div><div className="collection-toolbar-actions"><label><Search/><input data-dialog-fallback value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索角色名称或设定" aria-label="搜索角色名称或设定"/></label><button type="button" className="primary" onClick={() => setCreating(true)}><UserPlus/>新建角色</button></div></header>
+    <div className="collection-filterbar"><nav aria-label="角色范围筛选">{[["all", "全部角色"], ["system", "默认角色"], ["custom", "自建角色"]].map(([value, label]) => <button type="button" key={value} className={scope === value ? "active" : ""} onClick={() => setScope(value)}>{label}<span>{value === "all" ? characterFacets.length : characterFacets.filter((item) => value === "system" ? item.isSystem : !item.isSystem).length}</span></button>)}</nav><div className="record-library-filters"><RecordSourceFilter value={sourceScope} onChange={setSourceScope} currentUser={currentUser} library/></div></div>
     <div className="collection-library-content">{loading ? <div className="collection-empty"><LoaderCircle className="rotating"/><h3>正在读取角色库</h3></div> : visible.length ? <div className="collection-grid character-grid">{visible.map((character) => <CharacterCard key={character.id} character={character} currentUser={currentUser} onOpen={setSelected}/>)}</div> : <div className="collection-empty"><Users/><h3>这里还没有匹配的角色</h3><p>上传一张主参考图，补充人物设定后即可用于后续生成。</p><button type="button" onClick={() => setCreating(true)}><UserPlus/>创建我的角色</button></div>}</div>
     <footer className="collection-library-footer"><span><CalendarDays/>默认角色只读，自建角色可编辑与删除</span><b>{characterFacets.filter((item) => !item.isSystem).length} 个自建角色</b></footer>
     {selected && <CharacterDetail key={selected.id} character={selected} currentUser={currentUser} notify={notify} onClose={() => setSelected(null)} onSaved={updateCharacter} onDeleted={(removed) => { requestSequence.current += 1; setCharacters((items) => items.filter((item) => item.id !== removed.id)); setCharacterFacets((items) => items.filter((item) => item.id !== removed.id)); setSelected(null); setLoading(false); }}/>}
-    {creating && <CharacterCreateDialog notify={notify} onClose={() => setCreating(false)} onCreated={(created) => { requestSequence.current += 1; setCharacters((items) => [created, ...items.filter((item) => item.id !== created.id)]); setCharacterFacets((items) => [created, ...items.filter((item) => item.id !== created.id)]); setScope("custom"); setSourceScope("all"); setCategory(created.category || "all"); setQuery(""); setCreating(false); setSelected(created); setLoading(false); }}/>}
+    {creating && <CharacterCreateDialog notify={notify} onClose={() => setCreating(false)} onCreated={(created) => { requestSequence.current += 1; setCharacters((items) => [created, ...items.filter((item) => item.id !== created.id)]); setCharacterFacets((items) => [created, ...items.filter((item) => item.id !== created.id)]); setScope("custom"); setSourceScope("all"); setQuery(""); setCreating(false); setSelected(created); setLoading(false); }}/>}
   </section>;
 }
