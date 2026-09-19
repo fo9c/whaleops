@@ -16,7 +16,7 @@ import {
 } from './video-replacement-inspiration.mjs';
 import { TASK_MODELS, imageDecomposeModels } from "../shared/task-model-routing.mjs";
 import { createRecordVisibilityStore, recordClassification } from "./record-visibility-store.mjs";
-import { recordSourceLabel, matchesSourceScope } from "../shared/record-source.mjs";
+import { recordSourceLabel, matchesSourceScope, isModelHistoryScope } from "../shared/record-source.mjs";
 
 import {
   DataCollectionError,
@@ -836,16 +836,25 @@ function historyRecordView(context, record) {
   };
 }
 
-function visibleHistory(context, type, records, url) {
+function visibleHistory(context, type, records, url, modelHistory = false) {
+  const options = historyVisibilityOptions(context, url, modelHistory);
   return recordVisibility.list(type, records, {
     isAdmin: context.session.user.role === "admin",
-    visibility: url?.searchParams.get("recordVisibility") || "all",
-    sourceScope: url?.searchParams.get("sourceScope") || "all",
+    includeInternal: options.includeInternal,
+    visibility: options.recordVisibility,
+    sourceScope: options.sourceScope,
   });
 }
 
-function historyVisibilityOptions(context, url) {
-  return { includeInternal: context.session.user.role === "admin", recordVisibility: url.searchParams.get("recordVisibility") || "all", sourceScope: url.searchParams.get("sourceScope") || "all" };
+function historyVisibilityOptions(context, url, modelHistory = false) {
+  const sourceScope = url.searchParams.get("sourceScope") || (modelHistory ? "user" : "all");
+  return {
+    // This opt-in changes model-history navigation only. Asset-library and
+    // legacy scope requests retain their existing internal visibility rules.
+    includeInternal: context.session.user.role === "admin" || (modelHistory && isModelHistoryScope(sourceScope)),
+    recordVisibility: url.searchParams.get("recordVisibility") || "all",
+    sourceScope,
+  };
 }
 
 function inputClassification(input, context) {
@@ -4733,12 +4742,12 @@ export async function handleApi(request, response) {
       return json(response, 200, publicAudioToolTemplate(provider, catalog));
     }
     if (request.method === "GET" && url.pathname === "/api/conversations") {
-      return json(response, 200, { conversations: visibleHistory(context, "conversation", listConversations(historyOwnerUserId(context, url), historyVisibilityOptions(context, url)), url).map(record => conversationRecordView(context, record)) });
+      return json(response, 200, { conversations: visibleHistory(context, "conversation", listConversations(historyOwnerUserId(context, url), historyVisibilityOptions(context, url, true)), url, true).map(record => conversationRecordView(context, record)) });
     }
     if (request.method === "GET" && url.pathname === "/api/image-runs") {
       const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
       const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
-      return json(response, 200, { runs: visibleHistory(context, "image_run", listImageRuns(ownerUserId === "all" ? null : ownerUserId || null, historyVisibilityOptions(context, url)), url).map(record => historyRecordView(context, record)) });
+      return json(response, 200, { runs: visibleHistory(context, "image_run", listImageRuns(ownerUserId === "all" ? null : ownerUserId || null, historyVisibilityOptions(context, url, true)), url, true).map(record => historyRecordView(context, record)) });
     }
     if (request.method === "GET" && /^\/api\/image-runs\/[^/]+\/references\/\d+$/.test(url.pathname)) {
       const parts = url.pathname.split("/");
@@ -4746,7 +4755,7 @@ export async function handleApi(request, response) {
       return sendImageReference(response, run, Number(parts[5]));
     }
     if (request.method === "GET" && url.pathname === "/api/video-runs") {
-      return json(response, 200, { runs: visibleHistory(context, "video_run", listVideoRuns(sharedVideoHistoryOwnerUserId(), historyVisibilityOptions(context, url)).map(publicVideoRun), url).map(record => historyRecordView(context, record)) });
+      return json(response, 200, { runs: visibleHistory(context, "video_run", listVideoRuns(sharedVideoHistoryOwnerUserId(), historyVisibilityOptions(context, url, true)).map(publicVideoRun), url, true).map(record => historyRecordView(context, record)) });
     }
     if (request.method === "GET" && url.pathname === "/api/audio-transcription-runs") {
       return json(response, 200, { runs: visibleHistory(context, "audio_transcription_run", listAudioTranscriptionRuns(historyOwnerUserId(context, url), historyVisibilityOptions(context, url)).map(publicAudioTranscriptionRun), url).map(record => historyRecordView(context, record)) });
@@ -4779,6 +4788,7 @@ export async function handleApi(request, response) {
       return json(response, 200, { record: { ...historyRecordView(context, publicDigitalHumanRecord(record)), recordDeleted: recordLifecycle.isDeleted("digital_human_record", record.id) } });
     }
     if (request.method === "GET" && url.pathname === "/api/assets") {
+      const modelHistory = url.searchParams.get("modelHistory") === "1" && ["image", "video"].includes(url.searchParams.get("kind"));
       const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
       const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
       const createdFrom = parseDateFilter(url.searchParams.get("createdFrom") || url.searchParams.get("from"), "createdFrom");
@@ -4791,9 +4801,9 @@ export async function handleApi(request, response) {
           createdFrom,
           createdTo,
           limit: url.searchParams.get("limit") || 300,
-          ...historyVisibilityOptions(context, url),
+          ...historyVisibilityOptions(context, url, modelHistory),
         },
-      ), url) });
+      ), url, modelHistory) });
     }
     if (request.method === "GET" && /^\/api\/assets\/[^/]+\/media$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/").at(-2));

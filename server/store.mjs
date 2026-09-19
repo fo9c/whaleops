@@ -1704,6 +1704,13 @@ if (!providerRow() && providerSeedPath && fs.existsSync(providerSeedPath)) {
 function historyVisibilityPredicate(typeSql, idSql, includeInternal, recordVisibility, sourceScope = "all") {
   const internal = `EXISTS (SELECT 1 FROM record_visibility v WHERE v.record_type = ${typeSql} AND v.record_id = ${idSql} AND v.visibility = 'internal')`;
   const origin = `COALESCE((SELECT origin_type FROM record_visibility v WHERE v.record_type = ${typeSql} AND v.record_id = ${idSql}), 'unknown')`;
+  if (sourceScope === "user" || sourceScope === "generated_internal") {
+    const generatedInternally = `EXISTS (SELECT 1 FROM record_visibility v WHERE v.record_type = ${typeSql} AND v.record_id = ${idSql} AND (v.origin_type = 'workflow' OR TRIM(v.workflow_type) != '' OR v.visibility = 'internal'))`;
+    const source = sourceScope === "user" ? `NOT ${generatedInternally}` : generatedInternally;
+    if (recordVisibility === "internal") return includeInternal ? `(${internal} AND ${source})` : "0";
+    if (!includeInternal || recordVisibility === "workspace") return `(NOT ${internal} AND ${source})`;
+    return source;
+  }
   if (sourceScope === "internal") return includeInternal ? internal : "0";
   if (sourceScope === "workflow") return `(${origin} = 'workflow' AND NOT ${internal})`;
   const source = ["direct", "upload", "builtin", "unknown"].includes(sourceScope) ? ` AND ${origin} = '${sourceScope}'` : "";

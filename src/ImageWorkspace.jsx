@@ -325,7 +325,7 @@ export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }
   const [runs, setRuns] = useState([]);
   const [assets, setAssets] = useState([]);
   const [galleryView, setGalleryView] = useState("grid");
-  const [sourceScope, setSourceScope] = useState("direct");
+  const [sourceScope, setSourceScope] = useState("user");
   const sourceScopeRef = useRef(sourceScope);
   sourceScopeRef.current = sourceScope;
   const historyRequestSequence = useRef(0);
@@ -448,12 +448,12 @@ export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }
       try {
         const sequence = historyRequestSequence.current;
         const [history, assetHistory] = await Promise.all([
-          apiRequest("/api/image-runs?sourceScope=direct"),
-          apiRequest("/api/assets?kind=image&sourceScope=direct"),
+          apiRequest("/api/image-runs?sourceScope=user"),
+          apiRequest("/api/assets?kind=image&modelHistory=1&sourceScope=user"),
         ]);
         if (disposed) return;
         const historyRuns = history.runs || [];
-        if (sourceScopeRef.current === "direct" && sequence === historyRequestSequence.current) {
+        if (sourceScopeRef.current === "user" && sequence === historyRequestSequence.current) {
           setRuns(historyRuns);
           setAssets(assetHistory.assets || []);
         }
@@ -700,7 +700,7 @@ export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }
     const sequence = ++historyRequestSequence.current;
     const [history, assetHistory] = await Promise.all([
       apiRequest(`/api/image-runs?sourceScope=${scope}`),
-      apiRequest(`/api/assets?kind=image&sourceScope=${scope}`),
+      apiRequest(`/api/assets?kind=image&modelHistory=1&sourceScope=${scope}`),
     ]);
     if (sequence !== historyRequestSequence.current || scope !== sourceScopeRef.current) return;
     setRuns(history.runs || []);
@@ -987,8 +987,8 @@ export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }
       </ModelResultHeader>
 
       <div className="image-preview-surface">
-        {(((["direct", "all"].includes(sourceScope)) && pendingGenerations.length) || assets.length) ? <div className={`image-gallery-grid ${galleryView === "list" ? "list-view" : "grid-view"}`}>
-          {["direct", "all"].includes(sourceScope) && pendingGenerations.flatMap((generation) => Array.from({ length: generation.count }, (_, index) => <GenerationPlaceholder generation={generation} index={index} key={`${generation.id}-${index}`}/>))}
+        {(((["user", "all"].includes(sourceScope)) && pendingGenerations.length) || assets.length) ? <div className={`image-gallery-grid ${galleryView === "list" ? "list-view" : "grid-view"}`}>
+          {["user", "all"].includes(sourceScope) && pendingGenerations.flatMap((generation) => Array.from({ length: generation.count }, (_, index) => <GenerationPlaceholder generation={generation} index={index} key={`${generation.id}-${index}`}/>))}
           {assets.map((asset) => <ImageGalleryAsset asset={asset} onOpen={openAsset} onAddToMaterials={addToMaterials} materialState={materialStates[asset.id]} key={asset.id}/>)}</div> : <div className="image-empty-state"><div className="image-empty-heading"><span><ImageIcon/></span><div><h3>尚无图像作品</h3><p>完成文生图或上传参考图进行图像编辑后，真实结果会出现在这里。点击作品可查看大图与完整参数。</p></div></div></div>}
       </div>
       <footer className="text-workspace-footer developer-footer image-workspace-footer"><span><Database/>历史索引保存在 SQLite，原图会自动尝试本地归档</span><b>{localAssetCount}/{assets.length} 已本地保存</b></footer>

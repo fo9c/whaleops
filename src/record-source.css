@@ -27,3 +27,5 @@
 .record-source-detail { padding: 0 16px 10px; }
 .record-library-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .app-shell .developer-playground .text-history-strip > div > button { height: auto; min-height: 76px; }
+.record-source-menu > button[role="option"].record-filter-root { margin-bottom: 5px; }
+.record-source-menu > button[role="option"].record-filter-child { padding-left: 25px; }

@@ -34,7 +34,7 @@ import { PromptEditor } from "./PromptEditor.jsx";
 import { ModelResultHeader } from "./ModelResultHeader.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
-import { RecordSourceBadge, RecordSourceFilter } from "./RecordSource.jsx";
+import { RecordSourceFilter } from "./RecordSource.jsx";
 import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
 
 const FALLBACK_MODELS = [
@@ -180,7 +180,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   const [inputStage, setInputStage] = useState(savedSession.inputStage === "advanced" ? "advanced" : "basic");
   const [messages, setMessages] = useState([]);
   const [conversations, setConversations] = useState([]);
-  const [sourceScope, setSourceScope] = useState("direct");
+  const [sourceScope, setSourceScope] = useState("user");
   const sourceScopeRef = useRef(sourceScope);
   sourceScopeRef.current = sourceScope;
   const [activeConversation, setActiveConversation] = useState(null);
@@ -592,12 +592,10 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
             return <button type="button" className={item.id === conversationId ? "active" : ""} key={item.id} onClick={() => openConversation(item.id)}>
               <b title={previewTitle}>{previewTitle}</b>
               <small title={item.model || ""}>{item.ownerDisplayName ? `${item.ownerDisplayName} · ` : ""}{item.model || "未知模型"}</small>
-              <RecordSourceBadge record={item}/>
             </button>;
           })}</div>
         </div>}
         <div className="text-messages" ref={messageViewport}>
-          {selectedConversation && <RecordSourceBadge record={selectedConversation} link/>}
           {messages.length === 0 ? <div className="text-empty-state developer-empty">
             <div className="text-empty-icon"><MessageSquareText/></div>
             <h3>开始一次文本调用</h3>

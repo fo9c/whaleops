@@ -5,7 +5,27 @@ import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { createRecordVisibilityStore } from "../server/record-visibility-store.mjs";
-import { recordSourceLabel, matchesSourceScope } from "../shared/record-source.mjs";
+import { recordSourceLabel, matchesSourceScope, modelRecordGroup } from "../shared/record-source.mjs";
+
+test("model navigation merges workflow outcomes and intermediates without rewriting legacy origin", () => {
+  const cases = [
+    [{ originType: "direct" }, "user"],
+    [{ originType: "unknown" }, "user"],
+    [{}, "user"],
+    [{ originType: "workflow", recordVisibility: "workspace" }, "generated_internal"],
+    [{ originType: "unknown", workflowType: "digital-human" }, "generated_internal"],
+    [{ originType: "direct", recordVisibility: "internal" }, "generated_internal"],
+    [{ originType: "unknown", workflowType: " " }, "user"],
+  ];
+  for (const [record, group] of cases) {
+    const before = { ...record };
+    assert.equal(modelRecordGroup(record), group);
+    assert.equal(matchesSourceScope(record, group), true);
+    assert.equal(matchesSourceScope(record, group === "user" ? "generated_internal" : "user"), false);
+    assert.equal(matchesSourceScope(record, "all"), true);
+    assert.deepEqual(record, before);
+  }
+});
 
 test("origin is independent of owner and internal stage; unlinked legacy origin stays unknown", context => {
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-source-unit-"));
@@ -22,6 +42,9 @@ test("origin is independent of owner and internal stage; unlinked legacy origin 
   assert.equal(visibility.get("video_run", "legacy").originType, "unknown");
   assert.match(recordSourceLabel(visibility.get("video_run", "final")), /数字人口播.*口播成片/);
   assert.equal(matchesSourceScope(visibility.get("video_run", "internal"), "workflow"), false);
+  assert.deepEqual(visibility.list("video_run", records, { sourceScope: "user", includeInternal: true }).map(r => r.id), ["direct", "legacy"]);
+  assert.deepEqual(visibility.list("video_run", records, { sourceScope: "generated_internal", includeInternal: true }).map(r => r.id), ["final", "internal"]);
+  assert.equal(visibility.list("video_run", records, { sourceScope: "all", includeInternal: true }).length, 4);
 });
 
 test("source filters apply before limits and library provenance survives deletion of its model log", async context => {

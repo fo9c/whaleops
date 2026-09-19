@@ -148,9 +148,9 @@ export function createRecordVisibilityStore({ dataDirectory, databasePath = path
   syncLibraryOrigins();
   return {
     get, set, annotate, annotateLibrary, syncLibraryOrigins, link,
-    list(type, records, { isAdmin = false, visibility = "all", sourceScope = "all" } = {}) {
+    list(type, records, { isAdmin = false, includeInternal = isAdmin, visibility = "all", sourceScope = "all" } = {}) {
       return records.map(record => annotate(type, record)).filter(record =>
-        (isAdmin || record.recordVisibility !== "internal")
+        (includeInternal || record.recordVisibility !== "internal")
         && (!["workspace", "internal"].includes(visibility) || record.recordVisibility === visibility)
         && matchesSourceScope(record, sourceScope));
     },

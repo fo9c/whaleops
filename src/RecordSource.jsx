@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, GitBranch, Upload, Sparkles, CircleHelp, Library, ArrowUpRight } from "lucide-react";
+import { modelRecordGroup } from "../shared/record-source.mjs";
 import "./record-source.css";
 
 const ORIGINS = {
@@ -21,17 +22,22 @@ export function recordOrigin(record) {
 
 export function matchesRecordSource(record, scope) {
   if (scope === "all") return true;
+  if (["user", "generated_internal"].includes(scope)) return modelRecordGroup(record) === scope;
   if (scope === "internal") return record?.recordVisibility === "internal";
   return recordOrigin(record) === scope && record?.recordVisibility !== "internal";
 }
 
 export function RecordSourceFilter({ value, onChange, currentUser, library = false, disabled = false }) {
-  const options = [
+  const options = library ? [
     ...(library ? [{ value: "all", label: "全部来源" }] : []),
     { value: "direct", label: library ? "独立生成" : "本功能生成" },
     { value: "workflow", label: "复合功能生成" },
     ...(!library ? [{ value: "all", label: "全部记录" }] : ["upload", "builtin", "unknown"].map((key) => ({ value: key, label: ORIGINS[key].label }))),
     ...(currentUser?.role === "admin" ? [{ value: "internal", label: "流程内部" }] : []),
+  ] : [
+    { value: "all", label: "全部记录", root: true },
+    { value: "user", label: "用户生成记录", child: true },
+    { value: "generated_internal", label: "内部生成记录", child: true },
   ];
   return <RecordFilterSelect value={value} onChange={onChange} options={options} disabled={disabled} ariaLabel="按生成来源筛选"/>;
 }
@@ -85,7 +91,7 @@ export function RecordFilterSelect({ value, onChange, options, disabled = false,
       <Icon aria-hidden="true"/><span>{options[selectedIndex].label}</span><ChevronDown aria-hidden="true"/>
     </button>
     {open && !disabled && createPortal(<div ref={menuRef} id={menuId} className="record-source-menu" role="listbox" aria-label={ariaLabel} style={position} onKeyDown={onMenuKeyDown}>
-      {options.map((item) => <button type="button" role="option" tabIndex={-1} aria-selected={value === item.value} key={item.value} onClick={() => { onChange(item.value); close(true); }}><span>{item.label}</span><span className="record-source-check">{value === item.value && <Check aria-hidden="true"/>}</span></button>)}
+      {options.map((item) => <button type="button" role="option" tabIndex={-1} className={item.child ? "record-filter-child" : item.root ? "record-filter-root" : undefined} aria-selected={value === item.value} key={item.value} onClick={() => { onChange(item.value); close(true); }}><span>{item.label}</span><span className="record-source-check">{value === item.value && <Check aria-hidden="true"/>}</span></button>)}
     </div>, document.body)}
   </div>;
 }

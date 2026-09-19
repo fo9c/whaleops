@@ -307,7 +307,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
   const [runs, setRuns] = useState([]);
   const deletedRunIds = useRef(new Set());
   const [assets, setAssets] = useState([]);
-  const [sourceScope, setSourceScope] = useState("direct");
+  const [sourceScope, setSourceScope] = useState("user");
   const sourceScopeRef = useRef(sourceScope);
   sourceScopeRef.current = sourceScope;
   const historyRequestSequence = useRef(0);
@@ -389,7 +389,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
     const sequence = ++historyRequestSequence.current;
     const [history, assetHistory] = await Promise.all([
       apiRequest(`/api/video-runs?sourceScope=${scope}`),
-      apiRequest(`/api/assets?kind=video&sourceScope=${scope}`),
+      apiRequest(`/api/assets?kind=video&modelHistory=1&sourceScope=${scope}`),
     ]);
     if (sequence !== historyRequestSequence.current || scope !== sourceScopeRef.current) return;
     setRuns((history.runs || []).filter((run) => !deletedRunIds.current.has(run.id)));
