@@ -1,8 +1,8 @@
-.app-shell .character-library-shell .collection-library-toolbar { flex-wrap: wrap; gap: 14px 24px; }
-.app-shell .character-library-shell .collection-toolbar-actions { flex: 1 1 440px; max-width: 620px; display: grid; grid-template-columns: minmax(220px, 1fr) 140px; gap: 10px; }
-.app-shell .character-library-shell .collection-toolbar-actions > label { box-sizing: border-box; width: 100%; min-width: 0; height: 40px; padding: 0 12px; }
-.app-shell .character-library-shell .collection-toolbar-actions input { padding: 0; font-size: 13px; box-shadow: none; }
-.app-shell .character-library-shell .collection-toolbar-actions > button { width: 100%; min-width: 0; min-height: 40px; height: 40px; justify-content: center; padding: 0 16px; font-size: 13px; box-shadow: none; }
+.app-shell .collection-library-shell .collection-library-toolbar { flex-wrap: wrap; gap: 14px 24px; }
+.app-shell .collection-library-shell .collection-toolbar-actions { flex: 1 1 440px; max-width: 620px; display: grid; grid-template-columns: minmax(220px, 1fr) 140px; gap: 10px; }
+.app-shell .collection-library-shell .collection-toolbar-actions > label { box-sizing: border-box; width: 100%; min-width: 0; height: 40px; padding: 0 12px; }
+.app-shell .collection-library-shell .collection-toolbar-actions input { padding: 0; font-size: 13px; box-shadow: none; }
+.app-shell .collection-library-shell .collection-toolbar-actions > button { width: 100%; min-width: 0; min-height: 40px; height: 40px; justify-content: center; padding: 0 16px; font-size: 13px; box-shadow: none; }
 .app-shell .character-library-shell .collection-filterbar { flex-wrap: wrap; padding: 10px 16px; gap: 10px 16px; background: #fff; }
 .app-shell .character-library-shell .collection-filterbar nav { display: flex; gap: 3px; padding: 4px; border: 1px solid #e7eaf0; border-radius: 10px; background: #f3f5f8; }
 .app-shell .character-library-shell .collection-filterbar nav button { min-height: 34px; padding: 0 13px; gap: 7px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #737e90; font-size: 13px; font-weight: 500; box-shadow: none; white-space: nowrap; }
@@ -16,13 +16,13 @@
 .app-shell .character-library-shell .collection-card-copy > span:not(.record-source-badge) { height: 40px; color: #8490a1; font-size: 12px; line-height: 20px; }
 .app-shell .character-library-shell button, .app-shell .character-library-shell button:hover { transform: none; transition: background-color .15s, border-color .15s, color .15s; }
 .app-shell .character-library-shell .collection-card:hover { box-shadow: 0 5px 18px rgba(24,31,43,.035); border-color: #bdc9e8; }
-.app-shell .character-library-shell .collection-toolbar-actions > button:hover { box-shadow: none; }
+.app-shell .collection-library-shell .collection-toolbar-actions > button:hover { box-shadow: none; }
 @media (max-width: 900px) {
-  .app-shell .character-library-shell .collection-toolbar-actions { flex: none; width: 100%; max-width: none; }
-  .app-shell .character-library-shell .collection-library-toolbar { flex: 0 0 auto; }
+  .app-shell .collection-library-shell .collection-toolbar-actions { flex: none; width: 100%; max-width: none; }
+  .app-shell .collection-library-shell .collection-library-toolbar { flex: 0 0 auto; }
 }
 @media (max-width: 700px) {
-  .app-shell .character-library-shell .collection-toolbar-actions { max-width: none; grid-template-columns: minmax(0,1fr) 110px; }
+  .app-shell .collection-library-shell .collection-toolbar-actions { max-width: none; grid-template-columns: minmax(0,1fr) 110px; }
   .app-shell .character-library-shell .collection-filterbar nav { width: 100%; }
   .app-shell .character-library-shell .collection-filterbar nav button { flex: 1; justify-content: center; padding: 0 6px; font-size: 12px; }
   .app-shell .character-library-shell .record-library-filters { width: 100%; }
