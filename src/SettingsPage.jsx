@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import "./settings-surface.css";
+import { creditLedgerLabel } from "../shared/credit-ledger-label.mjs";
 import {
-  AudioLines, BadgeCheck, Check, CircleHelp, Cloud, Database, ExternalLink, FileText,
+  AudioLines, BadgeCheck, Check, CircleHelp, Database, ExternalLink,
   Image as ImageIcon, KeyRound, LoaderCircle, LockKeyhole, MessageSquareText,
   RefreshCw, Save, Server, ShieldCheck, Sparkles, Video, Coins, Ticket,
 } from "lucide-react";
@@ -19,31 +20,10 @@ const EMPTY_PROVIDER = {
 };
 
 const SECTION_META = {
-  local: { eyebrow: "LOCAL STORAGE", title: "本地数据", description: "查看本机数据库位置，以及对话、消息和各类模型调用记录。" },
-  security: { eyebrow: "SECURITY & PRIVACY", title: "安全与隐私", description: "了解密钥、本地记录和外部模型请求的存储边界。" },
+  local: { title: "本地数据", description: "查看当前服务保存的对话、消息与生成记录。" },
   credits: { title: "积分与激活码", description: "查看工作台积分余额、兑换激活码与积分流水。" },
 };
 
-const CREDIT_LABELS = {
-  "model.text.generate": "文本模型",
-  "model.audio.transcribe": "音频 / 视频转写",
-  "model.audio.realtime.start": "实时听写",
-  "model.image.generate": "图像生成",
-  "model.image.decompose": "图像提示词拆解",
-  "workflow.video.prompt.decompose": "视频提示词拆解",
-  "model.video.generate": "视频生成",
-};
-
-function creditRuleSummary(item) {
-  const modelOverrides = Object.keys(item.modelOverrides || {});
-  const overrideNote = modelOverrides.length ? ` · 已配置 ${modelOverrides.length} 个模型覆盖` : "";
-  if (item.ruleKey === "model.image.decompose") return `5–20 积分/次，按图片高宽比分档${overrideNote}`;
-  if (item.perSecondPoints != null) return `${item.perSecondPoints} 积分/秒，按分辨率倍率计算${overrideNote}`;
-  if (item.perProviderCallPoints != null) return `${item.perProviderCallPoints} 积分/次视觉调用${overrideNote}`;
-  if (item.perMinutePoints != null) return `最低 ${item.basePoints} 积分，${item.perMinutePoints} 积分/分钟${overrideNote}`;
-  if (item.basePoints != null) return `${item.basePoints} 积分/次${overrideNote}`;
-  return `${item.description || "按实际参数计费"}${overrideNote}`;
-}
 
 function formatBytes(value) {
   if (!Number.isFinite(value)) return "—";
@@ -163,11 +143,10 @@ export function SettingsPage({ notify }) {
 
   return <div className="settings-page-layout">
     <aside className="settings-nav-panel">
-      <div><h2>应用设置</h2><p>数据、安全与工作台积分</p></div>
+      <div><h2>应用设置</h2><p>数据与工作台积分</p></div>
       <nav>
         <button className="settings-admin-entry" onClick={() => window.dispatchEvent(new Event('yingyan:admin'))}><LockKeyhole/><span><b>管理员登录</b><small>账号、服务商与审计</small></span></button>
         <button className={activeSection === "local" ? "active" : ""} onClick={() => setActiveSection("local")}><Database/><span><b>本地数据</b><small>对话与运行数据</small></span></button>
-        <button className={activeSection === "security" ? "active" : ""} onClick={() => setActiveSection("security")}><ShieldCheck/><span><b>安全与隐私</b><small>本机加密存储</small></span></button>
         <button className={activeSection === "credits" ? "active" : ""} onClick={() => setActiveSection("credits")}><Coins/><span><b>积分与激活码</b><small>余额与兑换记录</small></span></button>
       </nav>
       <div className="settings-local-note"><Database/><p><b>数据存储</b><small>配置与记录保存在当前服务的 SQLite 数据库。</small></p></div>
@@ -175,7 +154,7 @@ export function SettingsPage({ notify }) {
 
     <section className="settings-content-panel">
       <header>
-        <div>{activeSection !== "credits" && <span>{meta.eyebrow}</span>}<h2>{meta.title}</h2><p>{meta.description}</p></div>
+        <div><h2>{meta.title}</h2><p>{meta.description}</p></div>
         {activeSection === "local" && <button type="button" disabled={localLoading} onClick={() => refreshLocalData()}>{localLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}刷新统计</button>}
         {activeSection === "credits" && <button type="button" disabled={creditsLoading} onClick={() => refreshCredits()}>{creditsLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}刷新余额</button>}
       </header>
@@ -187,28 +166,18 @@ export function SettingsPage({ notify }) {
         </article>
 
         <section className="local-stats-grid" aria-label="本地记录统计">
-          <StatCard icon={<MessageSquareText/>} label="对话" value={stats.conversations} table="conversations"/>
-          <StatCard icon={<FileText/>} label="消息" value={stats.messages} table="messages"/>
-          <StatCard icon={<Sparkles/>} label="文字调用" value={stats.modelRuns} table="model_runs"/>
-          <StatCard icon={<AudioLines/>} label="音频转写" value={stats.audioTranscriptionRuns} table="audio_transcription_runs"/>
-          <StatCard icon={<ImageIcon/>} label="图像调用" value={stats.imageRuns} table="image_runs"/>
-          <StatCard icon={<Video/>} label="视频调用" value={stats.videoRuns} table="video_runs"/>
+          <StatCard icon={<MessageSquareText/>} label="文字对话" value={stats.conversations} table={`包含 ${stats.messages ?? "—"} 条消息`}/>
+          <StatCard icon={<Sparkles/>} label="文字调用" value={stats.modelRuns} table="次调用记录"/>
+          <StatCard icon={<AudioLines/>} label="音频转写" value={stats.audioTranscriptionRuns} table="条识别记录"/>
+          <StatCard icon={<ImageIcon/>} label="图像调用" value={stats.imageRuns} table="次调用记录"/>
+          <StatCard icon={<Video/>} label="视频调用" value={stats.videoRuns} table="次调用记录"/>
         </section>
 
         <section className="local-policy-grid">
-          <article><Database/><div><b>完整运行记录</b><p>对话消息、原始请求、响应摘要、Token 与耗时指标均保存在本机。</p></div></article>
-          <article><ShieldCheck/><div><b>关联删除</b><p>在文字工具删除对话时，对应消息和模型运行记录会一并删除。</p></div></article>
+          <article><Database/><div><b>统一保存</b><p>记录保存在运行服务的设备上；通过局域网访问时，不会保存到访问设备。</p></div></article>
+          <article><ShieldCheck/><div><b>记录与文件</b><p>删除记录不会删除账单或自动退款。本地文件是否删除，以删除时确认的选项为准。</p></div></article>
           <article><RefreshCw/><div><b>实时统计</b><p>刷新后直接读取当前 SQLite，不使用前端模拟数据或缓存数字。</p></div></article>
         </section>
-      </div>}
-
-      {activeSection === "security" && <div className="security-settings-view">
-        <section className="settings-summary-grid">
-          <article><span><LockKeyhole/></span><p><b>API Key</b><strong>AES-256-GCM</strong><small>密钥加密后写入本机，保存后不再回传前端。</small></p></article>
-          <article><span><Database/></span><p><b>业务记录</b><strong>仅保存在本机</strong><small>对话与运行记录不会同步到平台服务器。</small></p></article>
-          <article><span><Cloud/></span><p><b>模型请求</b><strong>发送至所选服务商</strong><small>只有调用模型时，当前请求内容才会发送到配置的接口。</small></p></article>
-        </section>
-        <article className="security-boundary-card"><ShieldCheck/><div><h3>数据边界</h3><p>应用配置与历史记录由本地后端管理；前端看不到已保存的完整 API Key。模型输入、附件和历史消息仍会按你的请求发送给当前选中的模型服务商，请避免提交不应外发的敏感数据。</p></div></article>
       </div>}
 
       {activeSection === "credits" && <CreditsSettings
@@ -229,7 +198,7 @@ function CreditsSettings({ credits, redeemCode, setRedeemCode, redeeming, redeem
       <div className="credit-redeem-form"><label><Ticket/><input value={redeemCode} onChange={(event) => setRedeemCode(event.target.value)} onKeyDown={(event) => event.key === "Enter" && redeem()} placeholder="输入产品激活码 / 礼品卡"/></label><button type="button" className="primary-action" disabled={redeeming} onClick={redeem}>{redeeming ? <LoaderCircle className="rotating"/> : <Check/>}兑换</button></div>
     </section>
     <section className="credit-columns credit-ledger-only">
-      <article className="credit-panel"><header><div><h3>最近积分流水</h3><p>模型调用、初始赠送和激活码兑换都会记录在这里。</p></div></header>{ledger.length ? <div className="credit-ledger-list">{ledger.map((entry) => <div className="credit-ledger-row" key={entry.id}><span className={`credit-ledger-sign ${entry.delta >= 0 ? "positive" : "negative"}`}>{entry.delta >= 0 ? "+" : "−"}{Math.abs(entry.delta).toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><div><b>{entry.description || "积分变动"}</b><small>{new Date(entry.createdAt).toLocaleString()} · 余额 {entry.balanceAfter}</small></div></div>)}</div> : <div className="credit-empty">暂无流水记录</div>}</article>
+      <article className="credit-panel"><header><div><h3>最近积分流水</h3><p>模型调用、初始赠送和激活码兑换都会记录在这里。</p></div></header>{ledger.length ? <div className="credit-ledger-list">{ledger.map((entry) => <div className="credit-ledger-row" key={entry.id}><span className={`credit-ledger-sign ${entry.delta >= 0 ? "positive" : "negative"}`}>{entry.delta >= 0 ? "+" : "−"}{Math.abs(entry.delta).toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><div><b>{creditLedgerLabel(entry)}</b><small>{new Date(entry.createdAt).toLocaleString()} · 余额 {entry.balanceAfter}</small></div></div>)}</div> : <div className="credit-empty">暂无流水记录</div>}</article>
     </section>
   </div>;
 }

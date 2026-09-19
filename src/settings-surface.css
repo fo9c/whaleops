@@ -1,5 +1,9 @@
 /* Settings follows the workspace surface and typography contract. */
+.app-shell .main-shell:has(.workspace-route[aria-hidden="false"] > .settings-page-layout) { padding: 14px; }
 .app-shell .settings-page-layout {
+  width: 100%;
+  max-width: none;
+  height: 100%;
   grid-template-columns: 248px minmax(0, 1fr);
   gap: 14px;
 }
@@ -98,6 +102,13 @@
 .app-shell .settings-page-layout .credit-ledger-row { padding: 13px 18px; grid-template-columns: 156px minmax(0, 1fr); column-gap: 18px; }
 .app-shell .settings-page-layout .credit-ledger-row b { font-size: 13px; font-weight: 500; }
 .app-shell .settings-page-layout .credit-ledger-row small { font-size: 12px; line-height: 18px; }
+.app-shell .settings-page-layout .local-stats-grid { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+.app-shell .settings-page-layout .local-stats-grid small { font-family: inherit; white-space: normal; font-size: 12px; }
+.app-shell .settings-page-layout .credit-ledger-row b { overflow-wrap: anywhere; }
+.app-shell .settings-page-layout .credit-ledger-list { max-height: none; overflow: visible; }
+.app-shell .settings-page-layout .settings-content-panel > header { text-align: left; flex-wrap: wrap; }
+.app-shell .settings-page-layout .settings-content-panel > header > div { min-width: 0; }
+.app-shell .settings-page-layout .local-path-row code { overflow-wrap: anywhere; }
 @media (max-width: 1180px) and (min-width: 901px) {
   .app-shell .settings-page-layout { grid-template-columns: 224px minmax(0, 1fr); }
 }
