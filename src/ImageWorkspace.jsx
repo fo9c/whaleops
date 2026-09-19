@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
@@ -961,9 +960,9 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
           </section>
         </div>}
       </div>
-      <footer className="text-submit-footer image-submit-footer">
-        <button type="button" disabled={!prompt.trim() || !model.trim() || submitting} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : <Zap/>}<span className="submit-credit-label"><b>{submitting ? "正在提交" : runningGenerations.length ? `继续调用 · ${runningGenerations.length} 项制作中` : references.length ? "调用图像编辑模型" : "调用图像生成模型"}</b><CreditCost action="model.image.generate" details={{ model, n, size: autoImageSize ? "" : normalizedSize || size }}/></span><ArrowUp/></button>
-        <small><i className={provider?.hasApiKey ? "connected" : ""}/>{provider?.hasApiKey ? `${provider.name} · ${effectiveProtocol}` : "服务商尚未配置"}</small>
+      <footer className="video-submit-footer image-submit-footer video-generation-submit">
+        <button type="button" className="video-generation-primary" disabled={!prompt.trim() || !model.trim() || submitting} onClick={submit}>{submitting ? <LoaderCircle className="rotating"/> : <Zap/>}<span>{submitting ? "正在创建任务" : "开始生成"}</span></button>
+        <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{prompt.trim() && model.trim() && !submitting && <><span aria-hidden="true">·</span><CreditCost action="model.image.generate" details={{ model, n, size: autoImageSize ? "" : normalizedSize || size }}/></>}</p>
       </footer>
     </aside>
 
