@@ -33,6 +33,10 @@ export function RecordSourceFilter({ value, onChange, currentUser, library = fal
     ...(!library ? [{ value: "all", label: "全部记录" }] : ["upload", "builtin", "unknown"].map((key) => ({ value: key, label: ORIGINS[key].label }))),
     ...(currentUser?.role === "admin" ? [{ value: "internal", label: "流程内部" }] : []),
   ];
+  return <RecordFilterSelect value={value} onChange={onChange} options={options} disabled={disabled} ariaLabel="按生成来源筛选"/>;
+}
+
+export function RecordFilterSelect({ value, onChange, options, disabled = false, ariaLabel, icon: Icon = GitBranch }) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({});
   const triggerRef = useRef(null);
@@ -77,10 +81,10 @@ export function RecordSourceFilter({ value, onChange, currentUser, library = fal
     if (next >= 0) { event.preventDefault(); buttons[next].focus(); }
   };
   return <div className="record-source-filter">
-    <button ref={triggerRef} type="button" className="record-source-trigger" aria-label={`按生成来源筛选：${options[selectedIndex].label}`} aria-haspopup="listbox" aria-expanded={open && !disabled} aria-controls={open && !disabled ? menuId : undefined} disabled={disabled} onClick={() => setOpen(!open)} onKeyDown={(event) => { if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); setOpen(true); } }}>
-      <GitBranch aria-hidden="true"/><span>{options[selectedIndex].label}</span><ChevronDown aria-hidden="true"/>
+    <button ref={triggerRef} type="button" className="record-source-trigger" aria-label={`${ariaLabel}：${options[selectedIndex].label}`} title={options[selectedIndex].label} aria-haspopup="listbox" aria-expanded={open && !disabled} aria-controls={open && !disabled ? menuId : undefined} disabled={disabled} onClick={() => setOpen(!open)} onKeyDown={(event) => { if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); setOpen(true); } }}>
+      <Icon aria-hidden="true"/><span>{options[selectedIndex].label}</span><ChevronDown aria-hidden="true"/>
     </button>
-    {open && !disabled && createPortal(<div ref={menuRef} id={menuId} className="record-source-menu" role="listbox" aria-label="按生成来源筛选" style={position} onKeyDown={onMenuKeyDown}>
+    {open && !disabled && createPortal(<div ref={menuRef} id={menuId} className="record-source-menu" role="listbox" aria-label={ariaLabel} style={position} onKeyDown={onMenuKeyDown}>
       {options.map((item) => <button type="button" role="option" tabIndex={-1} aria-selected={value === item.value} key={item.value} onClick={() => { onChange(item.value); close(true); }}><span>{item.label}</span><span className="record-source-check">{value === item.value && <Check aria-hidden="true"/>}</span></button>)}
     </div>, document.body)}
   </div>;

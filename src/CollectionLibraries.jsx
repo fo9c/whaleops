@@ -27,8 +27,7 @@ import {
 import { apiRequest, apiUrl, fetchAuthenticatedMedia } from "./api.js";
 import { useMediaUrl } from "./AssetLibrary.jsx";
 import { CreditCost } from "./credit-preview.jsx";
-import "./character-library-surface.css";
-import { RecordSourceBadge, RecordSourceFilter, matchesRecordSource } from "./RecordSource.jsx";
+import { RecordFilterSelect, RecordSourceBadge, RecordSourceFilter, matchesRecordSource } from "./RecordSource.jsx";
 import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
 import { requireNavigableRecord, useRecordNavigation } from "./useRecordNavigation.js";
 
@@ -108,6 +107,7 @@ function TypeSelect({ value, onChange, options, placeholder = "请选择", disab
       document.removeEventListener("keydown", closeOnEscape);
     };
   }, [open]);
+  if (ariaLabel === "筛选角色类型") return <RecordFilterSelect value={value} onChange={onChange} options={options} disabled={disabled} ariaLabel={ariaLabel} icon={Tag}/>;
 
   return <div className={`type-select ${open ? "is-open" : ""}`} ref={rootRef}>
     <button type="button" className="type-select-trigger" aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} disabled={disabled} onClick={() => setOpen((current) => !current)}>
