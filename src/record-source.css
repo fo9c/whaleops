@@ -1,9 +1,20 @@
-.record-source-filter { position: relative; display: flex; flex: 0 0 auto; align-items: center; min-height: 34px; max-width: 100%; gap: 7px; padding: 0 9px; border: 1px solid #dce2ef; border-radius: 8px; background: #f7f9fd; color: #405d9f; }
-.record-source-filter > svg { flex: 0 0 15px; width: 15px; height: 15px; pointer-events: none; }
-.record-source-filter > svg:last-child { width: 13px; height: 13px; flex-basis: 13px; }
-.record-source-filter > select { min-width: 0; width: auto; height: 32px; margin: 0; padding: 0 18px 0 0; margin-right: -20px; appearance: none; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
-.record-source-filter:focus-within { outline: 2px solid #4967bf; outline-offset: 2px; }
-.record-source-filter:has(select:disabled) { opacity: .5; }
+.record-source-filter { position: relative; flex: 0 1 170px; width: 170px; min-width: 0; max-width: 100%; }
+.app-shell .record-source-filter > .record-source-trigger { display: flex; align-items: center; justify-content: flex-start; gap: 7px; box-sizing: border-box; width: 100%; height: 34px; min-height: 34px; margin: 0; padding: 0 10px; border: 1px solid #dce2ef; border-radius: 8px; background: #f7f9fd; color: #405d9f; font: 500 12px/1.4 inherit; font-family: inherit; font-size: 12px; font-weight: 500; line-height: 1.4; box-shadow: none; transform: none; cursor: pointer; transition: background .15s, border-color .15s; }
+.app-shell .record-source-trigger > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font: inherit; color: inherit; }
+.app-shell .record-source-trigger > svg { flex: 0 0 15px; width: 15px; height: 15px; }
+.app-shell .record-source-trigger > svg:last-child { flex-basis: 13px; width: 13px; height: 13px; }
+.app-shell .record-source-filter > .record-source-trigger:hover:not(:disabled), .app-shell .record-source-filter > .record-source-trigger[aria-expanded="true"] { border-color: #afbfdf; background: #edf2fc; transform: none; box-shadow: none; }
+.app-shell .record-source-filter > .record-source-trigger:focus-visible { outline: 2px solid #4967bf; outline-offset: 2px; }
+.app-shell .record-source-filter > .record-source-trigger:disabled { opacity: .5; cursor: not-allowed; }
+.record-source-menu { position: fixed; z-index: 10000; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; padding: 5px; border: 1px solid #dce2ed; border-radius: 10px; background: #fff; box-shadow: 0 8px 28px #22335924; animation: record-source-appear .14s ease-out; }
+.record-source-menu > button[role="option"] { display: grid; grid-template-columns: minmax(0, 1fr) 18px; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; min-height: 38px; margin: 0; padding: 9px 16px 9px 11px; border: 0; border-radius: 6px; background: transparent; color: #526078; font-family: inherit; font-size: 12px; font-weight: 500; line-height: 18px; text-align: left; cursor: pointer; transform: none; box-shadow: none; }
+.record-source-menu > button[role="option"] > span { font: inherit; color: inherit; }
+.record-source-menu > button[role="option"]:hover, .record-source-menu > button[role="option"]:focus-visible { background: #f0f4fb; outline: none; transform: none; }
+.record-source-menu > button[aria-selected="true"] { color: #405d9f; background: #edf2fc; }
+.record-source-menu .record-source-check { display: grid; place-items: center; width: 18px; height: 18px; }
+.record-source-check > svg { width: 16px; height: 16px; }
+@keyframes record-source-appear { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .record-source-menu { animation: none; } }
 .app-shell .record-source-badge { display: inline-flex; align-items: center; align-self: flex-start; gap: 4px; max-width: 100%; min-height: 22px; margin: 4px 0 0; padding: 2px 6px; border: 1px solid #e3e7ed; border-radius: 5px; background: #f6f8fa; color: #687385; font-size: 11px; font-weight: 500; line-height: 16px; text-align: left; }
 .app-shell .record-source-badge > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: inherit; font: inherit; }
 .app-shell .record-source-badge > svg { width: 12px; height: 12px; flex: 0 0 12px; }
@@ -16,4 +27,3 @@
 .record-source-detail { padding: 0 16px 10px; }
 .record-library-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .app-shell .developer-playground .text-history-strip > div > button { height: auto; min-height: 76px; }
-@media (max-width: 600px) { .record-source-filter { min-height: 32px; } .record-source-filter > select { height: 30px; } }

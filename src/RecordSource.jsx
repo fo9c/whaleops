@@ -1,4 +1,6 @@
-import { ChevronDown, GitBranch, Upload, Sparkles, CircleHelp, Library, ArrowUpRight } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Check, ChevronDown, GitBranch, Upload, Sparkles, CircleHelp, Library, ArrowUpRight } from "lucide-react";
 import "./record-source.css";
 
 const ORIGINS = {
@@ -24,17 +26,63 @@ export function matchesRecordSource(record, scope) {
 }
 
 export function RecordSourceFilter({ value, onChange, currentUser, library = false, disabled = false }) {
+  const options = [
+    ...(library ? [{ value: "all", label: "全部来源" }] : []),
+    { value: "direct", label: library ? "独立生成" : "本功能生成" },
+    { value: "workflow", label: "复合功能生成" },
+    ...(!library ? [{ value: "all", label: "全部记录" }] : ["upload", "builtin", "unknown"].map((key) => ({ value: key, label: ORIGINS[key].label }))),
+    ...(currentUser?.role === "admin" ? [{ value: "internal", label: "流程内部" }] : []),
+  ];
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState({});
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+  const menuId = useId();
+  const selectedIndex = Math.max(0, options.findIndex((item) => item.value === value));
+  const close = (restoreFocus = false) => {
+    setOpen(false);
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
+  };
+  useLayoutEffect(() => {
+    if (!open || disabled) return;
+    const place = () => {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const width = Math.min(208, window.innerWidth - 16);
+      const below = window.innerHeight - rect.bottom - 14;
+      const above = rect.top - 14;
+      const upwards = below < Math.min(options.length * 38 + 12, 280) && above > below;
+      setPosition({ width, left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), maxHeight: Math.max(40, upwards ? above : below), ...(upwards ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }) });
+    };
+    place();
+    menuRef.current?.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+    const outside = (event) => {
+      if (!triggerRef.current?.contains(event.target) && !menuRef.current?.contains(event.target)) close();
+    };
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open, disabled, options.length]);
+  const onMenuKeyDown = (event) => {
+    if (event.key === "Escape") { event.preventDefault(); close(true); }
+    if (event.key === "Tab") { close(true); return; }
+    const buttons = [...menuRef.current.querySelectorAll('[role="option"]')];
+    const index = buttons.indexOf(document.activeElement);
+    const next = event.key === "ArrowDown" ? (index + 1) % buttons.length : event.key === "ArrowUp" ? (index - 1 + buttons.length) % buttons.length : event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : -1;
+    if (next >= 0) { event.preventDefault(); buttons[next].focus(); }
+  };
   return <div className="record-source-filter">
-    <GitBranch aria-hidden="true"/>
-    <select value={value} onChange={(event) => onChange(event.target.value)} aria-label="按生成来源筛选" disabled={disabled}>
-      {library && <option value="all">全部来源</option>}
-      <option value="direct">{library ? "独立生成" : "本功能生成"}</option>
-      <option value="workflow">复合功能生成</option>
-      {!library && <option value="all">全部记录</option>}
-      {library && <><option value="upload">本地上传</option><option value="builtin">系统内置</option><option value="unknown">历史来源待确认</option></>}
-      {currentUser?.role === "admin" && <option value="internal">流程内部</option>}
-    </select>
-    <ChevronDown aria-hidden="true"/>
+    <button ref={triggerRef} type="button" className="record-source-trigger" aria-label={`按生成来源筛选：${options[selectedIndex].label}`} aria-haspopup="listbox" aria-expanded={open && !disabled} aria-controls={open && !disabled ? menuId : undefined} disabled={disabled} onClick={() => setOpen(!open)} onKeyDown={(event) => { if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); setOpen(true); } }}>
+      <GitBranch aria-hidden="true"/><span>{options[selectedIndex].label}</span><ChevronDown aria-hidden="true"/>
+    </button>
+    {open && !disabled && createPortal(<div ref={menuRef} id={menuId} className="record-source-menu" role="listbox" aria-label="按生成来源筛选" style={position} onKeyDown={onMenuKeyDown}>
+      {options.map((item) => <button type="button" role="option" tabIndex={-1} aria-selected={value === item.value} key={item.value} onClick={() => { onChange(item.value); close(true); }}><span>{item.label}</span><span className="record-source-check">{value === item.value && <Check aria-hidden="true"/>}</span></button>)}
+    </div>, document.body)}
   </div>;
 }
 
