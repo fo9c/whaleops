@@ -5,7 +5,7 @@ const DEFAULT_RULES = [
   { ruleKey: "model.text.generate", basePoints: 0.1, models: {}, modelOverrides: {} },
   { ruleKey: "model.audio.transcribe", basePoints: 0.1, perMinutePoints: 0.1, models: {}, modelOverrides: {} },
   { ruleKey: "model.audio.realtime.start", basePoints: 0.1, perMinutePoints: 0.1, models: {}, modelOverrides: {} },
-  { ruleKey: "model.image.generate", basePoints: 1, qualityMultipliers: { "1K": 1, "2K": 2, auto: 1 }, models: {}, modelOverrides: {} },
+  { ruleKey: "model.image.generate", basePoints: 1, qualityMultipliers: { "1K": 1, "2K": 2, auto: 1 }, models: {}, modelOverrides: { "qwen-image-3.0": { basePoints: 4, qualityMultipliers: { "1K": 1, "2K": 1, auto: 1 } } } },
   { ruleKey: "model.image.decompose", perProviderCallPoints: 0.5, models: {}, modelOverrides: {} },
   { ruleKey: "model.video.generate", perSecondPoints: 5, qualityMultipliers: { "480P": 1, "720P": 2, "1080P": 3, auto: 2 }, models: {}, modelOverrides: { "wan3.0-video-prime": { perSecondPoints: 7.5 } } },
 ];

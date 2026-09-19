@@ -157,6 +157,9 @@ test("模型计价按数量、画质和时长换算为微积分", async () => {
   assert.equal(calculateCreditCost("model.image.generate", { n: 2, size: "2048x2048" }).points, 4);
   assert.match(calculateCreditCost("model.image.generate", { n: 1, size: "1024x1024" }).explanation, /1K/);
   assert.equal(calculateCreditCost("model.image.decompose", { estimatedProviderCalls: 4 }).points, 2);
+  assert.equal(calculateCreditCost("model.image.generate", { model: "qwen-image-3.0", n: 1, size: "2048x2048" }).points, 4);
+  assert.equal(calculateCreditCost("model.image.generate", { model: "qwen-image-3.0", n: 2, size: "1024x1024" }).points, 8);
+  assert.equal(calculateCreditCost("model.image.generate", { model: "qwen-image-3.0", n: 1, size: "" }).points, 4);
   assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 10, resolution: "480P" }).points, 50);
   assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 10, resolution: "720P" }).points, 100);
   assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 10, resolution: "1080P" }).points, 150);

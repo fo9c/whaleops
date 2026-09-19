@@ -298,10 +298,10 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [mask, setMask] = useState(null);
   const [model, setModel] = useState("qwen-image-3.0");
-  const [size, setSize] = useState("auto");
+  const [size, setSize] = useState("2048*2048");
   const [n, setN] = useState("1");
-  const [aspectPreset, setAspectPreset] = useState("auto");
-  const [resolutionPreset, setResolutionPreset] = useState("custom");
+  const [aspectPreset, setAspectPreset] = useState("1:1");
+  const [resolutionPreset, setResolutionPreset] = useState("fine");
   const [promptExtend, setPromptExtend] = useState(true);
   const [watermark, setWatermark] = useState(false);
   const [seed, setSeed] = useState("");

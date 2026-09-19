@@ -12,7 +12,14 @@ const DEFAULT_CREDIT_PRICING_RULES = {
   "model.text.generate": { basePoints: 0.1, description: "文本模型调用基准", models: {} },
   "model.audio.transcribe": { basePoints: 0.1, perMinutePoints: 0.1, description: "音频/视频转写，按分钟计费并设最低值", models: {} },
   "model.audio.realtime.start": { basePoints: 0.1, perMinutePoints: 0.1, description: "实时听写，结束时长按分钟计费", models: {} },
-  "model.image.generate": { basePoints: 1, qualityMultipliers: { "1K": 1, "2K": 2, auto: 1 }, description: "图像生成，按输出张数与画质档位计费", models: {} },
+  "model.image.generate": {
+    basePoints: 1,
+    qualityMultipliers: { "1K": 1, "2K": 2, auto: 1 },
+    description: "图像生成，按输出张数、模型与画质档位计费",
+    models: {
+      "qwen-image-3.0": { basePoints: 4, qualityMultipliers: { "1K": 1, "2K": 1, auto: 1 } },
+    },
+  },
   "model.image.decompose": { perProviderCallPoints: 0.5, description: "图像提示词拆解，每次视觉模型调用计费", models: {} },
   "model.video.generate": {
     perSecondPoints: 5,
