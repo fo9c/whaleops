@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { initializeRecordVisibility } from "./record-visibility-store.mjs";
+import { createRecordLifecycleStore, liveRecordPredicate } from "./record-lifecycle-store.mjs";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dataDirectory = process.env.YINGYAN_DATA_DIR || path.join(projectRoot, ".data");
@@ -472,6 +473,7 @@ database.exec(`
 `);
 
 initializeRecordVisibility(database);
+export const recordLifecycle = createRecordLifecycleStore({ database, dataDirectory });
 
 const modelRunColumns = database.prepare("PRAGMA table_info(model_runs)").all();
 if (!modelRunColumns.some((column) => column.name === "request_json")) {
@@ -1699,14 +1701,18 @@ if (!providerRow() && providerSeedPath && fs.existsSync(providerSeedPath)) {
   }
 }
 
-function historyVisibilityPredicate(typeSql, idSql, includeInternal, recordVisibility) {
+function historyVisibilityPredicate(typeSql, idSql, includeInternal, recordVisibility, sourceScope = "all") {
   const internal = `EXISTS (SELECT 1 FROM record_visibility v WHERE v.record_type = ${typeSql} AND v.record_id = ${idSql} AND v.visibility = 'internal')`;
+  const origin = `COALESCE((SELECT origin_type FROM record_visibility v WHERE v.record_type = ${typeSql} AND v.record_id = ${idSql}), 'unknown')`;
+  if (sourceScope === "internal") return includeInternal ? internal : "0";
+  if (sourceScope === "workflow") return `(${origin} = 'workflow' AND NOT ${internal})`;
+  const source = ["direct", "upload", "builtin", "unknown"].includes(sourceScope) ? ` AND ${origin} = '${sourceScope}'` : "";
   if (recordVisibility === "internal") return includeInternal ? internal : "0";
-  if (!includeInternal || recordVisibility === "workspace") return `NOT ${internal}`;
-  return "1";
+  if (!includeInternal || recordVisibility === "workspace") return `(NOT ${internal}${source})`;
+  return `(1${source})`;
 }
 
-export function listConversations(ownerUserId = null, { includeInternal = true, recordVisibility = "all" } = {}) {
+export function listConversations(ownerUserId = null, { includeInternal = true, recordVisibility = "all", sourceScope = "all" } = {}) {
   const statement = database.prepare(`
     SELECT c.id, c.title, c.model, c.owner_user_id AS ownerUserId,
            c.created_at AS createdAt, c.updated_at AS updatedAt,
@@ -1714,7 +1720,8 @@ export function listConversations(ownerUserId = null, { includeInternal = true, 
     FROM conversations c
     LEFT JOIN messages m ON m.conversation_id = c.id
     WHERE (? IS NULL OR c.owner_user_id = ?)
-      AND ${historyVisibilityPredicate("'conversation'", "c.id", includeInternal, recordVisibility)}
+      AND ${liveRecordPredicate("'conversation'", "c.id")}
+      AND ${historyVisibilityPredicate("'conversation'", "c.id", includeInternal, recordVisibility, sourceScope)}
     GROUP BY c.id
     ORDER BY c.updated_at DESC
     LIMIT 50
@@ -1753,6 +1760,7 @@ export function getConversation(id) {
 
 export function saveExchange({ conversationId, title, model, systemPrompt = "", prompt, attachments, answer, request = null, parameters = {}, response = null, usage = null, latencyMs = null, requestId = null, ownerUserId = null }) {
   const id = conversationId || crypto.randomUUID();
+  if (recordLifecycle.isDeleted("conversation", id)) throw Object.assign(new Error("文字记录已删除，请创建新对话"), { statusCode: 410, code: "RECORD_DELETED" });
   const now = new Date().toISOString();
   const exists = database.prepare("SELECT id, owner_user_id AS ownerUserId FROM conversations WHERE id = ?").get(id);
 
@@ -1793,8 +1801,9 @@ export function saveExchange({ conversationId, title, model, systemPrompt = "", 
   return getConversation(id);
 }
 
-export function deleteConversation(id) {
-  return database.prepare("DELETE FROM conversations WHERE id = ?").run(id).changes > 0;
+export function deleteConversation(id, options = {}) {
+  if (!getConversation(id)) return false;
+  return recordLifecycle.remove("conversation", id, options).deleted;
 }
 
 function parseJson(value, fallback) {
@@ -1826,6 +1835,7 @@ export function listCollectorRecords(ownerUserId, limit = 50) {
     SELECT ${COLLECTOR_RECORD_COLUMNS}
     FROM collector_records
     WHERE (? IS NULL OR owner_user_id = ?)
+      AND ${liveRecordPredicate("'collector_record'", "id")}
     ORDER BY updated_at DESC
     LIMIT ?
   `).all(ownerUserId, ownerUserId, safeLimit).map(mapCollectorRecord);
@@ -1864,12 +1874,9 @@ export function collectorAssetReferenceCount(assetId, ownerUserId = null) {
   `).get(normalizedId).count;
 }
 
-export function deleteCollectorRecord(id, ownerUserId) {
-  const result = database.prepare(`
-    DELETE FROM collector_records
-    WHERE id = ? AND owner_user_id = ?
-  `).run(id, ownerUserId);
-  return { deleted: result.changes > 0 };
+export function deleteCollectorRecord(id, ownerUserId, options = {}) {
+  if (!getCollectorRecord(id, ownerUserId)) return { deleted: false };
+  return recordLifecycle.remove("collector_record", id, options);
 }
 
 export function saveCollectorRecord({
@@ -1885,6 +1892,9 @@ export function saveCollectorRecord({
     FROM collector_records
     WHERE owner_user_id = ? AND platform = ? AND content_id = ?
   `).get(ownerUserId, platform, contentId);
+  if (existing && recordLifecycle.isDeleted("collector_record", existing.id)) {
+    throw Object.assign(new Error("该采集记录已删除，已归档内容不会被重新采集覆盖"), { statusCode: 410, code: "RECORD_DELETED" });
+  }
   const id = existing?.id || crypto.randomUUID();
   const now = new Date().toISOString();
   database.prepare(`
@@ -2106,6 +2116,7 @@ export function listVideoBreakdownRecords(ownerUserId, limit = 50) {
     SELECT ${BREAKDOWN_COLUMNS}
     FROM video_breakdown_records
     WHERE (? IS NULL OR owner_user_id = ?)
+      AND ${liveRecordPredicate("'video_breakdown_record'", "id")}
     ORDER BY updated_at DESC
     LIMIT ?
   `).all(ownerUserId, ownerUserId, safeLimit).map(mapBreakdownRecord);
@@ -2186,6 +2197,10 @@ export function saveVideoBreakdownRecord(input = {}) {
     WHERE owner_user_id = ? AND stable_key = ?
   `).get(ownerUserId, normalizedKey);
   let existing = selectExisting();
+  if (existing && recordLifecycle.isDeleted("video_breakdown_record", existing.id)) {
+    normalizedKey = `${normalizedKey.slice(0, 420)}:revision:${id}`;
+    existing = selectExisting();
+  }
   // A partial update from an older client may carry only the durable id.  Use
   // that id to recover the stable key before upserting; otherwise the omitted
   // source metadata would accidentally create a new `:0` record.
@@ -2298,17 +2313,13 @@ export function saveVideoBreakdownRecord(input = {}) {
   return getVideoBreakdownRecord(recordId, ownerUserId);
 }
 
-export function deleteVideoBreakdownRecord(id, ownerUserId) {
+export function deleteVideoBreakdownRecord(id, ownerUserId, options = {}) {
   if (!ownerUserId) return null;
   const record = getVideoBreakdownRecord(id, ownerUserId);
   if (!record) return null;
-  database.exec("BEGIN IMMEDIATE");
-  try {
-    const deleted = database.prepare("DELETE FROM video_breakdown_records WHERE id = ? AND owner_user_id = ?").run(id, record.ownerUserId).changes > 0;
-    if (deleted) database.prepare("INSERT OR IGNORE INTO deleted_video_breakdown_records (id, owner_user_id, deleted_at) VALUES (?, ?, ?)").run(id, record.ownerUserId, new Date().toISOString());
-    database.exec("COMMIT");
-    return { deleted, record };
-  } catch (error) { database.exec("ROLLBACK"); throw error; }
+  const result = recordLifecycle.remove("video_breakdown_record", id, options);
+  database.prepare("INSERT OR IGNORE INTO deleted_video_breakdown_records (id, owner_user_id, deleted_at) VALUES (?, ?, ?)").run(id, record.ownerUserId, new Date().toISOString());
+  return { ...result, record };
 }
 
 function sanitizeLongVideoValue(value, depth = 0) {
@@ -2360,6 +2371,7 @@ export function listLongVideoProjects(ownerUserId, limit = 50) {
     SELECT ${LONG_VIDEO_COLUMNS}
     FROM long_video_projects
     WHERE (? IS NULL OR owner_user_id = ?)
+      AND ${liveRecordPredicate("'long_video_project'", "id")}
     ORDER BY updated_at DESC
     LIMIT ?
   `).all(ownerUserId, ownerUserId, safeLimit).map(publicLongVideoProject);
@@ -2383,8 +2395,10 @@ export function createLongVideoProject({ id = crypto.randomUUID(), ownerUserId, 
 }
 
 export function updateLongVideoProject(id, ownerUserId, record = {}) {
+  if (recordLifecycle.isDeleted("long_video_project", id)) throw Object.assign(new Error("制作记录已删除，请重新创建"), { statusCode: 410, code: "RECORD_DELETED" });
   const current = database.prepare("SELECT id FROM long_video_projects WHERE id = ? AND owner_user_id = ?").get(id, ownerUserId);
   if (!current) return null;
+  recordLifecycle.remember();
   database.prepare(`
     UPDATE long_video_projects SET record_json = ?, updated_at = ?
     WHERE id = ? AND owner_user_id = ?
@@ -2392,21 +2406,10 @@ export function updateLongVideoProject(id, ownerUserId, record = {}) {
   return getLongVideoProject(id, ownerUserId);
 }
 
-export function deleteLongVideoProject(id, ownerUserId) {
+export function deleteLongVideoProject(id, ownerUserId, options = {}) {
   const project = getLongVideoProject(id, ownerUserId);
   if (!project) return null;
-  const files = [project.source, ...(Array.isArray(project.materials) ? project.materials : [])]
-    .map((item) => item?.localFile)
-    .filter(Boolean);
-  const deleted = database.prepare("DELETE FROM long_video_projects WHERE id = ? AND owner_user_id = ?").run(id, ownerUserId).changes > 0;
-  if (deleted) {
-    for (const file of files) {
-      try { fs.rmSync(path.join(longVideoDirectory, path.basename(file)), { force: true }); } catch (error) {
-        console.warn(`[long-video] local file cleanup: ${error.message}`);
-      }
-    }
-  }
-  return { deleted, project };
+  return { ...recordLifecycle.remove("long_video_project", id, options), project };
 }
 
 const KNOWLEDGE_COLUMNS = `
@@ -2580,7 +2583,7 @@ function mapImageRun(row) {
   };
 }
 
-export function listImageRuns(ownerUserId = null, { includeInternal = true, recordVisibility = "all" } = {}) {
+export function listImageRuns(ownerUserId = null, { includeInternal = true, recordVisibility = "all", sourceScope = "all" } = {}) {
   const statement = database.prepare(`
     SELECT id, prompt, model, mode, protocol, owner_user_id AS ownerUserId,
            result_images_json AS resultImagesJson,
@@ -2590,7 +2593,8 @@ export function listImageRuns(ownerUserId = null, { includeInternal = true, reco
            created_at AS createdAt
     FROM image_runs
     WHERE (? IS NULL OR owner_user_id = ?)
-      AND ${historyVisibilityPredicate("'image_run'", "image_runs.id", includeInternal, recordVisibility)}
+      AND ${liveRecordPredicate("'image_run'", "image_runs.id")}
+      AND ${historyVisibilityPredicate("'image_run'", "image_runs.id", includeInternal, recordVisibility, sourceScope)}
     ORDER BY created_at DESC
     LIMIT 50
   `);
@@ -2676,21 +2680,9 @@ export function saveImageRun({
   return run;
 }
 
-export function deleteImageRun(id) {
+export function deleteImageRun(id, options = {}) {
   const run = getImageRun(id);
-  const deleted = database.prepare("DELETE FROM image_runs WHERE id = ?").run(id).changes > 0;
-  if (deleted) {
-    for (const reference of run?.inputImages || []) {
-      if (!reference.localFile) continue;
-      const filePath = path.join(referencesDirectory, path.basename(reference.localFile));
-      try {
-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-      } catch (error) {
-        console.warn(`[reference] local file cleanup: ${error.message}`);
-      }
-    }
-  }
-  return deleted;
+  return run ? recordLifecycle.remove("image_run", id, options).deleted : false;
 }
 
 
@@ -2759,12 +2751,13 @@ const AUDIO_TRANSCRIPTION_RUN_COLUMNS = `
   created_at AS createdAt, updated_at AS updatedAt
 `;
 
-export function listAudioTranscriptionRuns(ownerUserId = null, { includeInternal = true, recordVisibility = "all" } = {}) {
+export function listAudioTranscriptionRuns(ownerUserId = null, { includeInternal = true, recordVisibility = "all", sourceScope = "all" } = {}) {
   const statement = database.prepare(`
     SELECT ${AUDIO_TRANSCRIPTION_RUN_COLUMNS}
     FROM audio_transcription_runs
     WHERE (? IS NULL OR owner_user_id = ?)
-      AND ${historyVisibilityPredicate("'audio_transcription_run'", "audio_transcription_runs.id", includeInternal, recordVisibility)}
+      AND ${liveRecordPredicate("'audio_transcription_run'", "audio_transcription_runs.id")}
+      AND ${historyVisibilityPredicate("'audio_transcription_run'", "audio_transcription_runs.id", includeInternal, recordVisibility, sourceScope)}
     ORDER BY created_at DESC
     LIMIT 50
   `);
@@ -2825,6 +2818,7 @@ export function saveAudioTranscriptionRun({
 }
 
 export function updateAudioTranscriptionRun(id, updates = {}) {
+  if (recordLifecycle.isDeleted("audio_transcription_run", id)) throw Object.assign(new Error("转写记录已删除"), { statusCode: 410, code: "RECORD_DELETED" });
   const current = getAudioTranscriptionRun(id);
   if (!current) return null;
   const next = { ...current, ...updates, updatedAt: new Date().toISOString() };
@@ -2845,23 +2839,11 @@ export function updateAudioTranscriptionRun(id, updates = {}) {
   return getAudioTranscriptionRun(id);
 }
 
-export function deleteAudioTranscriptionRun(id) {
+export function deleteAudioTranscriptionRun(id, options = {}) {
   const run = getAudioTranscriptionRun(id);
   if (!run) return null;
-  database.prepare("DELETE FROM audio_transcription_runs WHERE id = ?").run(id);
-  let sourceRemoved = false;
-  if (run.sourceLocalFile) {
-    const filePath = path.join(audioInputsDirectory, path.basename(run.sourceLocalFile));
-    try {
-      if (fs.existsSync(filePath)) {
-        fs.rmSync(filePath, { force: true });
-        sourceRemoved = true;
-      }
-    } catch (error) {
-      console.warn(`[audio-input] cleanup: ${error.message}`);
-    }
-  }
-  return { ...run, sourceRemoved };
+  const result = recordLifecycle.remove("audio_transcription_run", id, options);
+  return { ...run, ...result, sourceRemoved: result.localFileRemoved };
 }
 
 const VIDEO_RUN_COLUMNS = `
@@ -2883,12 +2865,13 @@ const VIDEO_RUN_COLUMNS = `
   updated_at AS updatedAt
 `;
 
-export function listVideoRuns(ownerUserId = null, { includeInternal = true, recordVisibility = "all" } = {}) {
+export function listVideoRuns(ownerUserId = null, { includeInternal = true, recordVisibility = "all", sourceScope = "all" } = {}) {
   const statement = database.prepare(`
     SELECT ${VIDEO_RUN_COLUMNS}
     FROM video_runs
     WHERE (? IS NULL OR owner_user_id = ?)
-      AND ${historyVisibilityPredicate("'video_run'", "video_runs.id", includeInternal, recordVisibility)}
+      AND ${liveRecordPredicate("'video_run'", "video_runs.id")}
+      AND ${historyVisibilityPredicate("'video_run'", "video_runs.id", includeInternal, recordVisibility, sourceScope)}
     ORDER BY created_at DESC
     LIMIT 50
   `);
@@ -2973,6 +2956,7 @@ export function updateVideoRun(id, {
   errorCode = null,
   errorMessage = null,
 }) {
+  if (recordLifecycle.isDeleted("video_run", id)) throw Object.assign(new Error("视频调用记录已删除"), { statusCode: 410, code: "RECORD_DELETED" });
   database.prepare(`
     UPDATE video_runs SET
       task_status = ?, response_json = ?, video_url = ?, usage_json = ?,
@@ -2996,18 +2980,9 @@ export function updateVideoRun(id, {
   return run;
 }
 
-export function deleteVideoRun(id) {
+export function deleteVideoRun(id, options = {}) {
   const run = getVideoRun(id);
-  const deleted = database.prepare("DELETE FROM video_runs WHERE id = ?").run(id).changes > 0;
-  if (deleted) {
-    for (const input of run?.inputMedia || []) {
-      if (!input.localFile) continue;
-      try { fs.rmSync(path.join(videoInputsDirectory, path.basename(input.localFile)), { force: true }); } catch (error) {
-        console.warn(`[video-input] local file cleanup: ${error.message}`);
-      }
-    }
-  }
-  return deleted;
+  return run ? recordLifecycle.remove("video_run", id, options).deleted : false;
 }
 
 function mapDigitalHumanRecord(row) {
@@ -3035,6 +3010,7 @@ export function listDigitalHumanRecords(ownerUserId) {
     SELECT ${DIGITAL_HUMAN_RECORD_COLUMNS}
     FROM digital_human_records
     WHERE (? IS NULL OR owner_user_id = ?)
+      AND ${liveRecordPredicate("'digital_human_record'", "digital_human_records.id")}
     ORDER BY updated_at DESC
   `).all(ownerUserId, ownerUserId).map(mapDigitalHumanRecord);
 }
@@ -3058,6 +3034,7 @@ export function createDigitalHumanRecord({ id, ownerUserId, record }) {
 }
 
 export function updateDigitalHumanRecord(id, record) {
+  if (recordLifecycle.isDeleted("digital_human_record", id)) throw Object.assign(new Error("口播记录已删除，请重新创建"), { statusCode: 410, code: "RECORD_DELETED" });
   database.prepare(`
     UPDATE digital_human_records
     SET record_json = ?, updated_at = ?
@@ -3067,6 +3044,8 @@ export function updateDigitalHumanRecord(id, record) {
 }
 
 export function setDigitalHumanAvatar(id, { localFile, mimeType, byteSize }) {
+  if (recordLifecycle.isDeleted("digital_human_record", id)) throw Object.assign(new Error("口播记录已删除"), { statusCode: 410, code: "RECORD_DELETED" });
+  recordLifecycle.remember();
   const current = getDigitalHumanRecord(id);
   if (!current) return null;
   if (current.avatarLocalFile && current.avatarLocalFile !== localFile) {
@@ -3080,19 +3059,11 @@ export function setDigitalHumanAvatar(id, { localFile, mimeType, byteSize }) {
   return getDigitalHumanRecord(id);
 }
 
-export function deleteDigitalHumanRecord(id) {
+export function deleteDigitalHumanRecord(id, options = {}) {
   const record = getDigitalHumanRecord(id);
-  const deleted = database.prepare("DELETE FROM digital_human_records WHERE id = ?").run(id).changes > 0;
-  let avatarRemoved = false;
-  if (deleted && record?.avatarLocalFile) {
-    try {
-      fs.rmSync(path.join(digitalHumanDirectory, path.basename(record.avatarLocalFile)), { force: true });
-      avatarRemoved = true;
-    } catch (error) {
-      console.warn(`[digital-human] avatar cleanup: ${error.message}`);
-    }
-  }
-  return { deleted, avatarRemoved, record };
+  if (!record) return { deleted: false, avatarRemoved: false, record };
+  const result = recordLifecycle.remove("digital_human_record", id, options);
+  return { ...result, avatarRemoved: result.localFileRemoved, record };
 }
 
 function mapAsset(row) {
@@ -3113,6 +3084,8 @@ function assetColumns() {
 
 function insertAsset({ kind, sourceRunId, sourceIndex = 0, title = "", prompt = "", model = "", mediaUrl, metadata = {}, createdAt, ownerUserId = null }) {
   if (!mediaUrl) return null;
+  const archived = getAssetBySource(kind, sourceRunId, sourceIndex);
+  if (archived && (recordLifecycle.isDeleted("asset", archived.id) || recordLifecycle.isDeleted(`${kind}_run`, sourceRunId))) return archived;
   const deleted = database.prepare(`
     SELECT 1 FROM deleted_assets
     WHERE kind = ? AND source_run_id = ? AND source_index = ?
@@ -3218,9 +3191,10 @@ export function listAssets(kind = "all", ownerUserId = null, {
   limit = 300,
   includeInternal = true,
   recordVisibility = "all",
+  sourceScope = "all",
 } = {}) {
   const filtered = kind === "image" || kind === "video";
-  const filters = [];
+  const filters = [liveRecordPredicate("'asset'", "assets.id")];
   const values = [];
   if (filtered) {
     filters.push("kind = ?");
@@ -3230,7 +3204,7 @@ export function listAssets(kind = "all", ownerUserId = null, {
     filters.push("owner_user_id = ?");
     values.push(ownerUserId);
   }
-  filters.push(historyVisibilityPredicate("assets.kind || '_run'", "assets.source_run_id", includeInternal, recordVisibility));
+  filters.push(historyVisibilityPredicate("assets.kind || '_run'", "assets.source_run_id", includeInternal, recordVisibility, sourceScope));
   const keyword = typeof q === "string" ? q.trim().slice(0, 120) : "";
   if (keyword) {
     filters.push("(title LIKE ? OR prompt LIKE ? OR model LIKE ?)");
@@ -3285,37 +3259,10 @@ export function markAssetLocal(id, { localFile, mimeType, byteSize }) {
   return getAsset(id);
 }
 
-export function deleteAsset(id) {
+export function deleteAsset(id, options = {}) {
   const asset = getAsset(id);
   if (!asset) return null;
-  database.exec("BEGIN IMMEDIATE");
-  try {
-    database.prepare(`
-      INSERT INTO deleted_assets (kind, source_run_id, source_index, deleted_at)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(kind, source_run_id, source_index) DO UPDATE SET
-        deleted_at = excluded.deleted_at
-    `).run(asset.kind, asset.sourceRunId, asset.sourceIndex, new Date().toISOString());
-    database.prepare("DELETE FROM assets WHERE id = ?").run(id);
-    database.exec("COMMIT");
-  } catch (error) {
-    database.exec("ROLLBACK");
-    throw error;
-  }
-
-  let localFileRemoved = false;
-  if (asset.localFile) {
-    const filePath = path.join(assetsDirectory, path.basename(asset.localFile));
-    try {
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-        localFileRemoved = true;
-      }
-    } catch (error) {
-      console.warn(`[asset] local file cleanup: ${error.message}`);
-    }
-  }
-  return { ...asset, localFileRemoved };
+  return { ...asset, ...recordLifecycle.remove("asset", id, options) };
 }
 
 function normalizeLibraryTags(value) {
@@ -3369,13 +3316,14 @@ export function getMaterialBySource(ownerUserId, sourceAssetId) {
 export function listMaterials({
   kind = "all",
   source = "all",
+  sourceScope = "all",
   ownerUserId = null,
   q = "",
   createdFrom = null,
   createdTo = null,
   limit = 300,
 } = {}) {
-  const filters = [];
+  const filters = [liveRecordPredicate("'material'", "materials.id")];
   const values = [];
   if (kind === "image" || kind === "video") {
     filters.push("kind = ?");
@@ -3385,6 +3333,7 @@ export function listMaterials({
     filters.push("source_type = ?");
     values.push(source === "asset" ? "generated" : source);
   }
+  filters.push(historyVisibilityPredicate("'material'", "materials.id", true, "all", sourceScope));
   if (ownerUserId) {
     filters.push("owner_user_id = ?");
     values.push(ownerUserId);
@@ -3478,6 +3427,7 @@ export function updateMaterial(id, input = {}) {
 }
 
 export function setMaterialMedia(id, { kind, originalName = "", localFile, mimeType, byteSize, metadata = null }) {
+  recordLifecycle.remember();
   const current = getMaterial(id);
   if (!current) return null;
   database.prepare(`
@@ -3499,23 +3449,10 @@ export function setMaterialMedia(id, { kind, originalName = "", localFile, mimeT
   return getMaterial(id);
 }
 
-export function deleteMaterial(id) {
+export function deleteMaterial(id, options = {}) {
   const material = getMaterial(id);
   if (!material) return null;
-  database.prepare("DELETE FROM materials WHERE id = ?").run(id);
-  let localFileRemoved = false;
-  if (material.localFile) {
-    const filePath = path.join(materialsDirectory, path.basename(material.localFile));
-    try {
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-        localFileRemoved = true;
-      }
-    } catch (error) {
-      console.warn(`[material] local file cleanup: ${error.message}`);
-    }
-  }
-  return { ...material, localFileRemoved };
+  return { ...material, ...recordLifecycle.remove("material", id, options) };
 }
 
 function mapCharacter(row) {
@@ -3543,10 +3480,11 @@ export function getCharacter(id) {
   return mapCharacter(database.prepare(`SELECT ${CHARACTER_COLUMNS} FROM characters WHERE id = ?`).get(id));
 }
 
-export function listCharacters({ scope = "all", ownerUserId = null, q = "", category = "", limit = 300 } = {}) {
-  const filters = [];
+export function listCharacters({ scope = "all", ownerUserId = null, q = "", category = "", limit = 300, sourceScope = "all" } = {}) {
+  const filters = [liveRecordPredicate("'character'", "characters.id")];
   const values = [];
   if (scope === "system") filters.push("is_system = 1");
+  filters.push(historyVisibilityPredicate("'character'", "characters.id", true, "all", sourceScope));
   if (scope === "mine") {
     filters.push("is_system = 0 AND owner_user_id = ?");
     values.push(ownerUserId || "");
@@ -3636,6 +3574,7 @@ export function updateCharacter(id, input = {}) {
 }
 
 export function setCharacterMedia(id, { originalName = "", localFile, mimeType, byteSize, metadata = null }) {
+  recordLifecycle.remember();
   const current = getCharacter(id);
   if (!current || current.isSystem) return current;
   database.prepare(`
@@ -3655,23 +3594,10 @@ export function setCharacterMedia(id, { originalName = "", localFile, mimeType, 
   return getCharacter(id);
 }
 
-export function deleteCharacter(id) {
+export function deleteCharacter(id, options = {}) {
   const character = getCharacter(id);
   if (!character || character.isSystem) return null;
-  database.prepare("DELETE FROM characters WHERE id = ?").run(id);
-  let localFileRemoved = false;
-  if (character.localFile) {
-    const filePath = path.join(charactersDirectory, path.basename(character.localFile));
-    try {
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-        localFileRemoved = true;
-      }
-    } catch (error) {
-      console.warn(`[character] local file cleanup: ${error.message}`);
-    }
-  }
-  return { ...character, localFileRemoved };
+  return { ...character, ...recordLifecycle.remove("character", id, options) };
 }
 
 syncStoredAssets();

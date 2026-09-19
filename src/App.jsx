@@ -1,4 +1,6 @@
 import { GlassVideo } from "./GlassVideo.jsx";
+import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
+import { requireNavigableRecord, useRecordNavigation } from "./useRecordNavigation.js";
 import { Component, useEffect, useRef, useState } from "react";
 import {
   AudioLines, BadgeCheck, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
@@ -459,7 +461,7 @@ function ReplacementPresetPopover({ type, value, onChange, sourceDimensions }) {
   </div>;
 }
 
-function VideoReplacementWorkspace({ notify, active, entryVersion }) {
+function VideoReplacementWorkspace({ notify, active, entryVersion, openRecordRequest }) {
   const [sourceFile, setSourceFile] = useState(null);
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceDuration, setSourceDuration] = useState(0);
@@ -496,6 +498,7 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
   const [submissionStage, setSubmissionStage] = useState("");
   const [submissionError, setSubmissionError] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [resultView, setResultView] = useState("inspiration");
   useEffect(() => {
     if (active) setResultView("inspiration");
@@ -705,20 +708,26 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
     } finally { setBusy(false); setSubmissionStage(""); }
   }
 
-  async function selectHistoryRun(historyRun) {
+  async function selectHistoryRun(historyRun, { signal, strict = false } = {}) {
     if (!historyRun?.id) return;
     setHistoryOpen(false);
     setResultView("result");
     setSubmissionError("");
     try {
-      const detail = await apiRequest(`/api/video-runs/${encodeURIComponent(historyRun.id)}`);
+      const detail = await apiRequest(`/api/video-runs/${encodeURIComponent(historyRun.id)}`, { signal });
+      if (signal?.aborted) return;
+      if (strict) requireNavigableRecord(detail);
+      if (!detail?.id || !isReplacementRun(detail)) throw new Error("这条视频内容替换记录不存在");
       adoptRun(detail);
       mergeHistoryRun(detail);
-    } catch {
+    } catch (error) {
+      if (signal?.aborted) return;
+      if (strict) throw error;
       adoptRun(historyRun);
       notify("历史记录详情读取失败，已显示列表中的任务状态");
     }
   }
+  useRecordNavigation(openRecordRequest, (id, options) => selectHistoryRun({ id }, { ...options, strict: true }), { busy: busy || deleting, ready: active, notify });
 
   function openInspiration() {
     selectedRunIdRef.current = null;
@@ -738,14 +747,13 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
     openInspiration();
   }
 
-  async function deleteSelectedRun() {
-    if (!run?.id || deleting) return;
-    const title = replacementRunTitle(run);
-    if (!window.confirm(`确定删除“${title}”这条历史生成记录吗？\n本地归档的输入素材会一并移除；已生成作品和审计记录仍会保留。`)) return;
+  async function deleteSelectedRun({ deleteLocalFiles = false } = {}) {
+    if (!deleteTarget?.id || deleting) return;
     setDeleting(true);
     try {
-      await apiRequest(`/api/video-runs/${encodeURIComponent(run.id)}`, { method: "DELETE" });
-      setHistoryRuns((items) => items.filter((item) => item.id !== run.id));
+      await apiRequest(`/api/video-runs/${encodeURIComponent(deleteTarget.id)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
+      setHistoryRuns((items) => items.filter((item) => item.id !== deleteTarget.id));
+      setDeleteTarget(null);
       selectedRunIdRef.current = null;
       localPreviewRunIdRef.current = null;
       setRun(null);
@@ -755,6 +763,7 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
       notify("视频内容历史生成记录已删除");
     } catch (error) {
       notify(error.message);
+      throw error;
     } finally {
       setDeleting(false);
     }
@@ -795,7 +804,7 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
       </footer>
     </aside>
     <main className="video-replacement-result">
-      <header className="video-workspace-result-header"><VideoWorkspaceHeading icon={resultView === "inspiration" ? Sparkles : Video} title={resultView === "inspiration" ? "灵感" : "替换预览"} description={resultView === "inspiration" ? "查看真实视频内容替换效果" : status === "completed" ? "真实视频已生成" : status === "failed" ? "任务未完成，可查看错误并重试" : run ? "异步任务已提交，正在查询状态" : "选择历史记录，或上传素材开始新的替换"}/><div className="replacement-result-actions"><button ref={historyButtonRef} type="button" aria-expanded={historyOpen} aria-controls="replacement-history-panel" onClick={() => setHistoryOpen(value => !value)}><History/>历史生成记录<small>{historyRuns.length >= 100 ? "99+" : historyRuns.length}</small><ChevronDown/></button><button type="button" aria-pressed={resultView === "inspiration"} onClick={openInspiration}><Sparkles/>灵感</button><button type="button" className="danger" disabled={!run?.id || deleting} onClick={deleteSelectedRun}>{deleting ? <i className="spinner"/> : <Trash2/>}{deleting ? "正在删除" : "删除记录"}</button></div></header>
+      <header className="video-workspace-result-header"><VideoWorkspaceHeading icon={resultView === "inspiration" ? Sparkles : Video} title={resultView === "inspiration" ? "灵感" : "替换预览"} description={resultView === "inspiration" ? "查看真实视频内容替换效果" : status === "completed" ? "真实视频已生成" : status === "failed" ? "任务未完成，可查看错误并重试" : run ? "异步任务已提交，正在查询状态" : "选择历史记录，或上传素材开始新的替换"}/><div className="replacement-result-actions"><button ref={historyButtonRef} type="button" aria-expanded={historyOpen} aria-controls="replacement-history-panel" onClick={() => setHistoryOpen(value => !value)}><History/>历史生成记录<small>{historyRuns.length >= 100 ? "99+" : historyRuns.length}</small><ChevronDown/></button><button type="button" aria-pressed={resultView === "inspiration"} onClick={openInspiration}><Sparkles/>灵感</button><button type="button" className="danger" disabled={!run?.id || deleting} onClick={() => setDeleteTarget(run)}>{deleting ? <i className="spinner"/> : <Trash2/>}{deleting ? "正在删除" : "删除记录"}</button></div></header>
       {historyOpen && <section ref={historyPanelRef} id="replacement-history-panel" className="replacement-history replacement-history-popover" aria-label="视频内容替换历史记录">
         {!historyRuns.length && <p>{historyLoading ? "正在加载记录…" : "暂无历史生成记录"}</p>}
         <div className="replacement-history-row"><div className="replacement-history-head"><div><b>历史生成记录</b><span>{historyRuns.length}</span></div><button type="button" disabled={busy || deleting} onClick={startNewReplacement}><Plus/>重新创作</button></div><div className="replacement-history-list">
@@ -818,6 +827,7 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
         {status === "completed" && (run.archivedVideoUrl || run.videoUrl) ? <ReplacementCompletedResult key={run.id} run={run} sourceUrl={run.id === localPreviewRunIdRef.current ? sourceUrl : ""} active={active} caption={`${replacementRatioLabel(runRatio)} · ${runQuality} · ${runDuration || "—"}s`}/> : status === "failed" ? <div className="replacement-success replacement-failed"><TriangleAlert/><h3>视频替换未完成</h3><p>{run?.errorMessage || "上传或模型调用失败，请检查素材和参数后重试。"}</p><div><span>原视频 {displaySourceDuration ? `${displaySourceDuration.toFixed(1)}s` : "未读取"}</span><span>替换素材 {replacementFile ? "已上传" : "历史记录"}</span></div></div> : <div className="replacement-empty replacement-running"><RefreshCw className="rotating"/><h3>视频替换生成中</h3><p>{run.taskStatus === "PENDING" ? "任务已进入队列，系统会自动查询结果。" : "模型正在处理替换画面，请稍候。"}</p><div><span>任务 {run.taskId || "创建中"}</span><span>{replacementRatioLabel(runRatio)} · {runQuality}</span></div></div>}
       </div> : status === "failed" && submissionError ? <div className="replacement-empty replacement-submit-failed"><TriangleAlert/><h3>替换任务未能完整建立</h3><p>{submissionError}</p><div><span>请检查素材上传与本地归档状态后重试</span></div></div> : <div className="replacement-empty"><Video/><h3>等待替换结果</h3><p>上传原视频和替换素材后开始生成；每次提交都会自动建立一条独立记录。</p><div><span><CheckCircle2/>原视频动作作为参考</span><span><CheckCircle2/>替换素材保持视觉主体</span><span><CheckCircle2/>真实异步任务</span></div></div>}
     </main>
+    <RecordDeleteDialog open={Boolean(deleteTarget)} type="video_run" recordId={deleteTarget?.id} title={deleteTarget ? replacementRunTitle(deleteTarget) : ""} onClose={() => setDeleteTarget(null)} onConfirm={deleteSelectedRun}/>
   </section>;
 }
 
@@ -962,6 +972,19 @@ function WorkspaceApp({ currentUser, onLogout }) {
   const [replacementEntryVersion, setReplacementEntryVersion] = useState(0);
   const [remakeEntryVersion, setRemakeEntryVersion] = useState(0);
   const [dataEntryVersion, setDataEntryVersion] = useState(0);
+  const [openRecordRequests, setOpenRecordRequests] = useState({});
+  useEffect(() => {
+    const openArchive = event => {
+      const { workflowType, parentRecordId } = event.detail || {};
+      const tool = ({ "digital-human": "digital-human", "one-click-remake": "one-click-remake", "one-click-remake-turbo": "one-click-remake", "video-replacement": "replicate", "shot-timeline": "shot-timeline-test", "image-decompose": "image-decompose", "video-breakdown": "data-collect", "character-reference": "characters" })[workflowType];
+      if (!tool || typeof parentRecordId !== "string" || !parentRecordId) return;
+      if (tool === "data-collect") setDataMode("breakdown");
+      setOpenRecordRequests(current => ({ ...current, [tool]: { id: parentRecordId, nonce: `${Date.now()}-${Math.random()}` } }));
+      setActiveTool(tool);
+    };
+    window.addEventListener("workspace:open-record", openArchive);
+    return () => window.removeEventListener("workspace:open-record", openArchive);
+  }, []);
   function navigateTool(tool) {
     if (tool === "data-collect") setDataEntryVersion(value => value + 1);
     if (tool === "replicate") setReplacementEntryVersion(value => value + 1);
@@ -1056,18 +1079,18 @@ function WorkspaceApp({ currentUser, onLogout }) {
       {!isText && !isImage && !isGenerate && !isAudioTranscription && !isDigitalHuman && !isReplicate && !isShotTimelineTest && !isImageDecompose && !isData && !isOneClickRemake && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
       {visitedTools.has("text-chat") && <WorkspaceRoute active={isText}><TextWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("audio-transcription") && <WorkspaceRoute active={isAudioTranscription}><AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
-      {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
-      {visitedTools.has("image-decompose") && <WorkspaceRoute active={isImageDecompose}><ImageDecomposer notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
+      {visitedTools.has("image-decompose") && <WorkspaceRoute active={isImageDecompose}><ImageDecomposer openRecordRequest={openRecordRequests["image-decompose"]} notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("assets") && <WorkspaceRoute active={isAssets}><AssetLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("materials") && <WorkspaceRoute active={isMaterials}><MaterialLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
-      {visitedTools.has("characters") && <WorkspaceRoute active={isCharacters}><CharacterLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
-      {visitedTools.has("data-collect") && <WorkspaceRoute active={isData}><DataCollection notify={notify} mode={dataMode} currentUser={currentUser} entryVersion={dataEntryVersion}/></WorkspaceRoute>}
+      {visitedTools.has("characters") && <WorkspaceRoute active={isCharacters}><CharacterLibrary openRecordRequest={openRecordRequests.characters} currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
+      {visitedTools.has("data-collect") && <WorkspaceRoute active={isData}><DataCollection openRecordRequest={openRecordRequests["data-collect"]} notify={notify} mode={dataMode} currentUser={currentUser} entryVersion={dataEntryVersion}/></WorkspaceRoute>}
       {visitedTools.has("settings") && <WorkspaceRoute active={isSettings}><SettingsPage notify={notify}/></WorkspaceRoute>}
-      {visitedTools.has("shot-timeline-test") && <WorkspaceRoute active={isShotTimelineTest}><ShotTimelineWorkspace active={isShotTimelineTest} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
+      {visitedTools.has("shot-timeline-test") && <WorkspaceRoute active={isShotTimelineTest}><ShotTimelineWorkspace openRecordRequest={openRecordRequests["shot-timeline-test"]} active={isShotTimelineTest} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("generate") && <WorkspaceRoute active={isGenerate}><VideoGeneration currentUser={currentUser} notify={notify} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
-      {visitedTools.has("digital-human") && <WorkspaceRoute active={isDigitalHuman}><DigitalHumanWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
-      {visitedTools.has("replicate") && <WorkspaceRoute active={isReplicate}><VideoReplacementErrorBoundary notify={notify} active={isReplicate} entryVersion={replacementEntryVersion}/></WorkspaceRoute>}
-      {visitedTools.has("one-click-remake") && <WorkspaceRoute active={activeTool === "one-click-remake"}><OneClickRemakeWorkspace active={activeTool === "one-click-remake"} entryVersion={remakeEntryVersion} notify={notify} openSettings={() => setActiveTool("settings")} openVideoGeneration={() => setActiveTool("generate")}/></WorkspaceRoute>}
+      {visitedTools.has("digital-human") && <WorkspaceRoute active={isDigitalHuman}><DigitalHumanWorkspace openRecordRequest={openRecordRequests["digital-human"]} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
+      {visitedTools.has("replicate") && <WorkspaceRoute active={isReplicate}><VideoReplacementErrorBoundary openRecordRequest={openRecordRequests.replicate} notify={notify} active={isReplicate} entryVersion={replacementEntryVersion}/></WorkspaceRoute>}
+      {visitedTools.has("one-click-remake") && <WorkspaceRoute active={activeTool === "one-click-remake"}><OneClickRemakeWorkspace openRecordRequest={openRecordRequests["one-click-remake"]} active={activeTool === "one-click-remake"} entryVersion={remakeEntryVersion} notify={notify} openSettings={() => setActiveTool("settings")} openVideoGeneration={() => setActiveTool("generate")}/></WorkspaceRoute>}
       {!WORKSPACE_TOOL_IDS.has(activeTool) && <>
         <Stepper active={active} status={status}/>
         <div className="workspace-grid">

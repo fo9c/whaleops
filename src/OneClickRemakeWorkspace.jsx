@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, Copy, FileText, Film, History, ImagePlus, Layers3, LoaderCircle, Monitor, Plus, RefreshCw, ScanLine, Settings2, Sparkles, Trash2, TriangleAlert, UploadCloud, Video, WandSparkles, X, Zap } from "lucide-react";
-import { apiRequest as baseApiRequest, apiUrl, createClientId, deleteLongVideoProject, fetchAuthenticatedMedia, getLongVideoProjects, getProvider, saveLongVideoProject, updateLongVideoProject, uploadLongVideoProjectMedia } from "./api.js";
+import { apiRequest as baseApiRequest, apiUrl, createClientId, fetchAuthenticatedMedia, getLongVideoProjects, getProvider, saveLongVideoProject, updateLongVideoProject, uploadLongVideoProjectMedia } from "./api.js";
+import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
+import { requireNavigableRecord, useRecordNavigation } from "./useRecordNavigation.js";
 import { remakePrice } from "../server/remake-pricing.mjs";
 import { useMediaUrl } from "./AssetLibrary.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
@@ -99,7 +101,7 @@ function Choice({ label, value, options, onChange, ratio = false, disabled }) {
   </div>;
 }
 
-export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGeneration, active = true, entryVersion = 0 }) {
+export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGeneration, active = true, entryVersion = 0, openRecordRequest }) {
   const [projects, setProjects] = useState([]);
   const [project, setProject] = useState(null);
   const [provider, setProvider] = useState(null);
@@ -247,7 +249,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     ? SHOT_RECOGNITION_LABELS[recognitionDisplayStage(recognitionState.stage)] || busy
     : busy;
 
-  async function loadRecord(item) {
+  async function loadRecord(item, { fromSource = false } = {}) {
     if (taskLock.current) return;
     const version = ++navigationVersion.current;
     await persistChain.current.catch(() => {});
@@ -257,10 +259,12 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     try {
       const response = await apiRequest(`/api/long-video/projects/${encodeURIComponent(item.id)}`);
       if (!alive.current || version !== navigationVersion.current || taskLock.current || deletedIds.current.has(item.id)) return;
+      if (fromSource) requireNavigableRecord(response);
       if (!response.project) throw new Error("历史生成记录不存在");
       item = normalizeProject(response.project);
       remember(item);
     } catch (error) {
+      if (fromSource) throw error;
       if (alive.current && version === navigationVersion.current) notify?.(`读取历史生成记录失败：${error.message}`);
       return;
     }
@@ -276,6 +280,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     setCurrent(null); setRun(null); setRecordStage(3); setTurboPreview(null); setPreviewFile(null); setConfirmDelete(false); setHistoryOpen(false); recognitionProgress.reset();
     openInspiration();
   }
+  useRecordNavigation(openRecordRequest, id => loadRecord({ id }, { fromSource: true }), { busy: Boolean(busy) || taskLock.current, ready: active && !loading, notify });
   async function mediaBlob(item, record = current.current) {
     const cached = files.current.get(`${record.id}:${item?.id}`);
     if (cached) return cached;
@@ -517,23 +522,24 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     void refresh(); const timer = window.setInterval(refresh, 15_000);
     return () => { disposed = true; window.clearInterval(timer); };
   }, [pendingIds]);
-  async function remove() {
+  async function remove({ deleteLocalFiles = false } = {}) {
     const value = current.current;
     if (!canDeleteRemake(value) || taskLock.current) return;
     ++navigationVersion.current;
     taskLock.current = true; setBusy("正在删除记录");
     deletedIds.current.add(value.id);
     try {
-      await persistChain.current.catch(() => {}); await deleteLongVideoProject(value.id);
+      await persistChain.current.catch(() => {}); await baseApiRequest(`/api/long-video/projects/${encodeURIComponent(value.id)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
       setProjects(items => items.filter(item => item.id !== value.id));
       for (const key of files.current.keys()) if (key.startsWith(`${value.id}:`)) files.current.delete(key);
       setCurrent(null); setPreviewFile(null); setRun(null); setConfirmDelete(false); recognitionProgress.reset();
       openInspiration();
-      notify?.("制作记录和归档输入已删除，生成作品仍保留在资产库");
+      notify?.("制作记录已删除，账单与审计保留，不退还积分");
     } catch (error) {
       deletedIds.current.delete(value.id);
       // A failed delete must never rewrite the record or its production status.
       if (alive.current) notify?.(error.message || "删除失败，请重试");
+      throw error;
     } finally {
       taskLock.current = false;
       if (alive.current) setBusy("");
@@ -605,14 +611,14 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
             {historyOpen && <div className="remake-history-menu" role="dialog" aria-label="历史生成记录"><div className="remake-history-menu-head"><b>历史生成记录</b><button type="button" onClick={startNew}><Plus/>重新创作</button></div>{loading ? <p>正在读取记录…</p> : !projects.length ? <p>点击开始生成后，记录会保存在这里。</p> : projects.map(item => <button type="button" key={item.id} className={`remake-history-item${resultView === "work" && project?.id === item.id ? " active" : ""}`} onClick={() => loadRecord(item)}><div className="remake-history-thumbnail"><ArchivedImage item={item.materials.find(media => item.keyframeIds.includes(media.id) && media.mediaPath)} alt="原视频关键画面"/></div><span className="remake-history-copy"><b title={item.title}>{item.title}</b><small>{item.source?.width && item.source?.height ? `${item.source.width} × ${item.source.height}` : "分辨率未记录"} · {item.source?.duration ? seconds(item.source.duration) : "时长未记录"}</small><small>{dateLabel(item.createdAt)} · {item.ownerDisplayName || "创建用户未记录"}</small></span><em className={`remake-history-status ${item.status}`}>{statusLabel(item)}</em></button>)}</div>}
           </div>
           <button type="button" aria-pressed={resultView === "inspiration"} onClick={openInspiration}><Sparkles/>灵感</button>
-          <button type="button" className="remake-delete-action" aria-label="删除历史生成记录" aria-expanded={confirmDelete} aria-controls="remake-delete-confirm"
+          <button type="button" className="remake-delete-action" aria-label="删除历史生成记录" aria-expanded={confirmDelete} aria-haspopup="dialog"
             title={resultView === "inspiration" || !project ? "请先选择历史生成记录" : !canDeleteRemake(project) ? "无权删除这条记录" : busy ? "请等待当前操作完成" : "删除这条历史生成记录"}
             disabled={!canDeleteSelected || Boolean(busy)} onClick={() => { setHistoryOpen(false); setConfirmDelete(!confirmDelete); }}>
             {deleting ? <LoaderCircle className="rotating"/> : <Trash2/>}{deleting ? "正在删除" : "删除记录"}
           </button>
         </div>
       </header>
-      {confirmDelete && project && <div id="remake-delete-confirm" className="remake-delete-confirm" role="alert"><p>删除“{project.title}”{project.ownerDisplayName ? `（创建：${project.ownerDisplayName}）` : ""}的制作记录和归档输入？生成作品会保留在资产库；已提交的模型任务不会因此取消。</p><div><button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(false)}>取消</button><button type="button" disabled={!canDeleteSelected || Boolean(busy)} onClick={remove}>{busy || "确认删除"}</button></div></div>}
+      <RecordDeleteDialog open={confirmDelete && Boolean(project)} type="long_video_project" recordId={project?.id} title={project?.title} onClose={() => setConfirmDelete(false)} onConfirm={remove}/>
       <div className="remake-result-scroll" ref={resultScrollRef}>
         <div hidden={resultView !== "inspiration"}><RemakeInspiration active={active && resultView === "inspiration"}/></div>
         {resultView === "inspiration" ? null : <>

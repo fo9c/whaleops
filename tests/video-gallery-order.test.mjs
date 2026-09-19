@@ -38,3 +38,16 @@ test("页面重新进入后会去重同一任务并保留更新时间较新的�
   assert.deepEqual(tasks.map((item) => item.id), ["local-1", "run-1", "run-2"]);
   assert.equal(tasks.find((item) => item.id === "run-1")?.taskStatus, "RUNNING");
 });
+
+test("已删除成果不会恢复为成功占位卡，仍在运行的任务保留", () => {
+  const tasks = visibleVideoTasks({
+    lastRun: { id: "deleted", taskStatus: "SUCCEEDED", updatedAt: "2026-09-01T04:02:00.000Z" },
+    runs: [
+      { id: "deleted", taskStatus: "SUCCEEDED", outputDeleted: true, updatedAt: "2026-09-01T04:01:00.000Z" },
+      { id: "running", taskStatus: "RUNNING", outputDeleted: true, createdAt: "2026-09-01T03:00:00.000Z" },
+      { id: "archiving", taskStatus: "SUCCEEDED", outputDeleted: false, createdAt: "2026-09-01T02:00:00.000Z" },
+    ],
+    assetRunIds: new Set(),
+  });
+  assert.deepEqual(tasks.map((item) => item.id), ["running", "archiving"]);
+});

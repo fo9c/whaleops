@@ -34,6 +34,8 @@ import { PromptEditor } from "./PromptEditor.jsx";
 import { ModelResultHeader } from "./ModelResultHeader.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
+import { RecordSourceBadge, RecordSourceFilter } from "./RecordSource.jsx";
+import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
 
 const FALLBACK_MODELS = [
   { id: "qwen3.8-flash", ownedBy: "system", capabilities: { chat: true, thinking: "optional", vision: false } },
@@ -178,9 +180,16 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   const [inputStage, setInputStage] = useState(savedSession.inputStage === "advanced" ? "advanced" : "basic");
   const [messages, setMessages] = useState([]);
   const [conversations, setConversations] = useState([]);
+  const [sourceScope, setSourceScope] = useState("direct");
+  const sourceScopeRef = useRef(sourceScope);
+  sourceScopeRef.current = sourceScope;
+  const [activeConversation, setActiveConversation] = useState(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const historyRequestSequence = useRef(0);
+  const restoredSession = useRef(false);
   const [conversationId, setConversationId] = useState(savedSession.conversationId || null);
   const [sending, setSending] = useState(false);
-  const selectedConversation = conversationId ? conversations.find(item => item.id === conversationId) : null;
+  const selectedConversation = conversationId ? conversations.find(item => item.id === conversationId) || activeConversation : null;
   const canDeleteConversation = Boolean(selectedConversation);
   const [dragging, setDragging] = useState(false);
   const [streamInfo, setStreamInfo] = useState({ chunks: 0, firstTokenMs: null });
@@ -200,22 +209,32 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   const thinkingSupport = selectedModel?.capabilities?.thinking || "unknown";
 
   useEffect(() => {
-    Promise.all([
-      getProvider(),
-      apiRequest("/api/conversations").catch(() => ({ conversations: [] })),
-    ]).then(([providerData, history]) => {
+    getProvider().then((providerData) => {
       setProvider(providerData);
       setModel(savedSession.model || providerData.defaultModel || "qwen3.8-flash");
-      const items = history.conversations || [];
-      setConversations(items);
-      if (savedSession.conversationId && items.some((item) => item.id === savedSession.conversationId)) {
-        openConversation(savedSession.conversationId);
-      } else if (savedSession.conversationId) {
-        setConversationId(null);
-      }
       refreshModels(false);
     }).catch(() => setProvider({ hasApiKey: false, defaultModel: "qwen3.8-flash" }));
   }, []);
+
+  async function refreshConversations({ restore = false } = {}) {
+    const sequence = ++historyRequestSequence.current;
+    const scope = sourceScopeRef.current;
+    const result = await apiRequest(`/api/conversations?sourceScope=${scope}`);
+    if (sequence !== historyRequestSequence.current || scope !== sourceScopeRef.current) return;
+    const items = result.conversations || [];
+    setConversations(items);
+    if (restore && !restoredSession.current) {
+      restoredSession.current = true;
+      if (savedSession.conversationId && items.some((item) => item.id === savedSession.conversationId)) openConversation(savedSession.conversationId);
+      else if (savedSession.conversationId) setConversationId(null);
+    }
+  }
+
+  useEffect(() => {
+    setConversations([]);
+    refreshConversations({ restore: true }).catch((error) => notify(error.message));
+    return () => { historyRequestSequence.current += 1; };
+  }, [sourceScope]);
 
   useEffect(() => {
     try {
@@ -360,7 +379,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
           setMessages((items) => items.map((item) => item.id === streamMessageId ? data.message : item));
         }
       });
-      setConversations((await apiRequest("/api/conversations")).conversations || []);
+      await refreshConversations();
       notify("流式调用完成，消息与运行指标已写入 SQLite");
     } catch (error) {
       setMessages((items) => items.map((item) => item.id === streamMessageId
@@ -375,6 +394,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   async function openConversation(id) {
     try {
       const conversation = await apiRequest(`/api/conversations/${encodeURIComponent(id)}`);
+      setActiveConversation(conversation);
       setConversationId(id);
       setMessages(conversation.messages);
       setModel(conversation.model);
@@ -398,6 +418,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
 
   function newConversation() {
     setConversationId(null);
+    setActiveConversation(null);
     setSystemPrompt(DEFAULT_SYSTEM_MESSAGE);
     setMessages([]);
     setPrompt("");
@@ -414,19 +435,14 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
     setThinkingBudget("");
   }
 
-  async function removeConversation() {
+  async function removeConversation({ deleteLocalFiles }) {
     if (!conversationId || !canDeleteConversation) return;
-    const conversation = selectedConversation;
-    const confirmed = window.confirm(`确定删除对话“${conversation?.title || "当前对话"}”吗？\n消息和模型运行记录会一并从 SQLite 删除。`);
-    if (!confirmed) return;
-    try {
-      await apiRequest(`/api/conversations/${encodeURIComponent(conversationId)}`, { method: "DELETE" });
-      newConversation();
-      setConversations((items) => items.filter((item) => item.id !== conversationId));
-      notify("对话及对应运行记录已从 SQLite 删除");
-    } catch (error) {
-      notify(error.message);
-    }
+    await apiRequest(`/api/conversations/${encodeURIComponent(conversationId)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
+    historyRequestSequence.current += 1;
+    newConversation();
+    setConfirmDelete(false);
+    setConversations((items) => items.filter((item) => item.id !== conversationId));
+    notify("对话已删除，账单与审计保留，不自动退款");
   }
 
   return <div className="text-tool-layout developer-playground model-tool-workspace">
@@ -563,7 +579,8 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
 
     <section className="text-conversation-panel">
       <ModelResultHeader title="对话记录" summary={`${conversations.length} 个对话`}>
-        <button className="danger" type="button" aria-label="删除对话" title="删除对话" disabled={!canDeleteConversation || sending} onClick={removeConversation}><Trash2/><span className="model-action-label">删除对话</span></button>
+        <RecordSourceFilter value={sourceScope} onChange={setSourceScope} currentUser={currentUser} disabled={sending}/>
+        <button className="danger" type="button" aria-label="删除对话" title="删除对话" disabled={!canDeleteConversation || sending} onClick={() => setConfirmDelete(true)}><Trash2/><span className="model-action-label">删除对话</span></button>
         <button type="button" aria-label="新对话" title="新对话" onClick={newConversation}><Plus/><span className="model-action-label">新对话</span></button>
       </ModelResultHeader>
 
@@ -574,11 +591,13 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
             const previewTitle = conversationPreviewTitle(item);
             return <button type="button" className={item.id === conversationId ? "active" : ""} key={item.id} onClick={() => openConversation(item.id)}>
               <b title={previewTitle}>{previewTitle}</b>
-              <small title={item.model || ""}>{item.recordVisibility === "internal" ? "流程内部 · " : ""}{item.ownerDisplayName ? `${item.ownerDisplayName} · ` : ""}{item.model || "未知模型"}</small>
+              <small title={item.model || ""}>{item.ownerDisplayName ? `${item.ownerDisplayName} · ` : ""}{item.model || "未知模型"}</small>
+              <RecordSourceBadge record={item}/>
             </button>;
           })}</div>
         </div>}
         <div className="text-messages" ref={messageViewport}>
+          {selectedConversation && <RecordSourceBadge record={selectedConversation} link/>}
           {messages.length === 0 ? <div className="text-empty-state developer-empty">
             <div className="text-empty-icon"><MessageSquareText/></div>
             <h3>开始一次文本调用</h3>
@@ -607,6 +626,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
         <b>{sending ? `Streaming · ${streamInfo.chunks} chunks` : model}</b>
       </footer>
     </section>
+    <RecordDeleteDialog open={confirmDelete} type="conversation" recordId={conversationId} title={selectedConversation?.title || "当前对话"} onClose={() => setConfirmDelete(false)} onConfirm={removeConversation}/>
   </div>;
 }
 import { SquarePen } from "lucide-react";

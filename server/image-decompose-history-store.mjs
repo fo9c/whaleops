@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createRecordLifecycleStore, liveRecordPredicate } from "./record-lifecycle-store.mjs";
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const MAX_ARCHIVE_BYTES = 24 * 1024 * 1024;
@@ -66,6 +67,7 @@ export function createImageDecomposeHistoryStore({ dataDirectory, databasePath =
       ON image_decompose_records(owner_user_id, created_at DESC, id DESC);
   `);
 
+  const lifecycle = createRecordLifecycleStore({ database, dataDirectory });
   const unpack = row => row ? JSON.parse(row.record_json) : null;
   const get = id => {
     const row = database.prepare("SELECT record_json FROM image_decompose_records WHERE id = ?").get(id);
@@ -75,6 +77,7 @@ export function createImageDecomposeHistoryStore({ dataDirectory, databasePath =
   const requireOwner = (id, ownerUserId) => {
     const record = get(id);
     if (!record) throw fail("图像拆解记录不存在", 404, "NOT_FOUND");
+    if (lifecycle.isDeleted("image_prompt_record", id)) throw fail("图像拆解记录已删除，请重新创建", 410, "RECORD_DELETED");
     if (record.ownerUserId !== ownerUserId) throw fail("无权读取或修改其他用户的图像拆解记录", 403, "OWNER_REQUIRED");
     return record;
   };
@@ -133,17 +136,13 @@ export function createImageDecomposeHistoryStore({ dataDirectory, databasePath =
     list(ownerUserId = null, { limit = 200, offset = 0 } = {}) {
       const count = Math.max(1, Math.min(500, Math.floor(Number(limit) || 200)));
       const skip = Math.max(0, Math.floor(Number(offset) || 0));
-      return database.prepare("SELECT record_json FROM image_decompose_records WHERE (? IS NULL OR owner_user_id = ?) AND status != 'deleted' ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?")
+      return database.prepare(`SELECT record_json FROM image_decompose_records WHERE (? IS NULL OR owner_user_id = ?) AND status != 'deleted' AND ${liveRecordPredicate("'image_prompt_record'", "id")} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
         .all(ownerUserId, ownerUserId, count, skip)
         .map(row => publicRecord(unpack(row), { summary: true }));
     },
-    remove(id, ownerUserId) {
+    remove(id, ownerUserId, options = {}) {
       const record = requireOwner(id, ownerUserId);
-      const updatedAt = new Date().toISOString();
-      const next = { ...record, status: "deleted", updatedAt, deletedAt: updatedAt };
-      database.prepare("UPDATE image_decompose_records SET status = 'deleted', updated_at = ?, record_json = ? WHERE id = ?")
-        .run(updatedAt, JSON.stringify(next), id);
-      return record;
+      return { ...record, ...lifecycle.remove("image_prompt_record", id, options) };
     },
     close() { database.close(); },
   };

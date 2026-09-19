@@ -17,11 +17,12 @@ test('deletion enforces ownership, retains media and cannot resurrect via upload
     await store.archiveSource(input);
     assert.throws(() => store.remove(id, 'other'), { statusCode: 403 });
     assert.equal(store.list().length, 1);
+    const archived = store.get(id);
     store.remove(id, 'owner');
-    assert.equal(store.get(id), null);
+    assert.deepEqual(store.get(id), archived, 'ID lookup remains available for parent archives');
     assert.equal(store.list().length, 0);
     assert.ok(fs.existsSync(path.join(store.directory, media.localFile)));
-    await assert.rejects(store.archiveSource(input), { statusCode: 404 });
+    await assert.rejects(store.archiveSource(input), { statusCode: 410 });
   } finally {
     store.close();
     fs.rmSync(dataDirectory, { recursive: true, force: true });

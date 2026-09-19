@@ -32,7 +32,7 @@ test("image decomposition history supports shared listing while retaining creato
     store.remove(id, "owner-a");
     assert.equal(store.list("owner-a").length, 0);
     assert.equal(store.list(null).length, 0);
-    assert.equal(store.get(id), null);
+    assert.deepEqual(store.get(id), saved, "parent archives retain the complete analysis snapshot");
     assert.equal(fs.existsSync(path.join(store.directory, `${id}.png`)), true, "soft delete retains archived media for audit lineage");
   } finally {
     store.close();

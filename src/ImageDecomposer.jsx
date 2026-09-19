@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
+import { requireNavigableRecord, useRecordNavigation } from "./useRecordNavigation.js";
 import {
   AlertTriangle,
   ChevronDown,
@@ -183,11 +185,11 @@ function AnalysisResult({ result, notify }) {
   </div>;
 }
 
-export function ImageDecomposer({ notify }) {
+export function ImageDecomposer({ notify, openRecordRequest }) {
   const inputRef = useRef(null);
   const historyRef = useRef(null);
   const deleteButtonRef = useRef(null);
-  const deleteCancelRef = useRef(null);
+  const detailReadToken = useRef(0);
   const [source, setSource] = useState(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
@@ -206,7 +208,6 @@ export function ImageDecomposer({ notify }) {
   const [detailId, setDetailId] = useState("");
   const [deletingRecord, setDeletingRecord] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState(null);
-  const [deleteError, setDeleteError] = useState("");
   const prepared = useMemo(() => source ? prepareVisualInputs(source, true) : null, [source]);
   const providerCallCount = prepared?.isLong
     ? 2 + Math.ceil(prepared.slices.length / 4)
@@ -247,20 +248,9 @@ export function ImageDecomposer({ notify }) {
     };
   }, [historyOpen]);
 
-  useEffect(() => {
-    if (!deleteDialog) return undefined;
-    const closeFromKeyboard = event => {
-      if (event.key === "Escape" && !deletingRecord) {
-        setDeleteDialog(null);
-        setDeleteError("");
-      }
-    };
-    document.addEventListener("keydown", closeFromKeyboard);
-    requestAnimationFrame(() => deleteCancelRef.current?.focus({ preventScroll: true }));
-    return () => document.removeEventListener("keydown", closeFromKeyboard);
-  }, [deleteDialog, deletingRecord]);
-
   const startNew = () => {
+    detailReadToken.current += 1;
+    setDetailLoading(false);
     setHistoryOpen(false);
     setHistoryRecord(null);
     setCurrentRecord(null);
@@ -270,33 +260,36 @@ export function ImageDecomposer({ notify }) {
     setDetailError("");
     setDetailId("");
     setDeleteDialog(null);
-    setDeleteError("");
   };
 
-  const readHistoryRecord = async id => {
+  const readHistoryRecord = async (id, { signal, fromSource = false } = {}) => {
     if (!id || busy || deletingRecord) return;
+    const token = ++detailReadToken.current;
     setHistoryOpen(false);
     setDetailId(id);
     setDetailLoading(true);
     setDetailError("");
     try {
-      const data = await apiRequest(`/api/image-decompose/records/${encodeURIComponent(id)}`);
+      const data = await apiRequest(`/api/image-decompose/records/${encodeURIComponent(id)}`, { signal });
+      if (signal?.aborted || token !== detailReadToken.current) return;
+      if (fromSource) requireNavigableRecord(data);
       if (!data.record?.result) throw new Error("这条记录没有完整的拆解结果");
       setHistoryRecord(data.record);
       setCurrentRecord(null);
       setResult(data.record.result);
       setError("");
     } catch (nextError) {
-      setDetailError(nextError.message || "拆解详情读取失败");
+      if (fromSource) throw nextError;
+      if (!signal?.aborted && token === detailReadToken.current) setDetailError(nextError.message || "拆解详情读取失败");
     } finally {
-      setDetailLoading(false);
+      if (token === detailReadToken.current) setDetailLoading(false);
     }
   };
+  useRecordNavigation(openRecordRequest, (id, options) => readHistoryRecord(id, { ...options, fromSource: true }), { busy: busy || deletingRecord, notify });
 
   const openDeleteDialog = () => {
     if (!canDeleteRecord) return;
     setHistoryOpen(false);
-    setDeleteError("");
     setDeleteDialog({
       id: selectedRecord.id,
       name: selectedRecord.source?.name || `记录 ${selectedRecord.id.slice(-8)}`,
@@ -307,25 +300,21 @@ export function ImageDecomposer({ notify }) {
   const closeDeleteDialog = () => {
     if (deletingRecord) return;
     setDeleteDialog(null);
-    setDeleteError("");
     requestAnimationFrame(() => deleteButtonRef.current?.focus({ preventScroll: true }));
   };
 
-  const deleteRecord = async () => {
+  const deleteRecord = async ({ deleteLocalFiles = false } = {}) => {
     if (!deleteDialog || deletingRecord) return;
     const target = deleteDialog;
     setDeletingRecord(true);
     try {
-      await apiRequest(`/api/image-decompose/records/${encodeURIComponent(target.id)}`, { method: "DELETE" });
+      await apiRequest(`/api/image-decompose/records/${encodeURIComponent(target.id)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
       setRecords(current => current.filter(record => record.id !== target.id));
       if (historyRecord?.id === target.id) setHistoryRecord(null);
       if (currentRecord?.id === target.id) setCurrentRecord(null);
       setResult(null);
       setDeleteDialog(null);
-      setDeleteError("");
       notify?.("图像拆解记录已删除");
-    } catch (nextError) {
-      setDeleteError(nextError.message || "删除失败，请重试");
     } finally {
       setDeletingRecord(false);
     }
@@ -430,15 +419,6 @@ export function ImageDecomposer({ notify }) {
         <main>{detailLoading ? <LoadingResult stage="正在读取已保存记录" progress={70} isLong={false} sliceCount={0}/> : detailError ? <div className="decompose-error"><AlertTriangle/><h2>历史记录读取失败</h2><p>{detailError}</p><button type="button" onClick={() => readHistoryRecord(detailId)} disabled={!detailId}>重试读取</button></div> : busy ? <LoadingResult stage={stage} progress={progress} isLong={prepared?.isLong} sliceCount={prepared?.slices.length || 0}/> : result ? <AnalysisResult result={result} notify={notify}/> : error ? <div className="decompose-error"><X/><h2>暂时无法完成拆解</h2><p>{error}</p><button type="button" onClick={analyze} disabled={!source}>重新尝试</button></div> : <EmptyResult hasHistory={records.length > 0}/>}</main>
       </div>
     </section>
-    {deleteDialog && <div className="shot-delete-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) closeDeleteDialog(); }}>
-      <section className="shot-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="image-decompose-delete-title" aria-describedby="image-decompose-delete-description" onPointerDown={event => event.stopPropagation()}>
-        <button type="button" className="shot-delete-close" aria-label="关闭删除确认" disabled={deletingRecord} onClick={closeDeleteDialog}><X/></button>
-        <span className="shot-delete-icon"><CircleAlert/></span>
-        <div className="shot-delete-copy"><h2 id="image-decompose-delete-title">确认删除这条记录？</h2><p id="image-decompose-delete-description">删除后记录将从历史列表移除，已产生的模型调用与审计信息仍会保留。</p></div>
-        <div className="shot-delete-target"><ImageIcon/><span><b title={deleteDialog.name}>{deleteDialog.name}</b><small>{dateLabel(deleteDialog.createdAt)}</small></span></div>
-        {deleteError && <div className="shot-delete-error" role="alert"><AlertTriangle/><span>{deleteError}</span></div>}
-        <footer><button ref={deleteCancelRef} type="button" className="secondary" disabled={deletingRecord} onClick={closeDeleteDialog}>取消</button><button type="button" className="danger" disabled={deletingRecord} onClick={deleteRecord}>{deletingRecord ? <LoaderCircle className="shot-spinner"/> : <Trash2/>}{deletingRecord ? "正在删除" : "确认删除"}</button></footer>
-      </section>
-    </div>}
+    <RecordDeleteDialog open={Boolean(deleteDialog)} type="image_prompt_record" recordId={deleteDialog?.id} title={deleteDialog?.name} onClose={closeDeleteDialog} onConfirm={deleteRecord}/>
   </section>;
 }

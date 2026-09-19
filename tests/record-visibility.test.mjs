@@ -52,7 +52,11 @@ test("explicit workflow links backfill internal history without guessing from ot
     const visibility = createRecordVisibilityStore({ dataDirectory });
     try {
       for (const [type, id, parentRecordId, workflowType] of expected) {
-        assert.deepEqual({ ...visibility.get(type, id) }, { recordVisibility: "internal", parentRecordId, workflowType });
+        const metadata = visibility.get(type, id);
+        assert.equal(metadata.recordVisibility, "internal");
+        assert.equal(metadata.parentRecordId, parentRecordId);
+        assert.equal(metadata.workflowType, workflowType);
+        assert.equal(metadata.originType, "workflow");
       }
       for (const id of ["unknown-run", "digital-final-video", "remake-final-video"]) {
         assert.equal(visibility.get("video_run", id).recordVisibility, "workspace");
@@ -62,7 +66,10 @@ test("explicit workflow links backfill internal history without guessing from ot
       assert.equal(asset.recordVisibility, "internal");
       assert.equal(asset.parentRecordId, "digital-parent");
       assert.equal(asset.ownerUserId, "workspace-user");
-      assert.equal(db.prepare("SELECT COUNT(*) AS count FROM record_visibility").get().count, expected.length);
+      assert.equal(visibility.get("video_run", "digital-final-video").workflowStage, "口播成片");
+      assert.equal(visibility.get("video_run", "remake-final-video").originType, "workflow");
+      assert.equal(visibility.get("video_run", "unknown-run").originType, "unknown");
+      assert.equal(db.prepare("SELECT COUNT(*) AS count FROM record_visibility").get().count, expected.length + 2);
     } finally { visibility.close(); }
   }
   assert.equal(db.prepare("SELECT record_json FROM digital_human_records WHERE id='broken-legacy'").get().record_json, "{invalid-json");

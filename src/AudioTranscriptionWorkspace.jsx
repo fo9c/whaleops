@@ -10,6 +10,7 @@ import { InputCardHeading } from "./InputCardHeading.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { audioTranscriptFile, timedAudioSegments } from "../shared/audio-transcript-export.mjs";
 import { triggerBrowserDownload, DOWNLOAD_OBJECT_URL_LIFETIME_MS } from "./asset-download.js";
+import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
 
 function TranscriptActions({ run, notify }) {
   function download(format) {
@@ -214,6 +215,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
   const [runs, setRuns] = useState([]);
   const [refreshErrors, setRefreshErrors] = useState({});
   const [selectedRun, setSelectedRun] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [mediaPreviewUrl, setMediaPreviewUrl] = useState("");
   const [mediaPreviewError, setMediaPreviewError] = useState("");
@@ -495,17 +497,18 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
     }
   }
 
-  async function removeRun() {
-    if (!selectedRun) return;
-    if (!window.confirm(`确定删除“${selectedRun.sourceName}”的转写记录吗？\n本地归档的源文件也会删除。`)) return;
+  async function removeRun({ deleteLocalFiles = false } = {}) {
+    if (!deleteTarget) return;
     try {
-      await apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(selectedRun.id)}`, { method: "DELETE" });
-      const nextRuns = runs.filter((item) => item.id !== selectedRun.id);
+      await apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(deleteTarget.id)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
+      const nextRuns = runs.filter((item) => item.id !== deleteTarget.id);
       setRuns(nextRuns);
       setSelectedRun(nextRuns[0] || null);
+      setDeleteTarget(null);
       notify("音频转写记录已删除");
     } catch (error) {
       notify(error.message);
+      throw error;
     }
   }
 
@@ -551,7 +554,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
     </aside>
 
     <section className="audio-result-panel">
-      <header className="video-workspace-result-header"><VideoWorkspaceHeading icon={AudioLines} title="音频识别结果" description="查看转写文字与原始素材"/><div className="audio-result-actions"><small>{runs.length} 条共享记录</small><button type="button" disabled={!selectedRun} onClick={removeRun}><Trash2/>删除记录</button></div></header>
+      <header className="video-workspace-result-header"><VideoWorkspaceHeading icon={AudioLines} title="音频识别结果" description="查看转写文字与原始素材"/><div className="audio-result-actions"><small>{runs.length} 条共享记录</small><button type="button" disabled={!selectedRun} onClick={() => setDeleteTarget(selectedRun)}><Trash2/>删除记录</button></div></header>
       {runs.length > 0 && <div className="audio-history-strip"><span><Clock3/>识别记录</span><div>{runs.map((run) => <button type="button" className={selectedRun?.id === run.id ? "active" : ""} key={run.id} onClick={() => setSelectedRun(run)}><b>{run.sourceName}</b><small>{run.recordVisibility === "internal" ? "流程内部 · " : ""}{run.ownerDisplayName ? `${run.ownerDisplayName} · ` : ""}{run.model} · {formatDate(run.createdAt)}</small></button>)}</div></div>}
       <div className="audio-result-scroll">
         {realtimeSession ? <div className="audio-live-result"><span className="audio-live-pulse"><Radio/></span><p><b>实时听写中</b><small>{model} · {formatDuration(realtimeSeconds * 1000)}</small></p><div>{realtimeTranscript || "正在聆听…"}</div></div> : submitting ? <div className="audio-processing"><span><LoaderCircle className="rotating"/></span><h3>正在处理音频</h3><p>文件会先安全归档；长音频任务提交后将在后台持续查询真实进度。</p></div> : selectedRun ? <article className={`audio-transcript-result ${audioResultStatus(selectedRun)}`}>
@@ -566,5 +569,6 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
       </div>
       <footer className="audio-result-footer"><span><Database/>SQLite 已持久化 · audio_transcription_runs</span><b>{realtimeSession ? "Live · 16 kHz" : selectedRun ? `${statusLabel(audioResultStatus(selectedRun))} · ${formatBytes(selectedRun.sourceByteSize)}` : "等待识别"}</b></footer>
     </section>
+    <RecordDeleteDialog open={Boolean(deleteTarget)} type="audio_transcription_run" recordId={deleteTarget?.id} title={deleteTarget?.sourceName} onClose={() => setDeleteTarget(null)} onConfirm={removeRun}/>
   </div>;
 }

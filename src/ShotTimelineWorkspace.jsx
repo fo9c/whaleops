@@ -15,6 +15,8 @@ import { useShotRecognitionProgress } from "./useShotRecognitionProgress.js";
 import { recognitionDisplayStage, SHOT_RECOGNITION_LABELS } from "./shot-recognition-progress.js";
 import { TASK_MODELS } from "../shared/task-model-routing.mjs";
 import "./shot-timeline.css";
+import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
+import { requireNavigableRecord, useRecordNavigation } from "./useRecordNavigation.js";
 
 const MAX_BYTES = 150 * 1024 * 1024;
 const HISTORY_PAGE_SIZE = 200;
@@ -52,7 +54,7 @@ function SourceVideo({ source, archived, videoRef, onMetadata, onError }) {
   </div> : <div className="shot-source-unavailable"><Video/><span>{source.url ? "归档原视频暂未加载，可重新加载重试" : "这条记录没有可用的归档原视频"}</span></div>;
 }
 
-export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
+export function ShotTimelineWorkspace({ notify, openSettings, active = true, openRecordRequest }) {
   const inputRef = useRef(null);
   const videoRef = useRef(null);
   const runToken = useRef(0);
@@ -62,7 +64,6 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
   const detailController = useRef(null);
   const historyRef = useRef(null);
   const deleteButtonRef = useRef(null);
-  const deleteCancelRef = useRef(null);
   const pricing = useCreditPricing();
   const [file, setFile] = useState(null);
   const [url, setUrl] = useState("");
@@ -97,7 +98,6 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
   const [savingRecord, setSavingRecord] = useState(false);
   const [deletingRecord, setDeletingRecord] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState(null);
-  const [deleteError, setDeleteError] = useState("");
   const deleteTarget = historyRecord || records.find(record => record.id === activeRecordId);
   const canDeleteRecord = Boolean(deleteTarget && deleteTarget.status !== "analyzing" && !deletingRecord && !savingRecord && !detailLoading);
   const busy = !["idle", "completed", "failed"].includes(status);
@@ -127,7 +127,7 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
     }
   }, []);
 
-  const readHistoryRecord = async id => {
+  const readHistoryRecord = async (id, { fromSource = false } = {}) => {
     if (busy || savingRecord || deletingRecord || !id) return;
     setDeleteDialog(null);
     detailController.current?.abort();
@@ -140,6 +140,7 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
     try {
       const data = await apiRequest(`/api/shot-timeline/records/${encodeURIComponent(id)}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
+      if (fromSource) requireNavigableRecord(data);
       if (!data.record) throw new Error("未找到这条历史生成记录");
       videoRef.current?.pause();
       setHistoryRecord(data.record);
@@ -147,11 +148,14 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
       setSourceError("");
       setEvidenceOpen(false);
     } catch (error) {
+      if (fromSource) throw error;
       if (!controller.signal.aborted) setDetailError(error.message || "拆解详情读取失败");
     } finally {
       if (!controller.signal.aborted) setDetailLoading(false);
     }
   };
+
+  useRecordNavigation(openRecordRequest, id => readHistoryRecord(id, { fromSource: true }), { busy: busy || savingRecord || deletingRecord, ready: active, notify });
 
   const leaveHistory = () => {
     detailController.current?.abort();
@@ -162,14 +166,12 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
     setSourceError("");
     setEvidenceOpen(false);
     setDeleteDialog(null);
-    setDeleteError("");
   };
 
   const openDeleteDialog = () => {
     if (!canDeleteRecord || busy) return;
     const target = deleteTarget;
     setHistoryOpen(false);
-    setDeleteError("");
     setDeleteDialog({
       id: target.id,
       name: target.source?.name || `记录 ${target.id.slice(-8)}`,
@@ -181,16 +183,15 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
   const closeDeleteDialog = () => {
     if (deletingRecord) return;
     setDeleteDialog(null);
-    setDeleteError("");
     requestAnimationFrame(() => deleteButtonRef.current?.focus({ preventScroll: true }));
   };
 
-  const deleteRecord = async () => {
+  const deleteRecord = async ({ deleteLocalFiles = false } = {}) => {
     if (!deleteDialog || busy || deletingRecord || savingRecord || detailLoading) return;
     const target = deleteDialog;
     setDeletingRecord(true);
     try {
-      await apiRequest(`/api/shot-timeline/records/${encodeURIComponent(target.id)}`, { method: "DELETE" });
+      await apiRequest(`/api/shot-timeline/records/${encodeURIComponent(target.id)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
       setDeleteDialog(null);
       leaveHistory();
       setHistoryOpen(false);
@@ -200,8 +201,6 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
       }
       setRecords(current => current.filter(record => record.id !== target.id));
       await refreshHistory();
-    } catch (error) {
-      setDeleteError(error.message || "删除失败，请重试");
     } finally { setDeletingRecord(false); }
   };
 
@@ -259,13 +258,6 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
     document.addEventListener("keydown", dismiss);
     return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", dismiss); };
   }, [historyOpen]);
-  useEffect(() => {
-    if (!deleteDialog) return;
-    deleteCancelRef.current?.focus({ preventScroll: true });
-    const dismiss = event => { if (event.key === "Escape" && !deletingRecord) closeDeleteDialog(); };
-    document.addEventListener("keydown", dismiss);
-    return () => document.removeEventListener("keydown", dismiss);
-  }, [deleteDialog, deletingRecord]);
   useEffect(() => {
     if (!active && !deletingRecord) setDeleteDialog(null);
   }, [active, deletingRecord]);
@@ -505,7 +497,7 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
               {historyHasMore && <button type="button" className="shot-history-more" disabled={historyLoading} onClick={() => refreshHistory(historyNextOffset)}>{historyLoading ? "正在读取记录…" : "加载更早记录"}</button>}
             </div>}
           </div>
-          <button ref={deleteButtonRef} type="button" className="shot-delete-record" aria-haspopup="dialog" aria-expanded={Boolean(deleteDialog)} aria-controls={deleteDialog ? "shot-delete-dialog" : undefined} disabled={!canDeleteRecord || busy} onClick={openDeleteDialog}><Trash2/><span>{deletingRecord ? "正在删除" : "删除记录"}</span></button>
+          <button ref={deleteButtonRef} type="button" className="shot-delete-record" aria-haspopup="dialog" aria-expanded={Boolean(deleteDialog)} disabled={!canDeleteRecord || busy} onClick={openDeleteDialog}><Trash2/><span>{deletingRecord ? "正在删除" : "删除记录"}</span></button>
         </div>
       </header>
       <div className="shot-result-scroll">
@@ -523,15 +515,6 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
         {showCompletedEvidence && (viewTranscript || viewTranscriptSegments.length > 0) && <ExpandableCard key={historyRecord?.id || "current-transcript"} className="shot-transcript" icon={AudioLines} title="原片口播与时间码" count={viewTranscriptSegments.length > 0 ? `${viewTranscriptSegments.length} 段` : null}>{viewTranscript && <p>{viewTranscript}</p>}{viewTranscriptSegments.length > 0 && <ol>{viewTranscriptSegments.map((segment, index) => <li key={index}><small>{formatTimelineTime(segment.start)} — {formatTimelineTime(segment.end)}</small><span>{segment.text}</span></li>)}</ol>}</ExpandableCard>}
       </div>
     </article>
-    {deleteDialog && <div className="shot-delete-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) closeDeleteDialog(); }}>
-      <section id="shot-delete-dialog" className="shot-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="shot-delete-title" aria-describedby="shot-delete-description" onPointerDown={event => event.stopPropagation()}>
-        <button type="button" className="shot-delete-close" aria-label="关闭删除确认" disabled={deletingRecord} onClick={closeDeleteDialog}><X/></button>
-        <span className="shot-delete-icon"><CircleAlert/></span>
-        <div className="shot-delete-copy"><h2 id="shot-delete-title">确认删除这条记录？</h2><p id="shot-delete-description">删除后记录将从历史列表移除，已归档媒体、模型调用与审计信息仍会保留。</p></div>
-        <div className="shot-delete-target"><Video/><span><b title={deleteDialog.name}>{deleteDialog.name}</b><small>{deleteDialog.owner} · {dateLabel(deleteDialog.createdAt)}</small></span></div>
-        {deleteError && <div className="shot-delete-error" role="alert"><AlertTriangle/><span>{deleteError}</span></div>}
-        <footer><button ref={deleteCancelRef} type="button" className="secondary" disabled={deletingRecord} onClick={closeDeleteDialog}>取消</button><button type="button" className="danger" disabled={deletingRecord} onClick={deleteRecord}>{deletingRecord ? <LoaderCircle className="shot-spinner"/> : <Trash2/>}{deletingRecord ? "正在删除" : "确认删除"}</button></footer>
-      </section>
-    </div>}
+    <RecordDeleteDialog open={Boolean(deleteDialog)} type="video_prompt_record" recordId={deleteDialog?.id} title={deleteDialog?.name} onClose={closeDeleteDialog} onConfirm={deleteRecord}/>
   </section>;
 }

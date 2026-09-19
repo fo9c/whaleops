@@ -30,10 +30,12 @@ export function newestFirst(items) {
 
 export function visibleVideoTasks({ pendingSubmission, lastRun, runs, assetRunIds }) {
   const completedRunIds = assetRunIds instanceof Set ? assetRunIds : new Set(assetRunIds || []);
+  const deletedOutputRunIds = new Set();
   const byId = new Map();
   for (const run of [pendingSubmission, lastRun, ...(runs || [])]) {
+    if (run?.id && run.outputDeleted && run.taskStatus === "SUCCEEDED") deletedOutputRunIds.add(run.id);
     if (!run?.id || completedRunIds.has(run.id) || !VISIBLE_VIDEO_TASK_STATUSES.has(run.taskStatus)) continue;
     byId.set(run.id, byId.has(run.id) ? newestRecord(byId.get(run.id), run) : run);
   }
-  return newestFirst(byId.values());
+  return newestFirst([...byId.values()].filter((run) => !(run.taskStatus === "SUCCEEDED" && deletedOutputRunIds.has(run.id))));
 }

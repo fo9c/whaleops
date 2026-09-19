@@ -52,8 +52,6 @@ import {
   getCollectorWebLoginStatus,
   getAudioTranscriptionRun,
   getVideoBreakdownRecords,
-  deleteCollectorRecord,
-  deleteVideoBreakdownRecord,
   getProvider,
   parseCollectorUrl,
   resolveCollectorVideo,
@@ -67,6 +65,8 @@ import { buildBreakdownInsights, normalizeBreakdownModelAnalysis } from "./video
 import { buildTranscriptSections, mergeAnalyzedSegments, normalizeTranscriptSegments } from "./video-breakdown-asr.js";
 import { breakdownMediaKeyCandidates, breakdownMediaLastModified, scopedBreakdownMediaKey } from "./video-breakdown-media.js";
 import { TASK_MODELS } from "../shared/task-model-routing.mjs";
+import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
+import { requireNavigableRecord, useRecordNavigation } from "./useRecordNavigation.js";
 
 const SAMPLE_URL = "https://www.douyin.com/jingxuan?modal_id=7679096768084069641";
 
@@ -598,82 +598,6 @@ function VideoResult({ result }) {
   </div>;
 }
 
-function DeleteRecordDialog({ dialog, deleting, onCancel, onConfirm }) {
-  const dialogRef = useRef(null);
-  const cancelRef = useRef(onCancel);
-  cancelRef.current = onCancel;
-  useEffect(() => {
-    if (!dialog) return undefined;
-    const background = [...document.querySelectorAll(".sidebar, .page-header, .data-input-column, .data-result-panel")];
-    const previousState = background.map(element => ({
-      element,
-      inert: element.inert,
-      ariaHidden: element.getAttribute("aria-hidden"),
-    }));
-    background.forEach(element => {
-      element.inert = true;
-      element.setAttribute("aria-hidden", "true");
-    });
-    const focusTimer = requestAnimationFrame(() => dialogRef.current?.querySelector("[autofocus]")?.focus());
-    const handleKeys = event => {
-      if (event.key === "Escape" && !deleting) {
-        event.preventDefault();
-        cancelRef.current();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const focusable = [...(dialogRef.current?.querySelectorAll("button:not([disabled]), [tabindex]:not([tabindex='-1'])") || [])]
-        .filter(element => element.getClientRects().length > 0);
-      if (!focusable.length) {
-        event.preventDefault();
-        dialogRef.current?.focus();
-        return;
-      }
-      const first = focusable[0];
-      const last = focusable.at(-1);
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", handleKeys);
-    return () => {
-      cancelAnimationFrame(focusTimer);
-      document.removeEventListener("keydown", handleKeys);
-      previousState.forEach(({ element, inert, ariaHidden }) => {
-        element.inert = inert;
-        if (ariaHidden == null) element.removeAttribute("aria-hidden");
-        else element.setAttribute("aria-hidden", ariaHidden);
-      });
-    };
-  }, [dialog, deleting]);
-  if (!dialog) return null;
-  return <div className="data-modal-backdrop data-confirm-backdrop" role="presentation" onMouseDown={event => event.target === event.currentTarget && !deleting && onCancel()}>
-    <section ref={dialogRef} className="data-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="data-delete-title" aria-describedby="data-delete-description" tabIndex="-1">
-      <button className="data-dialog-close" type="button" aria-label="关闭删除确认" disabled={deleting} onClick={onCancel}><X /></button>
-      <div className="data-confirm-icon"><Trash2 /></div>
-      <div className="data-confirm-copy">
-        <h2 id="data-delete-title">删除采集记录</h2>
-        <p id="data-delete-description">确定删除这条采集记录吗？该记录独占的本地视频文件也会一并删除。</p>
-      </div>
-      <div className="data-confirm-target" title={dialog.title}>
-        <FileVideo2 />
-        <span><small>即将删除</small><b>{dialog.title}</b></span>
-      </div>
-      {dialog.error && <p className="data-confirm-error" role="alert"><AlertCircle />{dialog.error}</p>}
-      <footer>
-        <button type="button" className="secondary" disabled={deleting} onClick={onCancel}>取消</button>
-        <button type="button" className="danger" disabled={deleting} autoFocus onClick={onConfirm}>
-          {deleting ? <LoaderCircle className="data-spinner" /> : <Trash2 />}
-          {deleting ? "正在删除" : "确认删除"}
-        </button>
-      </footer>
-    </section>
-  </div>;
-}
 
 function LoginDialog({ dialog, onClose, onLogin, onRetry }) {
   const dialogRef = useRef(null);
@@ -1600,7 +1524,7 @@ function breakdownErrorMessage(error, fallback = "拆解失败，请稍后重试
   return message || fallback;
 }
 
-function VideoBreakdown({ notify, currentUser, entryVersion }) {
+function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }) {
   const ownerKey = String(currentUser?.id || "unbound");
   const BREAKDOWN_RECORDS_STORAGE_KEY = scopedBreakdownKey("yingyan.video-breakdown.records", currentUser?.id);
   const mediaKey = (stableKey) => scopedBreakdownMediaKey(stableKey, currentUser?.id);
@@ -1637,6 +1561,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion }) {
   const [selectedHistoryId, setSelectedHistoryId] = useState(null);
   const [persistenceState, setPersistenceState] = useState("loading");
   const [deletingRecord, setDeletingRecord] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [dragging, setDragging] = useState(false);
   const [sourceRecoveryState, setSourceRecoveryState] = useState("idle");
   const [highlightedSegmentId, setHighlightedSegmentId] = useState("");
@@ -1656,6 +1581,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion }) {
   // ASR and summary work may finish later, but must never write into the new
   // video selected by the employee.
   const analysisTokenRef = useRef(0);
+  const readOnlyHistoryRef = useRef(false);
   // Serialize durable writes so an older response cannot arrive after a
   // newer edit and replace it in the server/local history snapshot.
   const persistQueueRef = useRef(Promise.resolve());
@@ -1925,7 +1851,8 @@ function VideoBreakdown({ notify, currentUser, entryVersion }) {
 
   useEffect(() => {
     // Keep an explicitly running analysis alive when navigation is repeated.
-    if (scanning || ["scanning", "queued", "transcribing", "analyzing"].includes(analysisStage)) return;
+    if (scanning || (!readOnlyHistoryRef.current && ["scanning", "queued", "transcribing", "analyzing"].includes(analysisStage))) return;
+    readOnlyHistoryRef.current = false;
     analysisTokenRef.current += 1;
     restoreTokenRef.current += 1;
     scanTokenRef.current += 1;
@@ -2156,6 +2083,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion }) {
     if (!nextFile) return;
     if (!nextFile.type.startsWith("video/")) { notify?.("请上传 MP4、MOV 或其他视频文件"); return; }
     if (nextFile.size > 500 * 1024 * 1024) { notify?.("拆解视频不能超过 500MB"); return; }
+    readOnlyHistoryRef.current = false;
     analysisTokenRef.current += 1;
     scanTokenRef.current += 1;
     restoreTokenRef.current += 1;
@@ -2370,8 +2298,9 @@ function VideoBreakdown({ notify, currentUser, entryVersion }) {
     return persisted || record;
   }
 
-  function openHistory(record) {
+  function openHistory(record, { resumePending = true } = {}) {
     if (!record) return;
+    readOnlyHistoryRef.current = !resumePending;
     const nextAnalysisToken = analysisTokenRef.current + 1;
     analysisTokenRef.current = nextAnalysisToken;
     scanTokenRef.current += 1;
@@ -2402,20 +2331,29 @@ function VideoBreakdown({ notify, currentUser, entryVersion }) {
     setSelectedHistoryId(record.id);
     setAnalysisStage(breakdownRecordStage(record));
     setAnalysisError("");
-    if (BREAKDOWN_PENDING_STAGES.has(breakdownRecordStage(record)) && record.asrRunId) {
+    if (resumePending && BREAKDOWN_PENDING_STAGES.has(breakdownRecordStage(record)) && record.asrRunId) {
       void restorePendingAsr(record, nextAnalysisToken);
     } else {
       void restoreCachedVideo(record);
     }
     notify?.("已打开历史拆解结果，正在恢复原视频");
   }
+  useRecordNavigation(openRecordRequest, async (id, { signal }) => {
+    const payload = await apiRequest(`/api/video-breakdown/records/${encodeURIComponent(id)}`, { signal });
+    if (signal.aborted) return;
+    requireNavigableRecord(payload);
+    if (!payload.record) throw new Error("这条拆解记录不存在");
+    const record = payload.record;
+    const next = [record, ...historyRef.current.filter(item => item.id !== record.id)];
+    historyRef.current = next;
+    setHistory(next);
+    openHistory(record, { resumePending: false });
+  }, { busy: scanning || deletingRecord || (!readOnlyHistoryRef.current && ["uploading", "scanning", "queued", "transcribing", "analyzing"].includes(analysisStage)), ready: persistenceState !== "loading", notify });
 
-  async function deleteCurrentRecord() {
-    const record = historyRef.current.find((item) => item.id === selectedHistoryId);
+  async function deleteCurrentRecord({ deleteLocalFiles = false } = {}) {
+    const record = historyRef.current.find((item) => item.id === deleteTarget?.id);
     if (!record || deletingRecord) return;
     const foreignRecord = Boolean(record.ownerUserId && record.ownerUserId !== currentUser?.id);
-    const ownerNotice = foreignRecord ? `这是 ${record.ownerDisplayName || "其他用户"} 的记录。` : "";
-    if (!window.confirm(`确定删除“${record.sourceName || "这条拆解记录"}”？${ownerNotice}仅删除拆解记录${foreignRecord ? "" : "和当前浏览器缓存"}，保留服务器原视频归档、模型调用与审计记录。`)) return;
     setDeletingRecord(true);
     analysisTokenRef.current += 1;
     scanTokenRef.current += 1;
@@ -2423,7 +2361,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion }) {
     try {
       await persistQueueRef.current.catch(() => null);
       try {
-        await deleteVideoBreakdownRecord(record.id);
+        await apiRequest(`/api/video-breakdown/records/${encodeURIComponent(record.id)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
       } catch (error) {
         const status = Number(error?.status || error?.payload?.status || 0);
         if (status !== 404) throw error;
@@ -2434,7 +2372,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion }) {
       writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, next);
       // A foreign record can have the same source key as an administrator's
       // own video. Do not clear another record's browser media by that key.
-      if (!foreignRecord && !next.some(item => item.stableKey === record.stableKey)) await Promise.all(breakdownMediaKeyCandidates(record.stableKey, currentUser?.id).flatMap((key) => [
+      if (deleteLocalFiles && !foreignRecord && !next.some(item => item.stableKey === record.stableKey)) await Promise.all(breakdownMediaKeyCandidates(record.stableKey, currentUser?.id).flatMap((key) => [
         deleteCachedBreakdownVideo(key),
         deleteCachedBreakdownFrames(key, record.segments),
       ]));
@@ -2465,9 +2403,11 @@ function VideoBreakdown({ notify, currentUser, entryVersion }) {
         setAnalysisError("");
       }
       setPersistenceState("server");
+      setDeleteTarget(null);
       notify?.("拆解记录已删除");
     } catch (error) {
       notify?.(`删除失败：${breakdownErrorMessage(error, "请稍后重试")}`);
+      throw error;
     } finally {
       setDeletingRecord(false);
     }
@@ -2586,6 +2526,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion }) {
     }
     const model = asrModels.find((item) => (!item.maxBytes || item.maxBytes >= currentFile.size) && (!item.maxDurationSeconds || item.maxDurationSeconds * 1000 >= facts.duration * 1000));
     if (!model) { notify?.("当前语音识别模型无法处理这个文件的时长或大小"); return; }
+    readOnlyHistoryRef.current = false;
     const scanToken = scanTokenRef.current + 1;
     scanTokenRef.current = scanToken;
     setAnalysisStage("scanning");
@@ -2862,7 +2803,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion }) {
             <summary className="shot-history-toggle"><History/><span>历史生成记录</span><small>{history.length > 99 ? "99+" : history.length}</small><ChevronDown/></summary>
             <nav aria-label="爆款视频拆解记录">{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={(event) => { openHistory(record); event.currentTarget.closest("details")?.removeAttribute("open"); }}><b title={record.sourceName}>{record.sourceName}</b><small>{record.ownerDisplayName ? `${record.ownerDisplayName} · ` : ""}{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</nav>
           </details>}
-          {selectedHistoryRecord && <button type="button" className="shot-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}
+          {selectedHistoryRecord && <button type="button" className="shot-delete-record" disabled={deletingRecord} onClick={() => setDeleteTarget(selectedHistoryRecord)}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}
         </div>
       </header>
       {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>{file ? "视频已准备" : "等待视频素材"}</h3><p>{file ? "上传不会自动切分画面。点击左侧“AI 深度解析”后，系统才会统一进行关键帧提取、带时间戳口播识别与语义板块分析。" : "上传一个本地视频，系统只会读取基础时长与画面尺寸。"}</p></div> : <div className="breakdown-result-scroll">
@@ -2924,10 +2865,11 @@ function VideoBreakdown({ notify, currentUser, entryVersion }) {
         </section>
       </div>}
     </main>
+    <RecordDeleteDialog open={Boolean(deleteTarget)} type="video_breakdown_record" recordId={deleteTarget?.id} title={deleteTarget?.sourceName} onClose={() => setDeleteTarget(null)} onConfirm={deleteCurrentRecord}/>
   </section>;
 }
 
-export function DataCollection({ notify, mode = "resolver", currentUser = null, entryVersion = 0 }) {
+export function DataCollection({ notify, mode = "resolver", currentUser = null, entryVersion = 0, openRecordRequest }) {
   const [url, setUrl] = useState(SAMPLE_URL);
   const [parsedTarget, setParsedTarget] = useState(null);
   const [status, setStatus] = useState("idle");
@@ -3009,6 +2951,14 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
     setLoginDialog(null);
     setStatus("result");
   };
+  useRecordNavigation(mode === "resolver" ? openRecordRequest : null, async (id, { signal }) => {
+    const payload = await apiRequest(`/api/collector/records/${encodeURIComponent(id)}`, { signal });
+    if (signal.aborted) return;
+    requireNavigableRecord(payload);
+    if (!payload.record) throw new Error("这条采集记录不存在");
+    setRecords(items => [payload.record, ...items.filter(item => item.id !== payload.record.id)]);
+    selectRecord(payload.record);
+  }, { busy: deleting || downloading || ["parsing", "checking", "resolving"].includes(status), ready: !recordsLoading, notify });
 
   useEffect(() => {
     let active = true;
@@ -3360,7 +3310,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
     setDeleteDialog({ recordId: record.id, title, error: "" });
   };
 
-  const confirmDeleteSelectedRecord = async () => {
+  const confirmDeleteSelectedRecord = async ({ deleteLocalFiles = false } = {}) => {
     if (!deleteDialog?.recordId || deleting) return;
     const recordIndex = records.findIndex(record => record.id === deleteDialog.recordId);
     if (recordIndex < 0) {
@@ -3372,7 +3322,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
     setDeleting(true);
     setDeleteDialog(previous => previous ? { ...previous, error: "" } : previous);
     try {
-      await deleteCollectorRecord(record.id);
+      await apiRequest(`/api/collector/records/${encodeURIComponent(record.id)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
       const remaining = records.filter(item => item.id !== record.id);
       setRecords(remaining);
       const nextRecord = remaining[Math.min(recordIndex, remaining.length - 1)] || null;
@@ -3394,6 +3344,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
       const message = caught?.message || "删除采集记录失败";
       setDeleteDialog(previous => previous ? { ...previous, error: message } : previous);
       notify?.(message);
+      throw caught;
     } finally {
       setDeleting(false);
     }
@@ -3411,7 +3362,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
           ? "已清除"
           : "未登录";
   return <section className="data-collection-shell">
-    {mode === "breakdown" ? <VideoBreakdown notify={notify} currentUser={currentUser} entryVersion={entryVersion}/> : <section className="data-collection-layout">
+    {mode === "breakdown" ? <VideoBreakdown notify={notify} currentUser={currentUser} entryVersion={entryVersion} openRecordRequest={openRecordRequest}/> : <section className="data-collection-layout">
     <section className="data-input-column">
       <VideoWorkspaceHeading as="header" intro icon={Download} title="视频采集" description="识别作品链接，提取可播放视频与页面详情"/>
       <div className="data-input-body">
@@ -3492,10 +3443,12 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
       onLogin={startLogin}
       onRetry={openVerification}
     />
-    <DeleteRecordDialog
-      dialog={deleteDialog}
-      deleting={deleting}
-      onCancel={() => !deleting && setDeleteDialog(null)}
+    <RecordDeleteDialog
+      open={Boolean(deleteDialog)}
+      type="collector_record"
+      recordId={deleteDialog?.recordId}
+      title={deleteDialog?.title}
+      onClose={() => !deleting && setDeleteDialog(null)}
       onConfirm={confirmDeleteSelectedRecord}
     />
     </section>}

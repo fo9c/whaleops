@@ -33,6 +33,7 @@ import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost } from "./credit-preview.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
 import { ModelResultHeader } from "./ModelResultHeader.jsx";
+import { RecordSourceBadge, RecordSourceFilter } from "./RecordSource.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
 
@@ -84,7 +85,7 @@ function ImageGalleryAsset({ asset, onOpen, onAddToMaterials, materialState = "i
   }
   return <article className="image-gallery-card">
     <div className="image-gallery-preview"><button type="button" className="image-gallery-open" draggable={Boolean(source)} aria-label="查看图像详情，可拖到左侧作为参考图" title="点击查看详情，或拖到左侧作为参考图" onDragStart={startReferenceDrag} onDragEnd={(event) => event.currentTarget.classList.remove("dragging-reference")} onClick={() => onOpen(asset)}><img src={source || undefined} alt={asset.prompt || "模型生成图像"}/></button><span className="completed"><CircleCheck/>已完成</span><div className="image-gallery-actions"><a className="image-gallery-action image-gallery-download" {...assetDownloadProps(asset)} href={source || undefined} aria-disabled={!source} aria-label="下载原始图像" title="下载原始图像"><Download/></a><button type="button" className={`image-gallery-action image-gallery-material ${materialState === "added" ? "added" : ""}`} disabled={!onAddToMaterials || materialState === "adding" || materialState === "added"} aria-label={materialState === "added" ? "已添加到素材库" : "添加到素材库"} title={materialState === "added" ? "已添加到素材库" : "添加到素材库"} onClick={() => onAddToMaterials?.(asset)}>{materialState === "adding" ? <LoaderCircle className="rotating"/> : materialState === "added" ? <Check/> : <FolderPlus/>}</button></div></div>
-    <footer><div><b>{asset.prompt || asset.title || "未命名图像"}</b><small>{asset.recordVisibility === "internal" ? "流程内部 · " : ""}{asset.model} · {formatTime(asset.createdAt)}</small></div><button type="button" aria-label="查看详情" onClick={() => onOpen(asset)}><ChevronRight/></button></footer>
+    <footer><div><b>{asset.prompt || asset.title || "未命名图像"}</b><RecordSourceBadge record={asset}/><small>{asset.model} · {formatTime(asset.createdAt)}</small></div><button type="button" aria-label="查看详情" onClick={() => onOpen(asset)}><ChevronRight/></button></footer>
   </article>;
 }
 
@@ -281,11 +282,11 @@ function GenerationPlaceholder({ generation, index }) {
       </div>
       {!failed && <div className="image-pending-progress" role="progressbar" aria-label="生成阶段进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow={generation.progress}><i style={{ width: `${generation.progress}%` }}/></div>}
     </div>
-    <footer><div><b>{generation.prompt}{outputLabel}</b><small>{generation.model} · {generation.size.replace("*", " × ")}</small></div><em>{failed ? "调用失败" : `阶段 ${Math.min(generation.phaseIndex + 1, 4)}/4`}</em></footer>
+    <footer><div><b>{generation.prompt}{outputLabel}</b><RecordSourceBadge record={{ originType: "direct" }}/><small>{generation.model} · {generation.size.replace("*", " × ")}</small></div><em>{failed ? "调用失败" : `阶段 ${Math.min(generation.phaseIndex + 1, 4)}/4`}</em></footer>
   </article>;
 }
 
-export function ImageWorkspace({ notify, openSettings, openAssets }) {
+export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }) {
   const [prompt, setPrompt] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
   const [references, setReferences] = useState([]);
@@ -324,6 +325,10 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   const [runs, setRuns] = useState([]);
   const [assets, setAssets] = useState([]);
   const [galleryView, setGalleryView] = useState("grid");
+  const [sourceScope, setSourceScope] = useState("direct");
+  const sourceScopeRef = useRef(sourceScope);
+  sourceScopeRef.current = sourceScope;
+  const historyRequestSequence = useRef(0);
   const [presetMenu, setPresetMenu] = useState(null);
   const [detailAsset, setDetailAsset] = useState(null);
   const [detailRun, setDetailRun] = useState(null);
@@ -393,16 +398,15 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
 
   useEffect(() => {
     refreshImageModels(false);
-    Promise.all([
-      getProvider(),
-      apiRequest("/api/image-runs").catch(() => ({ runs: [] })),
-      apiRequest("/api/assets?kind=image").catch(() => ({ assets: [] })),
-    ]).then(([providerData, history, assetHistory]) => {
-      setProvider(providerData);
-      setRuns(history.runs || []);
-      setAssets(assetHistory.assets || []);
-    }).catch(() => setProvider({ hasApiKey: false, baseUrl: "", name: "服务商" }));
+    getProvider().then(setProvider).catch(() => setProvider({ hasApiKey: false, baseUrl: "", name: "服务商" }));
   }, []);
+
+  useEffect(() => {
+    setRuns([]);
+    setAssets([]);
+    refreshRuns().catch((error) => notify(error.message));
+    return () => { historyRequestSequence.current += 1; };
+  }, [sourceScope]);
 
   useEffect(() => {
     let active = true;
@@ -442,14 +446,17 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     let disposed = false;
     async function reconcilePendingGenerations() {
       try {
+        const sequence = historyRequestSequence.current;
         const [history, assetHistory] = await Promise.all([
-          apiRequest("/api/image-runs"),
-          apiRequest("/api/assets?kind=image"),
+          apiRequest("/api/image-runs?sourceScope=direct"),
+          apiRequest("/api/assets?kind=image&sourceScope=direct"),
         ]);
         if (disposed) return;
         const historyRuns = history.runs || [];
-        setRuns(historyRuns);
-        setAssets(assetHistory.assets || []);
+        if (sourceScopeRef.current === "direct" && sequence === historyRequestSequence.current) {
+          setRuns(historyRuns);
+          setAssets(assetHistory.assets || []);
+        }
         const unusedRuns = [...historyRuns].sort((left, right) => new Date(left.createdAt) - new Date(right.createdAt));
         const completedIds = new Set();
         [...restorable].sort((left, right) => left.startedAt - right.startedAt).forEach((pending) => {
@@ -689,10 +696,13 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
   }
 
   async function refreshRuns() {
+    const scope = sourceScopeRef.current;
+    const sequence = ++historyRequestSequence.current;
     const [history, assetHistory] = await Promise.all([
-      apiRequest("/api/image-runs"),
-      apiRequest("/api/assets?kind=image"),
+      apiRequest(`/api/image-runs?sourceScope=${scope}`),
+      apiRequest(`/api/assets?kind=image&sourceScope=${scope}`),
     ]);
+    if (sequence !== historyRequestSequence.current || scope !== sourceScopeRef.current) return;
     setRuns(history.runs || []);
     setAssets(assetHistory.assets || []);
   }
@@ -792,12 +802,13 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     }
   }
 
-  async function deleteDetailAsset(asset) {
-    await apiRequest(`/api/assets/${encodeURIComponent(asset.id)}`, { method: "DELETE" });
+  async function deleteDetailAsset(asset, { deleteLocalFiles }) {
+    await apiRequest(`/api/assets/${encodeURIComponent(asset.id)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
+    historyRequestSequence.current += 1;
     setAssets((items) => items.filter((item) => item.id !== asset.id));
     setDetailAsset(null);
     setDetailRun(null);
-    notify("图像作品已删除，模型调用审计记录已保留");
+    notify("图像作品已删除，账单与审计保留，不自动退款");
   }
 
   async function recreateImage(asset, loadedRun = detailRun) {
@@ -971,12 +982,13 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
     <section className="text-conversation-panel image-result-panel">
       <ModelResultHeader title="图像记录" summary={`${assets.length} 张图像 · ${runs.length} 次调用${runningGenerations.length ? ` · ${runningGenerations.length} 项制作中` : ""}`}>
         <div className="image-view-switcher" role="group" aria-label="作品查看方式"><button type="button" aria-label="四宫格" title="四宫格" className={galleryView === "grid" ? "active" : ""} aria-pressed={galleryView === "grid"} onClick={() => setGalleryView("grid")}><Grid2X2/><span className="model-action-label">四宫格</span></button><button type="button" aria-label="列表" title="列表" className={galleryView === "list" ? "active" : ""} aria-pressed={galleryView === "list"} onClick={() => setGalleryView("list")}><List/><span className="model-action-label">列表</span></button></div>
+        <RecordSourceFilter value={sourceScope} onChange={setSourceScope} currentUser={currentUser}/>
         <button type="button" className="asset-library-link" aria-label="资产库" title="资产库" onClick={openAssets}><FolderArchive/><span className="model-action-label">资产库</span></button>
       </ModelResultHeader>
 
       <div className="image-preview-surface">
-        {(pendingGenerations.length || assets.length) ? <div className={`image-gallery-grid ${galleryView === "list" ? "list-view" : "grid-view"}`}>
-          {pendingGenerations.flatMap((generation) => Array.from({ length: generation.count }, (_, index) => <GenerationPlaceholder generation={generation} index={index} key={`${generation.id}-${index}`}/>))}
+        {(((["direct", "all"].includes(sourceScope)) && pendingGenerations.length) || assets.length) ? <div className={`image-gallery-grid ${galleryView === "list" ? "list-view" : "grid-view"}`}>
+          {["direct", "all"].includes(sourceScope) && pendingGenerations.flatMap((generation) => Array.from({ length: generation.count }, (_, index) => <GenerationPlaceholder generation={generation} index={index} key={`${generation.id}-${index}`}/>))}
           {assets.map((asset) => <ImageGalleryAsset asset={asset} onOpen={openAsset} onAddToMaterials={addToMaterials} materialState={materialStates[asset.id]} key={asset.id}/>)}</div> : <div className="image-empty-state"><div className="image-empty-heading"><span><ImageIcon/></span><div><h3>尚无图像作品</h3><p>完成文生图或上传参考图进行图像编辑后，真实结果会出现在这里。点击作品可查看大图与完整参数。</p></div></div></div>}
       </div>
       <footer className="text-workspace-footer developer-footer image-workspace-footer"><span><Database/>历史索引保存在 SQLite，原图会自动尝试本地归档</span><b>{localAssetCount}/{assets.length} 已本地保存</b></footer>
@@ -999,7 +1011,7 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
               const name = kind === "material" ? item.title || item.originalName || "未命名图像" : item.name || "未命名角色";
               const meta = kind === "material" ? "素材库图像" : item.category || "角色库人物";
               return <button type="button" className={selected ? "selected" : ""} disabled={Boolean(libraryAddingId) || (!selected && references.length >= 3) || !available} aria-pressed={selected} onClick={() => toggleLibraryReference(item, kind)} key={`${kind}-${item.id}`}>
-                <LibraryReferencePreview item={item} kind={kind}/><span className="image-library-picker-item-copy"><b title={name}>{name}</b><small>{available ? meta : "暂无可用参考图"}</small></span><i className={selected ? "selected" : adding ? "adding" : ""}>{adding ? <LoaderCircle className="rotating"/> : selected ? <X/> : <FolderPlus/>}{adding ? "正在加入" : selected ? "再次点击移除" : "加入参考图"}</i>
+                <LibraryReferencePreview item={item} kind={kind}/><span className="image-library-picker-item-copy"><b title={name}>{name}</b><RecordSourceBadge record={item}/><small>{available ? meta : "暂无可用参考图"}</small></span><i className={selected ? "selected" : adding ? "adding" : ""}>{adding ? <LoaderCircle className="rotating"/> : selected ? <X/> : <FolderPlus/>}{adding ? "正在加入" : selected ? "再次点击移除" : "加入参考图"}</i>
               </button>;
             })}
             {!(libraryPickerTab === "materials" ? visibleLibraryMaterials : visibleLibraryCharacters).length && <div className="image-library-picker-empty"><Search/><b>{libraryQuery ? "没有匹配结果" : libraryPickerTab === "materials" ? "还没有可用图像素材" : "还没有可用人物角色"}</b><small>{libraryQuery ? "换个关键词再试试" : "可先前往对应资料库添加内容"}</small></div>}

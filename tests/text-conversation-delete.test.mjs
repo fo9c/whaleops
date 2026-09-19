@@ -53,7 +53,7 @@ async function login(baseUrl, { admin = false, deviceId }) {
   return { deviceId, sessionToken: payload.sessionToken, user: payload.user };
 }
 
-test("text conversations allow both fixed accounts to continue or delete, with cascading cleanup", async (context) => {
+test("text conversations allow both fixed accounts to continue or delete while retaining complete archives", async (context) => {
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-text-delete-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
@@ -109,9 +109,23 @@ test("text conversations allow both fixed accounts to continue or delete, with c
 
   const deleted = await jsonRequest(baseUrl, `/api/conversations/${conversation.id}`, admin, { method: "DELETE" });
   assert.equal(deleted.response.status, 200);
-  assert.equal(store.getConversation(conversation.id), null);
+  assert.equal(store.getConversation(conversation.id).messages.length, 2);
+  assert.equal(store.getConversation(conversation.id).runs.length, 1);
+  assert.equal(store.listConversations(null).length, 0);
   const stats = store.getDatabaseStats();
-  assert.equal(stats.conversations, 0);
-  assert.equal(stats.messages, 0);
-  assert.equal(stats.modelRuns, 0);
+  assert.equal(stats.conversations, 2);
+  assert.equal(stats.messages, 4);
+  assert.equal(stats.modelRuns, 2);
+  const ledgerBefore = store.listCreditLedger("admin");
+  for (const route of ["/api/chat", "/api/chat/stream"]) {
+    const resumed = await jsonRequest(baseUrl, route, workspace, { method: "POST", body: { conversationId: conversation.id, prompt: "不应调用模型" } });
+    assert.equal(resumed.response.status, 410, "deleted conversation fails before provider lookup or model call");
+    assert.equal(resumed.payload.code, "RECORD_DELETED");
+  }
+  const parentId = "deleted-workflow-preflight";
+  store.createDigitalHumanRecord({ id: parentId, ownerUserId: "admin", record: { title: "旧标签页", status: "rules-review" } });
+  store.recordLifecycle.remove("digital_human_record", parentId);
+  const orphan = await jsonRequest(baseUrl, "/api/chat", workspace, { method: "POST", body: { prompt: "不应生成孤儿任务", workflowType: "digital-human", parentRecordId: parentId } });
+  assert.equal(orphan.response.status, 410);
+  assert.deepEqual(store.listCreditLedger("admin"), ledgerBefore);
 });

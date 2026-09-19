@@ -25,6 +25,9 @@ import {
 } from "lucide-react";
 import { apiRequest, apiUrl, fetchAuthenticatedMedia, usesHeaderAuthTransport } from "./api.js";
 import { startAssetDownload } from "./asset-download.js";
+import { RecordSourceBadge, RecordSourceFilter } from "./RecordSource.jsx";
+import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
+import { ManagedMediaPanel } from "./ManagedMediaPanel.jsx";
 
 const ASSET_TIME_FILTERS = [
   { id: "all", label: "全部时间" },
@@ -47,8 +50,9 @@ function assetTimeBounds(filter) {
   return { createdFrom: from.toISOString(), createdTo: now.toISOString() };
 }
 
-function assetListPath(query, timeFilter) {
+function assetListPath(query, timeFilter, sourceScope) {
   const search = new URLSearchParams();
+  search.set("sourceScope", sourceScope);
   const needle = query.trim();
   if (needle) search.set("q", needle);
   const bounds = assetTimeBounds(timeFilter);
@@ -188,14 +192,15 @@ export function AssetDetail({ asset, run, onClose, onDelete, onRecreate, onAddTo
       notify?.("复制失败，请手动选择提示词");
     }
   }
-  async function removeAsset() {
+  async function removeAsset(options) {
     if (!onDelete || deleting) return;
     setDeleting(true);
     try {
-      await onDelete(asset);
+      await onDelete(asset, options);
+      setConfirmingDelete(false);
     } catch (error) {
-      notify?.(error.message);
       setDeleting(false);
+      throw error;
     }
   }
   async function recreateAsset() {
@@ -237,6 +242,7 @@ export function AssetDetail({ asset, run, onClose, onDelete, onRecreate, onAddTo
       </div>
       <aside className="asset-detail-info">
         <header><div><h2>{asset.kind === "video" ? "视频生成详情" : "图像生成详情"}</h2><p>{asset.model} · {formatTime(asset.createdAt)}</p></div><button type="button" className="asset-detail-close" aria-label="关闭详情" onClick={onClose}><X/></button></header>
+        <div className="record-source-detail"><RecordSourceBadge record={asset} link/></div>
         <section className="asset-prompt-card">
           <header><span>核心提示词</span><button type="button" className={copied ? "copied" : ""} onClick={copyPrompt}>{copied ? <Check/> : <Copy/>}{copied ? "已复制" : "复制"}</button></header>
           <p className="prompt-content-surface">{prompt}</p>
@@ -247,10 +253,7 @@ export function AssetDetail({ asset, run, onClose, onDelete, onRecreate, onAddTo
         </section>}
         <div className="asset-detail-actions">
           {onRecreate && <button type="button" className="recreate" disabled={recreating} onClick={recreateAsset}>{recreating ? <LoaderCircle className="rotating"/> : <RefreshCw/>}{recreating ? "正在恢复参数与素材" : "重新创作"}</button>}
-          {confirmingDelete ? <div className="asset-delete-confirm" role="alert">
-          <span><TriangleAlert/><span><b>确认删除这个{asset.kind === "video" ? "视频" : "图像"}作品？</b><small>{asset.isLocal ? "本地原文件将一并删除；" : ""}模型调用审计记录会保留。</small></span></span>
-          <div><button type="button" disabled={deleting} onClick={() => setConfirmingDelete(false)}>取消</button><button type="button" className="danger" disabled={deleting || !onDelete} onClick={removeAsset}>{deleting ? <LoaderCircle className="rotating"/> : <Trash2/>}{deleting ? "正在删除" : "确认删除"}</button></div>
-        </div> : <button type="button" className="danger" disabled={!onDelete} onClick={() => setConfirmingDelete(true)}><Trash2/>删除作品</button>}</div>
+          <button type="button" className="danger" disabled={!onDelete} onClick={() => setConfirmingDelete(true)}><Trash2/>删除作品</button></div>
         <dl className="asset-facts">
           <div><dt>类型</dt><dd>{asset.kind === "video" ? "视频" : "图像"}</dd></div>
           <div><dt>文件大小</dt><dd>{formatBytes(asset.byteSize)}</dd></div>
@@ -259,7 +262,7 @@ export function AssetDetail({ asset, run, onClose, onDelete, onRecreate, onAddTo
         </dl>
       </aside>
     </section>
-  </div>{referencePreview && <div className="asset-reference-viewer-backdrop" role="dialog" aria-modal="true" aria-label={`参考素材 ${referencePreview.index + 1} 预览`} onMouseDown={() => setReferencePreview(null)}>
+  </div><RecordDeleteDialog open={confirmingDelete} type="asset" recordId={asset.id} title={asset.title || asset.prompt || "当前作品"} onClose={() => setConfirmingDelete(false)} onConfirm={removeAsset}/>{referencePreview && <div className="asset-reference-viewer-backdrop" role="dialog" aria-modal="true" aria-label={`参考素材 ${referencePreview.index + 1} 预览`} onMouseDown={() => setReferencePreview(null)}>
     <section className="asset-reference-viewer" onMouseDown={(event) => event.stopPropagation()}>
       <button type="button" aria-label="关闭参考图" onClick={() => setReferencePreview(null)}><X/></button>
       <div>{referencePreview.isVideo ? <GlassVideo src={referencePreview.source} controls autoPlay muted playsInline/> : referencePreview.isAudio ? <audio src={referencePreview.source} controls/> : referencePreview.isImage ? <img src={referencePreview.source} alt={referencePreview.name || `参考图 ${referencePreview.index + 1}`}/> : <FileText/>}</div>
@@ -269,10 +272,12 @@ export function AssetDetail({ asset, run, onClose, onDelete, onRecreate, onAddTo
 }
 
 export function AssetLibrary({ currentUser, notify }) {
+  const [view, setView] = useState("assets");
   const [assets, setAssets] = useState([]);
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [timeFilter, setTimeFilter] = useState("all");
+  const [sourceScope, setSourceScope] = useState("all");
   const [selected, setSelected] = useState(null);
   const [runDetail, setRunDetail] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -286,7 +291,7 @@ export function AssetLibrary({ currentUser, notify }) {
     const timer = window.setTimeout(async () => {
       if (!loading) setRefreshing(true);
       try {
-        const payload = await apiRequest(assetListPath(query, timeFilter));
+        const payload = await apiRequest(assetListPath(query, timeFilter, sourceScope));
         if (requestSequence.current !== sequence) return;
         setAssets(payload.assets || []);
       } catch (error) {
@@ -299,7 +304,7 @@ export function AssetLibrary({ currentUser, notify }) {
       }
     }, query.trim() ? 260 : 0);
     return () => window.clearTimeout(timer);
-  }, [query, timeFilter]);
+  }, [query, timeFilter, sourceScope]);
 
   const visibleAssets = useMemo(() => assets.filter((asset) => {
     if (filter !== "all" && asset.kind !== filter) return false;
@@ -325,12 +330,13 @@ export function AssetLibrary({ currentUser, notify }) {
     }
   }
 
-  async function deleteSelected(asset) {
-    await apiRequest(`/api/assets/${encodeURIComponent(asset.id)}`, { method: "DELETE" });
+  async function deleteSelected(asset, { deleteLocalFiles }) {
+    await apiRequest(`/api/assets/${encodeURIComponent(asset.id)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
+    requestSequence.current += 1;
     setAssets((items) => items.filter((item) => item.id !== asset.id));
     setSelected(null);
     setRunDetail(null);
-    notify(`${asset.kind === "video" ? "视频" : "图像"}作品已删除，模型调用审计记录已保留`);
+    notify(`${asset.kind === "video" ? "视频" : "图像"}作品已删除，账单与审计保留，不自动退款`);
   }
 
   async function addToMaterials(asset) {
@@ -351,11 +357,13 @@ export function AssetLibrary({ currentUser, notify }) {
 
   return <section className="asset-library-shell">
     <header className="asset-library-toolbar">
-      <div><span><FolderArchive/></span><div><h2>全部资产</h2><p>图像与视频生成历史统一归档；新结果会自动尝试保存原始文件。</p></div></div>
-      <label>{refreshing ? <LoaderCircle className="rotating"/> : <Search/>}<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索提示词或模型" aria-label="搜索资产"/></label>
+      <div><span><FolderArchive/></span><div><h2>{view === "assets" ? "全部资产" : "本地文件"}</h2><p>{view === "assets" ? "图像与视频生成历史统一归档，保留作品的生成来源。" : "查看统一归档文件，以及删除业务记录后保留的文件。"}</p></div></div>
+      {view === "assets" && <label>{refreshing ? <LoaderCircle className="rotating"/> : <Search/>}<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索提示词或模型" aria-label="搜索资产"/></label>}
     </header>
-    <div className="asset-library-summary">
+    <nav className="asset-library-view-tabs" aria-label="资产管理范围"><button type="button" className={view === "assets" ? "active" : ""} aria-pressed={view === "assets"} onClick={() => setView("assets")}><FolderArchive/>作品资产</button><button type="button" className={view === "files" ? "active" : ""} aria-pressed={view === "files"} onClick={() => setView("files")}><HardDrive/>本地文件</button></nav>
+    {view === "files" ? <ManagedMediaPanel currentUser={currentUser} notify={notify}/> : <><div className="asset-library-summary">
       <div className="asset-library-filters">
+        <RecordSourceFilter value={sourceScope} onChange={setSourceScope} currentUser={currentUser} library/>
         <nav aria-label="资产类型筛选">{[["all", "全部"], ["image", "图像"], ["video", "视频"]].map(([value, label]) => <button type="button" key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>{label}<span>{counts[value]}</span></button>)}</nav>
         <label className="asset-time-filter"><CalendarDays/><select value={timeFilter} onChange={(event) => setTimeFilter(event.target.value)} aria-label="按生成时间筛选">{ASSET_TIME_FILTERS.map((option) => <option value={option.id} key={option.id}>{option.label}</option>)}</select><ChevronDown/></label>
       </div>
@@ -364,10 +372,10 @@ export function AssetLibrary({ currentUser, notify }) {
     <div className="asset-library-content">
       {loading ? <div className="asset-library-empty"><LoaderCircle className="rotating"/><h3>正在读取资产库</h3></div> : visibleAssets.length ? <div className="asset-library-grid">{visibleAssets.map((asset) => <button type="button" className="asset-library-card" key={asset.id} onClick={() => openAsset(asset)}>
         <AssetPreview asset={asset}/>
-        <div className="asset-library-copy"><b>{asset.prompt || asset.title || "未命名资产"}</b><span>{asset.recordVisibility === "internal" ? "流程内部 · " : ""}{asset.model || "未知模型"}</span><small>{formatTime(asset.createdAt)} · {asset.kind === "video" ? "视频" : `图像 ${asset.sourceIndex + 1}`}</small></div>
+        <div className="asset-library-copy"><b>{asset.prompt || asset.title || "未命名资产"}</b><RecordSourceBadge record={asset}/><span>{asset.model || "未知模型"}</span><small>{formatTime(asset.createdAt)} · {asset.kind === "video" ? "视频" : `图像 ${asset.sourceIndex + 1}`}</small></div>
       </button>)}</div> : <div className="asset-library-empty"><FolderArchive/><h3>这里还没有匹配的资产</h3><p>完成图像或视频模型调用后，真实输出会自动出现在这里。</p></div>}
     </div>
-    <footer className="asset-library-footer"><span><Database/>资产索引保存在本地 SQLite</span><b>{visibleLocalCount}/{visibleAssets.length} 已保存原始文件</b></footer>
+    <footer className="asset-library-footer"><span><Database/>资产索引保存在本地 SQLite</span><b>{visibleLocalCount}/{visibleAssets.length} 已保存原始文件</b></footer></>}
     <AssetDetail asset={selected} run={runDetail} notify={notify} onDelete={selected && currentUser ? deleteSelected : null} onAddToMaterials={addToMaterials} materialState={selected ? materialStates[selected.id] : "idle"} onClose={() => setSelected(null)}/>
   </section>;
 }

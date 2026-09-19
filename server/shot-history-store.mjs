@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createRecordLifecycleStore, liveRecordPredicate } from "./record-lifecycle-store.mjs";
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const MAX_FRAME_BYTES = 48 * 1024 * 1024;
@@ -73,12 +74,14 @@ export function createShotHistoryStore({ dataDirectory, databasePath = path.join
       ON shot_timeline_records(created_at DESC, id DESC);
   `);
 
+  const lifecycle = createRecordLifecycleStore({ database, dataDirectory });
   const rowFor = id => database.prepare("SELECT * FROM shot_timeline_records WHERE id = ?").get(id);
   const unpack = row => row ? JSON.parse(row.record_json) : null;
   const get = id => { const row = rowFor(id); return row?.status === "deleted" ? null : unpack(row); };
   const requireOwner = (id, ownerUserId) => {
     const record = get(id);
     if (!record) throw error("识别记录不存在", 404, "NOT_FOUND");
+    if (lifecycle.isDeleted("video_prompt_record", id)) throw error("识别记录已删除，请重新创建", 410, "RECORD_DELETED");
     // Administrator history access is also read-only for records owned by others.
     if (record.ownerUserId !== ownerUserId) throw error("无权修改其他用户的识别记录", 403, "OWNER_REQUIRED");
     return record;
@@ -112,18 +115,20 @@ export function createShotHistoryStore({ dataDirectory, databasePath = path.join
     get,
     requireOwner,
     publicRecord,
-    remove(id, ownerUserId) {
-      const record = requireOwner(id, ownerUserId);
+    remove(id, ownerUserId, options = {}) {
+      const record = get(id);
+      if (!record) throw error("识别记录不存在", 404, "NOT_FOUND");
+      if (record.ownerUserId !== ownerUserId) throw error("无权修改识别记录", 403, "OWNER_REQUIRED");
       if (record.status === "analyzing" || activeAnalyses.has(id)) throw error("识别处理中，暂不能删除记录", 409);
-      save({ ...record, status: "deleted", deletedAt: new Date().toISOString() });
+      const result = lifecycle.remove("video_prompt_record", id, options);
       pendingSaves.delete(id);
-      return record;
+      return { ...record, ...result };
     },
     pendingResult(id) { return pendingSaves.get(id) || null; },
     list({ limit = 200, offset = 0 } = {}) {
       const count = Math.max(1, Math.min(500, Math.floor(Number(limit) || 200)));
       const skip = Math.max(0, Math.floor(Number(offset) || 0));
-      return database.prepare("SELECT record_json FROM shot_timeline_records WHERE status != 'deleted' ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?").all(count, skip).map(row => {
+      return database.prepare(`SELECT record_json FROM shot_timeline_records WHERE status != 'deleted' AND ${liveRecordPredicate("'video_prompt_record'", "id")} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`).all(count, skip).map(row => {
         const record = publicRecord(unpack(row));
         const { analysis, shots, transcript, transcriptSegments, prompt, ...summary } = record;
         return { ...summary, thumbnailUrl: shots[0]?.frame || "", frameCount: shots.length, sectionCount: analysis?.sections?.length || 0, model: analysis?.model || "" };

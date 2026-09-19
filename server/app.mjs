@@ -16,6 +16,7 @@ import {
 } from './video-replacement-inspiration.mjs';
 import { TASK_MODELS, imageDecomposeModels } from "../shared/task-model-routing.mjs";
 import { createRecordVisibilityStore, recordClassification } from "./record-visibility-store.mjs";
+import { recordSourceLabel, matchesSourceScope } from "../shared/record-source.mjs";
 
 import {
   DataCollectionError,
@@ -39,21 +40,10 @@ import {
   createLongVideoProject,
   createDeviceBoundUser,
   bindDeviceIdentity,
-  collectorAssetReferenceCount,
   collectorRecordsForMedia,
   createMaterial,
-  deleteConversation,
-  deleteCollectorRecord,
-  deleteAudioTranscriptionRun,
-  deleteAsset,
-  deleteCharacter,
-  deleteDigitalHumanRecord,
   deleteVideoBreakdownRecord,
   listDeletedVideoBreakdownRecordIds,
-  deleteLongVideoProject,
-  deleteImageRun,
-  deleteMaterial,
-  deleteVideoRun,
   getAsset,
   getAudioTranscriptionRun,
   getAppUser,
@@ -105,6 +95,7 @@ import {
   storageInfo,
   markAssetLocal,
   recordAuditEvent,
+  recordLifecycle,
   revokeAuthSession,
   updateCharacter,
   updateDigitalHumanRecord,
@@ -138,6 +129,31 @@ const xiaohongshuWebCollector = createXiaohongshuWebCollector({ dataDirectory: s
 const shotHistory = createShotHistoryStore(storageInfo);
 const imageDecomposeHistory = createImageDecomposeHistoryStore(storageInfo);
 const recordVisibility = createRecordVisibilityStore(storageInfo);
+
+const BUSINESS_DELETE_ROUTES = [
+  ["conversations", "conversation", "conversation.delete"],
+  ["image-runs", "image_run", "image_run.delete"],
+  ["video-runs", "video_run", "video_run.delete"],
+  ["audio-transcription-runs", "audio_transcription_run", "audio_transcription_run.delete"],
+  ["assets", "asset", "asset.delete"],
+  ["materials", "material", "material.delete"],
+  ["characters", "character", "character.delete"],
+  ["digital-human-records", "digital_human_record", "digital_human_record.delete"],
+  ["long-video/projects", "long_video_project", "long_video.project.delete"],
+  ["video-breakdown/records", "video_breakdown_record", "data_collection.breakdown.record.delete"],
+  ["collector/records", "collector_record", "data_collection.record.delete"],
+  ["shot-timeline/records", "video_prompt_record", "video.prompt.record.delete"],
+  ["image-decompose/records", "image_prompt_record", "image.prompt.record.delete"],
+];
+
+function businessDeleteRoute(pathname) {
+  for (const [route, type, action] of BUSINESS_DELETE_ROUTES) {
+    const prefix = `/api/${route}/`;
+    const rawId = pathname.startsWith(prefix) ? pathname.slice(prefix.length) : "";
+    if (rawId && !rawId.includes("/")) return { type, action, id: decodeURIComponent(rawId) };
+  }
+  return null;
+}
 
 function webCollectorForPlatform(platform) {
   if (platform === "douyin") return webDataCollector;
@@ -824,11 +840,12 @@ function visibleHistory(context, type, records, url) {
   return recordVisibility.list(type, records, {
     isAdmin: context.session.user.role === "admin",
     visibility: url?.searchParams.get("recordVisibility") || "all",
+    sourceScope: url?.searchParams.get("sourceScope") || "all",
   });
 }
 
 function historyVisibilityOptions(context, url) {
-  return { includeInternal: context.session.user.role === "admin", recordVisibility: url.searchParams.get("recordVisibility") || "all" };
+  return { includeInternal: context.session.user.role === "admin", recordVisibility: url.searchParams.get("recordVisibility") || "all", sourceScope: url.searchParams.get("sourceScope") || "all" };
 }
 
 function inputClassification(input, context) {
@@ -851,14 +868,21 @@ function canDeleteLongVideoProject(context, record) {
 }
 
 function longVideoProjectView(context, record) {
-  return record ? { ...historyRecordView(context, record), viewerCanDelete: canDeleteLongVideoProject(context, record) } : record;
+  return record ? { ...historyRecordView(context, record), recordDeleted: recordLifecycle.isDeleted("long_video_project", record.id), viewerCanDelete: canDeleteLongVideoProject(context, record) } : record;
 }
 
 function requireConversationWriteAccess(context, conversationId) {
   const id = String(conversationId || "").trim();
   if (!id) return null;
+  if (recordLifecycle.isDeleted("conversation", id)) throw apiError("对话已删除，请新建对话后生成", 410, "RECORD_DELETED");
   const record = requireExistingRecord(getConversation(id), "对话");
   return record;
+}
+
+function requireActiveWorkflow(input = {}) {
+  const { workflowType, parentRecordId } = recordClassification(input);
+  const type = ({ "digital-human": "digital_human_record", "one-click-remake": "long_video_project", "one-click-remake-turbo": "long_video_project", "video-replacement": "video_run", "shot-timeline": "video_prompt_record", "image-decompose": "image_prompt_record", "video-breakdown": "video_breakdown_record" })[workflowType];
+  if (type && parentRecordId && recordLifecycle.isDeleted(type, parentRecordId)) throw apiError("所属作品已删除，请新建作品后生成", 410, "RECORD_DELETED");
 }
 
 function sanitizeDigitalHumanRecord(input, id) {
@@ -931,7 +955,7 @@ function reconcileDigitalHumanStoryboards(ownerUserId, records) {
 
 function publicMaterial(material) {
   if (!material) return null;
-  const { localFile, ...publicRecord } = material;
+  const { localFile, ...publicRecord } = recordVisibility.annotateLibrary("material", material);
   return {
     ...publicRecord,
     isLocal: Boolean(localFile),
@@ -941,9 +965,10 @@ function publicMaterial(material) {
 
 function publicCharacter(character) {
   if (!character) return null;
-  const { localFile, ...publicRecord } = character;
+  const { localFile, ...publicRecord } = recordVisibility.annotateLibrary("character", character);
   return {
     ...publicRecord,
+    recordDeleted: recordLifecycle.isDeleted("character", character.id),
     isLocal: Boolean(localFile),
     mediaPath: localFile ? `/api/characters/${encodeURIComponent(character.id)}/media` : null,
   };
@@ -1097,7 +1122,11 @@ function sendLibraryMedia(request, response, record, directory, label, attachmen
 
 async function createMaterialFromAsset(asset, ownerUserId, input = {}) {
   const existing = getMaterialBySource(ownerUserId, asset.id);
-  if (existing) return { material: existing, created: false };
+  if (existing && !recordLifecycle.isDeleted("material", existing.id)) return { material: existing, created: false };
+  if (existing?.localFile && fs.existsSync(path.join(storageInfo.materialsDirectory, path.basename(existing.localFile)))) {
+    recordLifecycle.restoreMaterial(existing.id);
+    return { material: existing, created: false, restored: true };
+  }
   const archived = await archiveAssetRecord(asset);
   if (!archived.localFile) throw apiError("生成资产尚未完成本地归档", 409, "ASSET_NOT_ARCHIVED");
   const sourcePath = path.join(storageInfo.assetsDirectory, path.basename(archived.localFile));
@@ -1106,7 +1135,7 @@ async function createMaterialFromAsset(asset, ownerUserId, input = {}) {
   const extension = ASSET_EXTENSIONS.get(mimeType)
     || path.extname(path.basename(archived.localFile)).replace(/^\./, "").toLowerCase()
     || (archived.kind === "video" ? "mp4" : "png");
-  const id = crypto.randomUUID();
+  const id = existing?.id || crypto.randomUUID();
   const localFile = `${id}.${extension.replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin"}`;
   const temporaryPath = path.join(storageInfo.materialsDirectory, `${id}-${crypto.randomUUID()}.part`);
   const finalPath = path.join(storageInfo.materialsDirectory, localFile);
@@ -1114,6 +1143,11 @@ async function createMaterialFromAsset(asset, ownerUserId, input = {}) {
     fs.copyFileSync(sourcePath, temporaryPath, fs.constants.COPYFILE_EXCL);
     fs.chmodSync(temporaryPath, 0o600);
     fs.renameSync(temporaryPath, finalPath);
+    if (existing) {
+      const material = setMaterialMedia(existing.id, { kind: archived.kind, originalName: existing.originalName, localFile, mimeType, byteSize: fs.statSync(finalPath).size });
+      recordLifecycle.restoreMaterial(existing.id);
+      return { material, created: false, restored: true };
+    }
     const result = createMaterial({
       id,
       ownerUserId,
@@ -1129,6 +1163,7 @@ async function createMaterialFromAsset(asset, ownerUserId, input = {}) {
       mimeType,
       byteSize: archived.byteSize ?? fs.statSync(finalPath).size,
       metadata: {
+        provenance: recordVisibility.get(`${archived.kind}_run`, archived.sourceRunId),
         sourceAssetKind: archived.kind,
         sourceRunId: archived.sourceRunId,
         sourceIndex: archived.sourceIndex,
@@ -1142,13 +1177,6 @@ async function createMaterialFromAsset(asset, ownerUserId, input = {}) {
     try { fs.rmSync(temporaryPath, { force: true }); } catch {}
     try { fs.rmSync(finalPath, { force: true }); } catch {}
     throw error;
-  }
-}
-
-function removeReplacedLibraryFile(directory, previousLocalFile, nextLocalFile) {
-  if (!previousLocalFile || path.basename(previousLocalFile) === path.basename(nextLocalFile || "")) return;
-  try { fs.rmSync(path.join(directory, path.basename(previousLocalFile)), { force: true }); } catch (error) {
-    console.warn(`[library] replaced file cleanup: ${error.message}`);
   }
 }
 
@@ -1212,6 +1240,7 @@ function sendImageReference(response, run, index) {
 }
 
 async function completeImage(input, ownerUserId = null, { onCallStart = null } = {}) {
+  requireActiveWorkflow(input);
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
   const request = buildImageRequest(input, provider);
@@ -1378,9 +1407,8 @@ function archiveVideoInputs(media, runId) {
       const targetPath = path.join(storageInfo.videoInputsDirectory, localFile);
       if (bytes) fs.writeFileSync(targetPath, bytes, { mode: 0o600 });
       else fs.copyFileSync(sourcePath, targetPath);
-      if (sourcePath && sourcePath !== targetPath) fs.rmSync(sourcePath, { force: true });
       const byteSize = fs.statSync(targetPath).size;
-      return { ...summary, mimeType, size: summary.size || byteSize, byteSize, localFile };
+      return { ...summary, mimeType, size: summary.size || byteSize, byteSize, localFile, ...(item.archiveKey ? { archiveKey: item.archiveKey } : {}) };
     } catch (error) {
       console.warn(`[video-input] archive ${index + 1}: ${error.message}`);
       return summary;
@@ -1397,10 +1425,13 @@ function removeArchivedVideoInputs(media) {
 
 function publicVideoRun(run) {
   if (!run) return run;
-  const archived = listAssetsBySource("video", run.id).find(asset => asset.localFile
+  const outputs = listAssetsBySource("video", run.id);
+  const archived = outputs.find(asset => asset.localFile
     && fs.existsSync(path.join(storageInfo.assetsDirectory, path.basename(asset.localFile))));
   return {
     ...run,
+    recordDeleted: recordLifecycle.isDeleted("video_run", run.id),
+    outputDeleted: outputs.length > 0 && outputs.every(asset => recordLifecycle.isDeleted("asset", asset.id)),
     // A stable playback path alongside (not instead of) the original audit URL.
     archivedVideoUrl: archived ? `/api/assets/${encodeURIComponent(archived.id)}/media` : null,
     inputMedia: (run.inputMedia || []).map(({ localFile, archiveKey, ...item }, index) => ({
@@ -1923,6 +1954,7 @@ function parseFileTranscription(payload) {
 }
 
 async function refreshAudioTranscriptionTask(id) {
+  if (recordLifecycle.isDeleted("audio_transcription_run", id)) return requireExistingRecord(getAudioTranscriptionRun(id), "音频转写记录");
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw apiError("请先在设置中配置服务商 API Key", 400, "PROVIDER_KEY_REQUIRED");
   const run = getAudioTranscriptionRun(id);
@@ -2245,6 +2277,7 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
   const parameters = normalizeAudioParameters(inputParameters, providerTemplate);
   const runId = crypto.randomUUID();
   recordVisibility.set("audio_transcription_run", runId, classification);
+  requireActiveWorkflow(classification);
   const { temporaryPath, receivedBytes } = await writeUploadToTemporaryFile(request, maxBytes, {
     directory: storageInfo.audioInputsDirectory,
     prefix: `${runId}-audio`,
@@ -2527,9 +2560,6 @@ async function uploadLongVideoProjectMedia(request, project, ownerUserId) {
       uploadedAt: new Date().toISOString(),
     };
     if (role === "source") {
-      if (record.source?.localFile) {
-        try { fs.rmSync(path.join(storageInfo.longVideoDirectory, path.basename(record.source.localFile)), { force: true }); } catch {}
-      }
       record.source = { ...(record.source || {}), ...media };
     } else {
       const materials = Array.isArray(record.materials) ? record.materials.filter((item) => item?.id !== media.id) : [];
@@ -2550,11 +2580,12 @@ async function uploadLongVideoProjectMedia(request, project, ownerUserId) {
 }
 
 async function createVideoTask(input, ownerUserId = null, { onCallStart = null } = {}) {
+  requireActiveWorkflow(input);
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
   const request = buildVideoRequest(input, provider);
   const runId = crypto.randomUUID();
-  recordVisibility.set("video_run", runId, input);
+  recordVisibility.set("video_run", runId, { ...input, parentRecordId: input.parentRecordId || (input.workflowType ? runId : "") });
   const headers = {
     Authorization: `Bearer ${provider.apiKey}`,
     "Content-Type": "application/json",
@@ -2609,6 +2640,7 @@ async function createVideoTask(input, ownerUserId = null, { onCallStart = null }
 }
 
 async function refreshVideoTask(id) {
+  if (recordLifecycle.isDeleted("video_run", id)) return requireExistingRecord(getVideoRun(id), "视频调用记录");
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
   const run = getVideoRun(id);
@@ -2917,6 +2949,7 @@ function persistInternalCompletion({ payload, responsePayload, ownerUserId, pare
 }
 
 async function completeChat(input, ownerUserId = null, { onCallStart = null, persistConversation = true } = {}) {
+  requireActiveWorkflow(input);
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
   const request = buildCompletionRequest(input, provider, false);
@@ -3127,6 +3160,7 @@ async function reviseOneClickRemake(rawInput, context, onPrepared, onCallStart) 
 }
 
 async function streamChat(input, response, ownerUserId = null, { onCallStart = null } = {}) {
+  requireActiveWorkflow(input);
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
   const request = buildCompletionRequest(input, provider, true);
@@ -3659,6 +3693,8 @@ export function recordSuccessfulWorkflowCharge(context, action, referenceId, tar
 }
 
 export function recordModelCallStart(context, action, operationId, targetType, details) {
+  if (context.remakeProjectId) requireActiveWorkflow({ workflowType: "one-click-remake", parentRecordId: context.remakeProjectId });
+  if (context.videoPromptRecordId) requireActiveWorkflow({ workflowType: "shot-timeline", parentRecordId: context.videoPromptRecordId });
   const pricingInput = {
     ...(details && typeof details === "object" ? details : {}),
     ...(details?.parameters && typeof details.parameters === "object" ? details.parameters : {}),
@@ -4070,6 +4106,75 @@ export async function handleApi(request, response) {
       return json(response, 401, { error: "请先登录", code: "AUTH_REQUIRED" });
     }
 
+    if (request.method === "GET" && url.pathname === "/api/record-deletion-preview") {
+      return json(response, 200, recordLifecycle.preview(url.searchParams.get("type"), url.searchParams.get("id")));
+    }
+    if (request.method === "GET" && url.pathname === "/api/managed-media") {
+      recordVisibility.syncLibraryOrigins();
+      const files = recordLifecycle.list({ retainedOnly: url.searchParams.get("retainedOnly") === "true" }).map(file => {
+        const sources = file.sources.map(source => {
+          let metadata = source.type === "asset" ? recordVisibility.annotate("asset", getAsset(source.id))
+            : recordVisibility.get(source.type, source.id);
+          let generatedCopy = false;
+          if (source.type === "long_video_project") {
+            const project = getLongVideoProject(source.id, null);
+            const material = project?.materials?.find(item => item.localFile === file.name);
+            const frame = material && project?.turbo?.frames?.find(item => item.mediaId === material.id && (item.imageRunId || item.assetId));
+            if (frame) {
+              generatedCopy = true;
+              metadata = { originType: "workflow", recordVisibility: "internal", workflowType: "one-click-remake", parentRecordId: source.id, workflowStage: "目标分镜" };
+            }
+          }
+          return { ...source, generatedCopy, ...(metadata && Object.fromEntries(["originType", "recordVisibility", "workflowType", "parentRecordId", "workflowStage"].map(key => [key, metadata[key]]))) };
+        });
+        // A file uploaded into a composite task is not thereby AI-generated.
+        // Asset/library origins describe output files; input archives remain uploads.
+        const output = sources.find(source => ["asset", "material", "character"].includes(source.type) || source.generatedCopy);
+        const origin = output || { originType: sources.length ? "upload" : "unknown", recordVisibility: "workspace", workflowType: "", parentRecordId: "", workflowStage: "" };
+        return { ...file, sources, originType: origin.originType || "unknown", recordVisibility: origin.recordVisibility || "workspace",
+          workflowType: origin.workflowType || "", parentRecordId: origin.parentRecordId || "", workflowStage: origin.workflowStage || "", sourceLabel: recordSourceLabel(origin) };
+      }).filter(file => (context.session.user.role === "admin" || file.recordVisibility !== "internal") && matchesSourceScope(file, url.searchParams.get("sourceScope") || "all"));
+      return json(response, 200, { files });
+    }
+    const managedMediaMatch = url.pathname.match(/^\/api\/managed-media\/([a-f0-9]{64})(?:\/(media))?$/);
+    if (managedMediaMatch && request.method === "GET" && managedMediaMatch[2]) {
+      const media = recordLifecycle.media(managedMediaMatch[1]);
+      if (!media) throw apiError("本地文件不存在或已清理", 404, "NOT_FOUND");
+      return sendLibraryMedia(request, response, { localFile: path.basename(media.filePath), mimeType: media.mimeType }, path.dirname(media.filePath), "保留素材");
+    }
+    if (managedMediaMatch && request.method === "DELETE" && !managedMediaMatch[2]) {
+      const result = await audited(context, {
+        action: "managed_media.delete", targetType: "managed_media", targetId: managedMediaMatch[1],
+        details: result => ({ removed: result?.removed, reclaimedBytes: result?.reclaimedBytes || 0, billingRetained: true, refunded: false }),
+      }, async () => recordLifecycle.cleanup(managedMediaMatch[1]));
+      if (!result.removed && result.retainedBy.length) return json(response, 409, { error: "文件仍被其他作品使用，已保留", code: "MEDIA_REFERENCED", ...result });
+      return json(response, 200, { ok: true, ...result });
+    }
+    const deletionRoute = request.method === "DELETE" && businessDeleteRoute(url.pathname);
+    if (deletionRoute) {
+      const body = await readBody(request, { limitBytes: 16 * 1024 });
+      if (body.deleteLocalFiles !== undefined && typeof body.deleteLocalFiles !== "boolean") throw apiError("删除文件选项必须为布尔值", 400, "INVALID_DELETE_OPTION");
+      const { type, id, action } = deletionRoute;
+      const options = { deleteLocalFiles: body.deleteLocalFiles === true, actorUserId: context.session.user.id };
+      const result = await audited(context, {
+        action, targetType: type, targetId: id,
+        details: result => ({ ownerUserId: result?.ownerUserId || null, deleteLocalFiles: options.deleteLocalFiles, removedCount: result?.removedCount || 0,
+          retainedCount: result?.retainedCount || 0, reclaimedBytes: result?.reclaimedBytes || 0, billingRetained: true, refunded: false, billableCall: false }),
+      }, async () => {
+        // These stores also guard active analyses and legacy sync tombstones.
+        if (type === "video_prompt_record") {
+          const record = requireExistingRecord(shotHistory.get(id), "识别记录");
+          return shotHistory.remove(id, record.ownerUserId, options);
+        }
+        if (type === "video_breakdown_record") {
+          const record = requireExistingRecord(getVideoBreakdownRecord(id, null), "拆解记录");
+          return deleteVideoBreakdownRecord(id, record.ownerUserId, options);
+        }
+        return recordLifecycle.remove(type, id, options);
+      });
+      return json(response, 200, { ok: true, ...result });
+    }
+
     if (request.method === "GET" && url.pathname === "/api/credits") {
       const account = getCreditAccount(context.session.user.id);
       return json(response, 200, {
@@ -4234,6 +4339,12 @@ export async function handleApi(request, response) {
     if (request.method === "GET" && url.pathname === "/api/video-breakdown/records") {
       return json(response, 200, { records: listVideoBreakdownRecords(sharedVideoHistoryOwnerUserId(), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)), deletedRecordIds: listDeletedVideoBreakdownRecordIds(null) });
     }
+    const archiveRead = request.method === "GET" && url.pathname.match(/^\/api\/(collector|video-breakdown)\/records\/([^/]+)$/);
+    if (archiveRead) {
+      const id = decodeURIComponent(archiveRead[2]);
+      const record = archiveRead[1] === "collector" ? getCollectorRecord(id, null) : getVideoBreakdownRecord(id, null);
+      return json(response, 200, { record: { ...historyRecordView(context, requireExistingRecord(record, "业务记录")), recordDeleted: recordLifecycle.isDeleted(archiveRead[1] === "collector" ? "collector_record" : "video_breakdown_record", id) } });
+    }
 
     if (request.method === "GET" && url.pathname === "/api/one-click-remake/inspiration") {
       return json(response, 200, { inspiration: publicRemakeInspiration(readRemakeInspiration(storageInfo.dataDirectory)) });
@@ -4335,24 +4446,6 @@ export async function handleApi(request, response) {
       return sendLibraryMedia(request, response, media, storageInfo.longVideoDirectory, "制作素材");
     }
 
-    if (request.method === "DELETE" && longVideoProjectMatch) {
-      const id = decodeURIComponent(longVideoProjectMatch[1]);
-      const current = getLongVideoProject(id, sharedVideoHistoryOwnerUserId());
-      if (!canDeleteLongVideoProject(context, current)) throw apiError("制作记录不存在", 404, "NOT_FOUND");
-      await audited(context, {
-        action: "long_video.project.delete",
-        targetType: "long_video_project",
-        targetId: id,
-        details: () => ({ title: current.title || "", ownerUserId: current.ownerUserId, crossOwnerDelete: current.ownerUserId !== context.session.user.id, billableCall: false }),
-      }, async () => {
-        if (!deleteLongVideoProject(id, current.ownerUserId)?.deleted) {
-          const error = new Error("制作记录不存在");
-          error.statusCode = 404;
-          throw error;
-        }
-      });
-      return json(response, 200, { ok: true, id });
-    }
 
     if (request.method === "POST" && url.pathname === "/api/video-breakdown/records") {
       let body = {};
@@ -4371,24 +4464,6 @@ export async function handleApi(request, response) {
     }
 
     const breakdownRecordMatch = url.pathname.match(/^\/api\/video-breakdown\/records\/([^/]+)$/);
-    if (request.method === "DELETE" && breakdownRecordMatch) {
-      const id = decodeURIComponent(breakdownRecordMatch[1]);
-      const current = getVideoBreakdownRecord(id, sharedVideoHistoryOwnerUserId());
-      if (!current) { const error = new Error("拆解记录不存在"); error.statusCode = 404; throw error; }
-      await audited(context, {
-        action: "data_collection.breakdown.record.delete",
-        targetType: "video_breakdown_record",
-        targetId: id,
-        details: () => ({ sourceName: current.sourceName || "", ownerUserId: current.ownerUserId, crossOwnerDelete: current.ownerUserId !== context.session.user.id, billableCall: false }),
-      }, async () => {
-        if (!deleteVideoBreakdownRecord(id, current.ownerUserId)?.deleted) {
-          const error = new Error("拆解记录不存在");
-          error.statusCode = 404;
-          throw error;
-        }
-      });
-      return json(response, 200, { ok: true, id });
-    }
     if (request.method === "PUT" && breakdownRecordMatch) {
       let body = {};
       const record = await audited(context, {
@@ -4482,54 +4557,6 @@ export async function handleApi(request, response) {
     }
 
     const collectorRecordMatch = url.pathname.match(/^\/api\/collector\/records\/([^/]+)$/);
-    if (request.method === "DELETE" && collectorRecordMatch) {
-      const id = decodeURIComponent(collectorRecordMatch[1]);
-      const current = getCollectorRecord(id, sharedVideoHistoryOwnerUserId());
-      if (!current) return json(response, 404, { error: "采集记录不存在", code: "COLLECTOR_RECORD_NOT_FOUND" });
-      const assetIds = [...new Set(
-        [current.result?.localAsset, current.result?.downloadAsset]
-          .map((asset) => String(asset?.id || asset?.localUrl || "").match(/[a-f0-9]{64}/i)?.[0]?.toLowerCase())
-          .filter(Boolean),
-      )];
-      const removedMedia = [];
-      await audited(context, {
-        action: "data_collection.record.delete",
-        targetType: "collector_record",
-        targetId: id,
-        details: () => ({
-          platform: current.platform,
-          contentId: current.contentId,
-          mediaCount: assetIds.length,
-          ownerUserId: current.ownerUserId,
-          billableCall: false,
-        }),
-      }, async () => {
-        if (!deleteCollectorRecord(id, current.ownerUserId)?.deleted) {
-          const deleteError = new Error("采集记录不存在");
-          deleteError.statusCode = 404;
-          throw deleteError;
-        }
-        for (const assetId of assetIds) {
-          if (collectorAssetReferenceCount(assetId) === 0) {
-            const ownedMedia = webDataCollector.mediaForOwner(current.ownerUserId, assetId)
-              || xiaohongshuWebCollector.mediaForOwner(current.ownerUserId, assetId);
-            if (ownedMedia?.filePath) {
-              await fs.promises.unlink(ownedMedia.filePath).then(() => removedMedia.push(assetId)).catch(() => {});
-            }
-          }
-          // Older Electron archives used one flat media directory. Only
-          // remove those bytes when no saved record for any owner still
-          // references the asset id.
-          if (collectorAssetReferenceCount(assetId) === 0) {
-            for (const extension of ["mp4", "webm", "mov"]) {
-              const legacyPath = path.join(storageInfo.dataDirectory, "collector-media", `${assetId}.${extension}`);
-              await fs.promises.unlink(legacyPath).then(() => removedMedia.push(assetId)).catch(() => {});
-            }
-          }
-        }
-      });
-      return json(response, 200, { ok: true, id, removedMedia: [...new Set(removedMedia)] });
-    }
 
     if (request.method === "GET" && /^\/api\/collector\/media\/[a-f0-9]{64}$/.test(url.pathname)) {
       const id = url.pathname.split("/").pop();
@@ -4746,6 +4773,11 @@ export async function handleApi(request, response) {
         records: records.map(publicDigitalHumanRecord).map(record => historyRecordView(context, record)),
       });
     }
+    const digitalHumanRead = request.method === "GET" && url.pathname.match(/^\/api\/digital-human-records\/([^/]+)$/);
+    if (digitalHumanRead) {
+      const record = requireExistingRecord(getDigitalHumanRecord(decodeURIComponent(digitalHumanRead[1]), null), "口播记录");
+      return json(response, 200, { record: { ...historyRecordView(context, publicDigitalHumanRecord(record)), recordDeleted: recordLifecycle.isDeleted("digital_human_record", record.id) } });
+    }
     if (request.method === "GET" && url.pathname === "/api/assets") {
       const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
       const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
@@ -4784,46 +4816,19 @@ export async function handleApi(request, response) {
       });
       return json(response, 200, asset);
     }
-    if (request.method === "DELETE" && /^\/api\/assets\/[^/]+$/.test(url.pathname)) {
-      const id = decodeURIComponent(url.pathname.split("/").pop());
-      const before = getAsset(id);
-      const deleted = await audited(context, {
-        action: "asset.delete",
-        targetType: "asset",
-        targetId: id,
-        details: () => before ? {
-          kind: before.kind,
-          sourceRunId: before.sourceRunId,
-          sourceIndex: before.sourceIndex,
-          ownerUserId: before.ownerUserId || null,
-          model: before.model,
-          prompt: before.prompt,
-          hadLocalFile: Boolean(before.localFile),
-        } : {},
-      }, async () => {
-        if (before?.kind === "video") requireExistingRecord(before, "视频作品");
-        else requireOwnedRecord(context, before, "资产");
-        const result = deleteAsset(id);
-        if (!result) {
-          const error = new Error("资产不存在");
-          error.statusCode = 404;
-          throw error;
-        }
-        return result;
-      });
-      return json(response, 200, { ok: true, id, kind: deleted.kind, localFileRemoved: deleted.localFileRemoved });
-    }
     if (request.method === "GET" && url.pathname.startsWith("/api/assets/")) {
       const asset = getAsset(decodeURIComponent(url.pathname.split("/").pop()));
-      return asset ? json(response, 200, asset) : json(response, 404, { error: "资产不存在" });
+      return asset ? json(response, 200, recordVisibility.annotate("asset", asset)) : json(response, 404, { error: "资产不存在" });
     }
 
     if (request.method === "GET" && url.pathname === "/api/materials") {
+      recordVisibility.syncLibraryOrigins();
       const requestedOwner = url.searchParams.get("ownerUserId") || url.searchParams.get("userId");
       const ownerUserId = requestedOwner === "me" ? context.session.user.id : requestedOwner;
       const materials = listMaterials({
         kind: url.searchParams.get("kind") || "all",
         source: url.searchParams.get("source") || "all",
+        sourceScope: url.searchParams.get("sourceScope") || "all",
         ownerUserId: ownerUserId || null,
         q: url.searchParams.get("q") || "",
         createdFrom: parseDateFilter(url.searchParams.get("createdFrom") || url.searchParams.get("from"), "createdFrom"),
@@ -4843,6 +4848,7 @@ export async function handleApi(request, response) {
           materialId: created?.material?.id || null,
           kind: created?.material?.kind || null,
           created: Boolean(created?.created),
+          restored: Boolean(created?.restored),
           byteSize: created?.material?.byteSize || null,
         }),
       }, async () => {
@@ -4903,7 +4909,6 @@ export async function handleApi(request, response) {
         try {
           const updated = setMaterialMedia(id, uploaded);
           if (!updated) throw apiError("素材不存在", 404, "NOT_FOUND");
-          removeReplacedLibraryFile(storageInfo.materialsDirectory, before.localFile, uploaded.localFile);
           return updated;
         } catch (error) {
           try { fs.rmSync(path.join(storageInfo.materialsDirectory, path.basename(uploaded.localFile)), { force: true }); } catch {}
@@ -4932,27 +4937,6 @@ export async function handleApi(request, response) {
       });
       return json(response, 200, { material: publicMaterial(material) });
     }
-    if (request.method === "DELETE" && /^\/api\/materials\/[^/]+$/.test(url.pathname)) {
-      const id = decodeURIComponent(url.pathname.split("/").pop());
-      const before = getMaterial(id);
-      const deleted = await audited(context, {
-        action: "material.delete",
-        targetType: "material",
-        targetId: id,
-        details: () => before ? {
-          materialId: id,
-          title: before.title,
-          kind: before.kind,
-          sourceAssetId: before.sourceAssetId,
-          ownerUserId: before.ownerUserId,
-          hadLocalFile: Boolean(before.localFile),
-        } : {},
-      }, async () => {
-        requireOwnedRecord(context, before, "素材");
-        return deleteMaterial(id);
-      });
-      return json(response, 200, { ok: true, id, localFileRemoved: deleted.localFileRemoved });
-    }
     if (request.method === "GET" && /^\/api\/materials\/[^/]+$/.test(url.pathname)) {
       const material = getMaterial(decodeURIComponent(url.pathname.split("/").pop()));
       return material ? json(response, 200, { material: publicMaterial(material) }) : json(response, 404, { error: "素材不存在" });
@@ -4964,6 +4948,7 @@ export async function handleApi(request, response) {
       const ownerUserId = scope === "mine" || requestedOwner === "me" ? context.session.user.id : requestedOwner;
       const characters = listCharacters({
         scope,
+        sourceScope: url.searchParams.get("sourceScope") || "all",
         ownerUserId: ownerUserId || null,
         q: url.searchParams.get("q") || "",
         category: url.searchParams.get("category") || "",
@@ -5023,7 +5008,6 @@ export async function handleApi(request, response) {
         try {
           const updated = setCharacterMedia(id, uploaded);
           if (!updated) throw apiError("角色不存在", 404, "NOT_FOUND");
-          removeReplacedLibraryFile(storageInfo.charactersDirectory, before.localFile, uploaded.localFile);
           return updated;
         } catch (error) {
           try { fs.rmSync(path.join(storageInfo.charactersDirectory, path.basename(uploaded.localFile)), { force: true }); } catch {}
@@ -5052,28 +5036,6 @@ export async function handleApi(request, response) {
         return updateCharacter(id, body);
       });
       return json(response, 200, { character: publicCharacter(character) });
-    }
-    if (request.method === "DELETE" && /^\/api\/characters\/[^/]+$/.test(url.pathname)) {
-      const id = decodeURIComponent(url.pathname.split("/").pop());
-      const before = getCharacter(id);
-      const deleted = await audited(context, {
-        action: "character.delete",
-        targetType: "character",
-        targetId: id,
-        details: () => before ? {
-          characterId: id,
-          name: before.name,
-          category: before.category,
-          isSystem: before.isSystem,
-          ownerUserId: before.ownerUserId,
-          hadLocalFile: Boolean(before.localFile),
-        } : {},
-      }, async () => {
-        if (before?.isSystem) throw apiError("系统默认角色为只读", 403, "SYSTEM_CHARACTER_READ_ONLY");
-        requireOwnedRecord(context, before, "角色");
-        return deleteCharacter(id);
-      });
-      return json(response, 200, { ok: true, id, localFileRemoved: deleted.localFileRemoved });
     }
     if (request.method === "GET" && /^\/api\/characters\/[^/]+$/.test(url.pathname)) {
       const character = getCharacter(decodeURIComponent(url.pathname.split("/").pop()));
@@ -5139,24 +5101,6 @@ export async function handleApi(request, response) {
         details: { ownerUserId: before.ownerUserId, billableCall: false },
       }, async () => updateDigitalHumanRecord(id, sanitizeDigitalHumanRecord(body, id)));
       return json(response, 200, { record: publicDigitalHumanRecord(updated) });
-    }
-    if (request.method === "DELETE" && /^\/api\/digital-human-records\/[^/]+$/.test(url.pathname)) {
-      const id = decodeURIComponent(url.pathname.split("/").pop());
-      const before = requireExistingRecord(getDigitalHumanRecord(id), "口播生产记录");
-      const deleted = await audited(context, {
-        action: "digital_human_record.delete",
-        targetType: "digital_human_record",
-        targetId: id,
-        details: () => ({
-          title: before.title || null,
-          status: before.status || null,
-          imageRunId: before.imageRunId || null,
-          videoRunId: before.videoRunId || null,
-          hadArchivedAvatar: Boolean(before.avatarLocalFile),
-          ownerUserId: before.ownerUserId,
-        }),
-      }, async () => deleteDigitalHumanRecord(id));
-      return json(response, 200, { ok: true, id, avatarRemoved: deleted.avatarRemoved });
     }
     if (request.method === "POST" && url.pathname === "/api/audio/transcriptions") {
       let callMetadata = null;
@@ -5246,17 +5190,6 @@ export async function handleApi(request, response) {
       const run = await finishAudioRealtimeSession(session);
       return json(response, 200, { run });
     }
-    if (request.method === "DELETE" && /^\/api\/audio-transcription-runs\/[^/]+$/.test(url.pathname)) {
-      const id = decodeURIComponent(url.pathname.split("/").pop());
-      const current = requireOwnedRecord(context, getAudioTranscriptionRun(id), "音频转写记录");
-      const deleted = await audited(context, {
-        action: "audio_transcription_run.delete",
-        targetType: "audio_transcription_run",
-        targetId: id,
-        details: () => ({ model: current.model, mode: current.mode, sourceName: current.sourceName, taskStatus: current.taskStatus }),
-      }, async () => deleteAudioTranscriptionRun(id));
-      return json(response, 200, { ok: true, id, sourceRemoved: deleted.sourceRemoved });
-    }
     if (request.method === "POST" && url.pathname === "/api/videos/upload") {
       const uploaded = await audited(context, {
         action: "video.material.upload",
@@ -5294,6 +5227,8 @@ export async function handleApi(request, response) {
       }, async () => {
         body = await readBody(request);
         if (body.mode === 'one-click-remake') body.duration = String(remakePrice(body.duration).seconds);
+        if (context.remakeProjectId || body.mode === "one-click-remake") body = { ...body, recordVisibility: "workspace", workflowType: "one-click-remake", parentRecordId: context.remakeProjectId || body.parentRecordId, workflowStage: "同款成片" };
+        else if (body.mode === "replacement") body = { ...body, recordVisibility: "workspace", workflowType: "video-replacement", workflowStage: "替换成片" };
         return createVideoTask(body, context.session.user.id, {
           onCallStart: () => {
             recordModelCallStart(context, "model.video.generate", operationId, "video_run", videoAuditDetails(body));
@@ -5467,15 +5402,8 @@ export async function handleApi(request, response) {
     if (shotRecordMatch) {
       const id = shotHistoryId(decodeURIComponent(shotRecordMatch[1]));
       const record = requireExistingRecord(shotHistory.get(id), "识别记录");
-      if (request.method === "DELETE" && !shotRecordMatch[2]) {
-        await audited(context, {
-          action: "video.prompt.record.delete", targetType: "video_prompt_record", targetId: id,
-          details: { ownerUserId: record.ownerUserId, mediaRetained: true },
-        }, async () => shotHistory.remove(id, record.ownerUserId));
-        return json(response, 200, { ok: true, id });
-      }
       if (request.method === "GET" && !shotRecordMatch[2]) {
-        return json(response, 200, { record: historyRecordView(context, shotHistory.publicRecord(record)) });
+        return json(response, 200, { record: { ...historyRecordView(context, shotHistory.publicRecord(record)), recordDeleted: recordLifecycle.isDeleted("video_prompt_record", record.id) } });
       }
       if (request.method === "GET" && shotRecordMatch[2] === "source" && !shotRecordMatch[3]) {
         return sendLibraryMedia(request, response, record.sourceMedia, shotHistory.directory, "原视频");
@@ -5611,33 +5539,6 @@ export async function handleApi(request, response) {
         throw error;
       }
     }
-    if (request.method === "DELETE" && url.pathname.startsWith("/api/video-runs/")) {
-      const id = decodeURIComponent(url.pathname.split("/").pop());
-      const run = requireExistingRecord(getVideoRun(id), "视频调用记录");
-      await audited(context, {
-        action: "video_run.delete",
-        targetType: "video_run",
-        targetId: id,
-        details: () => run ? {
-          model: run.model,
-          mode: run.mode,
-          region: run.region,
-          prompt: run.prompt,
-          references: materialMetadata(run.inputMedia),
-          parameters: run.parameters,
-          taskId: run.taskId,
-          taskStatus: run.taskStatus,
-          ownerUserId: run.ownerUserId || null,
-        } : {},
-      }, async () => {
-        if (!deleteVideoRun(id)) {
-          const error = new Error("视频调用记录不存在");
-          error.statusCode = 404;
-          throw error;
-        }
-      });
-      return json(response, 200, { ok: true, id });
-    }
     if (request.method === "GET" && url.pathname.startsWith("/api/video-runs/")) {
       if (/^\/api\/video-runs\/[^/]+\/media\/\d+$/.test(url.pathname)) {
         const parts = url.pathname.split("/");
@@ -5662,16 +5563,7 @@ export async function handleApi(request, response) {
         return sendLibraryMedia(request, response, record.sourceMedia, imageDecomposeHistory.directory, "拆解原图");
       }
       if (request.method === "GET" && !imageDecomposeRecordMatch[2]) {
-        return json(response, 200, { record: historyRecordView(context, imageDecomposeHistory.publicRecord(record)) });
-      }
-      if (request.method === "DELETE" && !imageDecomposeRecordMatch[2]) {
-        await audited(context, {
-          action: "image.prompt.record.delete",
-          targetType: "image_prompt_record",
-          targetId: id,
-          details: { ownerUserId: record.ownerUserId, mediaRetained: true, source: record.source },
-        }, async () => imageDecomposeHistory.remove(id, record.ownerUserId));
-        return json(response, 200, { ok: true, id });
+        return json(response, 200, { record: { ...historyRecordView(context, imageDecomposeHistory.publicRecord(record)), recordDeleted: recordLifecycle.isDeleted("image_prompt_record", record.id) } });
       }
     }
     if (request.method === "POST" && url.pathname === "/api/images/decompose") {
@@ -5798,57 +5690,9 @@ export async function handleApi(request, response) {
       }
       return json(response, 200, result);
     }
-    if (request.method === "DELETE" && url.pathname.startsWith("/api/image-runs/")) {
-      const id = decodeURIComponent(url.pathname.split("/").pop());
-      const run = requireOwnedRecord(context, getImageRun(id), "图像调用记录");
-      await audited(context, {
-        action: "image_run.delete",
-        targetType: "image_run",
-        targetId: id,
-        details: () => run ? {
-          model: run.model,
-          mode: run.mode,
-          protocol: run.protocol,
-          prompt: run.prompt,
-          references: materialMetadata(run.inputImages),
-          parameters: run.parameters,
-          resultCount: run.resultImages?.length || 0,
-          ownerUserId: run.ownerUserId || null,
-        } : {},
-      }, async () => {
-        if (!deleteImageRun(id)) {
-          const error = new Error("图像调用记录不存在");
-          error.statusCode = 404;
-          throw error;
-        }
-      });
-      return json(response, 200, { ok: true, id });
-    }
     if (request.method === "GET" && url.pathname.startsWith("/api/image-runs/")) {
       const run = requireExistingRecord(getImageRun(decodeURIComponent(url.pathname.split("/").pop())), "图像调用记录");
       return json(response, 200, historyRecordView(context, recordVisibility.annotate("image_run", publicImageRun(run))));
-    }
-    if (request.method === "DELETE" && url.pathname.startsWith("/api/conversations/")) {
-      const id = decodeURIComponent(url.pathname.split("/").pop());
-      const conversation = requireOwnedRecord(context, getConversation(id), "对话");
-      await audited(context, {
-        action: "conversation.delete",
-        targetType: "conversation",
-        targetId: id,
-        details: () => conversation ? {
-          title: conversation.title,
-          model: conversation.model,
-          ownerUserId: conversation.ownerUserId || null,
-          messageCount: conversation.messages?.length || 0,
-        } : {},
-      }, async () => {
-        if (!deleteConversation(id)) {
-          const error = new Error("对话不存在");
-          error.statusCode = 404;
-          throw error;
-        }
-      });
-      return json(response, 200, { ok: true, id });
     }
     if (request.method === "GET" && url.pathname.startsWith("/api/conversations/")) {
       const conversation = requireOwnedRecord(context, getConversation(decodeURIComponent(url.pathname.split("/").pop())), "对话");

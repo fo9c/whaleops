@@ -16,6 +16,8 @@ import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost } from "./credit-preview.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
 import { ModelResultHeader } from "./ModelResultHeader.jsx";
+import { RecordSourceBadge, RecordSourceFilter, matchesRecordSource } from "./RecordSource.jsx";
+import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
 
@@ -222,7 +224,7 @@ function VideoTaskPlaceholder({ run, refreshing, onRefresh, onEdit, onViewDetail
       {!failed && <div className="video-pending-progress" aria-hidden="true"><i/></div>}
     </div>
     <div className="video-asset-meta"><span>{taskDuration === -1 || run.smartDuration ? "智能时长" : `${taskDuration || 5}s`}</span><span>{taskRatio}</span><span>{taskResolution}</span></div>
-    <footer><div><b>{run.prompt || "未填写视频提示词"}</b><small>{run.recordVisibility === "internal" ? "流程内部 · " : ""}{run.model} · {modeLabel(run.mode)} · {formatTime(run.createdAt)}</small></div>
+    <footer><div><b>{run.prompt || "未填写视频提示词"}</b><RecordSourceBadge record={run}/><small>{run.model} · {modeLabel(run.mode)} · {formatTime(run.createdAt)}</small></div>
       {!run.local && !failed && <button type="button" className="video-card-refresh-action" disabled={refreshing} onClick={() => onRefresh(run.id)}><RefreshCw className={refreshing ? "rotating" : ""}/>刷新</button>}
       <button type="button" onClick={() => onEdit(run)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" title="查看详情" onClick={() => onViewDetails(run)}><Maximize2/></button>
       {run.local && !failed && <em>正在提交</em>}
@@ -236,12 +238,18 @@ function VideoFailureDetail({ run, onClose, onDelete, notify }) {
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
+    setCopied(false);
+    setConfirmingDelete(false);
+    setDeleting(false);
+  }, [run?.id]);
+
+  useEffect(() => {
     function closeOnEscape(event) {
-      if (event.key === "Escape" && !deleting) onClose();
+      if (event.key === "Escape" && !deleting && !confirmingDelete) onClose();
     }
     document.addEventListener("keydown", closeOnEscape);
     return () => document.removeEventListener("keydown", closeOnEscape);
-  }, [onClose, deleting]);
+  }, [onClose, deleting, confirmingDelete]);
 
   if (!run) return null;
   const errorText = String(run.errorMessage || run.response?.message || "上游服务未返回具体错误信息");
@@ -263,15 +271,16 @@ function VideoFailureDetail({ run, onClose, onDelete, notify }) {
     }
   }
 
-  return <div className="video-failure-backdrop" onMouseDown={() => { if (!deleting) onClose(); }}>
+  return <><div className="video-failure-backdrop" onMouseDown={() => { if (!deleting) onClose(); }}>
     <section className="video-failure-dialog" role="dialog" aria-modal="true" aria-label="视频任务详情" onMouseDown={(event) => event.stopPropagation()}>
       <div className="video-failure-media">
         <div className="video-failure-poster"><span><TriangleAlert/></span><b>本次视频没有生成</b><small>调用记录已保留，不会影响其他历史作品</small></div>
       </div>
       <aside className="video-failure-info">
         <header><div><h2>视频任务详情</h2><p>{run.model || "未知模型"} · {formatTime(run.createdAt)}</p></div><button type="button" aria-label="关闭详情" disabled={deleting} onClick={onClose}><X/></button></header>
+        <RecordSourceBadge record={run} link/>
         <div className="video-failure-delete">
-          {!confirmingDelete ? <button type="button" onClick={() => setConfirmingDelete(true)}><Trash2/>删除记录</button> : <div className="video-failure-delete-confirm"><span><TriangleAlert/><span><b>确认删除这条视频任务记录？</b><small>将移除本次视频调用记录及其已归档输入素材；后台审计事件仍会保留。删除不会撤回已提交的上游任务。</small></span></span><div><button type="button" disabled={deleting} onClick={() => setConfirmingDelete(false)}>取消</button><button type="button" className="danger" disabled={deleting} onClick={async () => { setDeleting(true); try { await onDelete(run); } catch (error) { notify?.(error.message || "删除失败，请重试"); } finally { setDeleting(false); } }}>{deleting ? <LoaderCircle className="rotating"/> : <Trash2/>}{deleting ? "正在删除" : "确认删除"}</button></div></div>}
+          <button type="button" disabled={RUNNING_STATUSES.has(run.taskStatus)} onClick={() => setConfirmingDelete(true)}><Trash2/>删除记录</button>
         </div>
         <section className="video-failure-error">
           <header><span><TriangleAlert/>完整错误</span><button type="button" className={copied ? "copied" : ""} onClick={copyFailure}>{copied ? <Check/> : <Copy/>}{copied ? "已复制" : "复制错误"}</button></header>
@@ -290,7 +299,7 @@ function VideoFailureDetail({ run, onClose, onDelete, notify }) {
         {responseText && <section className="video-failure-parameters"><header>上游响应</header><pre>{responseText}</pre></section>}
       </aside>
     </section>
-  </div>;
+  </div><RecordDeleteDialog open={confirmingDelete} type="video_run" recordId={run.id} title={run.prompt || "视频任务记录"} onClose={() => setConfirmingDelete(false)} onConfirm={async (options) => { setDeleting(true); try { await onDelete(run, options); } finally { setDeleting(false); } }}/></>;
 }
 
 export function VideoGeneration({ currentUser, notify, openAssets }) {
@@ -298,6 +307,10 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
   const [runs, setRuns] = useState([]);
   const deletedRunIds = useRef(new Set());
   const [assets, setAssets] = useState([]);
+  const [sourceScope, setSourceScope] = useState("direct");
+  const sourceScopeRef = useRef(sourceScope);
+  sourceScopeRef.current = sourceScope;
+  const historyRequestSequence = useRef(0);
   const [selectedRunId, setSelectedRunId] = useState(null);
   const [lastRun, setLastRun] = useState(null);
   const [detailAsset, setDetailAsset] = useState(null);
@@ -372,18 +385,27 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
   }, [durationAdjusting]);
 
   async function refreshRuns() {
+    const scope = sourceScopeRef.current;
+    const sequence = ++historyRequestSequence.current;
     const [history, assetHistory] = await Promise.all([
-      apiRequest("/api/video-runs"),
-      apiRequest("/api/assets?kind=video"),
+      apiRequest(`/api/video-runs?sourceScope=${scope}`),
+      apiRequest(`/api/assets?kind=video&sourceScope=${scope}`),
     ]);
+    if (sequence !== historyRequestSequence.current || scope !== sourceScopeRef.current) return;
     setRuns((history.runs || []).filter((run) => !deletedRunIds.current.has(run.id)));
     setAssets(assetHistory.assets || []);
   }
 
   useEffect(() => {
     getProvider().then(setProvider).catch(() => {});
-    refreshRuns().catch(() => {});
   }, []);
+
+  useEffect(() => {
+    setRuns([]);
+    setAssets([]);
+    refreshRuns().catch((error) => notify(error.message));
+    return () => { historyRequestSequence.current += 1; };
+  }, [sourceScope]);
 
   useEffect(() => {
     const limits = modelLimits(model);
@@ -582,6 +604,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
     const draftRun = {
       id: createClientId("local-"),
       local: true,
+      originType: "direct",
       taskStatus: "SUBMITTING",
       createdAt: new Date().toISOString(),
       prompt: prompt.trim(),
@@ -747,30 +770,41 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
     }
   }
 
-  async function deleteDetailAsset(asset) {
-    await apiRequest(`/api/assets/${encodeURIComponent(asset.id)}`, { method: "DELETE" });
+  async function deleteDetailAsset(asset, { deleteLocalFiles }) {
+    await apiRequest(`/api/assets/${encodeURIComponent(asset.id)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
+    historyRequestSequence.current += 1;
     setAssets((items) => items.filter((item) => item.id !== asset.id));
+    if (!assets.some((item) => item.id !== asset.id && item.sourceRunId === asset.sourceRunId)) {
+      setRuns((items) => items.map((run) => run.id === asset.sourceRunId ? { ...run, outputDeleted: true } : run));
+    }
     setLastRun((current) => current?.id === asset.sourceRunId ? null : current);
     setDetailAsset(null);
     setDetailRun(null);
-    notify("视频作品已删除，模型调用审计记录已保留");
+    notify("视频作品已删除，账单与审计保留，不自动退款");
   }
 
-  async function deleteFailureRun(run) {
-    await apiRequest(`/api/video-runs/${encodeURIComponent(run.id)}`, { method: "DELETE" });
+  async function deleteFailureRun(run, { deleteLocalFiles }) {
+    if (run.local) {
+      setPendingSubmission((current) => current?.id === run.id ? null : current);
+      setFailureDetailRun(null);
+      notify("未提交成功的本地记录已移除");
+      return;
+    }
+    await apiRequest(`/api/video-runs/${encodeURIComponent(run.id)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
+    historyRequestSequence.current += 1;
     deletedRunIds.current.add(run.id);
     setRuns((items) => items.filter((item) => item.id !== run.id));
     setLastRun((current) => current?.id === run.id ? null : current);
     setSelectedRunId((current) => current === run.id ? null : current);
     setFailureDetailRun(null);
-    notify("未完成的视频记录已删除，后台审计记录仍保留");
+    notify("未完成的视频记录已删除，账单与审计保留，不自动退款");
   }
 
   const missingMedia = mode !== "text" && (!media.length || media.some((item) => typeof item?.url !== "string" || !item.url.trim() || item.validationError || (item.url.startsWith("oss://") && item.uploadedModel && item.uploadedModel !== model)));
   const canSubmit = Boolean(model.trim() && durationIsValid && (prompt.trim() || validMedia.length) && !missingMedia && !uploadingIds.size && !submitting && !restoringMedia);
   const referenceMedia = mode === "reference" || mode === "text" ? media.filter((item) => item.url || item.name) : [];
   const assetRunIds = new Set(assets.map((asset) => asset.sourceRunId).filter(Boolean));
-  const taskEntries = visibleVideoTasks({ pendingSubmission, lastRun, runs, assetRunIds });
+  const taskEntries = visibleVideoTasks({ pendingSubmission, lastRun, runs, assetRunIds }).filter((run) => matchesRecordSource(run, sourceScope));
   const orderedAssets = newestFirst(assets);
   const activeTaskCount = taskEntries.filter((run) => !PROBLEM_STATUSES.has(run.taskStatus)).length;
 
@@ -866,6 +900,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
 
     <section className="text-conversation-panel video-result-panel">
       <ModelResultHeader title="视频记录" summary={`${assets.length} 个视频 · ${runs.length} 次调用${activeTaskCount ? ` · ${activeTaskCount} 个生成中` : ""}`}>
+        <RecordSourceFilter value={sourceScope} onChange={setSourceScope} currentUser={currentUser}/>
         <button type="button" className="asset-library-link" aria-label="资产库" title="资产库" onClick={openAssets}><FolderArchive/><span className="model-action-label">资产库</span></button>
       </ModelResultHeader>
       <div className="video-assets-surface">
@@ -874,7 +909,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
           {orderedAssets.map((asset) => {
           return <article className="video-asset-card" key={asset.id}>
             <VideoAssetPreview asset={asset} onOpen={openAsset}/>
-            <footer><div><b title={asset.prompt || asset.title || "未命名视频"}>{asset.prompt || asset.title || "未命名视频"}</b><small>{asset.recordVisibility === "internal" ? "流程内部 · " : ""}生成于 {formatTime(asset.createdAt)}</small></div><button type="button" onClick={() => openRun(asset.sourceRunId)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" onClick={() => openAsset(asset)}><Maximize2/></button></footer>
+            <footer><div><b title={asset.prompt || asset.title || "未命名视频"}>{asset.prompt || asset.title || "未命名视频"}</b><RecordSourceBadge record={asset}/><small>生成于 {formatTime(asset.createdAt)}</small></div><button type="button" onClick={() => openRun(asset.sourceRunId)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" onClick={() => openAsset(asset)}><Maximize2/></button></footer>
           </article>;
         })}</div> : <div className="video-assets-empty"><span><Film/></span><h3>最近生成的视频会出现在这里</h3><p>点击生成后会先显示任务卡片与生成中画面，视频完成后原位替换为真实作品。</p><button type="button" onClick={openAssets}><Archive/>查看全局资产库</button></div>}
       </div>
