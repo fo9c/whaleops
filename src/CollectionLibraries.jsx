@@ -295,7 +295,7 @@ function StatusBadge({ status }) {
 
 function MaterialCard({ material, onOpen }) {
   return <button type="button" className="collection-card material-card" onClick={() => onOpen(material)}>
-    <div className="collection-card-preview"><MaterialMedia material={material}/><StatusBadge status={material.status}/><span className="collection-kind-mark">{material.kind === "video" ? <Film/> : <ImageIcon/>}{material.kind === "video" ? "视频" : "图像"}</span></div>
+    <div className="collection-card-preview"><MaterialMedia material={material}/>{material.status !== "ready" && <StatusBadge status={material.status}/>}<span className="collection-kind-mark">{material.kind === "video" ? <Film/> : <ImageIcon/>}{material.kind === "video" ? "视频" : "图像"}</span></div>
     <div className="collection-card-copy"><b>{material.title || material.originalName || "未命名素材"}</b><RecordSourceBadge record={material}/><span>{material.description || "可复用的图像与视频素材"}</span><footer><small>{material.kind === "video" ? "视频素材" : "图像素材"}</small><time>{formatTime(material.createdAt)}</time></footer></div>
   </button>;
 }
@@ -363,9 +363,11 @@ function MaterialDetail({ material, editable, onClose, onSaved, onDeleted, notif
   const needsMediaRetry = editable && (material.status !== "ready" || !material.mediaPath);
   return <><div className="collection-detail-backdrop" onMouseDown={requestClose}><section ref={dialogRef} className="collection-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="material-detail-title" tabIndex="-1" onMouseDown={(event) => event.stopPropagation()}>
     <div className="collection-detail-media material-detail-media"><div><MaterialMediaView material={material} detail source={source}/>{source && !needsMediaRetry && <a href={source} download={material.originalName || `${material.title || "material"}.${material.kind === "video" ? "mp4" : "png"}`} aria-label="下载素材" title="下载原始文件"><Download/></a>}{needsMediaRetry && <><button type="button" className="collection-media-retry" onClick={() => retryInput.current?.click()} disabled={busy}>{uploadingMedia ? <LoaderCircle className="rotating"/> : <Upload/>}{uploadingMedia ? "正在重传" : "重新选择文件"}</button><input ref={retryInput} className="sr-only" type="file" accept={MATERIAL_ACCEPT} aria-label="选择需要重新上传的素材文件" tabIndex="-1" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; retryMedia(file); }}/></>}</div></div>
-    <aside className="collection-detail-info"><header><div><h2 id="material-detail-title">素材详情</h2><p>{material.kind === "video" ? "视频素材" : "图像素材"}</p><RecordSourceBadge record={material} link/></div><button type="button" aria-label="关闭素材详情" onClick={requestClose} disabled={busy}><X/></button></header>
+    <aside className="collection-detail-info material-info-panel"><header><div><h2 id="material-detail-title">素材详情</h2></div><button type="button" aria-label="关闭素材详情" onClick={requestClose} disabled={busy}><X/></button></header>
+      <div className="material-info-scroll">
       <div className={`collection-editor ${editable ? "" : "readonly"}`}><label><span>素材名称</span><input data-dialog-initial value={title} maxLength="120" readOnly={!editable} disabled={busy} onChange={(event) => setTitle(event.target.value)}/></label><label><span>素材描述</span><textarea value={description} maxLength="800" placeholder="记录用途、视觉特征、适用场景或使用限制" readOnly={!editable} disabled={busy} onChange={(event) => setDescription(event.target.value)}/></label></div>
-      <dl className="collection-facts"><div><dt>文件大小</dt><dd>{formatBytes(material.byteSize)}</dd></div><div><dt>建立时间</dt><dd>{formatTime(material.createdAt)}</dd></div><div><dt>存储状态</dt><dd>{material.status === "ready" ? "本地原文件" : "待完成"}</dd></div><div><dt>来源</dt><dd>{material.sourceLabel || "历史来源待确认"}</dd></div></dl>
+      <dl className="collection-facts"><div><dt>文件大小</dt><dd>{formatBytes(material.byteSize)}</dd></div><div><dt>建立时间</dt><dd>{formatTime(material.createdAt)}</dd></div></dl>
+      </div>
       {editable ? <div className="collection-detail-primary"><button type="button" className="save" onClick={save} disabled={busy || !title.trim()}>{saving ? <LoaderCircle className="rotating"/> : <Save/>}{saving ? "正在保存" : "保存素材信息"}</button><button type="button" className="delete" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash2/>删除素材</button></div> : <div className="system-character-note"><Check/>工作台素材共享使用。</div>}
     </aside>
   </section></div><RecordDeleteDialog open={confirmDelete} type="material" recordId={material.id} title={material.title || material.originalName || "当前素材"} onClose={() => setConfirmDelete(false)} onConfirm={remove}/></>;
@@ -494,12 +496,12 @@ function LibraryCreateDialog({ initialFile = null, character = false, onClose, o
         </div>
         <div className="library-draft-actions"><button type="button" onClick={requestClose} disabled={busy}>取消</button><button type="submit" className="save" disabled={busy || !file || !name.trim()}>{busy ? <LoaderCircle className="rotating"/> : <Save/>}{busy ? "正在保存" : `保存${noun}信息`}</button></div>
       </aside>
+}
+
     </form>
   </div>;
 function CharacterCreateDialog(props) {
   return <LibraryCreateDialog {...props} character/>;
-}
-
 }
   const [draftFile, setDraftFile] = useState(null);
 
@@ -559,6 +561,8 @@ export function MaterialLibrary({ currentUser, notify }) {
     requestSequence.current += 1;
     setMaterials((items) => items.map((item) => item.id === updated.id ? updated : item));
     setMaterialFacets((items) => [updated, ...items.filter((item) => item.id !== updated.id)]);
+  }
+
     setSelected(updated);
     setLoading(false);
   function finishMaterial(created) {
@@ -566,8 +570,6 @@ export function MaterialLibrary({ currentUser, notify }) {
     setMaterials((items) => [created, ...items.filter((item) => item.id !== created.id)]);
     setMaterialFacets((items) => [created, ...items.filter((item) => item.id !== created.id)]);
     setQuery(""); setKind("all"); setSourceScope("all"); setLoading(false); setDraftFile(null);
-  }
-
   }
     {draftFile && <LibraryCreateDialog initialFile={draftFile} onClose={() => setDraftFile(null)} onCreated={finishMaterial} notify={notify}/>}
 
