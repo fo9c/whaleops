@@ -3446,6 +3446,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
     <RecordDeleteDialog
       open={Boolean(deleteDialog)}
       type="collector_record"
+      defaultDeleteLocalFiles
       recordId={deleteDialog?.recordId}
       title={deleteDialog?.title}
       onClose={() => !deleting && setDeleteDialog(null)}

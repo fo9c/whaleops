@@ -10,7 +10,7 @@ function formatBytes(bytes) {
   return `${(bytes / 1024 ** unit).toFixed(unit ? 1 : 0)} ${["B", "KB", "MB", "GB"][unit]}`;
 }
 
-function OpenRecordDeleteDialog({ type, recordId, title, onClose, onConfirm }) {
+function OpenRecordDeleteDialog({ type, recordId, title, onClose, onConfirm, defaultDeleteLocalFiles = false }) {
   const headingId = useId();
   const descriptionId = useId();
   const dialogRef = useRef(null);
@@ -20,7 +20,7 @@ function OpenRecordDeleteDialog({ type, recordId, title, onClose, onConfirm }) {
   callbacksRef.current = { onClose };
   const [preview, setPreview] = useState(null);
   const [previewError, setPreviewError] = useState("");
-  const [deleteLocalFiles, setDeleteLocalFiles] = useState(false);
+  const [deleteLocalFiles, setDeleteLocalFiles] = useState(defaultDeleteLocalFiles);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
