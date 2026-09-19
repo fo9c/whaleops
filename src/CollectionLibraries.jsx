@@ -14,7 +14,6 @@ import {
   Plus,
   Save,
   Search,
-  Sparkles,
   Tag,
   Trash2,
   TriangleAlert,
@@ -26,7 +25,7 @@ import {
 } from "lucide-react";
 import { apiRequest, apiUrl, fetchAuthenticatedMedia } from "./api.js";
 import { useMediaUrl } from "./AssetLibrary.jsx";
-import { CreditCost } from "./credit-preview.jsx";
+import "./character-library-surface.css";
 import { RecordFilterSelect, RecordSourceBadge, RecordSourceFilter, matchesRecordSource } from "./RecordSource.jsx";
 import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
 import { requireNavigableRecord, useRecordNavigation } from "./useRecordNavigation.js";
@@ -106,8 +105,8 @@ function TypeSelect({ value, onChange, options, placeholder = "请选择", disab
       document.removeEventListener("pointerdown", closeOnOutside);
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, [open]);
   if (ariaLabel === "筛选角色类型") return <RecordFilterSelect value={value} onChange={onChange} options={options} disabled={disabled} ariaLabel={ariaLabel} icon={Tag}/>;
+  }, [open]);
 
   return <div className={`type-select ${open ? "is-open" : ""}`} ref={rootRef}>
     <button type="button" className="type-select-trigger" aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} disabled={disabled} onClick={() => setOpen((current) => !current)}>
@@ -310,8 +309,7 @@ function CharacterCard({ character, onOpen }) {
 
 function MaterialDetail({ material, editable, onClose, onSaved, onDeleted, notify }) {
   const [title, setTitle] = useState(material.title || "");
-  const [description, setDescription] = useState(material.description || "");
-  const [tags, setTags] = useState((material.tags || []).join("，"));
+  const [description, setDescription] = useState([material.description, (material.tags || []).join("，")].filter(Boolean).join("\n"));
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
@@ -327,7 +325,7 @@ function MaterialDetail({ material, editable, onClose, onSaved, onDeleted, notif
     try {
       const payload = await apiRequest(`/api/materials/${encodeURIComponent(material.id)}`, {
         method: "PUT",
-        body: JSON.stringify({ title: title.trim(), description: description.trim(), tags: parseTags(tags) }),
+        body: JSON.stringify({ title: title.trim(), description: description.trim(), tags: [] }),
       });
       onSaved(normalizeEntity(payload, "material"));
       notify("素材信息已保存");
@@ -366,7 +364,7 @@ function MaterialDetail({ material, editable, onClose, onSaved, onDeleted, notif
   return <><div className="collection-detail-backdrop" onMouseDown={requestClose}><section ref={dialogRef} className="collection-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="material-detail-title" tabIndex="-1" onMouseDown={(event) => event.stopPropagation()}>
     <div className="collection-detail-media material-detail-media"><div><MaterialMediaView material={material} detail source={source}/>{source && !needsMediaRetry && <a href={source} download={material.originalName || `${material.title || "material"}.${material.kind === "video" ? "mp4" : "png"}`} aria-label="下载素材" title="下载原始文件"><Download/></a>}{needsMediaRetry && <><button type="button" className="collection-media-retry" onClick={() => retryInput.current?.click()} disabled={busy}>{uploadingMedia ? <LoaderCircle className="rotating"/> : <Upload/>}{uploadingMedia ? "正在重传" : "重新选择文件"}</button><input ref={retryInput} className="sr-only" type="file" accept={MATERIAL_ACCEPT} aria-label="选择需要重新上传的素材文件" tabIndex="-1" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; retryMedia(file); }}/></>}</div></div>
     <aside className="collection-detail-info"><header><div><h2 id="material-detail-title">素材详情</h2><p>{material.kind === "video" ? "视频素材" : "图像素材"}</p><RecordSourceBadge record={material} link/></div><button type="button" aria-label="关闭素材详情" onClick={requestClose} disabled={busy}><X/></button></header>
-      <div className={`collection-editor ${editable ? "" : "readonly"}`}><label><span>素材名称</span><input data-dialog-initial value={title} maxLength="120" readOnly={!editable} disabled={busy} onChange={(event) => setTitle(event.target.value)}/></label><label><span>素材描述</span><textarea value={description} maxLength="800" placeholder="记录用途、视觉特征、适用场景或使用限制" readOnly={!editable} disabled={busy} onChange={(event) => setDescription(event.target.value)}/></label><label><span>标签</span><input value={tags} placeholder="例如：保温杯，白底，电商主图" readOnly={!editable} disabled={busy} onChange={(event) => setTags(event.target.value)}/><small>多个标签用逗号分隔</small></label></div>
+      <div className={`collection-editor ${editable ? "" : "readonly"}`}><label><span>素材名称</span><input data-dialog-initial value={title} maxLength="120" readOnly={!editable} disabled={busy} onChange={(event) => setTitle(event.target.value)}/></label><label><span>素材描述</span><textarea value={description} maxLength="800" placeholder="记录用途、视觉特征、适用场景或使用限制" readOnly={!editable} disabled={busy} onChange={(event) => setDescription(event.target.value)}/></label></div>
       <dl className="collection-facts"><div><dt>文件大小</dt><dd>{formatBytes(material.byteSize)}</dd></div><div><dt>建立时间</dt><dd>{formatTime(material.createdAt)}</dd></div><div><dt>存储状态</dt><dd>{material.status === "ready" ? "本地原文件" : "待完成"}</dd></div><div><dt>来源</dt><dd>{material.sourceLabel || "历史来源待确认"}</dd></div></dl>
       {editable ? <div className="collection-detail-primary"><button type="button" className="save" onClick={save} disabled={busy || !title.trim()}>{saving ? <LoaderCircle className="rotating"/> : <Save/>}{saving ? "正在保存" : "保存素材信息"}</button><button type="button" className="delete" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash2/>删除素材</button></div> : <div className="system-character-note"><Check/>工作台素材共享使用。</div>}
     </aside>
@@ -377,8 +375,7 @@ function CharacterDetail({ character, onClose, onSaved, onDeleted, notify }) {
   const editable = !character.isSystem;
   const [name, setName] = useState(character.name || "");
   const [category, setCategory] = useState(character.category || "其他");
-  const [description, setDescription] = useState(character.description || "");
-  const [tags, setTags] = useState((character.tags || []).join("，"));
+  const [description, setDescription] = useState([character.description, (character.tags || []).join("，")].filter(Boolean).join("\n"));
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
@@ -394,7 +391,7 @@ function CharacterDetail({ character, onClose, onSaved, onDeleted, notify }) {
     try {
       const payload = await apiRequest(`/api/characters/${encodeURIComponent(character.id)}`, {
         method: "PUT",
-        body: JSON.stringify({ name: name.trim(), category, description: description.trim(), tags: parseTags(tags) }),
+        body: JSON.stringify({ name: name.trim(), category, description: description.trim(), tags: [] }),
       });
       onSaved(normalizeEntity(payload, "character"));
       notify("角色设定已保存");
@@ -436,134 +433,76 @@ function CharacterDetail({ character, onClose, onSaved, onDeleted, notify }) {
   return <><div className="collection-detail-backdrop" onMouseDown={requestClose}><section ref={dialogRef} className="collection-detail-dialog character-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="character-detail-title" tabIndex="-1" onMouseDown={(event) => event.stopPropagation()}>
     <div className="collection-detail-media character-detail-media"><div><CharacterMediaView character={character} detail source={source}/>{needsMediaRetry && <><button type="button" className="collection-media-retry" onClick={() => retryInput.current?.click()} disabled={busy}>{uploadingMedia ? <LoaderCircle className="rotating"/> : <Upload/>}{uploadingMedia ? "正在重传" : "重新选择参考图"}</button><input ref={retryInput} className="sr-only" type="file" accept={CHARACTER_ACCEPT} aria-label="选择需要重新上传的角色参考图" tabIndex="-1" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; retryMedia(file); }}/></>}</div></div>
     <aside className="collection-detail-info"><header><div><h2 id="character-detail-title">角色详情</h2><p>{character.isSystem ? "默认角色 · 可直接使用" : "共享角色 · 可编辑"}</p><RecordSourceBadge record={character} link/></div><button type="button" aria-label="关闭角色详情" onClick={requestClose} disabled={busy}><X/></button></header>
-      <div className={`collection-editor ${editable ? "" : "readonly"}`}><label><span>角色名称</span><input data-dialog-initial value={name} readOnly={!editable} disabled={busy} maxLength="80" onChange={(event) => setName(event.target.value)}/></label><label><span>角色类型</span><TypeSelect value={category} onChange={setCategory} options={CHARACTER_TYPES} disabled={!editable || busy} ariaLabel="角色类型"/></label><label><span>角色设定</span><textarea value={description} readOnly={!editable} disabled={busy} maxLength="1200" placeholder="描述外观、气质、服装、镜头风格和适用场景" onChange={(event) => setDescription(event.target.value)}/></label><label><span>特征标签</span><input value={tags} readOnly={!editable} disabled={busy} placeholder="例如：运动，亲和，棚拍" onChange={(event) => setTags(event.target.value)}/></label></div>
+      <div className={`collection-editor ${editable ? "" : "readonly"}`}><label><span>角色名称</span><input data-dialog-initial value={name} readOnly={!editable} disabled={busy} maxLength="80" onChange={(event) => setName(event.target.value)}/></label><label><span>角色类型</span><TypeSelect value={category} onChange={setCategory} options={CHARACTER_TYPES} disabled={!editable || busy} ariaLabel="角色类型"/></label><label><span>角色设定</span><textarea value={description} readOnly={!editable} disabled={busy} maxLength="1200" placeholder="描述外观、气质、服装、镜头风格和适用场景" onChange={(event) => setDescription(event.target.value)}/></label></div>
       <dl className="collection-facts"><div><dt>角色范围</dt><dd>{character.isSystem ? "系统默认" : "工作台共享"}</dd></div><div><dt>参考图</dt><dd>{character.isSystem || builtInCharacterSource(character) || character.mediaPath ? "1 张" : "暂无"}</dd></div><div><dt>创建时间</dt><dd>{character.isSystem ? "系统预置" : formatTime(character.createdAt)}</dd></div><div><dt>编辑权限</dt><dd>{editable ? "可编辑" : "系统预设"}</dd></div></dl>
       {editable ? <div className="collection-detail-primary"><button type="button" className="save" onClick={save} disabled={busy || !name.trim()}>{saving ? <LoaderCircle className="rotating"/> : <Save/>}{saving ? "正在保存" : "保存角色设定"}</button><button type="button" className="delete" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash2/>删除角色</button></div> : <div className="system-character-note"><Check/>{character.isSystem ? "默认角色会保持统一设定，需要自定义时可上传新角色。" : "工作台自建角色共享使用。"}</div>}
     </aside>
   </section></div><RecordDeleteDialog open={confirmDelete} type="character" recordId={character.id} title={character.name || "当前角色"} onClose={() => setConfirmDelete(false)} onConfirm={remove}/></>;
 }
 
-function CharacterCreateDialog({ onClose, onCreated, notify }) {
-  const [name, setName] = useState("");
+function LibraryCreateDialog({ initialFile = null, character = false, onClose, onCreated, notify }) {
+  const [file, setFile] = useState(initialFile);
+  const [name, setName] = useState(initialFile ? withoutExtension(initialFile.name) : "");
   const [category, setCategory] = useState("真人模特");
   const [description, setDescription] = useState("");
-  const [tags, setTags] = useState("");
-  const [file, setFile] = useState(null);
   const [preview, setPreview] = useState("");
   const [busy, setBusy] = useState(false);
-  const [generating, setGenerating] = useState(false);
+  const pendingRecord = useRef(null);
   const input = useRef(null);
   const { dialogRef, requestClose } = useDialogA11y(onClose, busy);
-
+  const noun = character ? "角色" : "素材";
   useEffect(() => {
-    if (!file) { setPreview(""); return undefined; }
+    if (!file) return;
     const url = URL.createObjectURL(file);
     setPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
-
   function chooseFile(nextFile) {
-    if (!validateCharacterFile(nextFile, notify)) return;
+    if (!(character ? validateCharacterFile(nextFile, notify) : validateMaterialFile(nextFile, notify))) return;
     setFile(nextFile);
     if (!name.trim()) setName(withoutExtension(nextFile.name));
   }
-
-  async function generateReference() {
-    if (busy) return;
-    if (!name.trim() || !description.trim()) {
-      notify("请先填写角色名称和角色设定，再生成参考图");
-      return;
-    }
-    setGenerating(true);
-    setBusy(true);
-    let created = null;
-    try {
-      const payload = await apiRequest("/api/characters", {
-        method: "POST",
-        body: JSON.stringify({
-          name: name.trim(), category, description: description.trim(), tags: parseTags(tags),
-          originalName: `${name.trim()}-角色参考.png`,
-          metadata: { generationType: "ai-reference" },
-        }),
-      });
-      created = normalizeEntity(payload, "character");
-      onCreated({ ...created, metadata: { ...(created.metadata || {}), generationType: "ai-reference" }, status: "pending" });
-      onClose();
-
-      const prompt = `生成一张用于角色资产库的灰底主参考图：${name.trim()}。角色类型为${category}。${description.trim()}。${tags.trim() ? `特征标签：${tags.trim()}。` : ""}单人半身或三分之二身，人物完整清晰，姿态自然，面向镜头，均匀柔和棚拍光。背景为纯浅灰色无缝摄影棚底，不要环境、道具、场景、字幕、文字、Logo、水印或其他人物，便于作为角色选择头像。`;
-      const result = await apiRequest("/api/images/generate", {
-        method: "POST",
-        body: JSON.stringify({
-          recordVisibility: "internal", workflowType: "character-reference", parentRecordId: created.id,
-          prompt,
-          model: "qwen-image-3.0",
-          size: "auto",
-          n: 1,
-          promptExtend: true,
-          watermark: false,
-          protocol: "auto",
-        }),
-      });
-      const asset = result.assets?.[0];
-      if (!asset?.id) throw new Error("图像生成完成，但没有找到可用的参考图");
-      const archived = asset.localFile ? asset : await apiRequest(`/api/assets/${encodeURIComponent(asset.id)}/archive`, { method: "POST" });
-      const blob = await fetchAuthenticatedMedia(`/api/assets/${encodeURIComponent(archived.id)}/media`);
-      const extension = (blob.type.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "").slice(0, 6) || "png";
-      const generatedFile = new File([blob], `${name.trim()}-角色参考.${extension}`, { type: blob.type || "image/png" });
-      const uploadedPayload = await apiRequest(`/api/characters/${encodeURIComponent(created.id)}/media`, {
-        method: "PUT",
-        headers: { "Content-Type": generatedFile.type || "image/png", "X-Upload-Name": encodeURIComponent(generatedFile.name), "X-Upload-Size": String(generatedFile.size) },
-        body: generatedFile,
-      });
-      onCreated(normalizeEntity(uploadedPayload, "character"));
-      notify("标准角色已创建，参考图已自动补齐");
-    } catch (error) {
-      if (created?.id) {
-        try {
-          const failedPayload = await apiRequest(`/api/characters/${encodeURIComponent(created.id)}`, { method: "PUT", body: JSON.stringify({ status: "failed" }) });
-          onCreated(normalizeEntity(failedPayload, "character"));
-        } catch {}
-        notify(`角色条目已创建，但参考图生成失败：${error.message}`);
-      } else notify(`角色创建失败：${error.message}`);
-    } finally {
-      setGenerating(false);
-      setBusy(false);
-    }
-  }
-
   async function submit(event) {
     event.preventDefault();
-    if (!name.trim() || !file || busy) return;
+    if (busy || !file || !name.trim()) return;
     setBusy(true);
-    let created = null;
+    const endpoint = character ? "/api/characters" : "/api/materials";
+    const entity = character ? "character" : "material";
+    const details = { ...(character ? { name: name.trim(), category } : { title: name.trim(), kind: file.type.startsWith("video/") ? "video" : "image" }), description: description.trim(), tags: [], originalName: file.name };
     try {
-      const payload = await apiRequest("/api/characters", { method: "POST", body: JSON.stringify({ name: name.trim(), category, description: description.trim(), tags: parseTags(tags), originalName: file.name }) });
-      created = normalizeEntity(payload, "character");
-      const uploadedPayload = await apiRequest(`/api/characters/${encodeURIComponent(created.id)}/media`, { method: "PUT", headers: { "Content-Type": file.type || "image/png", "X-Upload-Name": encodeURIComponent(file.name), "X-Upload-Size": String(file.size) }, body: file });
-      onCreated(normalizeEntity(uploadedPayload, "character"));
-      notify("自建角色已加入角色库");
-    } catch (error) {
-      notify(created ? `角色记录已建立，但参考图上传失败：${error.message}` : error.message);
-      if (created) onCreated(created);
-    } finally { setBusy(false); }
+      const existing = pendingRecord.current;
+      const payload = await apiRequest(existing ? `${endpoint}/${encodeURIComponent(existing.id)}` : endpoint, { method: existing ? "PUT" : "POST", body: JSON.stringify(details) });
+      const created = normalizeEntity(payload, entity);
+      pendingRecord.current = created;
+      const uploaded = await apiRequest(`${endpoint}/${encodeURIComponent(created.id)}/media`, { method: "PUT", headers: { "Content-Type": file.type || "application/octet-stream", "X-Upload-Name": encodeURIComponent(file.name), "X-Upload-Size": String(file.size) }, body: file });
+      onCreated(normalizeEntity(uploaded, entity));
+      notify(`${noun}已保存`);
+    } catch (error) { notify(`保存失败：${error.message}。可点击保存重试。`); }
+    finally { setBusy(false); }
   }
-
   return <div className="collection-detail-backdrop" onMouseDown={requestClose}>
-    <form ref={dialogRef} className="character-create-dialog" role="dialog" aria-modal="true" aria-labelledby="character-create-title" tabIndex="-1" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
-      <header><div><span><UserPlus/></span><div><h2 id="character-create-title">新建角色</h2><p>填写人物信息后可自动生成灰底参考图，也可直接上传。</p></div></div><button type="button" aria-label="关闭新建角色" onClick={requestClose} disabled={busy}><X/></button></header>
-      <div className="character-create-body">
-        <div className="character-media-column">
-          <button type="button" data-dialog-initial className={`character-upload-preview ${preview ? "has-preview" : ""}`} onClick={() => input.current?.click()} disabled={busy}>{preview ? <img src={preview} alt="待上传角色参考"/> : <><Upload/><b>上传角色主参考图</b><small>JPG、PNG 或 WebP · 最大 20MB</small></>}<i><PencilLine/>{preview ? "更换图像" : "选择图像"}</i></button>
-          <button type="button" className="character-generate-button" onClick={generateReference} disabled={busy || !name.trim() || !description.trim()}>{generating ? <LoaderCircle className="rotating"/> : <Sparkles/>}<span className="submit-credit-label"><b>{generating ? "正在生成参考图" : "自动生成灰底参考图"}</b><CreditCost action="model.image.generate" details={{ model: "qwen-image-3.0", n: 1, size: "" }}/></span></button>
-          <small className="character-source-hint">点击生成会先建立角色条目，完成后自动补齐头像。</small>
-        </div>
-        <input ref={input} className="sr-only" type="file" accept={CHARACTER_ACCEPT} aria-label="选择角色主参考图" tabIndex="-1" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; chooseFile(file); }}/>
-        <div className="character-create-fields"><label><span>角色名称</span><input value={name} maxLength="80" placeholder="例如：健身场景女模特" disabled={busy} onChange={(event) => setName(event.target.value)}/></label><label><span>角色类型</span><TypeSelect value={category} onChange={setCategory} options={CHARACTER_TYPES} disabled={busy} ariaLabel="角色类型"/></label><label className="wide"><span>角色设定</span><textarea value={description} maxLength="1200" placeholder="外观、气质、服装、镜头风格与适用场景" disabled={busy} onChange={(event) => setDescription(event.target.value)}/></label><label className="wide"><span>特征标签</span><input value={tags} placeholder="运动，亲和，棚拍" disabled={busy} onChange={(event) => setTags(event.target.value)}/></label></div>
+    <form ref={dialogRef} className="collection-detail-dialog library-create-dialog" role="dialog" aria-modal="true" aria-labelledby="library-create-title" tabIndex="-1" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
+      <div className="library-draft-media">
+        {preview ? <>{file.type.startsWith("video/") ? <video src={preview} controls/> : <img src={preview} alt={`待保存${noun}预览`}/>}<button type="button" className="library-replace-file" disabled={busy} onClick={() => input.current?.click()}><Upload/>更换文件</button></> : <button type="button" data-dialog-initial className="library-draft-upload" disabled={busy} onClick={() => input.current?.click()}><Upload/><b>上传{character ? "角色参考图" : "素材"}</b><span>{character ? "JPG、PNG 或 WebP · 最大 20MB" : "图像或视频 · 最大 250MB"}</span></button>}
+        <input ref={input} className="sr-only" type="file" accept={character ? CHARACTER_ACCEPT : MATERIAL_ACCEPT} aria-label={`选择${noun}文件`} disabled={busy} onChange={(event) => { const next = event.target.files?.[0]; event.target.value = ""; chooseFile(next); }}/>
       </div>
-      <footer><button type="button" onClick={requestClose} disabled={busy}>取消</button><button type="submit" className="primary" disabled={busy || !name.trim() || !file}>{busy ? <LoaderCircle className="rotating"/> : <Plus/>}{busy ? "正在创建" : "创建角色"}</button></footer>
+      <aside className="collection-detail-info">
+        <header><div><h2 id="library-create-title">{file ? `${noun}详情` : `新建${noun}`}</h2><p>{file ? file.name : "选择文件后完善信息"}</p></div><button type="button" aria-label="关闭创建窗口" onClick={requestClose} disabled={busy}><X/></button></header>
+        <div className="collection-editor">
+          <label><span>{noun}名称</span><input value={name} maxLength={character ? 80 : 120} disabled={busy} placeholder={`填写${noun}名称`} onChange={(event) => setName(event.target.value)}/></label>
+          {character && <label><span>角色类型</span><TypeSelect value={category} onChange={setCategory} options={CHARACTER_TYPES} disabled={busy} ariaLabel="角色类型"/></label>}
+          <label><span>{character ? "角色设定" : "素材描述"}</span><textarea value={description} maxLength={character ? 1200 : 800} disabled={busy} placeholder={character ? "描述外观、气质、服装、人物特征及适用场景" : "描述内容、视觉特征、用途及适用场景"} onChange={(event) => setDescription(event.target.value)}/></label>
+        </div>
+        <div className="library-draft-actions"><button type="button" onClick={requestClose} disabled={busy}>取消</button><button type="submit" className="save" disabled={busy || !file || !name.trim()}>{busy ? <LoaderCircle className="rotating"/> : <Save/>}{busy ? "正在保存" : `保存${noun}信息`}</button></div>
+      </aside>
     </form>
   </div>;
+function CharacterCreateDialog(props) {
+  return <LibraryCreateDialog {...props} character/>;
 }
+
+}
+  const [draftFile, setDraftFile] = useState(null);
 
 export function MaterialLibrary({ currentUser, notify }) {
   const [materials, setMaterials] = useState([]);
@@ -612,39 +551,9 @@ export function MaterialLibrary({ currentUser, notify }) {
     return !needle || `${item.title} ${item.description} ${(item.tags || []).join(" ")} ${item.originalName}`.toLowerCase().includes(needle);
   }), [materials, kind, sourceScope, query]);
 
-  async function upload(file) {
-    if (!file || uploading) return;
-    const fileKind = validateMaterialFile(file, notify);
-    if (!fileKind) return;
-    requestSequence.current += 1;
-    setUploading(true);
-    let created = null;
-    try {
-      const payload = await apiRequest("/api/materials", { method: "POST", body: JSON.stringify({ kind: fileKind, title: withoutExtension(file.name), originalName: file.name }) });
-      created = normalizeEntity(payload, "material");
-      const uploadedPayload = await apiRequest(`/api/materials/${encodeURIComponent(created.id)}/media`, { method: "PUT", headers: { "Content-Type": file.type || "application/octet-stream", "X-Upload-Name": encodeURIComponent(file.name), "X-Upload-Size": String(file.size) }, body: file });
-      const uploaded = normalizeEntity(uploadedPayload, "material");
-      setMaterials((items) => [uploaded, ...items.filter((item) => item.id !== uploaded.id)]);
-      setMaterialFacets((items) => [uploaded, ...items.filter((item) => item.id !== uploaded.id)]);
-      setQuery("");
-      setKind(uploaded.kind || fileKind);
-      setSourceScope("upload");
-      setSelected(uploaded);
-      setLoading(false);
-      notify("素材已上传，可继续补充描述和标签");
-    } catch (error) {
-      notify(created ? `素材记录已建立，但文件上传失败：${error.message}` : error.message);
-      setLoading(false);
-      if (created) {
-        setMaterials((items) => [created, ...items.filter((item) => item.id !== created.id)]);
-        setMaterialFacets((items) => [created, ...items.filter((item) => item.id !== created.id)]);
-        setQuery("");
-        setKind(created.kind || fileKind);
-        setSourceScope("upload");
-        setSelected(created);
-        setLoading(false);
-      }
-    } finally { setUploading(false); if (input.current) input.current.value = ""; }
+  function upload(file) {
+    if (!validateMaterialFile(file, notify)) return;
+    setDraftFile(file);
   }
 
   function updateMaterial(updated) {
@@ -653,7 +562,15 @@ export function MaterialLibrary({ currentUser, notify }) {
     setMaterialFacets((items) => [updated, ...items.filter((item) => item.id !== updated.id)]);
     setSelected(updated);
     setLoading(false);
+  function finishMaterial(created) {
+    requestSequence.current += 1;
+    setMaterials((items) => [created, ...items.filter((item) => item.id !== created.id)]);
+    setMaterialFacets((items) => [created, ...items.filter((item) => item.id !== created.id)]);
+    setQuery(""); setKind("all"); setSourceScope("all"); setLoading(false); setDraftFile(null);
   }
+
+  }
+    {draftFile && <LibraryCreateDialog initialFile={draftFile} onClose={() => setDraftFile(null)} onCreated={finishMaterial} notify={notify}/>}
 
   return <section className="collection-library-shell">
     <header className="collection-library-toolbar"><div><span><Layers3/></span><div><h2>可复用素材</h2><p>收藏生成作品或上传本地图像、视频，用于后续生产任务。</p></div></div><div className="collection-toolbar-actions"><label><Search/><input data-dialog-fallback value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索名称、描述或标签" aria-label="搜索素材名称、描述或标签"/></label><button type="button" className="primary" onClick={() => input.current?.click()} disabled={uploading}>{uploading ? <LoaderCircle className="rotating"/> : <Upload/>}{uploading ? "正在上传" : "上传素材"}</button><input ref={input} className="sr-only" type="file" accept={MATERIAL_ACCEPT} aria-label="选择需要上传的素材文件" tabIndex="-1" disabled={uploading} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; upload(file); }}/></div></header>
