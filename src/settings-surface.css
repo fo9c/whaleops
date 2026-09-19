@@ -1,4 +1,28 @@
 /* Settings follows the workspace surface and typography contract. */
+.storage-settings { min-width: 0; }
+.storage-overview-head, .storage-overview-head > div, .storage-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.storage-overview-head { justify-content: space-between; margin-bottom: 14px; color: #667085; font-size: 13px; }
+.storage-settings svg { width: 16px; height: 16px; flex-shrink: 0; }
+.storage-settings button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 7px 12px; border: 1px solid #e1e6ee; border-radius: 8px; background: white; color: #526581; cursor: pointer; font-size: 13px; }
+.storage-settings button:disabled { opacity: .45; cursor: not-allowed; }
+.storage-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(170px,1fr)); gap: 10px; }
+.storage-metrics article { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid #e2e7ef; border-radius: 14px; background: #fafbfe; }
+.storage-metrics span { font-size: 13px; color: #647187; }
+.storage-metrics strong { font-size: 24px; font-weight: 600; color: #33435e; font-variant-numeric: tabular-nums; }
+.storage-metrics small, .storage-cleanup-note small, .storage-file-list small, .storage-list-caption { font-size: 12px; line-height: 1.7; color: #8590a0; }
+.storage-cleanup-note { margin: 14px 0; padding: 16px; border: 1px solid #dfe7f5; border-radius: 14px; background: #f5f8fd; }
+.storage-cleanup-note b { font-size: 13px; font-weight: 600; color: #4d648d; }
+.storage-cleanup-note p { font-size: 12px; line-height: 1.8; color: #738097; margin: 7px 0; }
+.storage-toolbar label { display: flex; align-items: center; gap: 7px; color: #647187; font-size: 12px; }
+.storage-search { flex: 1; min-width: 150px; border: 1px solid #e1e6ee; border-radius: 8px; padding: 9px 12px; }
+.storage-search input { width: 100%; min-width: 0; border: 0; background: transparent; outline: none; font: inherit; }
+.storage-search:focus-within { outline: 2px solid #a9bced; }
+.storage-file-list { display: grid; gap: 8px; }
+.storage-file-list article { display: flex; align-items: center; gap: 12px; padding: 13px; border: 1px solid #e2e7ef; border-radius: 10px; }
+.storage-file-list article > div { flex: 1; min-width: 0; }
+.storage-file-list b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: #465369; font-weight: 500; }
+.storage-file-list button { flex-shrink: 0; color: #ac646c; }
+.storage-empty { padding: 32px 12px; text-align: center; color: #8590a0; font-size: 13px; }
 .app-shell .main-shell:has(.workspace-route[aria-hidden="false"] > .settings-page-layout) { padding: 14px; }
 .app-shell .settings-page-layout {
   width: 100%;

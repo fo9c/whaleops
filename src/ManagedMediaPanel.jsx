@@ -16,7 +16,7 @@ function referenceName(reference) {
   return typeof reference === "string" ? reference : reference.title || reference.name || reference.sourceLabel || reference.label || "关联作品";
 }
 
-function DeleteManagedFile({ file, onClose, onDeleted }) {
+export function DeleteManagedFile({ file, onClose, onDeleted }) {
   const headingId = useId();
   const dialogRef = useRef(null);
   const cancelRef = useRef(null);

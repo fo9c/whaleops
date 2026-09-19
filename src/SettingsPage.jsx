@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import "./settings-surface.css";
+import { StorageSettings } from './StorageSettings.jsx';
 import { creditLedgerLabel } from "../shared/credit-ledger-label.mjs";
 import {
   AudioLines, BadgeCheck, Check, CircleHelp, Database, ExternalLink,
@@ -20,6 +21,7 @@ const EMPTY_PROVIDER = {
 };
 
 const SECTION_META = {
+  storage: { title: "存储占用与清理", description: "查看服务端存储占用，清理不再使用的本地文件。" },
   local: { title: "本地数据", description: "查看当前服务保存的对话、消息与生成记录。" },
   credits: { title: "积分与激活码", description: "查看工作台积分余额、兑换激活码与积分流水。" },
 };
@@ -147,6 +149,7 @@ export function SettingsPage({ notify }) {
       <nav>
         <button className="settings-admin-entry" onClick={() => window.dispatchEvent(new Event('yingyan:admin'))}><LockKeyhole/><span><b>管理员登录</b><small>账号、服务商与审计</small></span></button>
         <button className={activeSection === "local" ? "active" : ""} onClick={() => setActiveSection("local")}><Database/><span><b>本地数据</b><small>对话与运行数据</small></span></button>
+        <button className={activeSection === "storage" ? "active" : ""} onClick={() => setActiveSection("storage")}><Database/><span><b>存储占用与清理</b><small>文件占用与安全清理</small></span></button>
         <button className={activeSection === "credits" ? "active" : ""} onClick={() => setActiveSection("credits")}><Coins/><span><b>积分与激活码</b><small>余额与兑换记录</small></span></button>
       </nav>
       <div className="settings-local-note"><Database/><p><b>数据存储</b><small>配置与记录保存在当前服务的 SQLite 数据库。</small></p></div>
@@ -159,6 +162,7 @@ export function SettingsPage({ notify }) {
         {activeSection === "credits" && <button type="button" disabled={creditsLoading} onClick={() => refreshCredits()}>{creditsLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}刷新余额</button>}
       </header>
 
+      {activeSection === "storage" && <StorageSettings notify={notify}/>}
       {activeSection === "local" && <div className="local-data-view">
         <article className="local-database-card">
           <header><span><Database/></span><div><h3>SQLite 数据库</h3><p>模型调用记录由本地 API 实时写入。</p></div><b className={localData?.ok ? "ready" : ""}>{localData?.ok ? "运行正常" : "等待连接"}</b></header>

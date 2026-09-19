@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { storageSummary } from './storage-summary.mjs';
 import { videoDecompositionPrice } from '../shared/video-decomposition-pricing.mjs';
 import { accountStatus, accountList, authenticateAccount, updateAccount, verifyLicenseIssuancePassword, WORKSPACE_USERNAME } from './store.mjs';
 import fs from "node:fs";
@@ -4115,6 +4116,9 @@ export async function handleApi(request, response) {
       return json(response, 401, { error: "请先登录", code: "AUTH_REQUIRED" });
     }
 
+    if (request.method === "GET" && url.pathname === "/api/storage-summary") {
+      return json(response, 200, await storageSummary(storageInfo));
+    }
     if (request.method === "GET" && url.pathname === "/api/record-deletion-preview") {
       return json(response, 200, recordLifecycle.preview(url.searchParams.get("type"), url.searchParams.get("id")));
     }
