@@ -41,6 +41,8 @@ export const STANDARD_CHARACTER_CATALOG = [
   ["catalog-character-casual-f", "苏晚", "轻松随意口播女性", "自然松弛的生活方式表达，适合种草、开箱和短视频口播。", ["轻松", "随意", "生活方式"], "catalog-casual-f", "轻松随意口播女性"],
   ["catalog-character-brand-m", "顾衡", "正式品牌商务角色", "稳重正式的品牌商务人物，适合金融、科技、汽车和高客单产品。", ["品牌", "商务", "正式"], "catalog-brand-m", "正式品牌商务"],
   ["catalog-character-lifestyle-f", "乔知夏", "生活方式 / 产品展示", "镜头表现自然，适合产品展示、场景体验和生活方式内容。", ["产品展示", "体验", "生活方式"], "catalog-lifestyle-f", "生活方式产品展示"],
+  ["catalog-character-sport-m", "陆澄", "运动活力男模", "阳光自然的运动型人物，适合运动装备、户外用品和健康生活方式展示。", ["运动", "活力", "户外"], "catalog-sport-m", "运动活力男模"],
+  ["catalog-character-craftsman-m", "陈牧", "成熟匠人男讲解", "亲切稳重的成熟讲解者，适合工厂介绍、工艺讲解和家居工具演示。", ["工厂", "匠人", "成熟"], "catalog-craftsman-m", "成熟匠人男讲解"],
 ].map(([id, name, category, description, tags, builtinKey, direction], index) => ({
   id, name, category, description, tags, builtinKey, isSystem: true, status: "ready",
   ownerUserId: null, originalName: "", localFile: null, mediaPath: null, mimeType: null, byteSize: null,
@@ -218,6 +220,8 @@ const BUILT_IN_CHARACTER_SOURCES = Object.freeze({
   "catalog-casual-f": "/assets/characters/su-wan-casual-presenter.png",
   "catalog-brand-m": "/assets/characters/gu-heng-brand-business.png",
   "catalog-lifestyle-f": "/assets/characters/qiao-zhixia-lifestyle-demo.png",
+  "catalog-sport-m": "/assets/characters/lu-cheng-sport-presenter.png",
+  "catalog-craftsman-m": "/assets/characters/chen-mu-craftsman-presenter.png",
 });
 
 export function getStandardCharacterSource(character) {
@@ -233,7 +237,7 @@ function mergeStandardCharacters(items = [], includeSystem = true) {
   if (!includeSystem) return items;
   // The API keeps its three legacy seed rows for backwards compatibility with
   // existing records. They are deliberately hidden from this redesigned
-  // catalogue and replaced by the six focused studio directions below.
+  // catalogue and replaced by the eight focused studio directions below.
   const legacyIds = new Set(["system-character-urban", "system-character-sport", "system-character-digital"]);
   const userItems = items.filter((item) => !legacyIds.has(item.id));
   const byId = new Map(userItems.map((item) => [item.id, item]));
