@@ -27,6 +27,7 @@ import {
 import { apiRequest, apiUrl, fetchAuthenticatedMedia } from "./api.js";
 import { useMediaUrl } from "./AssetLibrary.jsx";
 import { CreditCost } from "./credit-preview.jsx";
+import "./character-library-surface.css";
 import { RecordSourceBadge, RecordSourceFilter, matchesRecordSource } from "./RecordSource.jsx";
 import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
 import { requireNavigableRecord, useRecordNavigation } from "./useRecordNavigation.js";
@@ -303,7 +304,7 @@ function MaterialCard({ material, onOpen }) {
 function CharacterCard({ character, onOpen }) {
   return <button type="button" className="collection-card character-card" onClick={() => onOpen(character)}>
     <div className="collection-card-preview"><CharacterMedia character={character}/><span className={`character-scope ${character.isSystem ? "system" : "mine"}`}>{character.isSystem ? "默认角色" : "共享角色"}</span></div>
-    <div className="collection-card-copy"><b>{character.name || "未命名角色"}</b><RecordSourceBadge record={character}/><span>{character.description || "尚未填写角色设定"}</span><footer><small><Tag/>{character.category || "未分类"}</small><time>{character.isSystem ? "系统预设" : formatTime(character.createdAt)}</time></footer></div>
+    <div className="collection-card-copy"><div className="character-card-title"><b>{character.name || "未命名角色"}</b><span title={character.category || "未分类"}>{character.category || "未分类"}</span></div><span>{character.description || "尚未填写角色设定"}</span>{!character.isSystem && <RecordSourceBadge record={character}/>}</div>
   </button>;
 }
 
