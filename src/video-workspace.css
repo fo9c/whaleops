@@ -9,7 +9,7 @@
 @media (prefers-reduced-motion: reduce) {
   .workspace-route[aria-hidden="false"] .video-business-workspace { animation: none; }
 }
-.app-shell :is(.video-playground, .developer-playground) .video-submit-footer {
+.app-shell :is(.video-playground, .developer-playground, .audio-tool-layout) .video-submit-footer {
   flex: 0 0 auto; margin: 0; background: #fff; border: 1px solid var(--border);
   border-radius: var(--surface-card-radius, 14px); box-shadow: var(--shadow);
 }
@@ -24,7 +24,7 @@
   border-radius: var(--surface-card-radius, 14px);
   box-shadow: var(--shadow);
 }
-.video-business-workspace {
+.video-business-workspace, .data-collection-shell {
   --video-title-size: 15px;
   --video-body-size: 14px;
   --video-control-size: 13px;
@@ -53,22 +53,22 @@
   box-shadow: var(--shadow);
 }
 .video-business-workspace :is(.video-replacement-input, .dh-create-column) { gap: 12px; }
-.video-business-workspace .video-workspace-heading {
+:is(.video-business-workspace, .data-collection-shell) .video-workspace-heading {
   display: flex; align-items: center; justify-content: flex-start; gap: 10px; min-width: 0;
 }
-.video-business-workspace .video-workspace-heading > .video-workspace-heading-icon {
+:is(.video-business-workspace, .data-collection-shell) .video-workspace-heading > .video-workspace-heading-icon {
   width: 34px; height: 34px; flex: 0 0 34px; display: grid; place-items: center;
   color: var(--brand-600); background: var(--brand-50); border: 0; border-radius: 9px;
 }
-.video-business-workspace .video-workspace-heading-icon > svg { width: 17px; height: 17px; }
-.video-business-workspace .video-workspace-heading-copy { display: block; min-width: 0; }
-.video-business-workspace .video-workspace-heading h2 {
+:is(.video-business-workspace, .data-collection-shell) .video-workspace-heading-icon > svg { width: 17px; height: 17px; }
+:is(.video-business-workspace, .data-collection-shell) .video-workspace-heading-copy { display: block; min-width: 0; }
+:is(.video-business-workspace, .data-collection-shell) .video-workspace-heading h2 {
   margin: 0; color: var(--text); font-family: inherit; font-size: var(--video-title-size); font-weight: 700; line-height: 1.5; letter-spacing: normal;
 }
-.video-business-workspace .video-workspace-heading p {
+:is(.video-business-workspace, .data-collection-shell) .video-workspace-heading p {
   margin: 3px 0 0; color: #8b939f; font-family: inherit; font-size: var(--video-caption-size); font-weight: 400; line-height: 1.5; letter-spacing: normal;
 }
-.video-business-workspace .video-workspace-intro {
+:is(.video-business-workspace, .data-collection-shell) .video-workspace-intro {
   flex: 0 0 auto; min-height: var(--video-heading-height); padding: 13px var(--video-panel-padding);
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--video-panel-radius); box-shadow: var(--shadow);
 }
@@ -84,10 +84,10 @@
   min-height: 33px; font-family: inherit; font-size: var(--video-caption-size); font-weight: 500; line-height: 20px; border-radius: 8px;
 }
 /* Only result-header controls, never buttons inside the history popovers. */
-.app-shell .video-business-workspace :is(button.shot-history-toggle, .remake-history > button, .replacement-result-actions > button[aria-controls="replacement-history-panel"]) {
+.app-shell .video-business-workspace :is(.shot-history-toggle, .remake-history > button, .replacement-result-actions > button[aria-controls="replacement-history-panel"]) {
   width: 164px; min-width: 164px; flex-shrink: 0;
 }
-.app-shell .video-business-workspace :is(button.shot-history-toggle, .remake-history > button, .replacement-result-actions > button[aria-controls="replacement-history-panel"]) > small {
+.app-shell .video-business-workspace :is(.shot-history-toggle, .remake-history > button, .replacement-result-actions > button[aria-controls="replacement-history-panel"]) > small {
   width: 3ch; min-width: 3ch; flex: 0 0 3ch;
   text-align: center; font-variant-numeric: tabular-nums;
 }
@@ -155,7 +155,7 @@
 @media (max-width: 980px) {
   .main-shell:is(.one-click-remake-main, .video-replacement-main, .digital-human-main, .shot-timeline-main) { overflow-y: auto; }
   .video-business-workspace:is(.remake-workspace, .video-replacement-workspace, .dh-workspace, .shot-test-workspace) { display: flex; flex-direction: column; height: auto; }
-  .shot-test-create-column > .shot-test-input { min-height: 620px; }
+  .shot-test-create-column > .shot-test-input { min-height: 0; }
   .shot-test-output { min-height: 680px; }
   .video-business-workspace :is(.remake-input, .video-replacement-input, .dh-create-column) { min-height: 610px; }
   .video-business-workspace :is(.remake-output, .video-replacement-result, .dh-records-panel) { min-height: 620px; }
@@ -190,28 +190,28 @@
 }
 /* Canonical video-generation submit anatomy. `video-generation-*` is the
    strict shared source for one-click remake and video content replacement. */
-.app-shell :is(.video-business-workspace, .video-playground) .video-generation-submit {
+.app-shell :is(.video-business-workspace, .video-playground, .data-collection-shell, .developer-playground, .audio-tool-layout) .video-generation-submit {
   display: flex; align-items: center; flex-wrap: wrap; gap: 10px; width: 100%; box-sizing: border-box; padding: 14px;
 }
-.app-shell :is(.video-business-workspace, .video-playground) :is(.shot-submit-area .shot-recognize, .video-generation-primary) {
+.app-shell :is(.video-business-workspace, .video-playground, .data-collection-shell, .developer-playground, .audio-tool-layout) :is(.shot-submit-area .shot-recognize, .video-generation-primary) {
   min-height: 44px; padding: 10px 14px; display: flex; align-items: center; justify-content: center; gap: 8px;
   color: #fff; background: var(--brand-500); border: 1px solid var(--brand-600); border-radius: 10px;
   font-family: inherit; font-size: 14px; font-weight: 600; line-height: 20px; box-shadow: none; transform: none;
 }
-.app-shell :is(.video-business-workspace, .video-playground) .video-generation-primary { flex: 1 1 auto; width: 100%; }
-.app-shell :is(.video-business-workspace, .video-playground) :is(.shot-submit-area .shot-recognize, .video-generation-primary):hover:not(:disabled) { color: #fff; background: var(--brand-600); border-color: var(--brand-600); transform: none; }
-.app-shell :is(.video-business-workspace, .video-playground) :is(.shot-submit-area .shot-recognize, .video-generation-primary):disabled { cursor: not-allowed; opacity: .55; }
-.app-shell :is(.video-business-workspace, .video-playground) :is(.shot-submit-area .shot-recognize, .video-generation-primary):focus-visible { outline: 2px solid var(--brand-600); outline-offset: 3px; }
-.app-shell :is(.video-business-workspace, .video-playground) :is(.shot-submit-area .shot-recognize, .video-generation-primary) > svg { width: 18px; height: 18px; flex: 0 0 18px; }
-.app-shell :is(.video-business-workspace, .video-playground) :is(.shot-submit-area .shot-recognize, .video-generation-primary) b { font-size: inherit; font-weight: inherit; }
-.app-shell :is(.video-business-workspace, .video-playground) .video-generation-caption {
+.app-shell :is(.video-business-workspace, .video-playground, .data-collection-shell, .developer-playground, .audio-tool-layout) .video-generation-primary { flex: 1 1 auto; width: 100%; }
+.app-shell :is(.video-business-workspace, .video-playground, .data-collection-shell, .developer-playground, .audio-tool-layout) :is(.shot-submit-area .shot-recognize, .video-generation-primary):hover:not(:disabled) { color: #fff; background: var(--brand-600); border-color: var(--brand-600); transform: none; }
+.app-shell :is(.video-business-workspace, .video-playground, .data-collection-shell, .developer-playground, .audio-tool-layout) :is(.shot-submit-area .shot-recognize, .video-generation-primary):disabled { cursor: not-allowed; opacity: .55; }
+.app-shell :is(.video-business-workspace, .video-playground, .data-collection-shell, .developer-playground, .audio-tool-layout) :is(.shot-submit-area .shot-recognize, .video-generation-primary):focus-visible { outline: 2px solid var(--brand-600); outline-offset: 3px; }
+.app-shell :is(.video-business-workspace, .video-playground, .data-collection-shell, .developer-playground, .audio-tool-layout) :is(.shot-submit-area .shot-recognize, .video-generation-primary) > svg { width: 18px; height: 18px; flex: 0 0 18px; }
+.app-shell :is(.video-business-workspace, .video-playground, .data-collection-shell, .developer-playground, .audio-tool-layout) :is(.shot-submit-area .shot-recognize, .video-generation-primary) b { font-size: inherit; font-weight: inherit; }
+.app-shell :is(.video-business-workspace, .video-playground, .data-collection-shell, .developer-playground, .audio-tool-layout) .video-generation-caption {
   flex: 0 0 100%; min-height: 18px; margin: 0; display: flex; align-items: center; justify-content: center; gap: 6px;
   color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 400; line-height: 18px; text-align: center;
 }
-.app-shell :is(.video-business-workspace, .video-playground) .video-generation-caption .submit-credit-cost {
+.app-shell :is(.video-business-workspace, .video-playground, .data-collection-shell, .developer-playground, .audio-tool-layout) .video-generation-caption .submit-credit-cost {
   display: inline; margin: 0; color: inherit; font: inherit;
 }
-.app-shell :is(.video-business-workspace, .video-playground) .video-generation-caption > i {
+.app-shell :is(.video-business-workspace, .video-playground, .data-collection-shell, .developer-playground, .audio-tool-layout) .video-generation-caption > i {
   width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: #25ac84; box-shadow: 0 0 0 3px #25ac8410;
 }
 .app-shell .remake-input-scroll { overflow-anchor: none; }

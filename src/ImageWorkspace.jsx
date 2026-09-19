@@ -945,18 +945,16 @@ export function ImageWorkspace({ notify, openSettings, openAssets }) {
                 </div>
               </div>}
             </div>
-            <div className="model-capability-row"><span className="supported"><Check/>目录实时同步</span><span><Images/>{imageModels.length} 个稳定模型</span><span><Sparkles/>默认性价比模型</span></div>
             <div className="developer-parameter-grid image-main-parameters">
-              <label className="developer-parameter image-size-field"><span><code>size</code><small>宽*高</small></span><input value={size} onChange={(event) => updateManualSize(event.target.value)} list="image-sizes" placeholder="1024*1024"/></label>
-              <NumberParameter label="n" value={n} onChange={setN} min="1" max={effectiveProtocol === "bailian-native" ? "6" : "10"} hint={effectiveProtocol === "bailian-native" ? "1–6 张" : "1–10 张"}/>
+              <label className="developer-parameter image-size-field"><span><code>size</code></span><input value={size} onChange={(event) => updateManualSize(event.target.value)} list="image-sizes" placeholder="1024*1024"/></label>
+              <NumberParameter label="n" value={n} onChange={setN} min="1" max={effectiveProtocol === "bailian-native" ? "6" : "10"}/>
             </div>
             <datalist id="image-sizes">{Object.values(SIZE_PRESET_MATRIX).flatMap((values) => Object.values(values)).map((presetSize) => <option key={presetSize} value={presetSize}/>)}</datalist>
           </section>
 
           <section className="text-input-card options-card developer-options image-options-card">
             <InputCardHeading icon={Settings2} title="生成控制"/>
-            <label className="image-negative-field"><span><code>negative_prompt</code><small>可选 · 留空不发送</small></span><textarea value={negativePrompt} onChange={(event) => setNegativePrompt(event.target.value)} placeholder="不希望出现的画面内容"/></label>
-            <div className="image-toggle-grid"><ToggleParameter label="prompt_extend" checked={promptExtend} onChange={setPromptExtend} hint="提示词智能扩写"/><ToggleParameter label="watermark" checked={watermark} onChange={setWatermark} hint="输出水印"/></div>
+            <label className="image-negative-field"><span><code>negative_prompt</code></span><textarea value={negativePrompt} onChange={(event) => setNegativePrompt(event.target.value)} placeholder="不希望出现的画面内容"/></label>
           </section>
         </div>}
       </div>

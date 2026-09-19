@@ -4,6 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 function listen(server) {
   return new Promise((resolve, reject) => {
@@ -16,16 +17,55 @@ function close(server) {
   return new Promise(resolve => server.close(resolve));
 }
 
+test("image decomposition hides manual mode controls and uses best automatic defaults", () => {
+  const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/ImageDecomposer.jsx"), "utf8");
+  assert.match(source, /const DEFAULT_ANALYSIS_TYPE = "auto";/);
+  assert.match(source, /const DEFAULT_DEPTH = "precise";/);
+  assert.match(source, /analysisType: DEFAULT_ANALYSIS_TYPE, depth: DEFAULT_DEPTH/);
+  assert.doesNotMatch(source, /title="拆解方式"|ChoicePopover/);
+});
+
+test("uploaded image preview uses one outer outline without dark corner bleed", () => {
+  const styles = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/image-decomposer.css"), "utf8");
+  assert.match(styles, /\.decompose-image-card \{[^}]*background:var\(--surface\)/);
+  assert.match(styles, /\.decompose-image-card \.decompose-media-stage \{[^}]*border:0;[^}]*border-bottom:1px solid var\(--border\);[^}]*border-radius:0;[^}]*box-shadow:none;/);
+  assert.doesNotMatch(styles, /\.decompose-media-stage::after/);
+});
+
+test("uploaded image facts only show original dimensions and file format", () => {
+  const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/ImageDecomposer.jsx"), "utf8");
+  const styles = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/image-decomposer.css"), "utf8");
+  const facts = source.match(/<section className="decompose-input-section decompose-file-facts">([\s\S]*?)<\/section>/)?.[1] || "";
+  assert.match(facts, /原始尺寸/);
+  assert.match(facts, /文件格式/);
+  assert.doesNotMatch(facts, /宽高关系|分析片段/);
+  assert.match(styles, /\.decompose-file-facts dl div \{[^}]*border:1px solid #dfe5ee;[^}]*border-radius:8px;/);
+});
+
+test("selecting a saved decomposition renders its archived source in the left preview", () => {
+  const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/ImageDecomposer.jsx"), "utf8");
+  assert.match(source, /const archivedSource = historyRecord\?\.source\?\.url \? historyRecord\.source : null;/);
+  assert.match(source, /!source && !archivedSource/);
+  assert.match(source, /archivedSource \? <ArchivedSourceStage source=\{archivedSource\}\/>/);
+  assert.match(source, /useMediaUrl\(source\?\.url \? apiUrl\(source\.url\) : "", Boolean\(source\?\.url\)\)/);
+});
+
 test("long image decomposition analyzes ordered overlapping slices and never audits image bytes", async context => {
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-decomposer-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
   const requests = [];
+  let failNext = false;
   const upstream = http.createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     requests.push(body);
+    if (failNext) {
+      response.writeHead(500, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message: "test provider failure" } }));
+      return;
+    }
     const imageCount = body.messages?.at(-1)?.content?.filter(item => item.type === "image_url").length || 0;
     let result;
     if (!imageCount) {
@@ -46,7 +86,7 @@ test("long image decomposition analyzes ordered overlapping slices and never aud
   });
   const upstreamPort = await listen(upstream);
   const { handleApi } = await import(`../server/app.mjs?decomposer-test=${Date.now()}`);
-  const { saveProvider, listAuditEvents } = await import("../server/store.mjs");
+  const { saveProvider, listAuditEvents, listCreditLedger, getCreditAccount } = await import("../server/store.mjs");
   saveProvider({ name: "Vision test", baseUrl: `http://127.0.0.1:${upstreamPort}`, workspaceId: "", defaultModel: "test-vision", apiKey: "test-key" });
   const api = http.createServer(handleApi);
   const apiPort = await listen(api);
@@ -82,7 +122,26 @@ test("long image decomposition analyzes ordered overlapping slices and never aud
   assert.deepEqual(requests.map(item => item.messages.at(-1).content.filter(part => part.type === "image_url").length), [1, 4, 2, 0]);
 
   const relatedAudits = listAuditEvents({ action: "model.image.decompose", limit: 10 });
-  assert.equal(relatedAudits.length, 2);
+  assert.equal(relatedAudits.length, 1);
   assert.equal(relatedAudits.some(event => JSON.stringify(event).includes("data:image")), false);
   assert.equal(relatedAudits.find(event => event.details?.phase === "finished")?.details?.providerCallCount, 4);
+  const charge = listCreditLedger("workspace-user", 20).find(entry => entry.referenceId === `image-prompt-decompose:${payload.operationId}`);
+  assert.equal(charge?.delta, -20);
+  assert.equal(charge?.metadata?.successfulResult, true);
+
+  const balanceBeforeFailure = getCreditAccount("workspace-user").balance;
+  failNext = true;
+  const failed = await fetch(`http://127.0.0.1:${apiPort}/api/images/decompose`, {
+    method: "POST",
+    headers: authHeaders,
+    body: JSON.stringify({
+      model: "test-vision",
+      analysisType: "auto",
+      depth: "precise",
+      image: { name: "failed.jpg", type: "image/jpeg", size: 30, width: 1000, height: 1000, dataUrl: imageData },
+      slices: [],
+    }),
+  });
+  assert.ok(failed.status >= 400);
+  assert.equal(getCreditAccount("workspace-user").balance, balanceBeforeFailure);
 });

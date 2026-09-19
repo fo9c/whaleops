@@ -121,7 +121,7 @@
 }
 
 /* 0/1/2 share the generation-parameter surface; no feature-local variants. */
-.app-shell :is(.video-playground, .dh-workspace, .video-replacement-workspace) .video-output-card {
+.app-shell :is(.video-playground, .dh-workspace, .video-replacement-workspace, .remake-workspace) .video-output-card {
   padding: 16px;
   background: #fff;
   border: 1px solid var(--border);
@@ -134,6 +134,12 @@
 .app-shell .video-output-card > .video-output-presets { margin: 0; gap: 10px; }
 .app-shell .video-output-card > .video-duration-control { margin-top: 12px; }
 .app-shell .video-output-card > .video-basic-audio { margin-top: 9px; }
+.app-shell .video-output-card .video-duration-mode-switch button {
+  font-size: 12px;
+  line-height: 18px;
+}
+.app-shell .remake-generation-parameters .video-duration-control { background: #f8f9fb; }
+.app-shell .remake-generation-parameters .video-duration-compact .video-duration-axis { margin-top: 22px; }
 .app-shell .video-output-card .image-toggle-parameter {
   width: 100%; min-height: 58px; padding: 9px 10px; gap: 8px;
   border: 1px solid #e5e8ec; border-radius: 8px; line-height: 1.5;

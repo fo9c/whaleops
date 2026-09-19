@@ -12,7 +12,9 @@ for (const [replacementType, type] of Object.entries(REPLACEMENT_TYPES)) {
       assert.ok(prompt.endsWith('不能生成任何字幕。'));
       assert.doesNotMatch(prompt, /添加字幕|叠加中文字幕/);
       assert.match(prompt, /欢迎选购/);
-      assert.match(prompt, /生成自然匹配的新音频/);
+      assert.match(prompt, /输出无声视频/);
+      assert.doesNotMatch(prompt, /必须输出带音频的视频/);
+      assert.match(replacementPromptFromPlan({ replacementType, audio: true }), /为新画面生成自然匹配的声音/);
     }
   });
 }

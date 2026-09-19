@@ -1,3 +1,4 @@
+import { GlassVideo } from "./GlassVideo.jsx";
 import { useEffect, useState } from 'react';
 import { FileText, ImagePlus, Layers3, ScanLine } from 'lucide-react';
 import { apiUrl } from './api.js';
@@ -25,7 +26,7 @@ export function RemakeSavedInputs({ project, stage, sourceUrl, videoRef, onPrevi
   const { product, copy } = project.changes;
   const target = project.materials.find(item => item.id === product.materialId);
   if (stage === 1) return <>
-    {sourceUrl ? <div className="remake-source-player"><video ref={videoRef} src={sourceUrl} controls playsInline preload="metadata"/><div><span title={project.source?.name}>{project.source?.name}</span><small>{timeLabel(project.source?.duration)}</small></div></div> : <p className="remake-note">本条记录的原视频未归档或不可用。</p>}
+    {sourceUrl ? <div className="remake-source-player"><GlassVideo ref={videoRef} src={sourceUrl} controls playsInline preload="metadata"/><div><span title={project.source?.name}>{project.source?.name}</span><small>{timeLabel(project.source?.duration)}</small></div></div> : <p className="remake-note">本条记录的原视频未归档或不可用。</p>}
     <dl className="remake-saved-facts"><div><dt>镜头证据</dt><dd>{project.keyframeIds.length} 张</dd></div><div><dt>主要片段</dt><dd>{project.analysis?.sections?.length ?? '未保存'}</dd></div></dl>
     <p className="remake-note">右侧为这条记录已保存的识别结果与原片截图。</p>
   </>;

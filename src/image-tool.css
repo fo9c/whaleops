@@ -314,3 +314,4 @@
 @media (hover: none) {
   .image-gallery-actions { opacity: 1; pointer-events: auto; transform: none; }
 }
+.image-submit-footer > small { justify-content: flex-start; text-align: left; }

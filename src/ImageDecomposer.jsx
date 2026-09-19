@@ -1,18 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Check,
   ChevronDown,
   CircleAlert,
   Clipboard,
   FileImage,
-  Gauge,
   History,
   Image as ImageIcon,
   Images,
-  Layers3,
   LoaderCircle,
   Plus,
+  RefreshCw,
   ScanSearch,
   Sparkles,
   Trash2,
@@ -27,18 +25,8 @@ import { InputCardHeading } from "./InputCardHeading.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { imageDecomposeModels } from "../shared/task-model-routing.mjs";
 
-const ANALYSIS_TYPES = [
-  ["auto", "智能识别", "自动判断商品图、详情长图或常规画面"],
-  ["ecommerce-long", "商品详情长图", "按页面结构、卖点和转化逻辑逐段拆解"],
-  ["product", "商品摄影", "突出商品、材质、布光和商业构图"],
-  ["portrait", "人物画面", "拆解人物、姿态、服饰、镜头与光线"],
-  ["style", "场景与风格", "着重分析空间、色彩、视觉语言和氛围"],
-];
-
-const DEPTHS = [
-  ["fast", "快速分析", "整图 + 关键分段"],
-  ["precise", "精细拆解", "完整分段 + 深度汇总"],
-];
+const DEFAULT_ANALYSIS_TYPE = "auto";
+const DEFAULT_DEPTH = "precise";
 
 const SECTION_LABELS = {
   subjects: "主体与商品",
@@ -133,17 +121,14 @@ function SavedImage({ source, alt }) {
     : <span className="shot-frame-placeholder" aria-label="暂无归档图像"><ImageIcon/></span>;
 }
 
-function ChoicePopover({ open, onToggle, value, setValue, options, label, icon: Icon }) {
-  const selected = options.find(item => item[0] === value) || options[0];
-  return <div className="image-popover-field decompose-choice-field">
-    <button type="button" className="image-popover-trigger" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={onToggle}>
-      <span className="decompose-choice-glyph" aria-hidden="true"><Icon/></span><span><b>{selected[1]}</b><small>{selected[2]}</small></span><ChevronDown/>
-    </button>
-    {open && <div className="image-preset-menu decompose-choice-menu" role="menu" aria-label={`选择${label}`}>
-      {options.map(option => <button key={option[0]} type="button" role="menuitemradio" aria-checked={option[0] === value} className={option[0] === value ? "active" : ""} onClick={() => setValue(option[0])}>
-        <span>{option[1]}<small>{option[2]}</small></span>{option[0] === value && <Check/>}
-      </button>)}
-    </div>}
+function ArchivedSourceStage({ source }) {
+  const resolved = useMediaUrl(source?.url ? apiUrl(source.url) : "", Boolean(source?.url));
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [source?.url]);
+  if (!resolved || failed) return <span className="shot-frame-placeholder decompose-source-placeholder" aria-label="暂无归档原图"><ImageIcon/></span>;
+  return <div className="decompose-media-stage">
+    <img className="decompose-media-backdrop" src={resolved} alt="" aria-hidden="true"/>
+    <img className="decompose-media-foreground" src={resolved} alt={`${source?.name || "归档原图"}预览`} onError={() => setFailed(true)}/>
   </div>;
 }
 
@@ -200,14 +185,10 @@ function AnalysisResult({ result, notify }) {
 
 export function ImageDecomposer({ notify }) {
   const inputRef = useRef(null);
-  const choiceMenuRoot = useRef(null);
   const historyRef = useRef(null);
   const deleteButtonRef = useRef(null);
   const deleteCancelRef = useRef(null);
   const [source, setSource] = useState(null);
-  const [analysisType, setAnalysisType] = useState("auto");
-  const [depth, setDepth] = useState("fast");
-  const [choiceMenu, setChoiceMenu] = useState(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
@@ -226,12 +207,13 @@ export function ImageDecomposer({ notify }) {
   const [deletingRecord, setDeletingRecord] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState(null);
   const [deleteError, setDeleteError] = useState("");
-  const prepared = useMemo(() => source ? prepareVisualInputs(source, depth === "precise") : null, [source, depth]);
+  const prepared = useMemo(() => source ? prepareVisualInputs(source, true) : null, [source]);
   const providerCallCount = prepared?.isLong
-    ? 2 + Math.ceil(prepared.slices.length / (depth === "precise" ? 4 : 5))
+    ? 2 + Math.ceil(prepared.slices.length / 4)
     : 1;
   const selectedRecord = historyRecord || currentRecord;
   const selectedSource = selectedRecord?.source || (source ? { name: source.file.name, width: source.width, height: source.height } : null);
+  const archivedSource = historyRecord?.source?.url ? historyRecord.source : null;
   const canDeleteRecord = Boolean(selectedRecord?.id && !busy && !detailLoading && !deletingRecord);
 
   const refreshHistory = async () => {
@@ -248,22 +230,6 @@ export function ImageDecomposer({ notify }) {
   };
 
   useEffect(() => { refreshHistory(); }, []);
-
-  useEffect(() => {
-    if (!choiceMenu) return undefined;
-    const closeFromOutside = event => {
-      if (!choiceMenuRoot.current?.contains(event.target)) setChoiceMenu(null);
-    };
-    const closeFromKeyboard = event => {
-      if (event.key === "Escape") setChoiceMenu(null);
-    };
-    document.addEventListener("pointerdown", closeFromOutside);
-    document.addEventListener("keydown", closeFromKeyboard);
-    return () => {
-      document.removeEventListener("pointerdown", closeFromOutside);
-      document.removeEventListener("keydown", closeFromKeyboard);
-    };
-  }, [choiceMenu]);
 
   useEffect(() => {
     if (!historyOpen) return undefined;
@@ -389,11 +355,11 @@ export function ImageDecomposer({ notify }) {
       setTimeout(() => { setStage("合并结果并生成提示词"); setProgress(82); }, 3600),
     ];
     try {
-      const selectedModels = imageDecomposeModels(depth);
+      const selectedModels = imageDecomposeModels(DEFAULT_DEPTH);
       const payload = await apiRequest("/api/images/decompose", {
         method: "POST",
         body: JSON.stringify({
-          ...selectedModels, analysisType, depth,
+          ...selectedModels, analysisType: DEFAULT_ANALYSIS_TYPE, depth: DEFAULT_DEPTH,
           image: { name: source.file.name, type: source.file.type, size: source.file.size, width: source.width, height: source.height, dataUrl: prepared.overview },
           slices: prepared.slices,
         }),
@@ -405,46 +371,38 @@ export function ImageDecomposer({ notify }) {
     finally { timers.forEach(clearTimeout); setBusy(false); }
   };
 
-  const ratioLabel = source ? `${source.width}:${source.height}` : "—";
   return <section className="decompose-workspace video-business-workspace">
-    <aside className="decompose-input-panel">
+    <aside className="decompose-input-panel shot-test-create-column">
       <VideoWorkspaceHeading as="header" intro icon={ScanSearch} title="图像提示词拆解" description="分析普通图片与电商详情长图，整理为可复用的生成提示词"/>
-      <div className="decompose-input-scroll">
-        <section className="decompose-card">
+      <article className="shot-test-input decompose-input-card">
+        <div className="shot-input-scroll decompose-input-scroll">
+        <section className="decompose-input-section decompose-upload-section">
           <InputCardHeading icon={ImageIcon} title="分析图片"/>
-          {!source ? <button className={`decompose-dropzone ${dragging ? "is-dragging" : ""}`} type="button" onClick={() => inputRef.current?.click()} onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={event => { event.preventDefault(); setDragging(false); acceptFile(event.dataTransfer.files?.[0]); }}>
-            <span><UploadCloud/></span><b>拖入或选择图片</b><small>支持普通图片与电商详情长图 · 最大 20MB</small>
+          {!source && !archivedSource ? <button className={`shot-upload decompose-dropzone ${dragging ? "is-dragging" : ""}`} type="button" onClick={() => inputRef.current?.click()} onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={event => { event.preventDefault(); setDragging(false); acceptFile(event.dataTransfer.files?.[0]); }}>
+            <UploadCloud/><b>上传需要拆解的图片</b><small>JPG、PNG、WebP · 最大 20MB</small>
           </button> : <>
-            <div className="decompose-upload-preview">
-              <div className="decompose-media-stage">
+            <div className="decompose-image-card">
+              {archivedSource ? <ArchivedSourceStage source={archivedSource}/> : <div className="decompose-media-stage">
                 <img className="decompose-media-backdrop" src={source.dataUrl} alt="" aria-hidden="true"/>
                 <img className="decompose-media-foreground" src={source.dataUrl} alt="待拆解原图"/>
+              </div>}
+              <div className="decompose-image-info">
+                <div className="decompose-source-meta"><b title={archivedSource?.name || source.file.name}>{archivedSource?.name || source.file.name}</b><span>{archivedSource ? `${archivedSource.width} × ${archivedSource.height} · ${formatBytes(archivedSource.size)}` : `${source.width} × ${source.height} · ${formatBytes(source.file.size)}`}</span></div>
+                {!archivedSource && <button className="shot-video-reupload" type="button" onClick={() => inputRef.current?.click()}><UploadCloud aria-hidden="true"/><span>重新上传</span></button>}
               </div>
-            </div>
-            <div className="decompose-source-card">
-              <div className="decompose-source-meta"><b>{source.file.name}</b><span>{source.width} × {source.height} · {formatBytes(source.file.size)}</span><small>{prepared?.isLong ? <><Layers3/> 已识别为长图</> : <><FileImage/> 常规图片</>}</small></div>
-              <button type="button" aria-label="移除图片" onClick={() => { setSource(null); setResult(null); setCurrentRecord(null); }}><X/></button>
             </div>
           </>}
           <input ref={inputRef} className="sr-only" type="file" accept="image/*" onChange={event => acceptFile(event.target.files?.[0])}/>
-          {source && <button className="decompose-replace" type="button" onClick={() => inputRef.current?.click()}>更换图片</button>}
         </section>
-        <section className="decompose-card">
-          <InputCardHeading icon={ScanSearch} title="拆解方式"/>
-          <div className="image-compact-presets video-output-presets decompose-choice-row" ref={choiceMenuRoot}>
-            <ChoicePopover icon={ScanSearch} label="分析类型" open={choiceMenu === "type"} onToggle={() => setChoiceMenu(current => current === "type" ? null : "type")} value={analysisType} setValue={next => { setAnalysisType(next); setChoiceMenu(null); }} options={ANALYSIS_TYPES}/>
-            <ChoicePopover icon={Gauge} label="分析精度" open={choiceMenu === "depth"} onToggle={() => setChoiceMenu(current => current === "depth" ? null : "depth")} value={depth} setValue={next => { setDepth(next); setChoiceMenu(null); }} options={DEPTHS}/>
-          </div>
-          <p className="decompose-cost-note">精细拆解会读取更多长图片段，识别更完整，但调用时间与模型用量也会增加。</p>
-        </section>
-        {source && <section className="decompose-card decompose-file-facts">
-          <InputCardHeading icon={FileImage} title="图片信息" meta={prepared?.isLong ? "长图" : "常规"}/>
-          <dl><div><dt>原始尺寸</dt><dd>{source.width} × {source.height}</dd></div><div><dt>宽高关系</dt><dd>{ratioLabel}</dd></div><div><dt>文件格式</dt><dd>{source.file.type.replace("image/", "").toUpperCase()}</dd></div><div><dt>分析片段</dt><dd>{prepared?.isLong ? `${prepared.slices.length} 段 + 整图` : "整图"}</dd></div></dl>
+        {(source || archivedSource) && <section className="decompose-input-section decompose-file-facts">
+          <InputCardHeading icon={FileImage} title="图片信息"/>
+          <dl><div><dt>原始尺寸</dt><dd>{archivedSource?.width || source.width} × {archivedSource?.height || source.height}</dd></div><div><dt>文件格式</dt><dd>{(archivedSource?.type || source.file.type).replace("image/", "").toUpperCase()}</dd></div></dl>
         </section>}
-      </div>
-      <footer className="decompose-submit video-generation-submit">
-        <button type="button" className={`video-generation-primary ${busy ? "is-busy" : ""}`} disabled={!source || busy} onClick={analyze}>{busy ? <LoaderCircle/> : <Zap/>}<span>{busy ? "正在拆解" : "开始拆解"}</span></button>
-        <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{source && !busy && <><span aria-hidden="true">·</span><CreditCost action="model.image.decompose" details={{ model: imageDecomposeModels(depth).visionModel, providerCallCount }}/></>}</p>
+        </div>
+      </article>
+      <footer className="shot-submit-area decompose-submit">
+        {selectedRecord ? <button type="button" className="shot-recognize" disabled={busy || detailLoading || deletingRecord} onClick={startNew}><RefreshCw aria-hidden="true"/><span>重新创作</span></button> : <button type="button" className={`shot-recognize ${busy ? "is-busy" : ""}`} disabled={!source || busy} onClick={analyze}>{busy ? <LoaderCircle/> : <Zap/>}<span>{busy ? "正在拆解" : "开始拆解"}</span></button>}
+        {!selectedRecord && <p className="shot-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{source && !busy && <><span aria-hidden="true">·</span><CreditCost action="model.image.decompose" details={{ model: imageDecomposeModels(DEFAULT_DEPTH).visionModel, width: source.width, height: source.height }}/></>}</p>}
       </footer>
     </aside>
     <section className="decompose-result-panel">

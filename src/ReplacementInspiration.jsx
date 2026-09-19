@@ -1,3 +1,4 @@
+import { GlassVideo } from "./GlassVideo.jsx";
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, Columns2, Film, Image as ImageIcon, Layers3, LoaderCircle, RefreshCw, Users } from 'lucide-react';
 import { apiRequest, apiUrl } from './api.js';
@@ -55,11 +56,11 @@ function InspirationMedia({ example, active, view }) {
   }
   return <div className="replacement-inspiration-overview">
     <div className="replacement-inspiration-inputs">
-      <figure><video src={sourceUrl} controls muted preload="metadata" playsInline/><figcaption>{example.captions?.source || '原视频 · 动作与镜头参考'}</figcaption></figure>
+      <figure><GlassVideo src={sourceUrl} controls muted preload="metadata" playsInline/><figcaption>{example.captions?.source || '原视频 · 动作与镜头参考'}</figcaption></figure>
       <figure><img className="replacement-inspiration-target" src={targetUrl} alt={`${example.title}替换素材`}/><figcaption>{example.captions?.target || '替换素材 · 目标外观参考'}</figcaption></figure>
     </div>
     <div className="replacement-inspiration-arrow" aria-hidden="true"><ChevronDown/></div>
-    <figure className="replacement-inspiration-output"><video src={resultUrl} controls muted preload="metadata" playsInline/><figcaption>{example.captions?.result || '模仿视频 · 替换效果'}</figcaption></figure>
+    <figure className="replacement-inspiration-output"><GlassVideo src={resultUrl} controls muted preload="metadata" playsInline/><figcaption>{example.captions?.result || '模仿视频 · 替换效果'}</figcaption></figure>
   </div>;
 }
 

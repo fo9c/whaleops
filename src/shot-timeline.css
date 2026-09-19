@@ -1,7 +1,7 @@
 .main-shell.shot-timeline-main { overflow-y: hidden; }
 .shot-test-workspace { width: min(1540px, 100%); min-height: 0; height: 100%; margin: 0 auto; display: grid; grid-template-columns: var(--tool-input-column-width) minmax(0, 1fr); gap: var(--tool-workspace-gap); }
 .shot-test-create-column { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; container: shot-input / inline-size; }
-.shot-test-create-column > .shot-test-input { flex: 1; }
+.shot-test-create-column > .shot-test-input { flex: 0 1 auto; min-height: 0; }
 .shot-test-input, .shot-test-output { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: #fff; border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); }
 .shot-test-input > header, .shot-test-output > header { min-height: 66px; padding: 13px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #edf0f4; }
 .shot-test-input > header { justify-content: flex-start; }
@@ -12,6 +12,7 @@
 .shot-test-input header p, .shot-test-output header p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
 .shot-input-scroll, .shot-result-scroll { min-height: 0; overflow: auto; }
 .shot-input-scroll { flex: 1; padding: 16px; }
+.shot-running-progress { padding: 20px; background: #fff; border: 1px solid var(--border); border-radius: 14px; }
 .shot-result-scroll { flex: 1; padding: 16px; background: #f8f9fb; overflow-anchor: none; }
 .shot-upload { width: 100%; min-height: 210px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 9px; color: #454d5a; background: #fafbfc; border: 1px dashed #cdd4df; border-radius: 12px; cursor: pointer; }
 .shot-upload:hover { color: var(--brand-700); border-color: var(--brand-300); background: var(--brand-50); }
@@ -20,6 +21,15 @@
 .shot-upload small { color: var(--muted); font-size: 11px; }
 .shot-video-card { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: #101216; }
 .shot-video-card video { width: 100%; height: auto; aspect-ratio: 4 / 3; display: block; object-fit: contain; background: #000; }
+.shot-source-stage { width: 100%; aspect-ratio: 1; position: relative; overflow: hidden; isolation: isolate; background: #eef1f6; }
+.shot-source-backdrop { position: absolute; inset: -12%; width: 124%; height: 124%; object-fit: cover; filter: blur(24px) saturate(1.55) brightness(1.08); opacity: .62; pointer-events: none; }
+.shot-source-stage > video { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; object-position: center; background: transparent; z-index: 1; }
+.shot-source-facts { margin-top: 16px; }
+.shot-source-facts > .input-card-heading { margin-bottom: 12px; }
+.shot-source-facts dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.shot-source-facts dl > div { min-width: 0; padding: 9px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; background: #fafbfd; border: 1px solid #dfe5ee; border-radius: 8px; box-shadow: 0 1px 2px rgba(28,36,52,.035); }
+.shot-source-facts dt { color: var(--muted); font-size: 11px; }
+.shot-source-facts dd { max-width: 100%; margin: 0; overflow: hidden; color: var(--text); font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .shot-video-info { min-width: 0; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--surface); }
 .shot-video-meta { min-width: 0; display: flex; align-items: flex-start; gap: 12px; line-height: 20px; }
 .shot-video-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #667085; font-size: 13px; font-weight: 500; }

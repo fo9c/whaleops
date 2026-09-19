@@ -1,3 +1,4 @@
+import { GlassVideo } from "./GlassVideo.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays,
@@ -131,7 +132,7 @@ export function useAssetMediaUrl(asset) {
 
 function AssetPreview({ asset }) {
   const source = useAssetMediaUrl(asset);
-  return <div className={`asset-library-preview ${asset.kind === "video" ? "video-preview" : "image-preview"}`}>{asset.kind === "video" ? <><video src={source || undefined} muted preload="metadata"/><span className="video-mark"><Film/></span></> : <img src={source || undefined} alt=""/>}<span className={`storage-mark ${asset.isLocal ? "local" : ""}`}>{asset.isLocal ? <HardDrive/> : <Clock3/>}{asset.isLocal ? "本地" : "临时"}</span><i><Maximize2/>查看详情</i></div>;
+  return <div className={`asset-library-preview ${asset.kind === "video" ? "video-preview" : "image-preview"}`}>{asset.kind === "video" ? <><GlassVideo src={source || undefined} muted preload="metadata"/><span className="video-mark"><Film/></span></> : <img src={source || undefined} alt=""/>}<span className={`storage-mark ${asset.isLocal ? "local" : ""}`}>{asset.isLocal ? <HardDrive/> : <Clock3/>}{asset.isLocal ? "本地" : "临时"}</span><i><Maximize2/>查看详情</i></div>;
 }
 
 function ReferenceItem({ reference, index, onOpen }) {
@@ -146,7 +147,7 @@ function ReferenceItem({ reference, index, onOpen }) {
   const TypeIcon = isVideo ? Film : isAudio ? FileAudio : semanticType === "file" ? FileText : ImageIcon;
   const fallbackName = `${isVideo ? "参考视频" : isAudio ? "参考音频" : semanticType === "file" ? "内容文件" : "参考图像"} ${index + 1}`;
   return <button type="button" className={`${available ? "available" : "missing"} ${isVideo ? "video-reference" : ""}`} disabled={!available} onClick={() => source && onOpen({ ...reference, source, index, isImage, isVideo, isAudio })} aria-label={available ? `查看参考素材 ${index + 1}：${reference.name || "未命名"}` : `参考素材 ${index + 1} 未归档`}>
-    <span>{available ? (source ? isImage ? <img src={source} alt=""/> : isVideo ? <video src={source} muted preload="metadata"/> : <><TypeIcon/><small>{isAudio ? "音频" : "文件"}</small></> : <LoaderCircle className="rotating"/>) : <><TypeIcon/><small>原文件未归档</small></>}</span>
+    <span>{available ? (source ? isImage ? <img src={source} alt=""/> : isVideo ? <GlassVideo src={source} muted preload="metadata"/> : <><TypeIcon/><small>{isAudio ? "音频" : "文件"}</small></> : <LoaderCircle className="rotating"/>) : <><TypeIcon/><small>原文件未归档</small></>}</span>
     <footer><b>{reference.name || fallbackName}</b><small>{available ? formatBytes(reference.byteSize || reference.size) : "需要重新上传"}</small></footer>
     {available && <i><Maximize2/>查看</i>}
   </button>;
@@ -223,7 +224,7 @@ export function AssetDetail({ asset, run, onClose, onDelete, onRecreate, onAddTo
     <section className="asset-detail-dialog" role="dialog" aria-modal="true" aria-label={`${asset.kind === "video" ? "视频" : "图像"}资产详情`} onMouseDown={(event) => event.stopPropagation()}>
       <div className="asset-detail-media">
         <div className={`asset-detail-stage ${asset.kind === "video" ? "video-stage" : "image-stage"}`} onPointerMove={asset.kind === "image" ? moveImageZoom : undefined} onPointerLeave={asset.kind === "image" ? resetImageZoom : undefined} title={asset.kind === "image" ? "移动鼠标查看图像细节" : undefined}>
-          {asset.kind === "video" ? <video ref={videoRef} className="asset-detail-video" src={resolvedAssetSource || undefined} controls autoPlay muted playsInline preload="auto"/> : <>
+          {asset.kind === "video" ? <GlassVideo ref={videoRef} className="asset-detail-video" src={resolvedAssetSource || undefined} controls autoPlay muted playsInline preload="auto"/> : <>
             <img className="asset-detail-blur" src={resolvedAssetSource || undefined} alt="" aria-hidden="true"/>
             <span className="asset-detail-shade" aria-hidden="true"/>
             <img className="asset-detail-foreground" src={resolvedAssetSource || undefined} alt={asset.title || "图像资产"}/>
@@ -261,7 +262,7 @@ export function AssetDetail({ asset, run, onClose, onDelete, onRecreate, onAddTo
   </div>{referencePreview && <div className="asset-reference-viewer-backdrop" role="dialog" aria-modal="true" aria-label={`参考素材 ${referencePreview.index + 1} 预览`} onMouseDown={() => setReferencePreview(null)}>
     <section className="asset-reference-viewer" onMouseDown={(event) => event.stopPropagation()}>
       <button type="button" aria-label="关闭参考图" onClick={() => setReferencePreview(null)}><X/></button>
-      <div>{referencePreview.isVideo ? <video src={referencePreview.source} controls autoPlay muted playsInline/> : referencePreview.isAudio ? <audio src={referencePreview.source} controls/> : referencePreview.isImage ? <img src={referencePreview.source} alt={referencePreview.name || `参考图 ${referencePreview.index + 1}`}/> : <FileText/>}</div>
+      <div>{referencePreview.isVideo ? <GlassVideo src={referencePreview.source} controls autoPlay muted playsInline/> : referencePreview.isAudio ? <audio src={referencePreview.source} controls/> : referencePreview.isImage ? <img src={referencePreview.source} alt={referencePreview.name || `参考图 ${referencePreview.index + 1}`}/> : <FileText/>}</div>
       <footer><b>{referencePreview.name || `参考素材 ${referencePreview.index + 1}`}</b><small>{formatBytes(referencePreview.byteSize || referencePreview.size)}</small></footer>
     </section>
   </div>}</>;

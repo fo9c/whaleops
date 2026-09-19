@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, Copy, FileText, Film, History, ImagePlus, Layers3, LoaderCircle, Plus, RefreshCw, ScanLine, Settings2, Sparkles, Trash2, TriangleAlert, UploadCloud, Video, WandSparkles, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Copy, FileText, Film, History, ImagePlus, Layers3, LoaderCircle, Monitor, Plus, RefreshCw, ScanLine, Settings2, Sparkles, Trash2, TriangleAlert, UploadCloud, Video, WandSparkles, X, Zap } from "lucide-react";
 import { apiRequest as baseApiRequest, apiUrl, createClientId, deleteLongVideoProject, fetchAuthenticatedMedia, getLongVideoProjects, getProvider, saveLongVideoProject, updateLongVideoProject, uploadLongVideoProjectMedia } from "./api.js";
 import { remakePrice } from "../server/remake-pricing.mjs";
 import { useMediaUrl } from "./AssetLibrary.jsx";
@@ -7,6 +7,7 @@ import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
 import { SourceVideoPreview } from "./SourceVideoPreview.jsx";
 import { ReferenceDurationControl } from "./ReferenceDurationControl.jsx";
+import { VideoAudioSetting } from "./VideoAudioSetting.jsx";
 import { ShotRecognitionProgress } from "./ShotRecognitionProgress.jsx";
 import { useShotRecognitionProgress } from "./useShotRecognitionProgress.js";
 import { recognitionDisplayStage, SHOT_RECOGNITION_LABELS } from "./shot-recognition-progress.js";
@@ -92,9 +93,9 @@ function Choice({ label, value, options, onChange, ratio = false, disabled }) {
     document.addEventListener("keydown", dismiss);
     return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", dismiss); };
   }, [open]);
-  return <div className="remake-choice" ref={root}>
-    <button type="button" disabled={disabled} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{ratio ? <AspectRatioGlyph ratio={value}/> : <Settings2/>}<span><b>{selected.label}</b><small>{selected.hint}</small></span><ChevronDown/></button>
-    {open && <div className="remake-choice-menu" role="menu" aria-label={label}>{options.map(item => <button type="button" role="menuitemradio" aria-checked={item.id === value} key={item.id} onClick={() => { onChange(item.id); setOpen(false); }}>{ratio && <AspectRatioGlyph ratio={item.id}/>}<span><b>{item.label}</b><small>{item.hint}</small></span>{value === item.id && <Check/>}</button>)}</div>}
+  return <div className="image-popover-field" ref={root}>
+    <button className={ratio ? "image-popover-trigger ratio-popover-trigger" : "image-popover-trigger"} type="button" disabled={disabled} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{ratio ? <AspectRatioGlyph ratio={value}/> : <span className="video-quality-glyph"><Monitor/></span>}<span><b>{selected.label}</b><small>{ratio ? value === "adaptive" ? "跟随参考素材" : value : value.toLowerCase()}</small></span><ChevronDown/></button>
+    {open && <div className={ratio ? "image-preset-menu ratio-preset-menu" : "image-preset-menu image-quality-menu"} role="menu" aria-label={label}>{options.map(item => <button type="button" role="menuitemradio" className={item.id === value ? "active" : ""} aria-checked={item.id === value} key={item.id} onClick={() => { onChange(item.id); setOpen(false); }}>{ratio && <AspectRatioGlyph ratio={item.id}/>}<span><b>{item.label}</b><small>{item.hint}</small></span>{value === item.id && <Check/>}</button>)}</div>}
   </div>;
 }
 
@@ -556,10 +557,11 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     <aside className="remake-create-column">
       <VideoWorkspaceHeading as="header" intro icon={WandSparkles} title="一键做同款" description={readOnly ? "已保存的制作过程 · 只读查看" : "识别原片，替换内容并生成同款视频"}/>
     <div className="remake-input">
-      {stage > 1 && <InputCardHeading className="remake-input-title" icon={stage === 2 ? RefreshCw : Settings2} title={stage === 2 ? readOnly ? "本次替换内容" : "是否需要替换内容？" : "常用输出"} description={readOnly ? "已保存的制作过程 · 只读查看" : stage === 2 ? "两项可以分别选择，也可以全部保留" : "确认提示词和参数后生成"}/>}
+      {stage > 1 && (stage !== 3 || readOnly) && <InputCardHeading className="remake-input-title" icon={stage === 2 ? RefreshCw : Settings2} title={stage === 2 ? readOnly ? "本次替换内容" : "是否需要替换内容？" : "生成参数"} description={readOnly ? "已保存的制作过程 · 只读查看" : stage === 2 ? "两项可以分别选择，也可以全部保留" : "确认提示词和参数后生成"}/>}
       <div className="remake-input-scroll" ref={inputScrollRef}>
         {readOnly ? <RemakeSavedInputs project={project} stage={stage} sourceUrl={sourceUrl} videoRef={videoRef} onPreview={setTurboPreview}/> : <>
         {stage === 1 && <>
+          <InputCardHeading icon={Video} title="仿制视频"/>
           <input ref={sourceInput} hidden type="file" accept="video/mp4,video/quicktime,video/webm" onChange={event => { uploadSource(event.target.files?.[0]); event.target.value = ""; }}/>
           {sourceUrl ? <SourceVideoPreview src={sourceUrl} videoRef={videoRef} name={project.source.name} duration={project.source.duration} width={project.source.width} height={project.source.height} disabled={Boolean(busy)} onReupload={() => sourceInput.current?.click()}/> : <button type="button" className="remake-upload" disabled={Boolean(busy)} onClick={() => sourceInput.current?.click()} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy) uploadSource(event.dataTransfer.files?.[0]); }}><UploadCloud/><b>{project?.source ? "重新上传原视频" : "上传需要仿制的视频"}</b><small>MP4、MOV、WebM · 2–30 秒 · 最大 150MB</small></button>}
           <ShotRecognitionProgress state={recognitionState} completedHint="提示词已就绪，确认后可继续选择替换内容"/>
@@ -577,9 +579,9 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
           {!hasReplacementChanges(project) && <p className="remake-note">保留原片内容，直接使用第一步确认的提示词。</p>}
         </>}
         {stage === 3 && <>
-          {project.analysis ? <><div className="remake-output-choices"><Choice label="生成模型" value={project.settings.model} options={MODELS} disabled={Boolean(busy) || submitted} onChange={model => changeSettings({ model })}/><Choice label="视频画面比例" value={project.settings.ratio} options={RATIOS} ratio disabled={Boolean(busy) || submitted} onChange={ratio => changeSettings({ ratio })}/><Choice label="视频画质" value={project.settings.quality} options={QUALITIES} disabled={Boolean(busy) || submitted} onChange={quality => changeSettings({ quality })}/></div>
-          <ReferenceDurationControl value={project.settings.duration} smart={project.settings.durationMode === "reference"} referenceDuration={Math.ceil(project.source?.duration || 0)} disabled={Boolean(busy) || submitted} onChange={(duration, smart) => changeSettings({ duration, durationMode: smart ? "reference" : "fixed" })}/><p className="remake-note">原片 {seconds(project.source?.duration)}；改变输出参数会重新整理最终提示词。</p><p className="remake-note">固定无字幕：口播只用于声音，不复制参考图中的字幕、贴字或水印。</p>
-          <label className="remake-toggle remake-audio"><span><b>生成声音</b><small>根据审核后的文案生成声音</small></span><input type="checkbox" role="switch" checked={project.settings.audio} disabled={Boolean(busy) || submitted} onChange={event => changeSettings({ audio: event.target.checked })}/></label><div className="remake-checklist"><Check/><span>{`${turboShots(project).length} 张精选分镜先编辑，再生成视频`}</span></div><p className="remake-note">原片用于分析；视频生成仅使用确认后的目标分镜与新提示词。</p></> : <p className="remake-note">这是旧版制作记录，生成结果可继续查看。重新识别原片后可使用新的制作流程。</p>}
+          {project.analysis ? <><section className="video-output-card video-popover-card remake-generation-parameters"><InputCardHeading icon={Settings2} title="生成参数"/><div className="image-compact-presets video-output-presets"><Choice label="视频画面比例" value={project.settings.ratio} options={RATIOS} ratio disabled={Boolean(busy) || submitted} onChange={ratio => changeSettings({ ratio })}/><Choice label="视频画质" value={project.settings.quality} options={QUALITIES} disabled={Boolean(busy) || submitted} onChange={quality => changeSettings({ quality })}/></div>
+          <ReferenceDurationControl compact value={project.settings.duration} smart={project.settings.durationMode === "reference"} referenceDuration={Math.ceil(project.source?.duration || 0)} disabled={Boolean(busy) || submitted} onChange={(duration, smart) => changeSettings({ duration, durationMode: smart ? "reference" : "fixed" })}/>
+          <VideoAudioSetting checked={project.settings.audio} disabled={Boolean(busy) || submitted} onChange={audio => changeSettings({ audio })}/></section><div className="remake-checklist"><Check/><span>{`${turboShots(project).length} 张精选分镜先编辑，再生成视频`}</span></div><p className="remake-note">原片用于分析；视频生成仅使用确认后的目标分镜与新提示词。</p></> : <p className="remake-note">这是旧版制作记录，生成结果可继续查看。重新识别原片后可使用新的制作流程。</p>}
           {project.videoRunId && <p className="remake-note">{statusLabel(project)}{project.videoTaskId ? ` · ${project.videoTaskId}` : ""}</p>}
         </>}
         </>}

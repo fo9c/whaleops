@@ -1,3 +1,4 @@
+import { GlassVideo } from "./GlassVideo.jsx";
 import { useEffect, useRef, useState } from "react";
 import { VideoAudioSetting } from "./VideoAudioSetting.jsx";
 import { ReferenceModeGlyph, TextVideoModeGlyph, FirstFrameModeGlyph, FirstLastModeGlyph } from "./VideoModeGlyph.jsx";
@@ -20,7 +21,7 @@ import { InputCardHeading } from "./InputCardHeading.jsx";
 function VideoAssetPreview({ asset, onOpen }) {
   const source = useAssetMediaUrl(asset);
   return <button type="button" className="video-asset-preview" onClick={() => onOpen(asset)}>
-    <video src={source || undefined} muted preload="metadata"/>
+    <GlassVideo src={source || undefined} muted preload="metadata"/>
     <span className="video-asset-status"><CircleCheck/>已完成</span>
     <span className={`video-asset-storage ${asset.isLocal ? "local" : "temporary"}`}>{asset.isLocal ? <HardDrive/> : <Clock3/>}{asset.isLocal ? "已保存" : "临时链接"}</span>
     <i><Play/>播放与详情</i>

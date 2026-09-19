@@ -1,5 +1,106 @@
 # Digital Human Workflow Design QA
 
+## 2026-09-18 Audio transcription recognition-mode cards
+
+- Source visual truth: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-855a88f3-dfd9-4861-bbbb-c34e06b62910.png`, 894 × 380 pixels. The source defines the compact two-column parameter-card anatomy, icon scale, text hierarchy, border treatment, and spacing ratio.
+- Previous implementation reference: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-a4996620-d016-4614-b95a-617e3b5687c5.png`, 1916 × 1154 pixels.
+- Implementation screenshot: live browser-rendered Edge capture of `http://127.0.0.1:5174/`, emitted inline by the selected browser API at 1504 × 731 CSS pixels; that API did not expose a filesystem path for the capture.
+- State: authenticated audio-transcription workspace, basic-parameters tab, classic mode selected. A focused browser comparison inspected the four recognition-mode cards against the source card region.
+- Full-view comparison: the mode region remains a balanced 2 × 2 grid in the fixed 430px input column, but no longer dominates the left panel. The upload card and fixed submit area remain visible below it without changing the surrounding workspace.
+- Focused-region comparison: all four cards measured 191 × 64px. Each uses fixed `28px / flexible / 18px` columns, a 22px no-backplate library icon, 13px title, 12px description, and a reserved status slot so selection never changes geometry.
+- Fonts and typography: the existing application font stack is preserved; title and helper copy now match the compact parameter-card hierarchy and remain single-line with ellipsis protection.
+- Spacing and layout rhythm: 10px inter-card gaps, 8px × 12px card padding, and equal column widths reproduce the reference density while fitting four modes cleanly.
+- Colors and visual tokens: cold-white/silver surfaces and restrained cobalt selected state remain aligned with the product system; hover and selected states change color/border/shadow only and do not move the cards.
+- Image quality and asset fidelity: there are no raster assets in this control. The four meanings use distinct Lucide library icons: headphones, timer, waveform, and radio tower; no CSS-drawn or text-glyph substitute is used.
+- Copy and content: mode names, descriptions, model mapping, upload limits, and recognition behavior are unchanged.
+- Interaction verification: selected realtime mode and confirmed all four cards stayed visible; selected classic mode again and confirmed the active state returned. Both states retained exactly four cards and stable dimensions.
+- Console verification: the first navigation exposed a missing retained `Clock3` import and blanked the page. The import was restored. After reload and both mode switches, no new browser error or warning appeared; the only retained log entries are the earlier pre-fix timestamp.
+- Comparison history: pass 1 found the runtime P0 caused by the missing icon import and blocked QA. After restoring the import, pass 2 rendered the complete workspace and found no remaining P0/P1/P2 visual or interaction mismatch.
+- Verification: `npm run build`, `git diff --check`, and `node --test tests/audio-transcription-store.test.mjs` passed. Vite's existing large-chunk advisory remains non-blocking.
+
+final result: passed
+
+---
+
+## 2026-09-18 Audio advanced-parameter cleanup
+
+- Source visual truth: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-b8486197-24d6-4b0a-ade0-53eaec06b562.png` (1146×1138 px); its red boxes identify the provider-parameter fields and provider-adaptation card to remove.
+- Implementation screenshot: Codex in-app browser inline capture from `http://127.0.0.1:5174/` at 1280×720 CSS px, device scale 1. The browser provider supplied the rendered capture inline but did not expose a filesystem path.
+- State: `音频转文字` → `高级参数`, default `qwen3-asr-flash` model selected.
+- Full-view comparison evidence: the input column now contains only the stage tabs, one `识别模型` card, and the fixed submit footer. The right result panel remains fixed and the page has no body overflow.
+- Focused-region comparison evidence: DOM inspection returned exactly one advanced input card (`识别模型`); `阿里云百炼参数`, `识别上下文`, `识别语言`, `数字格式转换`, and `服务商适配` are absent.
+- Fonts and typography: the retained model card continues to use the established application hierarchy and shared tokens.
+- Spacing and layout rhythm: removed sections reserve no blank card or orphaned gap; the model card aligns to the existing 430px input column and the footer remains anchored at the bottom.
+- Colors and visual tokens: unchanged cold-white, silver, and cobalt application tokens.
+- Image quality and asset fidelity: no raster or brand asset was changed; the existing result-media preview remains contain-fit and unaffected.
+- Copy and content: only the requested parameter and adaptation copy was removed. Model name, provider, size/time limits, submit action, history, and transcript result copy remain visible.
+- Interaction verification: opened and closed the model menu successfully; stage navigation remained active; browser console returned zero errors.
+- Comparison history: the first post-removal capture had no actionable P0/P1/P2 mismatch, so no visual correction loop was required.
+- Validation: `npm run build`, `node --test tests/audio-transcription-store.test.mjs`, and `git diff --check` passed. The existing Vite large-chunk advisory is unrelated and non-blocking.
+
+final result: passed
+
+---
+
+## 2026-09-18 Image decomposition uploaded-preview outline repair
+
+- Source visual truth: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-9fa3e475-2c26-40e6-b15c-55389cb19d5b.png`, 954 × 1050 pixels. The red marks identify double curved outlines at the upper-left corner and a dark exposed strip at the lower-left edge.
+- Implementation evidence: live Codex in-app browser captures of `http://127.0.0.1:5174/` at 1280 × 720 CSS pixels. The in-app browser exposed captures inline without a filesystem path.
+- State: authenticated image-prompt-decomposition workspace after local upload; verified with a portrait 768 × 1344 PNG and a landscape 865 × 244 PNG without submitting a model request.
+- Full-view comparison: the uploaded preview remains a square, fixed-size stage with the complete source image centered over the existing liquid-glass background. Filename, dimensions, file size, image type, and `重新上传` remain below it.
+- Focused-region comparison: the outer `.decompose-image-card` now owns the only rounded outline. Its internal `.decompose-media-stage` has no radius, four-sided border, shadow, or pseudo-element inset outline. A single light divider separates the stage from file information.
+- Fonts and typography: file metadata and action typography are unchanged.
+- Spacing and layout rhythm: the preview, metadata, and full-width reupload action retain their previous sizes and alignment; removing the nested outline introduces no new gap.
+- Colors and visual tokens: the card fallback changed from dark `#101216` to the shared surface token, preventing any dark corner or bottom bleed.
+- Image quality and asset fidelity: both portrait and extreme landscape images remained fully visible with `object-fit: contain`; no crop or stretch was introduced.
+- Copy and content: unchanged.
+- Interaction verification: uploaded two local files through the real file chooser, used `重新上传`, scrolled the left input panel back to the preview, and checked recent browser logs. No new console error appeared.
+- Comparison history: the initial source state had duplicated inner/outer rounding and black fallback bleed. After consolidating the outline and removing the inset pseudo-border, both tested aspect ratios rendered cleanly with no remaining P0/P1/P2 issue.
+- Verification: `node --test tests/image-decomposer.test.mjs tests/upload-dropzone-system-ui.test.mjs` passed 6/6; `npm run build` and `git diff --check` passed. The existing Vite large-chunk advisory remains non-blocking.
+
+final result: passed
+
+---
+
+## 2026-09-18 Image decomposition automatic best-quality mode
+
+- Source visual truth: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-9f5c1e55-9bc0-40fc-8ecb-eb91741ccbe4.png`, 1010 × 428 pixels. The marked target is the complete `拆解方式` region containing analysis type, analysis depth, and explanatory copy.
+- Implementation evidence: live Codex in-app browser capture of `http://127.0.0.1:5174/` at 1280 × 720 CSS pixels. The in-app browser exposed the capture inline but did not provide a screenshot file path.
+- State: empty image-prompt-decomposition workspace, authenticated as the local administrator.
+- Full-view comparison: the complete marked region is absent. The `分析图片` panel now ends after the upload area and is followed directly by the independent shared submit card; the right result workspace and page proportions are unchanged.
+- Focused-region comparison: the left column contains only the feature-introduction card, one upload panel, and one submit card. Accessibility inspection confirms there is no `拆解方式`, `分析类型`, or `分析精度` control in the rendered page.
+- Fonts and typography: existing product typography and the shared video-decomposition heading/upload/button hierarchy are unchanged.
+- Spacing and layout rhythm: removing the section leaves no empty divider or reserved gap; the upload panel and submit card retain the shared 12px outer rhythm.
+- Colors and visual tokens: existing cold-white, silver, and cobalt tokens are unchanged.
+- Image quality and asset fidelity: no raster or brand asset was changed; the existing upload and empty-result icon library assets remain intact.
+- Copy and content: the redundant manual choices and precision explanation are removed. New requests explicitly submit `analysisType: auto` and `depth: precise`; long images use the full precise slicing path. Existing history continues to display its originally saved depth without rewriting old records.
+- Interaction verification: switched from video prompt decomposition to image prompt decomposition in the in-app browser, checked the empty state and disabled pre-upload action, and confirmed no new console error after the final reload. No model request or billing action was triggered.
+- Comparison history: the first implementation reload exposed a missing shared `ChevronDown` import and rendered blank. The import was restored; the post-fix capture renders the complete workspace with no new browser errors and no remaining P0/P1/P2 issue.
+- Verification: `node --test tests/image-decomposer.test.mjs tests/upload-dropzone-system-ui.test.mjs` passed 5/5; `npm run build` and `git diff --check` passed. The existing Vite large-chunk advisory remains non-blocking.
+
+final result: passed
+
+---
+
+## 2026-09-18 Image and video decomposition left-column parity
+
+- Visual source: the current `视频提示词拆解` left column in the same local product; it is the source of truth for structure, density, spacing, typography, and interaction anatomy.
+- Implementation: `http://127.0.0.1:5174/`, inspected in the Codex in-app browser at an approximately 1280 × 720 CSS viewport. The browser evidence was captured inline during this run; the selected in-app browser did not expose a screenshot file path.
+- Replaced the image tool's stack of independent white cards with the same three-part structure as video decomposition: `VideoWorkspaceHeading`, one `shot-test-input` panel, and one independent `shot-submit-area` card.
+- Both feature-introduction cards measured 430 × 80px. The image input and submit surfaces now use the video's 14px radius, border, shadow, 16px input padding, 14px submit padding, and 12px column rhythm.
+- The empty image upload uses the shared `shot-upload` anatomy and measured 396px wide with the same visible height, radius, typography, gap, and padding as the video upload at the tested viewport.
+- The uploaded state uses the video's filename/metadata hierarchy and full-width `重新上传` action. Long names truncate without changing the control alignment.
+- Image-specific `拆解方式` and `图片信息` remain functional, but are sections inside the single scrolling input panel instead of separate outer cards. Parameter popovers remain visible outside the panel and become internally scrollable on short screens.
+- The bottom action directly reuses the video's `shot-recognize` and `shot-generation-caption` styles. New work displays `开始拆解`; saved/history work displays `重新创作`.
+- Empty state, uploaded state, and open parameter-menu state were inspected. No model request, deletion, or billing action was triggered during visual QA.
+- `npm run build`, the focused image-decomposer test, upload-dropzone UI test, and `git diff --check` passed. The broader input-heading UI test currently fails in an unrelated text-model prompt-footer assertion before reaching image decomposition; the failure is outside the two files changed for this parity update.
+
+No actionable P0, P1, or P2 mismatch remains in the requested left column.
+
+final result: passed
+
+---
+
 ## 2026-09-18 Image decomposition parameter controls
 
 - Problem-state source: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-86bdb15a-2fa4-4b36-a648-8943aea2892c.png`.
@@ -232,5 +333,29 @@ final result: passed
 - The storyboard-duration control now matches the video-generation compact timeline: inline current value, 0–30 second visual axis, five-second labels, thin track, small handle, and a transient value bubble only during pointer or keyboard adjustment. The selectable minimum remains 2 seconds.
 - Browser inspection confirmed the left column remains inside its 430px workspace, cards align to the same edge, the duration labels fit without clipping, and no horizontal overflow or console-facing rendering failure appeared.
 - No actionable P0, P1, or P2 visual difference remains for the requested regions.
+
+final result: passed
+# 音频提交区局部调整（2026-09-19）
+
+- Source: /var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-908788b3-0756-4316-a487-caaeb448a5d5.png（966×636，裁剪的已输入状态）。
+- Implementation: http://127.0.0.1:5174/ 音频转文字，浏览器截图 874×863，空素材状态。
+- 已检查：共享字体、44px按钮、14px留白、白色圆角卡、品牌蓝按钮、绿色状态点、居中的鲸鱼AI；无新增图片资产。
+- 首轮发现共享选择器未覆盖音频工具，已把 audio-tool-layout 纳入同一共享样式，复查显示正常白卡/蓝色按钮。
+- 空素材按钮禁用，预计积分在有效素材就绪时显示。未调用收费识别接口。浏览器未捕获 error 日志。
+- 验证缺口：参考图是已输入状态，本轮未上传素材，尚未完成相同状态下预计积分行的截图比较。
+- final result: blocked（完整同状态视觉验收未完成；局部空状态已验证）。
+
+---
+
+## 2026-09-19 Image-generation shared submit area
+
+- Source visual: `/var/folders/1p/3stfp0mx37ldsv_nsqq47wlw0000gn/T/codex-clipboard-fd190c8a-4c7a-4d8f-ace0-2fe9dc743f98.png`.
+- Replaced the image-only compound button with the exact video-generation submit anatomy: independent white card, full-width 44px primary button, 18px Zap icon, centered label, and a separate centered caption row.
+- Idle copy is `开始生成`; the running state is `正在创建任务`. Removed the old right arrow, provider name, API protocol, and the credit amount embedded inside the button.
+- The caption now shows the green status dot and `鲸鱼AI`; when the prompt is valid it adds the shared live estimate, verified as `预计消耗 4 积分` for the default Qwen Image 3.0 settings.
+- Compared the supplied screenshot and the running local page in the Codex in-app browser at the same desktop state. The card edge, button alignment, icon/label centering, caption hierarchy, disabled state, and left-column width match the existing video submit component without local approximation.
+- `npm run build` and `git diff --check` passed. No model request was submitted during visual QA.
+
+No actionable P0, P1, or P2 difference remains in the requested submit area.
 
 final result: passed

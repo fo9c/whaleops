@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { videoDecompositionPrice } from '../shared/video-decomposition-pricing.mjs';
 import { accountStatus, accountList, authenticateAccount, updateAccount, verifyLicenseIssuancePassword, WORKSPACE_USERNAME } from './store.mjs';
 import fs from "node:fs";
 import { isIP } from "node:net";
@@ -3604,16 +3605,102 @@ function assertLongVideoProjectPayload(body) {
   if (body.prompt && String(body.prompt).length > 20_000) throw new Error("仿创提示词不能超过 20000 个字符");
 }
 
+function assertWorkflowCreditAvailable(context, action, details = {}) {
+  const credit = calculateCreditCost(action, details);
+  const account = getCreditAccount(context.session.user.id);
+  if (Number(account?.balance || 0) < credit.points) {
+    const error = apiError("工作台共享积分余额不足，请联系管理员充值", 402, "CREDIT_INSUFFICIENT_BALANCE");
+    error.creditBalance = Number(account?.balance || 0);
+    error.creditRequired = credit.points;
+    throw error;
+  }
+  return credit;
+}
+
+export function recordSuccessfulWorkflowCharge(context, action, referenceId, targetType, details = {}) {
+  const credit = calculateCreditCost(action, details);
+  const charged = consumeCredits(context.session.user.id, credit.points, {
+    referenceId,
+    duplicatePolicy: "reuse",
+    description: `${action} · 成功后扣费 · ${credit.explanation}`,
+    metadata: {
+      action,
+      ruleKey: credit.ruleKey,
+      points: credit.points,
+      explanation: credit.explanation,
+      successfulResult: true,
+      pointsPerYuan: CREDIT_POINTS_PER_YUAN,
+      ...details,
+    },
+  });
+  try {
+    audit(context, {
+      action: `${action}.charged`,
+      outcome: "success",
+      targetType,
+      targetId: referenceId,
+      details: {
+        phase: "completed",
+        successfulResult: true,
+        credit: {
+          charged: Boolean(charged && !charged.duplicate),
+          points: charged?.duplicate ? 0 : credit.points,
+          currency: credit.currency,
+          ruleKey: credit.ruleKey,
+          explanation: credit.explanation,
+          pricingVersion: CREDIT_PRICING_VERSION,
+          pricingSource: CREDIT_PRICING_SOURCE,
+          balanceAfter: charged?.account?.balance ?? null,
+        },
+      },
+    });
+  } catch { /* The append-only credit ledger remains authoritative. */ }
+  return { ...credit, charged: Boolean(charged && !charged.duplicate), balanceAfter: charged?.account?.balance ?? null };
+}
+
 export function recordModelCallStart(context, action, operationId, targetType, details) {
   const pricingInput = {
     ...(details && typeof details === "object" ? details : {}),
     ...(details?.parameters && typeof details.parameters === "object" ? details.parameters : {}),
     ...(details?.source && typeof details.source === "object" ? details.source : {}),
   };
+  if (context.videoPromptRecordId && !context.remakeProjectId) {
+    const recordId = String(context.videoPromptRecordId).slice(0, 120);
+    const record = requireOwnedRecord(context, shotHistory.get(recordId), "视频拆解记录");
+    const price = videoDecompositionPrice(record.source?.duration);
+    const credit = assertWorkflowCreditAvailable(context, "workflow.video.prompt.decompose", { duration: price.seconds });
+    audit(context, {
+      action,
+      outcome: "success",
+      targetType,
+      targetId: operationId,
+      details: {
+        phase: "started",
+        operationId,
+        providerCallAttempted: true,
+        billableCall: true,
+        chargeTiming: "after-success",
+        credit: {
+          charged: false,
+          points: 0,
+          pendingPoints: credit.points,
+          currency: credit.currency,
+          ruleKey: credit.ruleKey,
+          explanation: credit.explanation,
+          pricingVersion: price.pricingVersion,
+          pricingSource: CREDIT_PRICING_SOURCE,
+          balanceAfter: null,
+        },
+        ...details,
+      },
+    });
+    return;
+  }
   let credit = calculateCreditCost(action, pricingInput);
   let billingReference = operationId;
   let duplicatePolicy = null;
   let remakeBilling = null;
+  let workflowBilling = null;
   if (context.remakeProjectId) {
     const project = getLongVideoProject(context.remakeProjectId, null);
     if (!project || !['one-click-remake', 'one-click-remake-turbo'].includes(project.workflowType)) throw apiError('同款制作记录不存在', 404, 'NOT_FOUND');
@@ -3643,6 +3730,7 @@ export function recordModelCallStart(context, action, operationId, targetType, d
           points: credit.points,
           explanation: credit.explanation,
           ...(remakeBilling || {}),
+          ...(workflowBilling || {}),
         },
       })
     : null;
@@ -3668,6 +3756,7 @@ export function recordModelCallStart(context, action, operationId, targetType, d
       },
       ...details,
       ...(remakeBilling ? { remakeBilling } : {}),
+      ...(workflowBilling ? { workflowBilling } : {}),
     },
   });
 }
@@ -3680,6 +3769,10 @@ export async function handleApi(request, response) {
   const context = requestContext(request, response);
   context.remakeProjectId = ['/api/audio/transcriptions', '/api/shot-timeline/analyze', '/api/one-click-remake/revise', '/api/images/generate', '/api/videos/tasks'].includes(url.pathname)
     ? String(request.headers['x-remake-project-id'] || '').slice(0, 120) : '';
+  context.videoPromptRecordId = url.pathname === '/api/audio/transcriptions'
+    && String(request.headers['x-workflow-type'] || '') === 'shot-timeline'
+    ? String(request.headers['x-parent-record-id'] || '').slice(0, 120)
+    : '';
 
   if (request.method === 'POST' && ['/api/auth/login','/api/auth/register'].includes(url.pathname)) {
     const now=Date.now();
@@ -5434,6 +5527,7 @@ export async function handleApi(request, response) {
         // Remake callers without a history id retain the existing pipeline.
         if (!body.recordId) return analyzeShotTimelinePrompt(body, context);
         const id = shotHistoryId(body.recordId);
+        context.videoPromptRecordId = id;
         const existing = requireExistingRecord(shotHistory.get(id), "识别记录");
         if (existing.status === "completed") return (completedAnalysis = { ...existing.analysis, recordId: id, reusedSavedAnalysis: true });
         const pending = shotHistory.pendingResult(id);
@@ -5458,6 +5552,13 @@ export async function handleApi(request, response) {
           try { shotHistory.fail(id, existing.ownerUserId, failure.message); } catch { /* Preserve the original provider failure. */ }
           throw failure;
         }
+        recordSuccessfulWorkflowCharge(
+          context,
+          "workflow.video.prompt.decompose",
+          `video-prompt-decompose:${id}`,
+          "video_prompt_analysis",
+          { duration: existing.source?.duration || Number(body.duration) || 0, recordId: id },
+        );
         try {
           shotHistory.complete(id, existing.ownerUserId, analysis);
           return (completedAnalysis = { ...analysis, recordId: id });
@@ -5607,29 +5708,28 @@ export async function handleApi(request, response) {
         }),
       }, async () => {
         body = await readBody(request);
+        assertWorkflowCreditAvailable(context, "model.image.decompose", {
+          width: Number(body.image?.width) || 0,
+          height: Number(body.image?.height) || 0,
+        });
         return completeImageDecomposition(body, {
           ownerUserId: context.session.user.id, parentRecordId: operationId,
           onCallStart: () => {
-            recordModelCallStart(context, "model.image.decompose", operationId, "image_analysis", {
-              model: body.visionModel || body.model || imageDecomposeModels(body.depth).visionModel,
-              visionModel: body.visionModel || body.model || imageDecomposeModels(body.depth).visionModel,
-              textModel: body.textModel || (body.model ? body.model : imageDecomposeModels(body.depth).textModel),
-              analysisType: body.analysisType || "auto",
-              depth: body.depth || "fast",
-              source: {
-                name: body.image?.name || null,
-                type: body.image?.type || null,
-                size: Number(body.image?.size) || null,
-                width: Number(body.image?.width) || null,
-                height: Number(body.image?.height) || null,
-              },
-              sliceCount: Array.isArray(body.slices) ? body.slices.length : 0,
-              estimatedProviderCalls: estimateImageDecomposeCalls({ sliceCount: body.slices?.length, depth: body.depth }),
-            });
             providerCallAttempted = true;
           },
         });
       });
+      recordSuccessfulWorkflowCharge(
+        context,
+        "model.image.decompose",
+        `image-prompt-decompose:${operationId}`,
+        "image_analysis",
+        {
+          width: Number(body.image?.width) || 0,
+          height: Number(body.image?.height) || 0,
+          providerCallCount: result?.result?.meta?.providerCallCount || 0,
+        },
+      );
       try {
         const saved = imageDecomposeHistory.createCompleted({
           id: operationId,
@@ -5645,9 +5745,9 @@ export async function handleApi(request, response) {
           },
           result: result.result,
         });
-        return json(response, 200, { ...result, record: historyRecordView(context, imageDecomposeHistory.publicRecord(saved)) });
+        return json(response, 200, { ...result, operationId, record: historyRecordView(context, imageDecomposeHistory.publicRecord(saved)) });
       } catch (archiveFailure) {
-        return json(response, 200, { ...result, archiveError: "拆解已完成，但本地历史保存失败；当前结果仍可使用。" });
+        return json(response, 200, { ...result, operationId, archiveError: "拆解已完成，但本地历史保存失败；当前结果仍可使用。" });
       }
     }
     if (request.method === "POST" && url.pathname === "/api/images/generate") {

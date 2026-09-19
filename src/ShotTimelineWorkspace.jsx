@@ -5,6 +5,8 @@ import { estimateCreditCost, useCreditPricing } from "./credit-preview.jsx";
 import { formatTimelineTime, selectTimelineAsrModel, shotAnalysisCallCount } from "./shot-timeline.js";
 import { recognizeSourceVideo } from "./shot-recognition.js";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
+import { InputCardHeading } from "./InputCardHeading.jsx";
+import { readableShotWarning } from "./shot-warning.js";
 import { PromptEditor } from "./PromptEditor.jsx";
 import { ExpandableCard } from "./ExpandableCard.jsx";
 import { useMediaUrl } from "./AssetLibrary.jsx";
@@ -32,13 +34,22 @@ function SavedFrame({ source, alt, className = "" }) {
 
 function SourceVideo({ source, archived, videoRef, onMetadata, onError }) {
   const resolved = useMediaUrl(mediaUrl(source.url), archived && Boolean(source.url));
-  return resolved ? <video ref={videoRef} src={resolved} controls preload="metadata" onLoadedMetadata={onMetadata} onError={onError}/> : <div className="shot-source-unavailable"><Video/><span>{source.url ? "归档原视频暂未加载，可重新加载重试" : "这条记录没有可用的归档原视频"}</span></div>;
-}
-
-function sumCost(pricing, duration, providerCalls) {
-  const audio = estimateCreditCost(pricing, "model.audio.transcribe", { durationMs: duration * 1000 }).points;
-  const text = estimateCreditCost(pricing, "model.text.generate", {}).points * providerCalls;
-  return { audio, text, total: audio + text };
+  const [backdrop, setBackdrop] = useState("");
+  useEffect(() => setBackdrop(""), [resolved]);
+  const captureBackdrop = event => {
+    try {
+      const video = event.currentTarget;
+      const canvas = document.createElement("canvas");
+      canvas.width = 240;
+      canvas.height = Math.max(1, Math.round(240 * video.videoHeight / video.videoWidth));
+      canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+      setBackdrop(canvas.toDataURL("image/jpeg", .6));
+    } catch { /* A restricted source keeps the neutral background. */ }
+  };
+  return resolved ? <div className="shot-source-stage">
+    {backdrop && <img className="shot-source-backdrop" src={backdrop} alt="" aria-hidden="true"/>}
+    <video ref={videoRef} src={resolved} controls disablePictureInPicture preload="auto" onLoadedData={captureBackdrop} onLoadedMetadata={onMetadata} onError={onError}/>
+  </div> : <div className="shot-source-unavailable"><Video/><span>{source.url ? "归档原视频暂未加载，可重新加载重试" : "这条记录没有可用的归档原视频"}</span></div>;
 }
 
 export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
@@ -203,7 +214,9 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
       const data = await apiRequest(`/api/shot-timeline/records/${encodeURIComponent(id)}/retry-save`, { method: "POST", signal: controller.signal });
       if (controller.signal.aborted) return;
       if (!data.record || data.record.archiveError || data.record.status !== "completed") throw new Error(data.record?.archiveError || "结果尚未成功保存，请稍后重试");
-      if (historyRecord?.id === id) setHistoryRecord(data.record);
+      setHistoryRecord(data.record);
+      setDetailId(id);
+      setEvidenceOpen(false);
       if (activeRecordId === id) {
         setArchiveError("");
         setStatus("completed");
@@ -258,8 +271,9 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
   }, [active, deletingRecord]);
 
   const expectedCalls = shotAnalysisCallCount(shots.length || Math.max(1, Math.ceil(duration / 2)));
-  const estimatedPoints = duration > 0 ? Math.ceil(duration / 15) * 5 + 5 : null;
-  const actualCost = useMemo(() => result ? sumCost(pricing, duration, result.providerCallCount) : null, [pricing, duration, result]);
+  const estimatedPoints = duration > 0
+    ? estimateCreditCost(pricing, "workflow.video.prompt.decompose", { duration }).points
+    : null;
   const viewResult = historyRecord ? historyRecord.analysis : result;
   const viewShots = historyRecord ? historyRecord.shots || [] : shots;
   const viewPrompt = historyRecord ? historyRecord.prompt || historyRecord.analysis?.replicaPrompt || "" : prompt;
@@ -267,6 +281,7 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
   const viewTranscriptSegments = historyRecord ? historyRecord.transcriptSegments || [] : transcriptSegments;
   const viewWarning = historyRecord ? historyRecord.warning || "" : warning;
   const viewArchiveError = historyRecord ? historyRecord.archiveError || "" : archiveError;
+  const showCompletedEvidence = Boolean(viewResult && !busy && (historyRecord ? historyRecord.status === "completed" : status === "completed"));
   const viewSource = historyRecord ? historyRecord.source : file ? { name: file.name, url, duration, ...dimensions } : null;
   const evidenceShots = useMemo(() => {
     const byId = new Map(viewShots.map(shot => [shot.id, shot]));
@@ -335,7 +350,7 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
     const valid = () => runToken.current === token;
     setStatus("archiving");
     setHistoryOpen(false);
-    recognitionProgress.reset();
+    recognitionProgress.start({ duration, providerCalls: expectedCalls });
     setShots([]);
     setFullTranscript("");
     setTranscriptSegments([]);
@@ -362,10 +377,10 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
         setHistoryRecord(archived.record);
         archiveId.current = "";
         setStatus("idle");
+        recognitionProgress.reset();
         return;
       }
       setStatus("scanning");
-      recognitionProgress.start({ duration, providerCalls: expectedCalls });
       const recognized = await recognizeSourceVideo({
         recordId: savedRecordId,
         file,
@@ -397,6 +412,17 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
         notify?.("识别结果已返回，但尚未保存，可重试保存结果而无需再次识别");
         return;
       }
+      // Use the exact persisted detail payload, just like opening history.
+      // Never synthesize missing history fields from transient recognition data.
+      const saved = await apiRequest(`/api/shot-timeline/records/${encodeURIComponent(savedRecordId)}`, { signal: controller.signal });
+      if (!valid()) return;
+      if (!saved.record) throw new Error("识别已结束，但未读取到保存记录，请从历史生成记录重新查看；无需再次生成");
+      videoRef.current?.pause();
+      setHistoryRecord(saved.record);
+      setDetailId(savedRecordId);
+      setSourceVersion(value => value + 1);
+      setSourceError("");
+      setEvidenceOpen(false);
       setStatus("completed");
       recognitionProgress.complete();
       archiveId.current = "";
@@ -428,8 +454,8 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
       <VideoWorkspaceHeading as="header" intro icon={ScanSearch} title="视频提示词拆解" description="上传原视频，识别镜头与口播并生成提示词"/>
     <article className="shot-test-input">
       <div className="shot-input-scroll">
+        <InputCardHeading icon={Video} title="分析视频"/>
         <input ref={inputRef} type="file" accept="video/mp4,video/quicktime,video/webm" hidden onChange={event => { selectFile(event.target.files?.[0]); event.target.value = ""; }}/>
-        {historyRecord && <div className="shot-history-note"><b>已保存记录 · 只读回看</b><small>{historyRecord.ownerDisplayName ? `${historyRecord.ownerDisplayName} · ` : ""}{dateLabel(historyRecord.createdAt)} · {recordStatus(historyRecord.status)}</small><p>{!historyRecord.source?.url ? "已保存信息可只读查看，原视频归档暂不可用。" : historyRecord.archiveError ? "原视频已归档，识别结果尚待保存。" : historyRecord.analysis ? "原视频与识别结果已归档，回看不会调用模型。" : "原视频已归档，完整识别结果尚未保存。"}</p></div>}
         {!viewSource ? <button type="button" className="shot-upload" disabled={detailLoading || busy} onClick={() => inputRef.current?.click()}><UploadCloud/><b>上传需要仿制的视频</b><small>MP4、MOV、WebM · 最大 150MB</small></button> : <div className="shot-video-card">
           <SourceVideo key={`${historyRecord?.id || url}:${sourceVersion}`} source={viewSource} archived={Boolean(historyRecord)} videoRef={videoRef} onError={() => setSourceError(historyRecord ? "原视频暂时无法播放，请检查网络或稍后重新加载。已保存的拆解结果仍可查看。" : "当前视频无法播放，请检查文件格式后重新上传。")} onMetadata={event => {
             setSourceError("");
@@ -443,12 +469,13 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
             {!historyRecord && <button type="button" className="shot-video-reupload" disabled={busy || savingRecord || detailLoading} aria-label="重新上传视频" onClick={() => inputRef.current?.click()}><UploadCloud aria-hidden="true"/><span>重新上传</span></button>}
           </div>
         </div>}
-
-        {!historyRecord && status !== "archiving" && <ShotRecognitionProgress state={status === "completed" && result ? { ...recognitionProgress.state, status: "completed", stage: "synthesizing", percent: 100 } : recognitionProgress.state}/>}
-
+        {viewSource && <section className="shot-source-facts"><InputCardHeading icon={Video} title="视频信息"/><dl>
+          <div><dt>视频尺寸</dt><dd>{viewSource.width || "—"} × {viewSource.height || "—"}</dd></div>
+          <div><dt>视频时长</dt><dd>{viewSource.duration ? `${Number(viewSource.duration).toFixed(2)} 秒` : "正在读取"}</dd></div>
+        </dl></section>}
         {!historyRecord && !provider?.hasApiKey && <button type="button" className="shot-provider-warning" onClick={openSettings}><AudioLines/><span><b>需要先配置模型服务</b><small>该功能会真实调用 ASR 与多模态文本模型</small></span></button>}
         {sourceError && <div className="shot-warning"><AlertTriangle/>{sourceError}</div>}
-        {viewWarning && <div className="shot-warning"><AlertTriangle/>{viewWarning}</div>}
+        {viewWarning && <div className="shot-warning"><AlertTriangle/>{readableShotWarning(viewWarning)}</div>}
         {historyRecord?.errorMessage && <div className="shot-warning"><AlertTriangle/>{historyRecord.errorMessage}</div>}
         {viewArchiveError && <div className="shot-save-warning" role="status"><div><AlertTriangle/><span><b>识别结果尚未保存</b><p>{viewArchiveError}</p><small>重试保存仅归档已有结果，不会再次调用模型。</small></span></div>{<button type="button" disabled={savingRecord} onClick={() => retrySave(historyRecord?.id || activeRecordId)}><RefreshCw className={savingRecord ? "shot-spinner" : ""}/>{savingRecord ? "正在保存结果" : "重试保存结果"}</button>}</div>}
       </div>
@@ -483,17 +510,17 @@ export function ShotTimelineWorkspace({ notify, openSettings, active = true }) {
       </header>
       <div className="shot-result-scroll">
         {(detailLoading || detailError || (historyError && !historyOpen)) && <div className="shot-detail-feedback" role="status">{detailLoading ? <><LoaderCircle className="shot-spinner"/>正在读取已保存记录…</> : <><AlertTriangle/><span>{detailError || historyError}</span><button type="button" onClick={() => detailError ? readHistoryRecord(detailId) : refreshHistory()}>重试读取</button></>}</div>}
-        {!viewResult ? <div className={`shot-empty${evidenceShots.length || viewTranscript || viewTranscriptSegments.length ? " has-evidence" : ""}`}><span><Images/></span><h3>{historyRecord ? historyRecord.status === "failed" ? "这条识别记录没有完成" : "这条记录尚未保存完整结果" : busy ? stageLabel : status === "failed" ? "本次识别没有完成" : "上传视频后开始识别"}</h3><p>{historyRecord ? "原视频已保留。点击“重新加载”核对已保存结果；此操作不会重新识别或扣费。" : busy ? status === "archiving" ? "先保存原视频，再开始识别镜头与文案。" : "正在理解视频画面与文案，完成后会在这里展示仿制提示词。" : records.length ? "右上角“历史生成记录”可查看已保存的原视频、镜头证据与提示词，也可上传新视频开始拆解。" : "结果将包含原片概括、片段时间线、关键画面和可直接复制的仿制提示词。"}</p></div> : <>
+        {!historyRecord && busy ? <section className="shot-running-progress" aria-label="视频识别进度"><ShotRecognitionProgress state={recognitionProgress.state} showHint={false}/></section> : !viewResult ? <div className={`shot-empty${evidenceShots.length || viewTranscript || viewTranscriptSegments.length ? " has-evidence" : ""}`}><span><Images/></span><h3>{historyRecord ? historyRecord.status === "failed" ? "这条识别记录没有完成" : "这条记录尚未保存完整结果" : busy ? stageLabel : status === "failed" ? "本次识别没有完成" : "上传视频后开始识别"}</h3><p>{historyRecord ? "原视频已保留。点击“重新加载”核对已保存结果；此操作不会重新识别或扣费。" : busy ? status === "archiving" ? "先保存原视频，再开始识别镜头与文案。" : "正在理解视频画面与文案，完成后会在这里展示仿制提示词。" : records.length ? "右上角“历史生成记录”可查看已保存的原视频、镜头证据与提示词，也可上传新视频开始拆解。" : "结果将包含原片概括、片段时间线、关键画面和可直接复制的仿制提示词。"}</p></div> : <>
           <section className="shot-summary"><header><Layers3/><b>原片结构</b></header><p>{viewResult.summary || "模型未返回结构概括"}</p></section>
+          <section className="shot-prompt-card"><header><div><h3>完整仿制提示词</h3><p>{viewArchiveError ? "原始结果等待保存；可先复制提示词" : historyRecord ? "生成时保存的原始提示词，可直接复制" : "原始结果已保存；此处修改仅用于本次复制"}</p></div><button type="button" onClick={copyPrompt}><Clipboard/>复制</button></header>{historyRecord ? <pre className="prompt-content-surface">{viewPrompt}</pre> : <PromptEditor label="完整仿制提示词" value={prompt} onChange={event => setPrompt(event.target.value)} minHeight={240}/>} {viewResult.negativePrompt?.length > 0 && <div className="shot-negative"><b>禁止项</b><p>{viewResult.negativePrompt.join("；")}</p></div>}</section>
           <section className="shot-sections"><header><div><h3>大片段时间线</h3><p>秒数由系统根据真实镜头边界映射</p></div><span>{viewResult.sections?.length || 0} 段</span></header>
             {(viewResult.sections || []).map((section, index) => <article key={section.id || index}><header><i>{String(index + 1).padStart(2, "0")}</i><div><b>{section.title}</b><small>{formatTimelineTime(section.start)} — {formatTimelineTime(section.end)} · {section.shotIds?.length || 0} 个镜头</small></div></header><dl><div><dt>画面与动作</dt><dd>{section.visual || "未得到可靠画面描述"}</dd></div><div><dt>原始口播</dt><dd>{section.spokenText || "此片段没有可对齐的口播证据"}</dd></div>{section.onScreenText?.length > 0 && <div><dt>画面文字</dt><dd>{section.onScreenText.join(" ｜ ")}</dd></div>}<div><dt>分段提示词</dt><dd>{section.prompt || "—"}</dd></div></dl></article>)}
           </section>
-          <section className="shot-prompt-card"><header><div><h3>完整仿制提示词</h3><p>{viewArchiveError ? "原始结果等待保存；可先复制提示词" : historyRecord ? "生成时保存的原始提示词，可直接复制" : "原始结果已保存；此处修改仅用于本次复制"}</p></div><button type="button" onClick={copyPrompt}><Clipboard/>复制</button></header>{historyRecord ? <pre className="prompt-content-surface">{viewPrompt}</pre> : <PromptEditor label="完整仿制提示词" value={prompt} onChange={event => setPrompt(event.target.value)} minHeight={240}/>} {viewResult.negativePrompt?.length > 0 && <div className="shot-negative"><b>禁止项</b><p>{viewResult.negativePrompt.join("；")}</p></div>}</section>
-          {(viewWarning || viewResult.evidenceWarnings?.length > 0) && <section className="shot-evidence-warning"><AlertTriangle/><div><b>证据边界</b>{viewWarning && <p>{viewWarning}</p>}{viewResult.evidenceWarnings?.map((item, index) => <p key={index}>{item}</p>)}</div></section>}
-          {!historyRecord && <section className="shot-cost-card"><header><b>本次识别成本</b><strong>{actualCost?.total.toFixed(2)} 积分 ≈ ¥{actualCost?.total.toFixed(2)}</strong></header><div><span>语音识别</span><b>{actualCost?.audio.toFixed(2)} 积分</b><small>{duration.toFixed(1)} 秒，按后端最低计费单位</small></div><div><span>视觉分析与合成</span><b>{actualCost?.text.toFixed(2)} 积分</b><small>{result.providerCallCount - 1} 批视觉分析 + 1 次大片段合成</small></div><footer>1 积分 = 1 元；实际扣费以后端当前计价规则和已发起调用为准。</footer></section>}
+          {(viewWarning || viewResult.evidenceWarnings?.length > 0) && <section className="shot-evidence-warning"><AlertTriangle/><div><b>证据边界</b>{viewWarning && <p>{readableShotWarning(viewWarning)}</p>}{viewResult.evidenceWarnings?.map((item, index) => <p key={index}>{readableShotWarning(item)}</p>)}</div></section>}
+          {!historyRecord && <section className="shot-cost-card"><header><b>本次拆解计费</b><strong>{estimatedPoints} 积分 ≈ ¥{(estimatedPoints / 10).toFixed(2)}</strong></header><div><span>完整视频拆解</span><b>{estimatedPoints} 积分</b><small>已包含语音识别、关键帧视觉分析和提示词合成</small></div><footer>10 积分 = 1 元；同一任务的保存或读取重试不重复扣费。</footer></section>}
         </>}
-        {(viewResult || evidenceShots.length > 0) && <ExpandableCard className="shot-evidence" icon={Eye} title={viewResult ? "逐镜证据" : "已保存关键帧"} count={`${evidenceShots.length} 个`} open={evidenceOpen} onToggle={setEvidenceOpen}><div className="shot-evidence-grid">{evidenceShots.map(shot => <article key={`${historyRecord?.id || "current"}:${shot.id}`}><SavedFrame key={shot.frame} source={shot.frame} alt={`镜头 ${shot.id} 代表画面`}/><div><header><b>{String(shot.id).replace("shot-", "镜头 ")}</b><small>{formatTimelineTime(shot.start)} — {formatTimelineTime(shot.end)}</small></header><p>{[shot.subject, shot.scene, shot.action].filter(Boolean).join("；") || (viewResult ? "视觉证据不足" : "已保存原片关键帧，尚无完整画面分析")}</p>{shot.transcript && <q>{shot.transcript}</q>}{shot.onScreenText?.length > 0 && <em>OCR：{shot.onScreenText.join(" ｜ ")}</em>}</div></article>)}</div></ExpandableCard>}
-        {(viewTranscript || viewTranscriptSegments.length > 0) && <ExpandableCard key={historyRecord?.id || "current-transcript"} className="shot-transcript" icon={AudioLines} title="原片口播与时间码" count={viewTranscriptSegments.length > 0 ? `${viewTranscriptSegments.length} 段` : null}>{viewTranscript && <p>{viewTranscript}</p>}{viewTranscriptSegments.length > 0 && <ol>{viewTranscriptSegments.map((segment, index) => <li key={index}><small>{formatTimelineTime(segment.start)} — {formatTimelineTime(segment.end)}</small><span>{segment.text}</span></li>)}</ol>}</ExpandableCard>}
+        {showCompletedEvidence && evidenceShots.length > 0 && <ExpandableCard className="shot-evidence" icon={Eye} title={viewResult ? "逐镜证据" : "已保存关键帧"} count={`${evidenceShots.length} 个`} open={evidenceOpen} onToggle={setEvidenceOpen}><div className="shot-evidence-grid">{evidenceShots.map(shot => <article key={`${historyRecord?.id || "current"}:${shot.id}`}><SavedFrame key={shot.frame} source={shot.frame} alt={`镜头 ${shot.id} 代表画面`}/><div><header><b>{String(shot.id).replace("shot-", "镜头 ")}</b><small>{formatTimelineTime(shot.start)} — {formatTimelineTime(shot.end)}</small></header><p>{[shot.subject, shot.scene, shot.action].filter(Boolean).join("；") || (viewResult ? "视觉证据不足" : "已保存原片关键帧，尚无完整画面分析")}</p>{shot.transcript && <q>{shot.transcript}</q>}{shot.onScreenText?.length > 0 && <em>OCR：{shot.onScreenText.join(" ｜ ")}</em>}</div></article>)}</div></ExpandableCard>}
+        {showCompletedEvidence && (viewTranscript || viewTranscriptSegments.length > 0) && <ExpandableCard key={historyRecord?.id || "current-transcript"} className="shot-transcript" icon={AudioLines} title="原片口播与时间码" count={viewTranscriptSegments.length > 0 ? `${viewTranscriptSegments.length} 段` : null}>{viewTranscript && <p>{viewTranscript}</p>}{viewTranscriptSegments.length > 0 && <ol>{viewTranscriptSegments.map((segment, index) => <li key={index}><small>{formatTimelineTime(segment.start)} — {formatTimelineTime(segment.end)}</small><span>{segment.text}</span></li>)}</ol>}</ExpandableCard>}
       </div>
     </article>
     {deleteDialog && <div className="shot-delete-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) closeDeleteDialog(); }}>

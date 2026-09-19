@@ -247,8 +247,6 @@
 .app-shell .audio-model-trigger b,
 .app-shell .audio-model-options b,
 .app-shell .audio-realtime-visual b,
-.app-shell .audio-provider-field > span b,
-.app-shell .audio-adapter-card p b,
 .app-shell .audio-transcript-result > header b,
 .app-shell .audio-error-copy b,
 .app-shell .audio-pending-copy b,
@@ -262,8 +260,6 @@
 .app-shell .audio-file-issue,
 .app-shell .audio-realtime-note,
 .app-shell .audio-realtime-visual small,
-.app-shell .audio-provider-field > span small,
-.app-shell .audio-adapter-card p span,
 .app-shell .audio-result-head small,
 .app-shell .audio-empty-state p,
 .app-shell .audio-processing p,
@@ -290,17 +286,14 @@
 .app-shell .audio-empty-state h3,
 .app-shell .audio-processing h3 { font-size: var(--type-empty-title); }
 .app-shell .audio-empty-state > div span { font-size: var(--type-control); }
-.app-shell .audio-provider-field select,
-.app-shell .audio-provider-field input,
-.app-shell .audio-provider-field textarea,
 .app-shell .audio-segments p { font-size: var(--type-control); }
 .app-shell .audio-run-metrics small,
 .app-shell .audio-result-footer,
 .app-shell .audio-submit-footer > small { font-size: var(--type-meta); }
 
 .app-shell .audio-mode-grid small {
-  font-size: var(--type-meta);
-  line-height: 1.4;
+  font-size: var(--type-description);
+  line-height: 1.35;
 }
 
 /* Image prompt decomposition. */

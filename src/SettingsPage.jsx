@@ -30,12 +30,14 @@ const CREDIT_LABELS = {
   "model.audio.realtime.start": "实时听写",
   "model.image.generate": "图像生成",
   "model.image.decompose": "图像提示词拆解",
+  "workflow.video.prompt.decompose": "视频提示词拆解",
   "model.video.generate": "视频生成",
 };
 
 function creditRuleSummary(item) {
   const modelOverrides = Object.keys(item.modelOverrides || {});
   const overrideNote = modelOverrides.length ? ` · 已配置 ${modelOverrides.length} 个模型覆盖` : "";
+  if (item.ruleKey === "model.image.decompose") return `5–20 积分/次，按图片高宽比分档${overrideNote}`;
   if (item.perSecondPoints != null) return `${item.perSecondPoints} 积分/秒，按分辨率倍率计算${overrideNote}`;
   if (item.perProviderCallPoints != null) return `${item.perProviderCallPoints} 积分/次视觉调用${overrideNote}`;
   if (item.perMinutePoints != null) return `最低 ${item.basePoints} 积分，${item.perMinutePoints} 积分/分钟${overrideNote}`;

@@ -1,3 +1,5 @@
+import { videoDecompositionPrice } from '../shared/video-decomposition-pricing.mjs';
+import { AUDIO_TRANSCRIPTION_RATE, audioTranscriptionPrice } from '../shared/audio-credit-pricing.mjs';
 // Product convention: 10 credits represent one CNY. Individual rules are
 // product prices rather than a live reflection of temporary provider rebates.
 // Rules are resolved once by the backend so every model entry point uses the
@@ -9,8 +11,8 @@ export const CREDIT_CURRENCY = "CNY";
 export const CREDIT_POINTS_PER_YUAN = 10;
 
 const DEFAULT_CREDIT_PRICING_RULES = {
-  "model.text.generate": { basePoints: 0.1, description: "文本模型调用基准", models: {} },
-  "model.audio.transcribe": { basePoints: 0.1, perMinutePoints: 0.1, description: "音频/视频转写，按分钟计费并设最低值", models: {} },
+  "model.text.generate": { basePoints: 1, description: "文本模型调用每次1积分", models: {} },
+  "model.audio.transcribe": { ...AUDIO_TRANSCRIPTION_RATE, description: "音频/视频转写：基础费5积分，加每分钟0.5积分，向上保留一位小数", models: {} },
   "model.audio.realtime.start": { basePoints: 0.1, perMinutePoints: 0.1, description: "实时听写，结束时长按分钟计费", models: {} },
   "model.image.generate": {
     basePoints: 1,
@@ -20,7 +22,8 @@ const DEFAULT_CREDIT_PRICING_RULES = {
       "qwen-image-3.0": { basePoints: 4, qualityMultipliers: { "1K": 1, "2K": 1, auto: 1 } },
     },
   },
-  "model.image.decompose": { perProviderCallPoints: 0.5, description: "图像提示词拆解，每次视觉模型调用计费", models: {} },
+  "model.image.decompose": { basePoints: 5, description: "图像提示词拆解，按图片高宽比分为 5 / 10 / 15 / 20 积分", models: {} },
+  "workflow.video.prompt.decompose": { basePoints: 20, description: "视频提示词拆解：30秒内20积分，超出每30秒加2积分，包含语音、视觉与文本合成", models: {} },
   "model.video.generate": {
     perSecondPoints: 5,
     qualityMultipliers: { "480P": 1, "720P": 2, "1080P": 3, auto: 2 },
@@ -74,7 +77,7 @@ function readPricingOverrides() {
 const pricingOverrides = readPricingOverrides();
 const requestedPricingVersion = String(process.env.YINGYAN_CREDIT_PRICING_VERSION || "").trim();
 const requestedPricingSource = String(process.env.YINGYAN_CREDIT_PRICING_SOURCE || "").trim();
-export const CREDIT_PRICING_VERSION = (requestedPricingVersion || "wan3-rate-card-2026-09-18").slice(0, 64);
+export const CREDIT_PRICING_VERSION = (requestedPricingVersion || "text1-audio5-rate-card-2026-09-19").slice(0, 64);
 export const CREDIT_PRICING_SOURCE = (requestedPricingSource || (Object.keys(pricingOverrides).length ? "deployment-config" : "product-rate-card")).slice(0, 120);
 export const CREDIT_PRICING_RULES = Object.freeze(Object.fromEntries(
   Object.entries(DEFAULT_CREDIT_PRICING_RULES).map(([action, rule]) => [action, sanitizeRule(rule, pricingOverrides[action])]),
@@ -118,6 +121,10 @@ function pointsResult(ruleKey, points, explanation) {
 }
 
 export function calculateCreditCost(action, details = {}) {
+  if (action === 'workflow.video.prompt.decompose') {
+    const price = videoDecompositionPrice(details.duration);
+    return pointsResult(action, price.points, price.explanation);
+  }
   const rule = ruleFor(action, details);
   if (!rule) return pointsResult(action, 0, "当前操作不计积分");
   if (action === "model.image.generate") {
@@ -127,8 +134,11 @@ export function calculateCreditCost(action, details = {}) {
     return pointsResult(action, rule.basePoints * multiplier * count, `${count} 张 · ${quality === "auto" ? "自动画质" : quality}`);
   }
   if (action === "model.image.decompose") {
-    const calls = Math.max(1, Math.min(24, Math.round(finite(details.providerCallCount || details.estimatedProviderCalls, 1))));
-    return pointsResult(action, rule.perProviderCallPoints * calls, `${calls} 次视觉模型调用`);
+    const width = Math.max(1, finite(details.width ?? details.imageWidth, 1));
+    const height = Math.max(1, finite(details.height ?? details.imageHeight, 1));
+    const ratio = height / width;
+    const points = ratio >= 10 ? 20 : ratio >= 6 ? 15 : ratio >= 3 ? 10 : 5;
+    return pointsResult(action, points, `图片高宽比 ${ratio.toFixed(2)}，对应 ${points} 积分档`);
   }
   if (action === "model.video.generate") {
     // Smart-duration requests use the provider's inferred length. Until the
@@ -145,7 +155,11 @@ export function calculateCreditCost(action, details = {}) {
       : `输出 ${outputSeconds} 秒`;
     return pointsResult(action, Math.ceil(rule.perSecondPoints * seconds * multiplier), `${durationExplanation} · ${quality === "auto" ? "720P" : quality} · 积分向上取整`);
   }
-  if (action === "model.audio.transcribe" || action === "model.audio.realtime.start") {
+  if (action === "model.audio.transcribe") {
+    const price = audioTranscriptionPrice(details, rule);
+    return pointsResult(action, price.points, price.explanation);
+  }
+  if (action === "model.audio.realtime.start") {
     const minutes = Math.max(0, finite(details.durationMs ?? details.sourceDurationMs, 0) / 60_000);
     return pointsResult(action, Math.max(rule.basePoints, minutes * rule.perMinutePoints), minutes ? `${minutes.toFixed(1)} 分钟音频` : "最低计费单位");
   }

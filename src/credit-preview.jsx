@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
+import { videoDecompositionPrice } from "../shared/video-decomposition-pricing.mjs";
+import { AUDIO_TRANSCRIPTION_RATE, audioTranscriptionPrice } from "../shared/audio-credit-pricing.mjs";
 import { apiRequest } from "./api.js";
 
 const DEFAULT_RULES = [
-  { ruleKey: "model.text.generate", basePoints: 0.1, models: {}, modelOverrides: {} },
-  { ruleKey: "model.audio.transcribe", basePoints: 0.1, perMinutePoints: 0.1, models: {}, modelOverrides: {} },
+  { ruleKey: "model.text.generate", basePoints: 1, models: {}, modelOverrides: {} },
+  { ruleKey: "model.audio.transcribe", ...AUDIO_TRANSCRIPTION_RATE, models: {}, modelOverrides: {} },
   { ruleKey: "model.audio.realtime.start", basePoints: 0.1, perMinutePoints: 0.1, models: {}, modelOverrides: {} },
   { ruleKey: "model.image.generate", basePoints: 1, qualityMultipliers: { "1K": 1, "2K": 2, auto: 1 }, models: {}, modelOverrides: { "qwen-image-3.0": { basePoints: 4, qualityMultipliers: { "1K": 1, "2K": 1, auto: 1 } } } },
-  { ruleKey: "model.image.decompose", perProviderCallPoints: 0.5, models: {}, modelOverrides: {} },
+  { ruleKey: "model.image.decompose", basePoints: 5, models: {}, modelOverrides: {} },
+  { ruleKey: "workflow.video.prompt.decompose", basePoints: 20, models: {}, modelOverrides: {} },
   { ruleKey: "model.video.generate", perSecondPoints: 5, qualityMultipliers: { "480P": 1, "720P": 2, "1080P": 3, auto: 2 }, models: {}, modelOverrides: { "wan3.0-video-prime": { perSecondPoints: 7.5 } } },
 ];
 
@@ -69,6 +72,7 @@ function ruleFor(pricing, action, details) {
 }
 
 export function estimateCreditCost(pricing, action, details = {}) {
+  if (action === 'workflow.video.prompt.decompose') return videoDecompositionPrice(details.duration);
   const rule = ruleFor(pricing, action, details);
   if (!rule) return { points: 0, explanation: "当前操作不计积分" };
   if (action === "model.image.generate") {
@@ -78,8 +82,11 @@ export function estimateCreditCost(pricing, action, details = {}) {
     return { points: rule.basePoints * multiplier * count, explanation: `${count} 张 · ${quality === "auto" ? "自动画质" : quality}` };
   }
   if (action === "model.image.decompose") {
-    const calls = Math.max(1, Math.min(24, Math.round(finite(details.providerCallCount || details.estimatedProviderCalls, 1))));
-    return { points: (rule.perProviderCallPoints || 0) * calls, explanation: `${calls} 次视觉模型调用` };
+    const width = Math.max(1, finite(details.width ?? details.imageWidth, 1));
+    const height = Math.max(1, finite(details.height ?? details.imageHeight, 1));
+    const ratio = height / width;
+    const points = ratio >= 10 ? 20 : ratio >= 6 ? 15 : ratio >= 3 ? 10 : 5;
+    return { points, explanation: `图片高宽比 ${ratio.toFixed(2)}，对应 ${points} 积分档` };
   }
   if (action === "model.video.generate") {
     const requestedSeconds = finite(details.duration, 5);
@@ -93,7 +100,8 @@ export function estimateCreditCost(pricing, action, details = {}) {
       : `输出 ${outputSeconds} 秒`;
     return { points: Math.ceil((rule.perSecondPoints || 0) * seconds * multiplier), explanation: `${durationExplanation} · ${quality === "auto" ? "720P" : quality} · 积分向上取整` };
   }
-  if (action === "model.audio.transcribe" || action === "model.audio.realtime.start") {
+  if (action === "model.audio.transcribe") return audioTranscriptionPrice(details, rule);
+  if (action === "model.audio.realtime.start") {
     const minutes = Math.max(0, finite(details.durationMs ?? details.sourceDurationMs, 0) / 60000);
     return { points: Math.max(rule.basePoints || 0, minutes * (rule.perMinutePoints || 0)), explanation: minutes ? `${minutes.toFixed(1)} 分钟音频` : "最低计费单位" };
   }

@@ -16,7 +16,35 @@
 - 记录分类使用 recordVisibility: workspace | internal，流程中间文本、分镜图片、ASR 等标为 internal，并保存 workflowType / parentRecordId。普通用户历史与资产列表在分页前隐藏 internal，admin 可查看并显示“流程内部”；分类不是内容保密边界，父流程按 ID 读取结果和媒体继续可用。最终用户成果保持 workspace；历史只根据明确关联补分类，不猜测、删除或重跑未知旧记录。已有记录的分类不能因续写被随意变更。
 - 两个身份共用单一工作台积分钱包。旧账号余额只在首次迁移时汇总一次，保留旧余额快照和流水，不重复赠送初始积分；新调用、退款和兑换使用共享余额，按实际操作者记录流水，跨账号按同一业务引用防重复扣费、同一工作台不能换账号重复兑同一个码。本次不改功能费率、历史账单或 1 元 = 10 积分约定。实现和迁移说明见 docs/workspace-access-and-credits.md。
 
-- 图像提示词拆解的“拆解方式”复用视频生成“生成参数”的 64px 双列选择卡与 `image-preset-menu` 菜单：左图标、中间当前值与说明、右箭头，仅允许一个菜单展开，点击外部或 Escape 关闭；不改分析类型、分析精度选项及调用逻辑。
+- 视频提示词拆解预览保留固定方形玻璃背景，前景video占满舞台100%宽高、inset为0，采用contain完整显示，取消旧88%/6%内缩；原生控制栏随舞台贴底，竖屏两侧及横屏上下的剩余区域显示模糊背景，不用cover裁切视频。
+
+- 图像提示词拆解选中历史生成记录时，左侧“分析图片”必须显示该记录归档的原图及真实文件信息，不保留上一张本地草稿、不显示空上传区；读取失败时显示明确的归档图占位。
+
+- 图像提示词拆解的历史详情底部只显示“重新创作”主按钮，不显示下方绿点和“鲸鱼AI”说明；新建拆解状态仍保留预计积分说明。
+
+- 视频提示词拆解上传后的“视频信息”使用两张等宽小卡片展示视频尺寸与视频时长；中间以 8px 留白分隔，不绘制突兀竖线。小卡片与图像拆解“图片信息”保持相同的浅灰描边、极浅底色、8px 圆角和微弱阴影。
+
+- 图像提示词拆解“图片信息”的两个信息栏目使用可辨识但轻量的浅灰描边、极浅底色和微弱阴影；不得只靠与页面接近的底色区分，也不使用厚重深色边框。
+
+- 图像提示词拆解上传后的“图片信息”只显示两个并排栏目：原始尺寸与文件格式；不显示宽高关系或分析片段。长图识别与实际分段处理仍在内部保留，不因精简展示而改变。
+
+- 视频提示词拆解（4）上传后的预览使用与图像拆解一致的固定1:1舞台，视频以88%范围完整居中contain，背景为原视频静态帧高斯模糊，不额外播放第二路视频；不同视频比例不改变舞台尺寸。下方保留文件信息、更换入口并展示“视频信息”（尺寸、时长）；图像拆解文件栏及图片信息标题移除常规/长图类型标签。此规则覆盖旧4:3黑底预览要求。
+
+- 图像提示词拆解上传后的预览只由 `.decompose-image-card` 绘制外轮廓；内部 `.decompose-media-stage` 不再叠加圆角、四周边框或内描边，舞台与文件信息之间仅保留一条浅色分隔线，卡片背景不得露出黑边。
+
+- 图像提示词拆解不显示“拆解方式”、分析类型或分析精度选择；新任务固定使用自动识别与精细拆解（`analysisType:auto`、`depth:precise`），长图按完整精细分段处理。历史记录仍如实展示当时保存的分析深度，不改写旧记录。
+
+- 图像提示词拆解左栏严格复用视频提示词拆解的“功能说明卡 + 单一输入面板 + 独立提交卡”结构与样式；桌面固定 430px，上传、重新上传、滚动面板和底部“开始拆解/重新创作”使用同一套共享类。图像特有的图片信息只作为单一输入面板内的分区，不再拆成多张独立白卡。
+
+- 视频提示词拆解（4）右侧识别进度不显示进度条下方耗时估算小字，保留“预计进度”与百分比；完整拆解成功前不展示关键帧和口播结果折叠区。左侧分析视频卡片按内容高度收缩，不拉伸填满栏高，窄屏不保留620/720px强制最小高度；保留16px内边距与溢出滚动。
+
+- 视频提示词拆解（4）左侧不常驻显示识别流程或空进度。用户明确开始后，在右侧显示共享三阶段识别链路与预计进度条（包含归档等待）；成功切到保存详情，历史回看不启动进度。保持真实阶段映射、90%后减速、未完成不满100%、失败停止，不改变同款流程位置。
+
+- 视频提示词拆解右侧顺序固定为原片结构、完整仿制提示词、大片段时间线；ASR_RESPONSE_HAVE_NO_WORDS 在新结果及历史页面展示为“未识别到可转写的人声语音，本次未提取到口播文案”，保留原始诊断数据，不将识别不到断言为视频绝无人声。
+
+- 视频提示词拆解成功保存后立即读取服务端详情并进入与历史回看完全相同的只读页面；重试保存成功亦如此。完成页不显示预计消耗、临时成本卡或编辑输入，只保留历史详情实际归档的内容与重新创作入口；缺失字段不从临时识别状态补造，不为回看重新调用模型。
+
+- 视频提示词拆解（4）的左侧上传卡片顶部显示 Video 图标加“分析视频”，复用 InputCardHeading，与图像拆解“分析图片”的字体、图标和间距保持一致。
 
 - 图像提示词拆解左栏顶部保留与视频提示词拆解相同的 `VideoWorkspaceHeading` 小功能说明卡，标题为“图像提示词拆解”；不恢复主内容区上方的页面级大标题、简介和使用指南。
 
@@ -53,7 +81,27 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 
 ## Durable product design decisions
 
+- 音频转文字结果正文使用280px限高阅读框，内容超高才显示展开全文/收起全文；短文本自然收缩，切换记录恢复收起。复制和导出始终使用完整原文，不截断存储数据。
+
+- 音频转文字移除页面级大标题，左上复用 VideoWorkspaceHeading intro 功能说明卡，右侧复用 video-workspace-result-header 与同一标题组件；两侧使用共享80px页眉高度、图标、字号和间距，保留参数切换、历史、识别与计费。
+
+- 文本模型调用基准费率为每次1积分，前端预计与后端计价保持一致，不按本次字数或Token浮动，不重算历史账单；本次不改变模型参数、音频费率和工作流整任务计费规则。
+
+- 音频/视频文件转文字统一每次基础费5积分，再加每分钟0.5积分，按真实时长线性计算后向上保留一位小数（不是最低5积分取最大值）；短音频、长音频及复杂环境同价。前端预计与后端结算共用公式，不重算历史账单，不改变独立实时录音费率。
+
+- 音频转文字底部复用 video-generation-submit/primary/caption：闪电加“开始生成”，下方绿点鲸鱼AI与预计积分单独居中一行；有效素材元数据就绪后展示服务端现行规则预计值，不在按钮内嵌积分、不显示服务商模型摘要。界面调整不改变收费或模型路由。
+
+- 音频转文字结果提供“导出文件”：TXT使用真实分段时间（若有），SRT只在存在有效起止时间时可用；没有时间的记录仍可导出纯文本，不推算或伪造字幕时间。
+
+- 爆款视频拆解空上传卡随内容收缩，不拉伸占满左栏；历史缺少缩略图时使用独立、静音、非播放的临时视频元素补帧并释放资源，不跳转可见播放器、不触发AI重新分析，切换记录后不应用旧补帧结果。
+
+- 爆款视频拆解进入默认空白上传页，历史加载只填充历史列表，不自动选择或恢复最近作品；显式运行中的分析在重复导航时保留。上传卡顶部复用 InputCardHeading 的 Video 图标与“分析视频”，历史数量槽固定3ch并水平垂直居中。
+
 - 音频转文字遇到 ASR_RESPONSE_HAVE_NO_WORDS 时以“识别完成”和正常完成图标展示，正文说明“未识别到可转写的人声语音，本次未提取到文字”，历史记录同步适用；不显示英文错误码或红色失败卡，不断言素材绝无人声。原始诊断与计费状态保留，其他真实错误仍显示失败。
+
+- 爆款视频拆解的视频信息复用 shot-source-facts 的双列浅描边小卡，仅展示原始尺寸与时长；底部为独立共享生成提交卡，Zap 加“开始拆解”，下方绿点鲸鱼AI及原规则预计积分。解析结果标题栏复用80px视频工具标题栏，历史入口称“历史生成记录”，历史与删除控件沿用共享视频样式。
+
+- 视频生成调用模式与音频转文字识别模式共用的下拉选项，右侧固定18px状态列，16px勾选居中，距选项右边缘至少16px；选中与未选中不改变文字列宽度，禁止勾选贴边。
 
 - 音频识别模式仅展示“智能语音识别”和“复杂环境音频”，默认智能；智能模式内部根据素材大小和时长及短模型限制选择 qwen3-asr-flash 或 qwen-audio-3.0-asr-flash-filetrans，替换为短素材时可切回短模型。上传入口按长模型上限接收，复杂环境不自动切换；元数据读取期间禁止提交。覆盖旧四模式入口约定。
 
@@ -61,7 +109,44 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 
 - 文本模型调用底部提交区严格复用视频生成的 video-generation-submit/primary/caption：闪电图标加“开始生成”，运行中为“正在生成”；去除右侧箭头，下方显示绿点鲸鱼AI，有可提交文字时展示原文本计费预计积分，保留流式请求及禁用逻辑。
 
+- 视频生成调用模式触发器采用56px紧凑高度：左侧无底座图标及模式名称，右侧辅助说明和下拉箭头，同一行两端对齐；420px及以下恢复名称/说明两行。默认极浅灰底，悬浮浅蓝底与描边且不位移；四种模式共用，不改变下拉内容及调用逻辑。
+
+- 数据工具的采集入口及左上说明卡统一命名“视频采集”，说明卡图标与导航 Download 一致；底部直接复用 video-generation-submit/primary，使用 Zap 闪电加“开始采集”，运行时为“正在采集”，移除右箭头，不显示绿点或积分辅助说明。
+
+- 图像生成高级参数隐藏目录同步/稳定模型/默认性价比标签行、size与n辅助小字及negative_prompt可选说明；生成控制不显示prompt_extend和watermark开关，保留底层默认值和历史回填。底部辅助说明左对齐。
+
+- 音频转文字的“识别模式”四项选择卡参考共享生成参数卡：桌面双列、64px 高、22px 无底座线性图标，图标/标题说明/固定状态位三列对齐，选中态不改变卡片尺寸。选择实时流式后仍保留四项模式切换入口，不改模型联动与识别逻辑。
+- 音频转文字的“高级参数”只显示识别模型选择；不展示识别上下文、识别语言、数字格式转换或“服务商适配”说明卡。此为界面精简，底层服务商模板、默认参数、请求兼容和历史数据结构保持不变。
+
+- 数据采集与爆款视频拆解左上角说明卡直接复用 VideoWorkspaceHeading 的 intro 组件和视频工具共享样式，图标、字体、颜色、80px最小高度、内边距与圆角完全一致，不维护功能专属近似标题卡。
+
+- 0 视频生成、2 视频内容替换、3 一键做同款的视频预览、灵感和历史生成记录统一使用 GlassVideo 静帧玻璃背景：冷灰底、当前视频低清模糊静帧、完整 contain 画幅。保持原尺寸、圆角、控件、ref 和同步播放逻辑；切换源不串用旧背景，跨域取帧失败回退冷灰底，不增加第二个播放器或持续逐帧计算。共享资产详情中的视频同样遵守此标准。
+
+- 数据采集的视频详情播放器沿用视频提示词拆解的静帧玻璃模糊背景，保留原播放器尺寸、完整画幅与播放控件；优先取当前视频帧，加载前用当前封面，切换记录不串用背景，不增加第二个视频播放器。
+
+- 数据采集链接输入使用单行文本框，下方为等宽居中的长条“粘贴”按钮，覆盖旧悬浮粘贴方案；识别结果保持字段对齐、12px辅助字与13px内容字，解析模式使用浅灰底轨分段控件，登录操作两列等宽，独立卡片结构保留。
+
+- 视频提示词拆解历史详情的“分析视频”卡片不显示“已保存记录 · 只读回看”说明块、用户日期状态及归档辅助文案，标题下直接展示预览；历史只读、错误反馈与重新创作行为不变。
+
+- 爆款视频拆解上传预览与视频提示词拆解共用视觉标准：正方形舞台、视频完整 contain 居中，背景取当前视频低清静帧并应用 24px 模糊、1.55 饱和度、1.08 亮度与 .62 透明度；切换素材不展示旧背景，取帧失败回退冷灰底，只保留一个播放视频，不改变分析流程。
+
+- 3（一键做同款）创建页第一步的视频上传卡左上角使用与 4“分析视频”完全一致的 InputCardHeading，图标为 Video，标题为“仿制视频”；上传前后保留标题，不增加副说明，不改变步骤或上传逻辑。
+
+- 图像提示词拆解按原图高宽比固定分档：高宽比小于 3 为 5 积分，3 至小于 6 为 10 积分，6 至小于 10 为 15 积分，10 及以上为 20 积分。图像与视频提示词拆解均只在完整模型结果成功后扣费；调用失败、取消、历史读取、保存或归档重试不扣费且不重复扣费。调用前可校验余额，但不得预扣。
+
+- 视频提示词拆解最新收费：30 秒内 20 积分，超出部分每 30 秒加 2 积分，不足一档向上取整，即 20 + ceil(max(秒数 - 30, 0) / 30) * 2。前端预计与后端整任务扣费共用公式，后端读取已归档时长，同任务 ASR/视觉/合成只收一次，保留账单 owner、操作者和规则版本，不重算历史账单；10 积分 = 1 元。
+
+- 2（视频内容替换）的紧凑时间轴沿用 0/1 的尺寸、字体、刻度和交互，智能状态在“视频时长”右侧显示“智能”，固定状态显示秒数；智能禁用轨道且不显示数值气泡，固定仅调节时显示“数字 秒”。本次仅统一展示，2 的智能仍跟随原片，不替换为 duration=-1，不改变时长限制和计费。
+
+- 1（数字人口播）的生成参数以 0（视频生成）为精确视觉标准，使用相同的比例/画质、智能/固定时长条及生成声音样式。智能时长使用 Wan 原生 duration=-1，不进行字数估时，分析和视频提示词不再指定固定秒数；历史保留模式，旧记录缺失标记时仍按固定时长处理，积分估算传递智能模式，不改费率。
+
+- 用户要求“参考”既有界面时，含义为字体、颜色、尺寸、间距、控件状态和动画完全一致，优先复用共享组件与样式，不做近似设计。3 的生成参数沿用 1 的参数卡与声音控件视觉，保留智能跟随时长和既定模型/收费。2 的声音开关统一为“生成声音”：开启提交 audio=true，关闭提交 audio=false 并要求无声，不再将开关用作保留原音轨提示。
+
+- 左侧资产库、素材库、角色库统一归入默认展开的“素材管理”栏目，复用工具组展开动画、箭头和选中样式；收起后子项不可聚焦，保留三个库各自的入口与功能。
+
 - 左侧导航的“文字工具 / 图像工具 / 视频工具 / 数据工具”子菜单使用约 200ms 的轻量高度、透明度和位移动画，箭头同步旋转；收起时子项不可获得焦点。动画不得破坏导航滚动位置或底部分隔线，并遵守系统“减少动态效果”设置。
+
+- 文字调用记录保持 owner 私有与他人记录不可续写；管理员查看他人文字记录时仍为只读，但允许使用独立的 `viewerCanDelete` 权限显式确认删除。前端不得把“不可续写”误当成“不可删除”，删除继续级联清理 conversations 对应的 messages 与 model_runs，并保留操作审计。
 
 - 所有采用“左侧输入 / 右侧结果”的功能工作台，以视频生成为栏宽基准：桌面端左侧固定 430px，右侧占满剩余宽度，栏间距 14px，980px 及以下切换为单列。文字、音频、图像、视频模型工具，提示词拆解，数据采集，爆款拆解，数字人口播、内容替换与一键做同款统一复用 `--tool-input-column-width` 和 `--tool-workspace-gap`；全局导航、设置页导航、资产库与纯列表页不强行套用该栏宽。
 
@@ -417,7 +502,7 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 - Image Decomposition reuses the Video Prompt Decomposition result-header pattern: the right heading card aligns with the left intro card, followed by a fixed-width `历史生成记录` control and a confirmed `删除记录` action. Persist each completed owner-scoped result and its local source preview in SQLite/local media storage; history review never recalls the model, and the empty state directs employees to upload a picture or open saved history.
 - This rule applies to every Codex conversation, task, agent, and worktree developing this repository, including parallel sessions: after completing and proportionately verifying one feature, automatically create a focused Git commit before starting another feature or handing off. Keep unrelated or unfinished work out of that commit, never wait to bundle several finished features into one broad checkpoint, and do not require the user to remind each conversation separately.
 - Failed video task details and digital-human full record pages expose explicit, confirmed deletion. Deleting a failed video run removes that run and its archived inputs; deleting a digital-human record removes only the workflow record and its archived person image. Preserve linked model runs, generated assets, and append-only audit history unless the employee separately deletes those outputs.
-- Add `音频转文字` as an independent tool directly below `文本模型调用` under Text Tools. It uses the same fixed two-stage shell: Basic contains transcription mode and direct audio/video upload, Advanced contains the active provider's grouped ASR model catalog and provider-specific parameters, and the right workspace contains persisted transcript results and horizontal run history.
+- Add `音频转文字` as an independent tool directly below `文本模型调用` under Text Tools. It uses the same fixed two-stage shell: Basic contains transcription mode and direct audio/video upload, Advanced visibly contains only the active provider's grouped ASR model catalog while provider-specific defaults remain internal, and the right workspace contains persisted transcript results and horizontal run history.
 - Treat every model capability as a shared tool contract plus a provider adapter. Common UI owns stable concepts such as source media, history, status, result, and local persistence; each provider template owns endpoint selection, model groups, accepted media, parameter schema, request-field mapping, defaults, and unsupported-field omission. Adding or switching providers must not overwrite reusable settings, archived inputs, or historical runs.
 - For Bailian audio transcription, group the curated Qwen catalog by Recommended, File Transcription, Realtime Streaming, and Compatibility rather than exposing one unbounded model list. Only forward fields explicitly declared by the active provider template. Realtime ASR models use a separate session protocol and must never be submitted to the normal file-transcription endpoint; keep that category visible but clearly unavailable for file submission until its dedicated realtime adapter is implemented.
 - Follow the official Bailian Qwen-ASR transport instead of assuming the generic OpenAI audio endpoint: `qwen3-asr-flash` uses the workspace `/compatible-mode/v1/chat/completions` endpoint with `input_audio` and `asr_options`, while Filetrans models use asynchronous submit/poll APIs and realtime/streaming models use session protocols. The generic provider adapter may use `/audio/transcriptions`, but Bailian must never inherit that endpoint or its unrelated `response_format`/`temperature` fields.

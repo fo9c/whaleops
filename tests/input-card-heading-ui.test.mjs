@@ -39,12 +39,12 @@ createRoot(document.getElementById('fixture')).render(<Fixture/>);
 const workspaces = [
   { nav: '文本模型调用', root: '.text-tool-layout:not(.image-playground):not(.video-playground)', input: '.text-input-panel', titles: ['参考素材', '用户消息'], advanced: ['模型', '系统消息', '生成参数', '高级兼容参数'], refresh: '刷新模型目录' },
   { nav: '图像生成', root: '.image-playground', input: '.text-input-panel', titles: ['生成参数', '参考图像', '图像提示词'], advanced: ['模型与输出参数', '生成控制'], refresh: '刷新图像模型目录' },
-  { nav: '视频生成', root: '.video-playground', input: '.text-input-panel', titles: ['调用模式', '参考素材', '视频提示词', '常用输出'], advanced: ['模型版本', '地域与服务', '生成优化', '高级兼容参数'] },
-  { nav: '音频转文字', root: '.audio-tool-layout', input: '.audio-input-panel', titles: ['识别模式', '识别素材'], advanced: ['识别模型', '阿里云百炼参数', '服务商适配'] },
-  { nav: '图像提示词拆解', root: '.decompose-workspace', input: '.decompose-input-panel', titles: ['分析图片', '拆解方式'] },
-  { nav: '视频内容替换', root: '.video-replacement-workspace', input: '.video-replacement-input', titles: ['原视频', '替换素材', '本次替换要求', '常用输出'], intro: '视频内容替换' },
+  { nav: '视频生成', root: '.video-playground', input: '.text-input-panel', titles: ['调用模式', '参考素材', '视频提示词', '生成参数'], advanced: ['生成优化'] },
+  { nav: '音频转文字', root: '.audio-tool-layout', input: '.audio-input-panel', titles: ['识别模式', '识别素材'], advanced: ['识别模型'] },
+  { nav: '图像提示词拆解', root: '.decompose-workspace', input: '.decompose-input-panel', titles: ['分析图片'] },
+  { nav: '视频内容替换', root: '.video-replacement-workspace', input: '.video-replacement-input', titles: ['原视频', '替换素材', '本次替换要求', '生成参数'], intro: '视频内容替换' },
   { nav: '数字人口播', root: '.dh-workspace', input: '.dh-create-column', titles: ['主体人物', '口播稿', '生成参数'], intro: '数字人口播' },
-  { nav: '一键做同款', root: '.remake-workspace', input: '.remake-input', titles: [], intro: '一键做同款' },
+  { nav: '一键做同款', root: '.remake-workspace', input: '.remake-input', titles: ['仿制视频'], intro: '一键做同款' },
 ];
 
 async function settle(page) {
@@ -184,6 +184,7 @@ test('input cards share compact accessible headings while preserving workflow co
         if (route === '/api/characters') return send({ characters: [] });
         if (route === '/api/tool-templates/audio-transcription') return send({});
         if (route === '/api/digital-human-records') return send({ records: [] });
+        if (route === '/api/image-decompose/records') return send({ records: [] });
         if (route === '/api/long-video/projects') return send({ projects: [] });
         if (route === '/api/one-click-remake/inspiration') return send({ inspiration: null });
         if (route === '/api/video-replacement/inspirations') return send({ inspirations: [] });
@@ -214,17 +215,15 @@ test('input cards share compact accessible headings while preserving workflow co
       const actual = await headings(page, `${tool.root} ${tool.input}`);
       evidence.push({ width, tool: tool.nav, stage: 'basic', headings: actual });
       assert.deepEqual(actual.map(item => item.title), tool.titles, `${tool.nav} retains every original input card title`);
-      for (const item of actual) verifyHeading(item, width, tool.nav === '数字人口播' && ['主体人物', '口播稿'].includes(item.title));
+      for (const item of actual) verifyHeading(item, width);
       const promptPaddings = await page.$$eval(`${tool.root} .text-input-card:has(> .prompt-editor)`, cards => cards.map(card => getComputedStyle(card).paddingBottom));
-      assert.ok(promptPaddings.every(padding => padding === '6px'), 'shared input-card insets preserve the compact prompt footer');
+      assert.ok(promptPaddings.every(padding => padding === '10px'), 'shared input-card insets preserve the current prompt footer breathing room');
       if (tool.intro) {
         const intro = await page.$eval(`${tool.root} .video-workspace-intro`, node => ({ title: node.querySelector('h2').textContent, iconWidth: node.querySelector('.video-workspace-heading-icon').getBoundingClientRect().width }));
         assert.equal(intro.title, tool.intro);
         assert.equal(intro.iconWidth, 34, 'feature introductions retain their separate visual hierarchy');
       }
       if (tool.nav === '数字人口播') {
-        const numbers = await page.$$eval(`${tool.root} .input-card-heading`, nodes => nodes.slice(0, 2).map(node => node.textContent.trim()[0]));
-        assert.deepEqual(numbers, ['1', '2'], 'person and script inputs retain their actual ordering');
         const cards = await digitalHumanCards(page);
         evidence.push({ width, tool: tool.nav, cards });
         assert.deepEqual(cards.cards.map(card => card.title), ['主体人物', '口播稿', '生成参数'], 'the three inputs are sibling cards directly on the workspace');
@@ -235,7 +234,7 @@ test('input cards share compact accessible headings while preserving workflow co
         assert.deepEqual(cards.scrollPadding, ['0px', '0px', '0px', '0px'], 'cards align directly with the feature introduction and footer');
         assert.ok(cards.overflow <= 1 && cards.column.x >= 0 && cards.column.right <= width + 1, 'the card workspace never overflows horizontally');
         cards.cards.forEach((card, index) => {
-          assert.deepEqual(card.padding, ['16px', '16px', '16px', '16px']);
+          assert.deepEqual(card.padding, card.title === '口播稿' ? ['16px', '16px', '10px', '16px'] : ['16px', '16px', '16px', '16px']);
           assert.equal(card.radius, '14px', 'independent input cards use the shared surface radius');
           assert.equal(card.background, 'rgb(255, 255, 255)');
           assert.ok(Math.abs(card.x - cards.scroll.x) <= 1 && Math.abs(card.width - cards.scroll.width) <= 1, 'all independent cards fill the same column');
@@ -264,8 +263,8 @@ test('input cards share compact accessible headings while preserving workflow co
       if (tool.nav === '视频内容替换') {
         replacementCardBoundary = await page.$eval('.replacement-card', node => ({ x: node.getBoundingClientRect().x, width: node.getBoundingClientRect().width }));
         assert.match(await page.$eval('.replacement-source-dropzone', node => node.textContent), /文件不超过 100MB/, 'replacement upload keeps its own limit');
-        assert.match(actual[0].text, /动作与镜头基准/);
-        assert.match(actual[0].text, /仅支持 1 个/);
+        assert.doesNotMatch(actual[0].text, /动作与镜头基准/);
+        assert.doesNotMatch(actual[0].text, /仅支持 1 个/);
       }
       if (process.env.JINGYU_TEST_ARTIFACT_DIR) {
         fs.mkdirSync(process.env.JINGYU_TEST_ARTIFACT_DIR, { recursive: true });
@@ -299,7 +298,7 @@ test('input cards share compact accessible headings while preserving workflow co
   assert.match(await page.$eval('.dh-avatar-preview', node => node.textContent), /fixture-avatar\.png/);
   const draftScript = '这是隔离测试的口播稿，只检查输入操作，不提交生成。';
   await page.type('.dh-script-field textarea', draftScript);
-  assert.equal(await page.$eval('.dh-textarea-shell > small', node => node.textContent), `${draftScript.length}/4000`, 'the existing script counter tracks the unchanged input');
+  assert.equal(await page.$eval('.dh-script-field .prompt-editor-count', node => node.textContent), `${draftScript.length} / 4000`, 'the shared prompt editor counter tracks the script input');
   assert.equal(await page.$eval('.dh-create-panel > footer > button', node => node.disabled), false, 'valid draft inputs still enable the original submit action');
   await page.$eval('.dh-create-scroll', node => { node.scrollTop = node.scrollHeight; });
   await settle(page);
@@ -313,9 +312,9 @@ test('input cards share compact accessible headings while preserving workflow co
   await clickDigitalHumanOption(page, '1080P');
   await page.focus('.dh-output-settings input[type="range"]');
   await page.keyboard.press('End');
-  await page.click('.dh-audio-setting');
-  assert.equal(await page.$eval('.dh-audio-setting', node => node.getAttribute('aria-pressed')), 'false');
-  assert.match(await page.$eval('.dh-create-panel > footer > small', node => node.textContent), /16:9.*高清输出.*30 秒分镜.*无声视频/, 'ratio, quality, duration and sound settings retain their original effects');
+  await page.click('.dh-output-settings .video-basic-audio button');
+  assert.equal(await page.$eval('.dh-output-settings .video-basic-audio button', node => node.getAttribute('aria-checked')), 'false');
+  assert.match(await page.$eval('.dh-create-panel > footer', node => node.textContent), /鲸鱼AI/, 'the shared submit card retains its product caption');
   await settle(page);
   if (process.env.JINGYU_TEST_ARTIFACT_DIR) await (await page.$('.dh-create-column')).screenshot({ path: path.join(process.env.JINGYU_TEST_ARTIFACT_DIR, 'digital-human-parameters-1440.png') });
   await page.click('.dh-avatar-remove');

@@ -52,7 +52,7 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-credit-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
   process.env.YINGYAN_ADMIN_PASSWORD = "credit-admin-password";
-  const { handleApi, closeApiResources } = await import(`../server/app.mjs?credit-test=${Date.now()}`);
+  const { handleApi, closeApiResources, recordModelCallStart, recordSuccessfulWorkflowCharge } = await import(`../server/app.mjs?credit-test=${Date.now()}`);
   const api = http.createServer(handleApi);
   const port = await listen(api);
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -145,21 +145,46 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
   const expired = await request(baseUrl, "/api/admin/activation-codes", admin.headers, { method: "POST", body: { amount: 1, expiresAt: "2000-01-01T00:00:00.000Z", password: "fo9c@ai" } });
   assert.equal(expired.response.status, 400);
 
-  const { consumeCredits } = await import("../server/store.mjs");
+  const { consumeCredits, getAppUser, getCreditAccount } = await import("../server/store.mjs");
   assert.throws(() => consumeCredits(member.user.id, 10_000), (error) => error.statusCode === 402 && error.creditBalance === 112.5 && error.creditRequired === 10_000);
   const ledger = await request(baseUrl, "/api/credits/ledger?limit=20", member.headers);
   assert.equal(ledger.response.status, 200);
   assert.ok(ledger.payload.ledger.some((entry) => entry.description === "兑换激活码" && entry.delta === 12.5));
+
+  const { createShotHistoryStore } = await import('../server/shot-history-store.mjs');
+  const history = createShotHistoryStore({ dataDirectory });
+  fs.writeFileSync(path.join(dataDirectory, 'shot-timeline-inputs', 'pricing-test.mp4'), 'test-only');
+  await history.archiveSource({ id: '11111111-1111-4111-8111-111111111111', ownerUserId: member.user.id, source: { name: 'pricing-test.mp4', duration: 60, width: 640, height: 480 }, media: { localFile: 'pricing-test.mp4', mimeType: 'video/mp4', byteSize: 9 } });
+  const videoPromptContext = { session: { user: getAppUser(member.user.id) }, remakeProjectId: "", videoPromptRecordId: "11111111-1111-4111-8111-111111111111" };
+  const beforeVideoPrompt = getCreditAccount(member.user.id).balance;
+  recordModelCallStart(videoPromptContext, "model.audio.transcribe", "video-prompt-asr", "test", {});
+  recordModelCallStart(videoPromptContext, "model.text.generate", "video-prompt-vision", "test", {});
+  recordModelCallStart(videoPromptContext, "model.text.generate", "video-prompt-synthesis", "test", {});
+  assert.equal(beforeVideoPrompt - getCreditAccount(member.user.id).balance, 0);
+  recordSuccessfulWorkflowCharge(videoPromptContext, "workflow.video.prompt.decompose", "video-prompt-decompose:11111111-1111-4111-8111-111111111111", "test", { duration: 60 });
+  assert.equal(beforeVideoPrompt - getCreditAccount(member.user.id).balance, 22);
+  const videoPromptCharges = (await request(baseUrl, "/api/credits/ledger?limit=20", member.headers)).payload.ledger
+    .filter((entry) => entry.referenceId === "video-prompt-decompose:11111111-1111-4111-8111-111111111111");
+  assert.equal(videoPromptCharges.length, 1);
+  assert.equal(videoPromptCharges[0].delta, -22);
 });
 
 test("模型计价按数量、画质和时长换算为微积分", async () => {
   const { calculateCreditCost } = await import("../server/credit-pricing.mjs");
+  for (const model of ["qwen3.8-flash", "qwen3.5-omni-flash", "other-model"]) {
+    assert.equal(calculateCreditCost("model.text.generate", { model }).points, 1);
+    assert.equal(calculateCreditCost("model.text.generate", { model, usage: { total_tokens: 10000 } }).points, 1);
+  }
   assert.equal(calculateCreditCost("model.image.generate", { n: 2, size: "2048x2048" }).points, 4);
   assert.match(calculateCreditCost("model.image.generate", { n: 1, size: "1024x1024" }).explanation, /1K/);
-  assert.equal(calculateCreditCost("model.image.decompose", { estimatedProviderCalls: 4 }).points, 2);
   assert.equal(calculateCreditCost("model.image.generate", { model: "qwen-image-3.0", n: 1, size: "2048x2048" }).points, 4);
   assert.equal(calculateCreditCost("model.image.generate", { model: "qwen-image-3.0", n: 2, size: "1024x1024" }).points, 8);
   assert.equal(calculateCreditCost("model.image.generate", { model: "qwen-image-3.0", n: 1, size: "" }).points, 4);
+  assert.equal(calculateCreditCost("model.image.decompose", { width: 1000, height: 2999 }).points, 5);
+  assert.equal(calculateCreditCost("model.image.decompose", { width: 1000, height: 3000 }).points, 10);
+  assert.equal(calculateCreditCost("model.image.decompose", { width: 1000, height: 6000 }).points, 15);
+  assert.equal(calculateCreditCost("model.image.decompose", { width: 1000, height: 10000 }).points, 20);
+  assert.equal(calculateCreditCost("workflow.video.prompt.decompose", { duration: 30 }).points, 20);
   assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 10, resolution: "480P" }).points, 50);
   assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 10, resolution: "720P" }).points, 100);
   assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 10, resolution: "1080P" }).points, 150);
@@ -168,7 +193,7 @@ test("模型计价按数量、画质和时长换算为微积分", async () => {
   assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 5, references: [{ type: "reference_video", durationSeconds: 2.5 }], resolution: "1080P" }).points, 113);
   assert.equal(calculateCreditCost("model.video.generate", { model: "wan3.0-video", duration: 13, inputVideoDuration: 13.43333, resolution: "720P" }).points, 265);
   assert.equal(calculateCreditCost("model.video.generate", { duration: -1, smartDuration: true, resolution: "720P" }).points, 50);
-  assert.equal(calculateCreditCost("model.audio.transcribe", { durationMs: 90_000 }).points, 0.15);
+  assert.equal(calculateCreditCost("model.audio.transcribe", { durationMs: 90_000 }).points, 5.8);
 });
 
 test("服务端可通过环境配置覆盖模型计价并保留基础倍率", async () => {

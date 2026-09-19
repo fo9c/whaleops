@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
+import { InputCardHeading } from "./InputCardHeading.jsx";
 import {
   AlertCircle,
   AudioLines,
@@ -38,6 +40,8 @@ import {
   UserRound,
   Workflow,
   X,
+  Zap,
+  Video,
 } from "lucide-react";
 import {
   apiRequest,
@@ -518,6 +522,20 @@ function VideoResultActions({ result, onDownload, downloading, onDelete, deletin
 }
 
 function VideoResult({ result }) {
+  const source = result.localAsset?.localUrl || "";
+  const [backdrop, setBackdrop] = useState(null);
+  const backdropUrl = backdrop?.source === source ? backdrop.image : result.coverUrl;
+  const captureBackdrop = (event) => {
+    const video = event.currentTarget;
+    if (!video.videoWidth || !video.videoHeight) return;
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = 240;
+      canvas.height = Math.max(1, Math.round(240 * video.videoHeight / video.videoWidth));
+      canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+      setBackdrop({ source, image: canvas.toDataURL("image/jpeg", .6) });
+    } catch { /* Keep the cover or neutral glass background for restricted media. */ }
+  };
   const hasVideo = Boolean(result.localAsset?.localUrl);
   const downloadable = Boolean(result.downloadAsset?.localUrl);
   const downloadWidth = Number(result.downloadAsset?.quality?.width || result.width || 0);
@@ -536,8 +554,9 @@ function VideoResult({ result }) {
   ];
   return <div className="data-video-result">
     <div className="data-media-stage">
+      {backdropUrl && <img className="data-media-backdrop" src={backdropUrl} alt="" aria-hidden="true"/>}
       {hasVideo
-        ? <video src={result.localAsset.localUrl} poster={result.coverUrl || undefined} controls preload="metadata" />
+        ? <video src={source} poster={result.coverUrl || undefined} controls preload="auto" onLoadedData={captureBackdrop} />
         : result.coverUrl
           ? <img src={result.coverUrl} alt={result.title ? `${result.title}封面` : "视频封面"} />
           : <div className="data-media-unavailable"><FileVideo2 /><b>已读取作品信息</b><small>平台未提供可在本机播放的媒体文件</small></div>}
@@ -879,7 +898,7 @@ async function scanLocalVideo(video, durationSeconds, onProgress) {
   return frames;
 }
 
-async function captureMissingSegmentFrames(video, sections) {
+async function captureMissingSegmentFrames(video, sections, isCurrent = () => true) {
   const source = Array.isArray(sections) ? sections : [];
   const missing = source.filter((section) => !section?.thumbnail);
   if (!video || !missing.length) return source;
@@ -896,6 +915,7 @@ async function captureMissingSegmentFrames(video, sections) {
   video.pause();
   try {
     for (const section of missing) {
+      if (!isCurrent()) break;
       const start = Math.max(0, Number(section.start) || 0);
       const end = Math.max(start, Number(section.end) || start);
       const evidenceTime = Number.isFinite(Number(section.evidenceFrameTime))
@@ -1580,12 +1600,27 @@ function breakdownErrorMessage(error, fallback = "拆解失败，请稍后重试
   return message || fallback;
 }
 
-function VideoBreakdown({ notify, currentUser }) {
+function VideoBreakdown({ notify, currentUser, entryVersion }) {
   const ownerKey = String(currentUser?.id || "unbound");
   const BREAKDOWN_RECORDS_STORAGE_KEY = scopedBreakdownKey("yingyan.video-breakdown.records", currentUser?.id);
   const mediaKey = (stableKey) => scopedBreakdownMediaKey(stableKey, currentUser?.id);
   const [file, setFile] = useState(null);
   const [source, setSource] = useState("");
+  const [sourceBackdrop, setSourceBackdrop] = useState(null);
+  const captureSourceBackdrop = (event) => {
+    const video = event.currentTarget;
+    if (!video.videoWidth || !video.videoHeight) return;
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = 240;
+      canvas.height = Math.max(1, Math.round(240 * video.videoHeight / video.videoWidth));
+      canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+      setSourceBackdrop({ source, image: canvas.toDataURL("image/jpeg", .6) });
+    } catch {
+      // Restricted media keeps the neutral glass background.
+      setSourceBackdrop(null);
+    }
+  };
   const [facts, setFacts] = useState(null);
   const [segments, setSegments] = useState([]);
   const [transcript, setTranscript] = useState("");
@@ -1759,11 +1794,33 @@ function VideoBreakdown({ notify, currentUser }) {
       return !segment.thumbnail && frame ? { ...segment, ...frame } : segment;
     });
     if (nextSegments.some((segment) => !segment.thumbnail)) {
+      const decoder = document.createElement("video");
+      decoder.muted = true;
+      decoder.preload = "auto";
+      decoder.playsInline = true;
       try {
-        nextSegments = await captureMissingSegmentFrames(video, nextSegments);
+        await new Promise((resolve, reject) => {
+          const timeout = window.setTimeout(() => finish(new Error("视频缩略图加载超时")), 8000);
+          const finish = (error) => {
+            window.clearTimeout(timeout);
+            decoder.onloadeddata = null;
+            decoder.onerror = null;
+            error ? reject(error) : resolve();
+          };
+          decoder.onloadeddata = () => finish();
+          decoder.onerror = () => finish(new Error("视频缩略图解码失败"));
+          decoder.src = video.currentSrc || video.src;
+          decoder.load();
+        });
+        nextSegments = await captureMissingSegmentFrames(decoder, nextSegments,
+          () => analysisToken === analysisTokenRef.current && stableKey === fileKeyRef.current);
       } catch {
         // The archived source remains usable even if this browser cannot
         // decode a particular frame. Keep the honest missing-frame state.
+      } finally {
+        decoder.pause();
+        decoder.removeAttribute("src");
+        decoder.load();
       }
     }
     if (nextSegments.some((segment, index) => segment.thumbnail !== currentSegments[index]?.thumbnail)) {
@@ -1866,6 +1923,29 @@ function VideoBreakdown({ notify, currentUser }) {
     });
   }, []);
 
+  useEffect(() => {
+    // Keep an explicitly running analysis alive when navigation is repeated.
+    if (scanning || ["scanning", "queued", "transcribing", "analyzing"].includes(analysisStage)) return;
+    analysisTokenRef.current += 1;
+    restoreTokenRef.current += 1;
+    scanTokenRef.current += 1;
+    if (sourceRef.current) URL.revokeObjectURL(sourceRef.current);
+    sourceRef.current = "";
+    fileRef.current = null;
+    fileKeyRef.current = "";
+    metadataKeyRef.current = "";
+    factsRef.current = null;
+    segmentsRef.current = [];
+    transcriptRef.current = "";
+    transcriptSegmentsRef.current = [];
+    transcriptSourceRef.current = "none";
+    visualFramesRef.current = [];
+    setFile(null); setSource(""); setSourceBackdrop(null); setFacts(null);
+    setSegments([]); setTranscript(""); setTranscriptSegments([]); setTranscriptSource("none");
+    setSelectedHistoryId(null); setAsrRun(null); setAnalysisStage("idle"); setAnalysisError("");
+    setSourceRecoveryState("idle"); setScanProgress(0); setHighlightedSegmentId("");
+  }, [entryVersion]);
+
   // Load durable records after auth bootstrap. Older prototypes wrote these
   // collections to localStorage, so migrate any records that are not present
   // on the server and keep a local fallback when the API is unavailable.
@@ -1949,35 +2029,6 @@ function VideoBreakdown({ notify, currentUser }) {
           .slice(0, 100);
         historyRef.current = mergedRecords;
         setHistory(mergedRecords);
-        if (!fileRef.current && mergedRecords[0]) {
-          const latest = mergedRecords[0];
-          analysisTokenRef.current += 1;
-          setAsrRun(null);
-          const latestFacts = latest.facts || null;
-          const latestSegments = latest.segments || [];
-          const latestTranscript = latest.transcript || "";
-          const latestTimeline = normalizeTranscriptSegments(
-            latest.transcriptSegments || latest.facts?.transcriptSegments || [],
-            latest.facts?.duration,
-          );
-          const latestTranscriptSource = latest.facts?.transcriptSource || (latest.transcript ? "unknown" : "none");
-          factsRef.current = latestFacts;
-          segmentsRef.current = latestSegments;
-          transcriptRef.current = latestTranscript;
-          transcriptSegmentsRef.current = latestTimeline;
-          transcriptSourceRef.current = latestTranscriptSource;
-          setFacts(latestFacts);
-          setSegments(latestSegments);
-          setTranscript(latestTranscript);
-          setTranscriptSegments(latestTimeline);
-          setTranscriptSource(latestTranscriptSource);
-          setSelectedHistoryId(latest.id);
-          setAnalysisStage(breakdownRecordStage(latest));
-          metadataKeyRef.current = latest.stableKey || "";
-          const restoreAnalysisToken = analysisTokenRef.current;
-          void restorePendingAsr(latest, restoreAnalysisToken);
-          if (!BREAKDOWN_PENDING_STAGES.has(breakdownRecordStage(latest)) || !latest.asrRunId) void restoreCachedVideo(latest);
-        }
         writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, mergeBreakdownThumbnails(mergedRecords, localRecords));
         setPersistenceState(migrationRateLimited ? "degraded" : "server");
       } catch {
@@ -1987,35 +2038,6 @@ function VideoBreakdown({ notify, currentUser }) {
         // not the authoritative path when the backend is available.
         historyRef.current = localRecords;
         setHistory(localRecords);
-        if (!fileRef.current && localRecords[0]) {
-          const latest = localRecords[0];
-          analysisTokenRef.current += 1;
-          setAsrRun(null);
-          const latestFacts = latest.facts || null;
-          const latestSegments = latest.segments || [];
-          const latestTranscript = latest.transcript || "";
-          const latestTimeline = normalizeTranscriptSegments(
-            latest.transcriptSegments || latest.facts?.transcriptSegments || [],
-            latest.facts?.duration,
-          );
-          const latestTranscriptSource = latest.facts?.transcriptSource || (latest.transcript ? "unknown" : "none");
-          factsRef.current = latestFacts;
-          segmentsRef.current = latestSegments;
-          transcriptRef.current = latestTranscript;
-          transcriptSegmentsRef.current = latestTimeline;
-          transcriptSourceRef.current = latestTranscriptSource;
-          setFacts(latestFacts);
-          setSegments(latestSegments);
-          setTranscript(latestTranscript);
-          setTranscriptSegments(latestTimeline);
-          setTranscriptSource(latestTranscriptSource);
-          setSelectedHistoryId(latest.id);
-          setAnalysisStage(breakdownRecordStage(latest));
-          metadataKeyRef.current = latest.stableKey || "";
-          const restoreAnalysisToken = analysisTokenRef.current;
-          void restorePendingAsr(latest, restoreAnalysisToken);
-          if (!BREAKDOWN_PENDING_STAGES.has(breakdownRecordStage(latest)) || !latest.asrRunId) void restoreCachedVideo(latest);
-        }
       }
     })();
     return () => { active = false; };
@@ -2809,14 +2831,14 @@ function VideoBreakdown({ notify, currentUser }) {
   const semanticTimelineReady = segments.length > 0
     && segments.every((segment) => String(segment?.boundarySource || "").startsWith("asr+semantic"));
 
-  return <section className="video-breakdown-workspace">
+  return <section className="video-breakdown-workspace video-business-workspace">
     <aside className="video-breakdown-input">
-      <header className="breakdown-intro-card">
-        <div><span><Scissors/></span><div><h2>爆款视频拆解</h2><p>上传视频，深度识别文案与剧情结构</p></div></div>
-      </header>
-      <section className="breakdown-card">
+      <VideoWorkspaceHeading as="header" intro icon={Scissors} title="爆款视频拆解" description="上传视频，深度识别文案与剧情结构"/>
+      <section className={`breakdown-card${!file && !selectedHistoryId ? " breakdown-card-empty" : ""}`}>
+        <InputCardHeading icon={Video} title="分析视频"/>
         {file && source ? <div className={`breakdown-upload-preview ${dragging ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
-          <video ref={videoRef} className="breakdown-source-video" src={source} controls preload="metadata" onLoadedMetadata={() => { void readMetadata(); }}/>
+          {sourceBackdrop?.source === source && <img className="breakdown-source-backdrop" src={sourceBackdrop.image} alt="" aria-hidden="true"/>}
+          <video ref={videoRef} className="breakdown-source-video" src={source} controls disablePictureInPicture preload="auto" onLoadedData={captureSourceBackdrop} onLoadedMetadata={() => { void readMetadata(); }}/>
         </div> : <button type="button" disabled={analysisBusy || sourceRecoveryState === "restoring"} className={`breakdown-dropzone ${dragging ? "dragging" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}>
           {sourceRecoveryState === "restoring" ? <><LoaderCircle className="data-spinner"/><b>正在恢复原视频</b><small>依次检查当前缓存、旧版缓存和已归档源文件</small></>
             : selectedHistoryId && segments.length ? <><History/><b>{sourceRecoveryState === "missing" ? "拆解结果已恢复，原视频未能找回" : "已恢复历史拆解记录"}</b><small>{sourceRecoveryState === "missing" ? "可重新上传同一原视频继续使用" : "正在检查原视频归档 · 也可重新上传"}</small></>
@@ -2824,20 +2846,23 @@ function VideoBreakdown({ notify, currentUser }) {
         </button>}
         <input ref={inputRef} className="sr-only" type="file" accept="video/*" onChange={(event) => { chooseFile(event.target.files?.[0]); event.target.value = ""; }}/>
         {file && source && <button type="button" className="breakdown-reupload" disabled={analysisBusy} onClick={() => inputRef.current?.click()}><RefreshCw/>重新上传</button>}
-        {facts && <dl className="breakdown-facts"><div><dt>时长</dt><dd>{breakdownClock(facts.duration)}</dd></div><div><dt>原始尺寸</dt><dd>{facts.width} × {facts.height}</dd></div><div><dt>关键帧</dt><dd>{scanning ? `${scanProgress}%` : segments.length ? `${segments.filter((item) => item.thumbnail).length} 张` : "待解析"}</dd></div></dl>}
-        <button type="button" className="data-ai-breakdown-button" disabled={!file || !facts || analysisBusy} onClick={startAiBreakdown}>{analysisBusy && !scanning ? <LoaderCircle className="data-spinner"/> : <Sparkles/>}<span className="submit-credit-label"><b>{scanning ? `正在提取关键帧 ${scanProgress}%` : analysisButtonLabel}</b>{provider?.hasApiKey && <CreditCostGroup items={[{ action: "model.audio.transcribe", details: { model: estimatedAsrModel.id, durationMs: facts ? facts.duration * 1000 : 0 } }, { action: "model.text.generate", details: { model: TASK_MODELS.visionQuality } }, { action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }]}/>}</span></button>
+        {facts && <section className="shot-source-facts"><InputCardHeading icon={Video} title="视频信息"/><dl><div><dt>原始尺寸</dt><dd>{facts.width} × {facts.height}</dd></div><div><dt>视频时长</dt><dd>{breakdownClock(facts.duration)}</dd></div></dl></section>}
         {analysisError && <p className="breakdown-analysis-error"><AlertCircle/>{analysisError}</p>}
       </section>
+      <footer className="breakdown-submit video-generation-submit">
+        <button type="button" className="video-generation-primary" disabled={!file || !facts || analysisBusy} onClick={startAiBreakdown}>{analysisBusy ? <LoaderCircle className="data-spinner"/> : <Zap/>}<span>{analysisBusy ? scanning ? `正在提取关键帧 ${scanProgress}%` : analysisButtonLabel : "开始拆解"}</span></button>
+        <div className="video-generation-caption"><i aria-hidden="true"/>鲸鱼AI{file && facts && provider?.hasApiKey && <> · <CreditCostGroup items={[{ action: "model.audio.transcribe", details: { model: estimatedAsrModel.id, durationMs: facts.duration * 1000 } }, { action: "model.text.generate", details: { model: TASK_MODELS.visionQuality } }, { action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }]}/></>}</div>
+      </footer>
     </aside>
     <main className="video-breakdown-result">
-      <header className="breakdown-result-head">
-        <div><span><FileImage/></span><div><h2>解析结果</h2><p>{segments.length ? `${segments.length} 个${semanticTimelineReady ? "语义内容板块" : "历史拆解片段 · 重新解析后按语义板块更新"} · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : file ? "视频已上传，点击 AI 深度解析后开始整体识别" : "等待上传视频"}</p></div></div>
+      <header className="breakdown-result-head video-workspace-result-header">
+        <VideoWorkspaceHeading icon={FileImage} title="解析结果" description={segments.length ? `${segments.length} 个${semanticTimelineReady ? "语义内容板块" : "历史拆解片段"} · ${transcript ? transcriptSourceLabel(transcriptSource) : "等待口播识别"}` : file ? "视频已上传，点击开始拆解" : "等待上传视频"}/>
         <div className="breakdown-result-head-meta">
           {history.length > 0 && <details className="breakdown-history-menu">
-            <summary><History/><span>拆解记录</span><small>{history.length}</small><ChevronDown/></summary>
+            <summary className="shot-history-toggle"><History/><span>历史生成记录</span><small>{history.length > 99 ? "99+" : history.length}</small><ChevronDown/></summary>
             <nav aria-label="爆款视频拆解记录">{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={(event) => { openHistory(record); event.currentTarget.closest("details")?.removeAttribute("open"); }}><b title={record.sourceName}>{record.sourceName}</b><small>{record.ownerDisplayName ? `${record.ownerDisplayName} · ` : ""}{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</nav>
           </details>}
-          {selectedHistoryRecord && <button type="button" className="breakdown-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}
+          {selectedHistoryRecord && <button type="button" className="shot-delete-record" disabled={deletingRecord} onClick={deleteCurrentRecord}><Trash2/>{deletingRecord ? "删除中" : "删除记录"}</button>}
         </div>
       </header>
       {!segments.length ? <div className="breakdown-empty"><Scissors/><h3>{file ? "视频已准备" : "等待视频素材"}</h3><p>{file ? "上传不会自动切分画面。点击左侧“AI 深度解析”后，系统才会统一进行关键帧提取、带时间戳口播识别与语义板块分析。" : "上传一个本地视频，系统只会读取基础时长与画面尺寸。"}</p></div> : <div className="breakdown-result-scroll">
@@ -2902,7 +2927,7 @@ function VideoBreakdown({ notify, currentUser }) {
   </section>;
 }
 
-export function DataCollection({ notify, mode = "resolver", currentUser = null }) {
+export function DataCollection({ notify, mode = "resolver", currentUser = null, entryVersion = 0 }) {
   const [url, setUrl] = useState(SAMPLE_URL);
   const [parsedTarget, setParsedTarget] = useState(null);
   const [status, setStatus] = useState("idle");
@@ -3386,21 +3411,16 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
           ? "已清除"
           : "未登录";
   return <section className="data-collection-shell">
-    {mode === "breakdown" ? <VideoBreakdown notify={notify} currentUser={currentUser}/> : <section className="data-collection-layout">
+    {mode === "breakdown" ? <VideoBreakdown notify={notify} currentUser={currentUser} entryVersion={entryVersion}/> : <section className="data-collection-layout">
     <section className="data-input-column">
-      <header className="data-collector-intro-card">
-        <span><Link2 /></span>
-        <div>
-          <h2>视频链接解析</h2>
-          <p>识别作品链接，提取可播放视频与页面详情</p>
-        </div>
-      </header>
+      <VideoWorkspaceHeading as="header" intro icon={Download} title="视频采集" description="识别作品链接，提取可播放视频与页面详情"/>
       <div className="data-input-body">
         <section className="data-input-card data-link-card">
           <div className="data-url-field">
           <span><label htmlFor="collector-video-url">视频链接</label></span>
           <div className={recognition.state === "invalid" ? "invalid" : recognition.state === "valid" ? "valid" : recognition.state === "selection_required" ? "selection-required" : ""}>
-            <textarea
+            <input
+              type="text"
               id="collector-video-url"
               value={url}
               spellCheck="false"
@@ -3417,8 +3437,8 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
                 setLoginDialog(null);
               }}
             />
-            <button type="button" onClick={pasteUrl}><Clipboard />粘贴</button>
           </div>
+          <button type="button" className="data-paste-button" onClick={pasteUrl}><Clipboard />粘贴</button>
           </div>
         </section>
         <RecognitionSummary recognition={recognition} target={parsedTarget} onCopy={copyValue} />
@@ -3437,11 +3457,10 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null }
           </div>
         </section>
       </div>
-      <footer className="data-submit-bar">
-        <button ref={submitButtonRef} type="button" disabled={processing || recognition.state !== "valid"} onClick={runExtraction}>
-          {processing ? <LoaderCircle className="data-spinner" /> : <ScanSearch />}
-          {processing ? "正在解析" : recognition.state === "selection_required" ? "需先打开具体作品" : "开始解析"}
-          {!processing && recognition.state !== "selection_required" && <ArrowRight />}
+      <footer className="data-submit-bar video-generation-submit">
+        <button className="video-generation-primary" ref={submitButtonRef} type="button" disabled={processing || recognition.state !== "valid"} onClick={runExtraction}>
+          {processing ? <LoaderCircle className="data-spinner" /> : <Zap />}
+          {processing ? "正在采集" : recognition.state === "selection_required" ? "需先打开具体作品" : "开始采集"}
         </button>
       </footer>
     </section>

@@ -1,3 +1,4 @@
+import { GlassVideo } from "./GlassVideo.jsx";
 import { Component, useEffect, useRef, useState } from "react";
 import {
   AudioLines, BadgeCheck, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2,
@@ -107,7 +108,7 @@ const TOOL_GUIDES = {
     ],
   },
   "data-collect": {
-    title: "数据采集使用指南",
+    title: "视频采集使用指南",
     steps: [
       ["01", "选择采集方式", "链接解析用于读取平台真实作品；爆款视频拆解用于处理本地视频、镜头和口播文案。"],
       ["02", "完成必要校验", "链接解析会检查平台登录会话；本地拆解先免费扫描关键帧，只有明确点击后才调用语音与文本模型。"],
@@ -205,7 +206,7 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
         </div></div>
         <button className={`nav-item nav-section ${activeTool === "data-collect" ? "section-active" : ""}`} aria-label="数据工具" title="数据工具" aria-expanded={dataSectionOpen} onClick={() => toggleSection(setDataOpen)}><Database/><span>数据工具</span><ChevronDown className="nav-tail"/></button>
         <div className={`nav-children-shell ${dataSectionOpen ? "is-open" : ""}`} aria-hidden={!dataSectionOpen} inert={!dataSectionOpen ? true : undefined}><div className="nav-children">
-          <button className={activeTool === "data-collect" && dataMode === "resolver" ? "active" : ""} aria-label="数据采集" title="数据采集" onClick={() => { setDataMode("resolver"); setActiveTool("data-collect"); }}><Download/><span>数据采集</span></button>
+          <button className={activeTool === "data-collect" && dataMode === "resolver" ? "active" : ""} aria-label="视频采集" title="视频采集" onClick={() => { setDataMode("resolver"); setActiveTool("data-collect"); }}><Download/><span>视频采集</span></button>
           <button className={activeTool === "data-collect" && dataMode === "breakdown" ? "active" : ""} aria-label="爆款视频拆解" title="爆款视频拆解" onClick={() => { setDataMode("breakdown"); setActiveTool("data-collect"); }}><Scissors/><span>爆款视频拆解</span></button>
         </div></div>
         </div>
@@ -406,7 +407,7 @@ function ReplacementInputPreview({ run, sourceUrl, replacementUrl, sourceDuratio
     <div className="replacement-input-preview-grid">
       <figure>
         <div className="replacement-preview-stage">
-          {sourcePreview ? <video src={sourcePreview} controls muted preload="metadata" playsInline/> : <div className="replacement-preview-missing"><Video/><span>原视频未归档</span><small>历史记录需要重新上传</small></div>}
+          {sourcePreview ? <GlassVideo src={sourcePreview} controls muted preload="metadata" playsInline/> : <div className="replacement-preview-missing"><Video/><span>原视频未归档</span><small>历史记录需要重新上传</small></div>}
         </div>
         <figcaption><b>原视频</b><small title={sourceName}>{sourceName}{duration > 0 ? ` · ${duration.toFixed(1)}s` : ""}</small></figcaption>
       </figure>
@@ -684,7 +685,7 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
       const prompt = replacementPromptFromPlan({ replacementType, instruction: replacementInstruction, analysis: null, ratio, audio });
       const result = await apiRequest("/api/videos/tasks", {
         method: "POST",
-        body: JSON.stringify({ mode: "replacement", model: "wan3.0-video", region: "cn-beijing", prompt, media: [{ type: "reference_video", url: source.url, name: source.name || sourceFile.name, size: source.size || sourceFile.size, mimeType: source.mimeType || sourceFile.type, uploadedModel: source.uploadedModel || "wan3.0-video", expiresAt: source.expiresAt, archiveKey: source.archiveKey, durationSeconds: sourceDuration }, { type: "reference_image", url: target.url, name: target.name || replacementFile.name, size: target.size || replacementFile.size, mimeType: target.mimeType || replacementFile.type, uploadedModel: target.uploadedModel || "wan3.0-video", expiresAt: target.expiresAt, archiveKey: target.archiveKey }], resolution: replacementResolution, ratio, duration: String(outputDuration), smartDuration: false, audio: true, promptExtend: false, watermark: false, seed: "", extraParameters: "" }),
+        body: JSON.stringify({ mode: "replacement", model: "wan3.0-video", region: "cn-beijing", prompt, media: [{ type: "reference_video", url: source.url, name: source.name || sourceFile.name, size: source.size || sourceFile.size, mimeType: source.mimeType || sourceFile.type, uploadedModel: source.uploadedModel || "wan3.0-video", expiresAt: source.expiresAt, archiveKey: source.archiveKey, durationSeconds: sourceDuration }, { type: "reference_image", url: target.url, name: target.name || replacementFile.name, size: target.size || replacementFile.size, mimeType: target.mimeType || replacementFile.type, uploadedModel: target.uploadedModel || "wan3.0-video", expiresAt: target.expiresAt, archiveKey: target.archiveKey }], resolution: replacementResolution, ratio, duration: String(outputDuration), smartDuration: false, audio, promptExtend: false, watermark: false, seed: "", extraParameters: "" }),
       });
       if (!result.run) throw new Error("视频任务创建成功但未返回任务记录");
       localPreviewRunIdRef.current = result.run.id;
@@ -780,8 +781,8 @@ function VideoReplacementWorkspace({ notify, active, entryVersion }) {
             <ReplacementPresetPopover type="ratio" value={ratio} onChange={setRatio} sourceDimensions={sourceDimensions}/>
             <ReplacementPresetPopover type="quality" value={quality} onChange={setQuality}/>
           </div>
-          <ReferenceDurationControl compact smart={duration.startsWith("跟随")} value={duration.startsWith("跟随") ? Math.round(sourceDuration) : parseInt(duration, 10)} referenceDuration={sourceDuration} max={sourceDuration > 0 ? Math.floor(30 - sourceDuration) : 30} disabled={busy} onChange={(value, smart) => setDuration(smart ? "跟随原片（≤15s）" : `${value} 秒`)}/>
-          <VideoAudioSetting checked={audio} onChange={setAudio} label={audio ? "保留原音频" : "新视频生成声音"} hint={audio ? "提示模型保留原音频，不保证原音轨一致" : "由模型为新视频生成声音"}/>
+          <ReferenceDurationControl compact smartLabel="智能" smart={duration.startsWith("跟随")} value={duration.startsWith("跟随") ? Math.round(sourceDuration) : parseInt(duration, 10)} referenceDuration={sourceDuration} max={sourceDuration > 0 ? Math.floor(30 - sourceDuration) : 30} disabled={busy} onChange={(value, smart) => setDuration(smart ? "跟随原片（≤15s）" : `${value} 秒`)}/>
+          <VideoAudioSetting checked={audio} onChange={setAudio}/>
         </section>
       </div>
       <footer className="replacement-submit video-generation-submit">
@@ -960,7 +961,9 @@ function WorkspaceApp({ currentUser, onLogout }) {
   const [activeTool, setActiveTool] = useState(initialSession.activeTool);
   const [replacementEntryVersion, setReplacementEntryVersion] = useState(0);
   const [remakeEntryVersion, setRemakeEntryVersion] = useState(0);
+  const [dataEntryVersion, setDataEntryVersion] = useState(0);
   function navigateTool(tool) {
+    if (tool === "data-collect") setDataEntryVersion(value => value + 1);
     if (tool === "replicate") setReplacementEntryVersion(value => value + 1);
     if (tool === "one-click-remake") setRemakeEntryVersion(value => value + 1);
     setActiveTool(tool);
@@ -1036,7 +1039,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
     : isData
       ? dataMode === "breakdown"
         ? ["数据工具 · 爆款拆解", "爆款视频拆解", ""]
-        : ["数据工具 · 数据采集", "数据采集", "解析抖音等平台的真实视频链接，提取可播放视频与页面详情。"]
+        : ["数据工具 · 视频采集", "视频采集", "解析抖音等平台的真实视频链接，提取可播放视频与页面详情。"]
     : isSettings
       ? ["应用设置", "设置", "管理工作台数据、安全与共享积分。"]
       : isGenerate
@@ -1049,8 +1052,8 @@ function WorkspaceApp({ currentUser, onLogout }) {
 
   return <div className="app-shell">
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={navigateTool} dataMode={dataMode} setDataMode={setDataMode} currentUser={currentUser} onLogout={onLogout}/>
-    <main className={`main-shell${isData ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}${isImageDecompose ? " image-decompose-main" : ""}${isOneClickRemake ? " one-click-remake-main" : ""}${isReplicate ? " video-replacement-main" : ""}${isDigitalHuman ? " digital-human-main" : ""}`}>
-      {!isDigitalHuman && !isReplicate && !isShotTimelineTest && !isImageDecompose && !isData && !isOneClickRemake && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
+    <main className={`main-shell${isAudioTranscription ? " audio-transcription-main" : ""}${isData ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}${isImageDecompose ? " image-decompose-main" : ""}${isOneClickRemake ? " one-click-remake-main" : ""}${isReplicate ? " video-replacement-main" : ""}${isDigitalHuman ? " digital-human-main" : ""}`}>
+      {!isAudioTranscription && !isDigitalHuman && !isReplicate && !isShotTimelineTest && !isImageDecompose && !isData && !isOneClickRemake && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
       {visitedTools.has("text-chat") && <WorkspaceRoute active={isText}><TextWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("audio-transcription") && <WorkspaceRoute active={isAudioTranscription}><AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
@@ -1058,7 +1061,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
       {visitedTools.has("assets") && <WorkspaceRoute active={isAssets}><AssetLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("materials") && <WorkspaceRoute active={isMaterials}><MaterialLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("characters") && <WorkspaceRoute active={isCharacters}><CharacterLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
-      {visitedTools.has("data-collect") && <WorkspaceRoute active={isData}><DataCollection notify={notify} mode={dataMode} currentUser={currentUser}/></WorkspaceRoute>}
+      {visitedTools.has("data-collect") && <WorkspaceRoute active={isData}><DataCollection notify={notify} mode={dataMode} currentUser={currentUser} entryVersion={dataEntryVersion}/></WorkspaceRoute>}
       {visitedTools.has("settings") && <WorkspaceRoute active={isSettings}><SettingsPage notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("shot-timeline-test") && <WorkspaceRoute active={isShotTimelineTest}><ShotTimelineWorkspace active={isShotTimelineTest} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("generate") && <WorkspaceRoute active={isGenerate}><VideoGeneration currentUser={currentUser} notify={notify} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
