@@ -170,7 +170,7 @@ test("public login status reports the selected smart or traditional transport", 
   assert.equal(traditional.authenticated, false);
 });
 
-test("concurrent login-status probes launch only one owner-scoped browser", async (context) => {
+test("concurrent different-user login probes launch one workspace browser", async (context) => {
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-web-collector-session-lock-"));
   const page = new FakePage();
   let launchCount = 0;
@@ -191,7 +191,7 @@ test("concurrent login-status probes launch only one owner-scoped browser", asyn
 
   const [smart, traditional] = await Promise.all([
     collector.status("shared-owner", { mode: "smart", ensureSession: true }),
-    collector.status("shared-owner", { mode: "traditional", ensureSession: true }),
+    collector.status("another-owner", { mode: "traditional", ensureSession: true }),
   ]);
 
   assert.equal(launchCount, 1);
@@ -200,64 +200,26 @@ test("concurrent login-status probes launch only one owner-scoped browser", asyn
   assert.equal(collector.sessions.size, 1);
 });
 
-test("clearing login closes only the selected owner session and removes only its platform profile", async (context) => {
-  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-web-collector-clear-login-"));
-  const collector = new WebDataCollector({
-    dataDirectory,
-    executablePath: process.execPath,
+test("clearing shared login affects all workspace users but preserves collected media", async (context) => {
+  const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-shared-login-"));
+  const collector = new WebDataCollector({ dataDirectory, executablePath: process.execPath });
+  const profile = path.join(dataDirectory, "collector-browser-sessions", "workspace", "douyin");
+  const media = path.join(dataDirectory, "collector-media", "keep.mp4");
+  fs.mkdirSync(profile, { recursive: true });
+  fs.writeFileSync(media, "keep");
+  let closed = false;
+  collector.sessions.set(collector.sessionKey("admin"), {
+    state: "authenticated", operation: Promise.resolve(), lastActiveAt: Date.now(),
+    browser: { connected: true, close: async () => { closed = true; } },
   });
-  const ownerUserId = "owner-to-clear";
-  const otherOwnerUserId = "owner-to-preserve";
-  const ownerKey = webCollectorInternals.safeOwnerKey(ownerUserId);
-  const otherOwnerKey = webCollectorInternals.safeOwnerKey(otherOwnerUserId);
-  const targetProfile = path.join(dataDirectory, "collector-browser-sessions", ownerKey, "douyin");
-  const siblingPlatformProfile = path.join(dataDirectory, "collector-browser-sessions", ownerKey, "xiaohongshu");
-  const otherOwnerProfile = path.join(dataDirectory, "collector-browser-sessions", otherOwnerKey, "douyin");
-  const ownerMedia = path.join(dataDirectory, "collector-media", ownerKey);
-  for (const directory of [targetProfile, siblingPlatformProfile, otherOwnerProfile, ownerMedia]) {
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(path.join(directory, "keep-marker"), directory);
-  }
-
-  let targetClosed = false;
-  let otherClosed = false;
-  collector.sessions.set(collector.sessionKey(ownerUserId), {
-    state: "authenticated",
-    operation: Promise.resolve(),
-    lastActiveAt: Date.now(),
-    browser: {
-      connected: true,
-      close: async () => { targetClosed = true; },
-    },
-  });
-  collector.sessions.set(collector.sessionKey(otherOwnerUserId), {
-    state: "authenticated",
-    operation: Promise.resolve(),
-    lastActiveAt: Date.now(),
-    browser: {
-      connected: true,
-      close: async () => { otherClosed = true; },
-    },
-  });
-  context.after(async () => {
-    await collector.close();
-    fs.rmSync(dataDirectory, { recursive: true, force: true });
-  });
-
-  const status = await collector.clearLogin(ownerUserId, { mode: "traditional" });
-
-  assert.equal(status.cleared, true);
-  assert.equal(status.state, "login_cleared");
-  assert.equal(status.mode, "traditional");
-  assert.equal(status.transport, "web_managed_browser");
-  assert.equal(targetClosed, true);
-  assert.equal(otherClosed, false);
-  assert.equal(collector.sessions.has(collector.sessionKey(ownerUserId)), false);
-  assert.equal(collector.sessions.has(collector.sessionKey(otherOwnerUserId)), true);
-  assert.equal(fs.existsSync(targetProfile), false);
-  assert.equal(fs.existsSync(siblingPlatformProfile), true);
-  assert.equal(fs.existsSync(otherOwnerProfile), true);
-  assert.equal(fs.existsSync(ownerMedia), true);
+  context.after(async () => { await collector.close(); fs.rmSync(dataDirectory, { recursive: true, force: true }); });
+  assert.equal(collector.sessionKey("admin"), collector.sessionKey("workspace-user"));
+  const result = await collector.clearLogin("workspace-user");
+  assert.equal(result.cleared, true);
+  assert.equal(closed, true);
+  assert.equal(collector.sessions.size, 0);
+  assert.equal(fs.existsSync(profile), false);
+  assert.equal(fs.readFileSync(media, "utf8"), "keep");
 });
 
 test("web collector URL and network policies fail closed", () => {
@@ -599,7 +561,7 @@ test("web login restarts an existing isolated browser profile after a server res
   const userDataDir = path.join(
     dataDirectory,
     "collector-browser-sessions",
-    webCollectorInternals.safeOwnerKey(ownerUserId),
+    "workspace",
     "douyin",
   );
   fs.mkdirSync(userDataDir, { recursive: true });

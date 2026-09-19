@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { SHARED_COLLECTOR_OWNER, COLLECTOR_CACHE_ARGS, clearCollectorCache, legacyCollectorProfiles, consolidateCollectorProfiles } from './collector-profile.mjs';
 import { promises as dns } from "node:dns";
 import fs from "node:fs";
 import { BlockList, isIP } from "node:net";
@@ -19,7 +20,7 @@ const LOGIN_COOKIE_GROUPS = Object.freeze([
 const MAX_MEDIA_BYTES = 1024 * 1024 * 1024;
 const MAX_MEDIA_REDIRECTS = 4;
 const MEDIA_REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
-const SESSION_IDLE_MS = 30 * 60 * 1000;
+const SESSION_IDLE_MS = 5 * 60 * 1000;
 const QR_MAX_LENGTH = 1024 * 1024;
 const CHALLENGE_TEXT_PATTERN = /(完成验证|拖动(?:下方)?滑块|安全验证|请(?:先)?进行验证|访问过于频繁|操作过于频繁|账号存在风险)/;
 const DATA_BEARING_RESOURCE_TYPES = new Set(["xhr", "fetch", "eventsource", "websocket", "ping", "preflight"]);
@@ -1221,12 +1222,12 @@ export class WebDataCollector {
     this.dnsChecks = new Map();
     fs.mkdirSync(this.sessionsDirectory, { recursive: true, mode: 0o700 });
     fs.mkdirSync(this.mediaDirectory, { recursive: true, mode: 0o700 });
-    this.cleanupTimer = setInterval(() => this.closeIdleSessions(), 5 * 60 * 1000);
+    this.cleanupTimer = setInterval(() => this.closeIdleSessions(), 60 * 1000);
     this.cleanupTimer.unref?.();
   }
 
   sessionKey(ownerUserId, platform = PLATFORM) {
-    return `${safeOwnerKey(ownerUserId)}:${platform}`;
+    return `workspace:${platform}`;
   }
 
   publicStatus(session, evidence = { authenticated: false, requiredGroups: 2, satisfiedGroups: 0 }, { includeQr = false, mode = "smart" } = {}) {
@@ -1274,7 +1275,12 @@ export class WebDataCollector {
         { platform: PLATFORM },
       );
     }
-    const ownerKey = safeOwnerKey(ownerUserId);
+    for (const { directory } of legacyCollectorProfiles(this.sessionsDirectory)) {
+      const existing = await this.connectExistingProfile(directory).catch(() => null);
+      if (existing) await existing.close();
+    }
+    consolidateCollectorProfiles(this.sessionsDirectory);
+    const ownerKey = SHARED_COLLECTOR_OWNER;
     const userDataDir = path.join(this.sessionsDirectory, ownerKey, PLATFORM);
     fs.mkdirSync(userDataDir, { recursive: true, mode: 0o700 });
     let browser;
@@ -1289,6 +1295,7 @@ export class WebDataCollector {
       protocolTimeout: 30_000,
       args: [
         ...sandboxArgs,
+        ...COLLECTOR_CACHE_ARGS,
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-background-networking",
@@ -1328,6 +1335,7 @@ export class WebDataCollector {
     }
     const pages = await browser.pages();
     const page = pages[0] || await browser.newPage();
+    await page.setCacheEnabled?.(false);
     const originalUserAgent = await browser.userAgent();
     const userAgent = originalUserAgent.replace(/HeadlessChrome\//, "Chrome/");
     await page.setUserAgent(userAgent);
@@ -1351,6 +1359,7 @@ export class WebDataCollector {
       ownerKey,
       browser,
       page,
+      userDataDir,
       userAgent,
       state: "login_required",
       qrCode: null,
@@ -1439,6 +1448,7 @@ export class WebDataCollector {
   }
 
   async runExclusive(session, operation) {
+    session.pendingOperations = (session.pendingOperations || 0) + 1;
     const previous = session.operation.catch(() => {});
     let release;
     session.operation = new Promise((resolve) => { release = resolve; });
@@ -1446,6 +1456,7 @@ export class WebDataCollector {
     try {
       return await operation();
     } finally {
+      session.pendingOperations--;
       release();
     }
   }
@@ -1893,10 +1904,10 @@ export class WebDataCollector {
         if (session) {
           await this.runExclusive(session, async () => {
             this.sessions.delete(key);
-            await session.browser.close().catch(() => {});
+            await session.browser.close();
           });
         }
-        const profileDirectory = path.join(this.sessionsDirectory, safeOwnerKey(ownerUserId), PLATFORM);
+        const profileDirectory = path.join(this.sessionsDirectory, SHARED_COLLECTOR_OWNER, PLATFORM);
         await fs.promises.rm(profileDirectory, { recursive: true, force: true });
       })().finally(() => this.clearingSessions.delete(key));
       this.clearingSessions.set(key, clearing);
@@ -1911,9 +1922,11 @@ export class WebDataCollector {
 
   async closeIdleSessions(now = Date.now()) {
     for (const [key, session] of this.sessions) {
-      if (now - session.lastActiveAt < SESSION_IDLE_MS) continue;
+      if (session.pendingOperations || now - session.lastActiveAt < SESSION_IDLE_MS) continue;
       this.sessions.delete(key);
-      await session.browser.close().catch(() => {});
+      const closing = session.browser.close().then(() => { if (session.userDataDir) clearCollectorCache(session.userDataDir); }).catch(() => {}).finally(() => this.clearingSessions.delete(key));
+      this.clearingSessions.set(key, closing);
+      await closing;
     }
   }
 
@@ -1922,7 +1935,11 @@ export class WebDataCollector {
     await Promise.allSettled([...this.creatingSessions.values()]);
     const sessions = [...this.sessions.values()];
     this.sessions.clear();
-    await Promise.allSettled(sessions.map((session) => session.browser.close()));
+    await Promise.allSettled(sessions.map(async (session) => {
+      await session.operation.catch(() => {});
+      await session.browser.close();
+      if (session.userDataDir) clearCollectorCache(session.userDataDir);
+    }));
   }
 }
 

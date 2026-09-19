@@ -430,7 +430,7 @@ function EmptyResult() {
     <div className="data-flow" aria-label="解析流程">
       <span><Link2 /><b>识别 URL</b><small>平台与内容 ID</small></span>
       <ArrowRight />
-      <span><LockKeyhole /><b>校验登录</b><small>独立平台会话</small></span>
+      <span><LockKeyhole /><b>校验登录</b><small>工作台共享登录</small></span>
       <ArrowRight />
       <span><FileVideo2 /><b>读取作品</b><small>元数据与权限</small></span>
     </div>

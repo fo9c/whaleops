@@ -220,9 +220,11 @@ function douyinVideoIdFromUrl(url) {
 }
 
 function getCollectorSession(platform) {
-  const platformSession = electronSession.fromPartition(platform.partition, { cache: true });
+  const platformSession = electronSession.fromPartition(platform.partition, { cache: false });
   if (!hardenedCollectorSessions.has(platformSession)) {
     hardenedCollectorSessions.add(platformSession);
+    // Drop only the HTTP cache; persistent platform login remains intact.
+    void platformSession.clearCache().catch(() => {});
     platformSession.setPermissionCheckHandler(() => false);
     platformSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
     platformSession.on("will-download", (event) => event.preventDefault());
