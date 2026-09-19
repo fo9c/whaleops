@@ -510,7 +510,6 @@ export function MaterialLibrary({ currentUser, notify }) {
   const [materialFacets, setMaterialFacets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [kind, setKind] = useState("all");
-  const [sourceScope, setSourceScope] = useState("all");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(null);
   const [uploading, setUploading] = useState(false);
@@ -519,7 +518,7 @@ export function MaterialLibrary({ currentUser, notify }) {
 
   async function refresh(sequence = requestSequence.current + 1) {
     requestSequence.current = sequence;
-    const filteredPath = listPath("/api/materials", { kind, sourceScope, q: query, limit: 500 });
+    const filteredPath = listPath("/api/materials", { kind, q: query, limit: 500 });
     const facetPath = listPath("/api/materials", { limit: 500 });
     try {
       const filteredRequest = apiRequest(filteredPath);
@@ -543,14 +542,13 @@ export function MaterialLibrary({ currentUser, notify }) {
       window.clearTimeout(timer);
       if (requestSequence.current === sequence) requestSequence.current += 1;
     };
-  }, [kind, sourceScope, query]);
+  }, [kind, query]);
 
   const visible = useMemo(() => materials.filter((item) => {
     if (kind !== "all" && item.kind !== kind) return false;
-    if (!matchesRecordSource(item, sourceScope)) return false;
     const needle = query.trim().toLowerCase();
     return !needle || `${item.title} ${item.description} ${(item.tags || []).join(" ")} ${item.originalName}`.toLowerCase().includes(needle);
-  }), [materials, kind, sourceScope, query]);
+  }), [materials, kind, query]);
 
   function upload(file) {
     if (!validateMaterialFile(file, notify)) return;
@@ -569,13 +567,13 @@ export function MaterialLibrary({ currentUser, notify }) {
     requestSequence.current += 1;
     setMaterials((items) => [created, ...items.filter((item) => item.id !== created.id)]);
     setMaterialFacets((items) => [created, ...items.filter((item) => item.id !== created.id)]);
-    setQuery(""); setKind("all"); setSourceScope("all"); setLoading(false); setDraftFile(null);
+    setQuery(""); setKind("all"); setLoading(false); setDraftFile(null);
   }
     {draftFile && <LibraryCreateDialog initialFile={draftFile} onClose={() => setDraftFile(null)} onCreated={finishMaterial} notify={notify}/>}
 
   return <section className="collection-library-shell">
     <header className="collection-library-toolbar"><div><span><Layers3/></span><div><h2>可复用素材</h2><p>收藏生成作品或上传本地图像、视频，用于后续生产任务。</p></div></div><div className="collection-toolbar-actions"><label><Search/><input data-dialog-fallback value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索名称、描述或标签" aria-label="搜索素材名称、描述或标签"/></label><button type="button" className="primary" onClick={() => input.current?.click()} disabled={uploading}>{uploading ? <LoaderCircle className="rotating"/> : <Upload/>}{uploading ? "正在上传" : "上传素材"}</button><input ref={input} className="sr-only" type="file" accept={MATERIAL_ACCEPT} aria-label="选择需要上传的素材文件" tabIndex="-1" disabled={uploading} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; upload(file); }}/></div></header>
-    <div className="collection-filterbar"><nav aria-label="素材类型筛选">{[["all", "全部"], ["image", "图像"], ["video", "视频"]].map(([value, label]) => <button type="button" key={value} className={kind === value ? "active" : ""} onClick={() => setKind(value)}>{label}<span>{value === "all" ? materialFacets.length : materialFacets.filter((item) => item.kind === value).length}</span></button>)}</nav><RecordSourceFilter value={sourceScope} onChange={setSourceScope} currentUser={currentUser} library/></div>
+    <div className="collection-filterbar"><nav aria-label="素材类型筛选">{[["all", "全部"], ["image", "图像"], ["video", "视频"]].map(([value, label]) => <button type="button" key={value} className={kind === value ? "active" : ""} onClick={() => setKind(value)}>{label}<span>{value === "all" ? materialFacets.length : materialFacets.filter((item) => item.kind === value).length}</span></button>)}</nav></div>
     <div className="collection-library-content">{loading ? <div className="collection-empty"><LoaderCircle className="rotating"/><h3>正在读取素材库</h3></div> : visible.length ? <div className="collection-grid">{visible.map((material) => <MaterialCard key={material.id} material={material} onOpen={setSelected}/>)}</div> : <div className="collection-empty"><Layers3/><h3>这里还没有匹配的素材</h3><p>可以从图像生成作品一键加入，也可直接上传本地图像或视频。</p><button type="button" onClick={() => input.current?.click()} disabled={uploading}><Upload/>上传第一个素材</button></div>}</div>
     <footer className="collection-library-footer"><span><HardDrive/>统一管理媒体文件与作品来源</span><b>{visible.filter((item) => item.status === "ready").length}/{visible.length} 可使用</b></footer>
     {selected && <MaterialDetail key={selected.id} material={selected} editable notify={notify} onClose={() => setSelected(null)} onSaved={updateMaterial} onDeleted={(removed) => { requestSequence.current += 1; setMaterials((items) => items.filter((item) => item.id !== removed.id)); setMaterialFacets((items) => items.filter((item) => item.id !== removed.id)); setSelected(null); setLoading(false); }}/>}
