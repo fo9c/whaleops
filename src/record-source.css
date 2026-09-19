@@ -27,5 +27,7 @@
 .record-source-detail { padding: 0 16px 10px; }
 .record-library-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .app-shell .developer-playground .text-history-strip > div > button { height: auto; min-height: 76px; }
-.record-source-menu > button[role="option"].record-filter-root { margin-bottom: 5px; }
-.record-source-menu > button[role="option"].record-filter-child { padding-left: 25px; }
+.record-source-menu > button[role="option"] { min-height: 34px; padding: 7px 16px 7px 11px; }
+.record-source-menu > button[role="option"] > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.record-source-menu > button[role="option"].record-filter-root,
+.record-source-menu > button[role="option"].record-filter-child { margin: 0; padding-left: 11px; }

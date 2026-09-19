@@ -58,10 +58,10 @@ export function RecordFilterSelect({ value, onChange, options, disabled = false,
     const place = () => {
       const rect = triggerRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const width = Math.min(208, window.innerWidth - 16);
+      const width = Math.min(Math.max(rect.width, 170), window.innerWidth - 16);
       const below = window.innerHeight - rect.bottom - 14;
       const above = rect.top - 14;
-      const upwards = below < Math.min(options.length * 38 + 12, 280) && above > below;
+      const upwards = below < Math.min(options.length * 34 + 10, 280) && above > below;
       setPosition({ width, left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), maxHeight: Math.max(40, upwards ? above : below), ...(upwards ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }) });
     };
     place();
