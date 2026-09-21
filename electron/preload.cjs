@@ -36,6 +36,11 @@ contextBridge.exposeInMainWorld("desktopApp", {
   get apiBaseUrl() { return apiBaseUrl; },
   waitForApi: () => apiReady,
   getInfo: () => ipcRenderer.invoke("app:getInfo"),
+  storage: Object.freeze({
+    getInfo: () => ipcRenderer.invoke("storage:getInfo"),
+    open: () => ipcRenderer.invoke("storage:open"),
+    confirm: () => ipcRenderer.invoke("storage:confirm"),
+  }),
   collector: Object.freeze({
     getPlatformLoginStatus: (platform) => (
       ipcRenderer.invoke("collector:getPlatformLoginStatus", typeof platform === "string" ? platform : "")

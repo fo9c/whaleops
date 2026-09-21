@@ -71,7 +71,11 @@ let apiProcess;
 let apiRuntime;
 let quitting = false;
 let mainWindow;
-let localApiUrl = process.env.YINGYAN_API_URL || "http://127.0.0.1:8234";
+// Keep the renderer bridge empty until the embedded API reports its actual
+// random loopback port. Passing the old fixed-port fallback here creates a
+// startup race where the first requests fail before the API is ready.
+let localApiUrl = process.env.ELECTRON_API_EXTERNAL === "1"
+  ? (process.env.YINGYAN_API_URL || "http://127.0.0.1:8234") : "";
 const platformLoginOperations = new Map();
 const hardenedCollectorSessions = new WeakSet();
 
@@ -123,12 +127,26 @@ protocol.registerSchemesAsPrivileged([
 
 if (SMOKE_MODE) app.disableHardwareAcceleration();
 
+// Keep the legacy folder name only as a migration lookup. It is not exposed
+// as a product name and must remain readable so existing installations retain
+// their database, media and encrypted settings after the whaleops rename.
 const legacyUserDataPath = path.join(app.getPath("appData"), "影研 AI");
-app.setName("鲸鱼 AI");
+const defaultUserDataPath = path.join(app.getPath("appData"), "鲸鱼 AI");
+const storageConfigPath = path.join(app.getPath("appData"), "鲸鱼 AI", "storage-location.json");
+function readConfiguredStoragePath() {
+  try {
+    const value = JSON.parse(fs.readFileSync(storageConfigPath, "utf8"));
+    return typeof value?.dataDirectory === "string" && path.isAbsolute(value.dataDirectory)
+      ? value.dataDirectory : "";
+  } catch { return ""; }
+}
+app.setName("whaleops");
 // Existing packaged installations keep using their original data directory so
 // a branding-only update cannot hide the SQLite database or encrypted keys.
 if (SMOKE_MODE) app.setPath("userData", path.resolve(process.env.ELECTRON_SMOKE_DATA_DIR));
+else if (readConfiguredStoragePath()) app.setPath("userData", readConfiguredStoragePath());
 else if (fs.existsSync(legacyUserDataPath)) app.setPath("userData", legacyUserDataPath);
+else if (fs.existsSync(defaultUserDataPath)) app.setPath("userData", defaultUserDataPath);
 app.setAppUserModelId(APP_ID);
 
 function isExternalUrl(url) {
@@ -1546,6 +1564,21 @@ ipcMain.handle("app:getInfo", () => ({
   version: app.getVersion(),
   platform: process.platform,
 }));
+
+ipcMain.handle("storage:getInfo", () => ({
+  dataDirectory: app.getPath("userData"),
+  configured: Boolean(readConfiguredStoragePath()),
+}));
+ipcMain.handle("storage:open", async () => ({
+  error: await shell.openPath(app.getPath("userData")),
+  dataDirectory: app.getPath("userData"),
+}));
+
+ipcMain.handle("storage:confirm", () => {
+  fs.mkdirSync(path.dirname(storageConfigPath), { recursive: true });
+  fs.writeFileSync(storageConfigPath, `${JSON.stringify({ dataDirectory: app.getPath("userData") }, null, 2)}\n`, { mode: 0o600 });
+  return { dataDirectory: app.getPath("userData") };
+});
 
 ipcMain.handle("collector:getPlatformLoginStatus", (_event, platform) => (
   getPlatformLoginStatus(platform)

@@ -192,7 +192,8 @@ export function apiUrl(path) {
 }
 
 export async function streamApiRequest(path, body, onEvent) {
-  const response = await fetch(`${API_BASE}${path}`, {
+  await ensureApiReady();
+  const response = await fetch(requestUrl(path), {
     method: "POST",
     credentials: "include",
     headers: requestHeaders({ body }),

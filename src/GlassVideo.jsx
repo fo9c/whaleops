@@ -22,7 +22,9 @@ export const GlassVideo = forwardRef(function GlassVideo({ src, style, onLoadedD
     } catch { /* Cross-origin media retains the neutral fallback without breaking playback. */ }
     onLoadedData?.(event);
   };
-  return <video {...props} preload={preload === "none" ? "none" : "auto"} ref={ref} src={src} onLoadedData={capture} style={{
+  // Metadata is enough for cards and history rows. Callers that need an
+  // immediate preview can still opt into preload="auto" explicitly.
+  return <video {...props} preload={preload || "metadata"} ref={ref} src={src} onLoadedData={capture} style={{
     ...style,
     backgroundColor: "#eef1f6",
     backgroundImage: backdrop && backdrop.src === src ? `url("${backdrop.image}")` : "none",

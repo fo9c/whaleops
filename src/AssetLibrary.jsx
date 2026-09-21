@@ -134,7 +134,7 @@ export function useAssetMediaUrl(asset) {
 
 function AssetPreview({ asset }) {
   const source = useAssetMediaUrl(asset);
-  return <div className={`asset-library-preview ${asset.kind === "video" ? "video-preview" : "image-preview"}`}>{asset.kind === "video" ? <><GlassVideo src={source || undefined} muted preload="metadata"/><span className="video-mark"><Film/></span></> : <img src={source || undefined} alt=""/>}<span className={`storage-mark ${asset.isLocal ? "local" : ""}`}>{asset.isLocal ? <HardDrive/> : <Clock3/>}{asset.isLocal ? "本地" : "临时"}</span><i><Maximize2/>查看详情</i></div>;
+  return <div className={`asset-library-preview ${asset.kind === "video" ? "video-preview" : "image-preview"}`}>{asset.kind === "video" ? <><GlassVideo src={source || undefined} muted preload="metadata"/><span className="video-mark"><Film/></span></> : <img src={source || undefined} alt="" loading="lazy" decoding="async"/>}<span className={`storage-mark ${asset.isLocal ? "local" : ""}`}>{asset.isLocal ? <HardDrive/> : <Clock3/>}{asset.isLocal ? "本地" : "临时"}</span><i><Maximize2/>查看详情</i></div>;
 }
 
 function ReferenceItem({ reference, index, onOpen }) {
@@ -149,7 +149,7 @@ function ReferenceItem({ reference, index, onOpen }) {
   const TypeIcon = isVideo ? Film : isAudio ? FileAudio : semanticType === "file" ? FileText : ImageIcon;
   const fallbackName = `${isVideo ? "参考视频" : isAudio ? "参考音频" : semanticType === "file" ? "内容文件" : "参考图像"} ${index + 1}`;
   return <button type="button" className={`${available ? "available" : "missing"} ${isVideo ? "video-reference" : ""}`} disabled={!available} onClick={() => source && onOpen({ ...reference, source, index, isImage, isVideo, isAudio })} aria-label={available ? `查看参考素材 ${index + 1}：${reference.name || "未命名"}` : `参考素材 ${index + 1} 未归档`}>
-    <span>{available ? (source ? isImage ? <img src={source} alt=""/> : isVideo ? <GlassVideo src={source} muted preload="metadata"/> : <><TypeIcon/><small>{isAudio ? "音频" : "文件"}</small></> : <LoaderCircle className="rotating"/>) : <><TypeIcon/><small>原文件未归档</small></>}</span>
+    <span>{available ? (source ? isImage ? <img src={source} alt="" loading="lazy" decoding="async"/> : isVideo ? <GlassVideo src={source} muted preload="metadata"/> : <><TypeIcon/><small>{isAudio ? "音频" : "文件"}</small></> : <LoaderCircle className="rotating"/>) : <><TypeIcon/><small>原文件未归档</small></>}</span>
     <footer><b>{reference.name || fallbackName}</b><small>{available ? formatBytes(reference.byteSize || reference.size) : "需要重新上传"}</small></footer>
     {available && <i><Maximize2/>查看</i>}
   </button>;

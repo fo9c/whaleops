@@ -133,6 +133,17 @@
 .app-shell .settings-page-layout .settings-content-panel > header { text-align: left; flex-wrap: wrap; }
 .app-shell .settings-page-layout .settings-content-panel > header > div { min-width: 0; }
 .app-shell .settings-page-layout .local-path-row code { overflow-wrap: anywhere; }
+.app-shell .settings-page-layout .local-path-row { grid-template-columns: 88px minmax(0,1fr) auto auto; }
+.app-shell .settings-page-layout .local-open-folder { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 0 14px; color: #4668b3; background: #fff; border: 1px solid #d7e0f0; border-radius: 8px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.app-shell .settings-page-layout .local-path-row { gap: 12px; padding: 16px; align-items: center; }
+.app-shell .settings-page-layout .local-path-row code { min-width: 0; padding: 10px 12px; font-size: 12px; line-height: 1.6; }
+.app-shell .settings-page-layout .local-path-row small { white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
+.app-shell .settings-page-layout .local-open-folder:disabled { opacity: .6; cursor: wait; }
+@media (max-width: 760px) {
+  .app-shell .settings-page-layout .local-path-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .app-shell .settings-page-layout .local-path-row code { grid-column: 1 / -1; grid-row: 2; }
+}
+.app-shell .settings-page-layout .local-open-folder:hover { background: #f3f6ff; border-color: #aebfe6; }
 @media (max-width: 1180px) and (min-width: 901px) {
   .app-shell .settings-page-layout { grid-template-columns: 224px minmax(0, 1fr); }
 }

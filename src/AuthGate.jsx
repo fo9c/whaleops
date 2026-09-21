@@ -68,15 +68,39 @@ function DesktopProviderSetup({ onComplete }) {
   </section></div>;
 }
 
+function DesktopStorageSetup({ info, onComplete }) {
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  async function openFolder() {
+    setBusy(true); setError("");
+    try {
+      const result = await window.desktopApp.storage.open();
+      if (result?.error) setError(result.error);
+    } catch (caught) { setError(caught.message || "无法保存数据目录"); }
+    finally { setBusy(false); }
+  }
+  return <div className="auth-screen"><div className="auth-ambient auth-ambient-one"/><div className="auth-ambient auth-ambient-two"/><section className="auth-shell provider-setup-shell">
+    <aside className="auth-intro"><Brand/><div><span className="auth-kicker">FIRST RUN SETUP</span><h2>先确认数据位置<br/>再开始使用</h2><p>历史记录、积分、素材和登录会话会保存在选定目录。升级程序时该目录会继续保留。</p></div><footer><ShieldCheck/><span>本机保存 · 可随时迁移</span></footer></aside>
+    <section className="auth-panel auth-account-panel provider-setup-panel"><header className="auth-heading"><span><FolderOpen/></span><h1>配置数据位置</h1><p>请选择鲸鱼 AI 的本地数据目录</p></header>
+      <div className="storage-location-preview"><small>当前目录</small><code>{info?.dataDirectory || "系统默认目录"}</code></div>
+      {error && <div className="auth-message error" role="alert"><CircleAlert/><span>{error}</span></div>}
+      <button className="auth-submit" type="button" disabled={busy} onClick={openFolder}>{busy ? <><LoaderCircle className="auth-spin"/>正在打开</> : <>打开数据文件夹<FolderOpen/></>}</button>
+      <button className="storage-continue" type="button" disabled={busy} onClick={onComplete}>使用当前目录，继续配置<ArrowRight/></button>
+      <p className="provider-setup-note">数据目录由程序固定管理；如需迁移，请先备份后由管理员处理。</p>
+    </section>
+  </section></div>;
+}
+
 export function AuthGate({ children }) {
   const [user, setUser] = useState(null), [loading, setLoading] = useState(true), [mode, setModeState] = useState("login");
   const [password, setPassword] = useState(""), [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false), [adminView, setAdminView] = useState(false), [providerReady, setProviderReady] = useState(null);
+  const [busy, setBusy] = useState(false), [adminView, setAdminView] = useState(false), [providerReady, setProviderReady] = useState(null), [storageReady, setStorageReady] = useState(null), [storageInfo, setStorageInfo] = useState(null);
   const shortcutClicks = useRef(0), shortcutTimer = useRef(null);
   const resetShortcut = () => { shortcutClicks.current = 0; if (shortcutTimer.current) clearTimeout(shortcutTimer.current); shortcutTimer.current = null; };
   const setMode = (next) => { resetShortcut(); setModeState(next); setMessage(""); setPassword(""); };
 
   useEffect(() => {
+    if (window.desktopApp?.storage) window.desktopApp.storage.getInfo().then(info => { setStorageInfo(info); setStorageReady(Boolean(info?.configured)); }).catch(() => setStorageReady(true));
+    else setStorageReady(true);
     apiRequest("/api/bootstrap/provider", { headers: { "X-Desktop-Bootstrap": "1" }, timeoutMs: 15000 })
       .then((provider) => setProviderReady(Boolean(provider.hasApiKey)))
       .catch(() => setProviderReady(true));
@@ -125,7 +149,8 @@ export function AuthGate({ children }) {
   }
 
   async function logout() { await logoutAuthSession(); setUser(null); setAdminView(false); setModeState("login"); }
-  if (loading || providerReady === null) return <div className="auth-screen auth-loading"><div><Brand/><LoaderCircle className="auth-spin"/><span>正在检查本地运行环境…</span></div></div>;
+  if (loading || providerReady === null || storageReady === null) return <div className="auth-screen auth-loading"><div><Brand/><LoaderCircle className="auth-spin"/><span>正在检查本地运行环境…</span></div></div>;
+  if (!storageReady && window.desktopApp?.storage) return <DesktopStorageSetup info={storageInfo} onComplete={async () => { await window.desktopApp.storage.confirm(); setStorageReady(true); }} />;
   if (!providerReady) return <DesktopProviderSetup onComplete={() => setProviderReady(true)} />;
   if (user && adminView && user.role === "admin") return <AdminView currentUser={user} exit={() => setAdminView(false)} logout={logout}/>;
   if (user && !adminView) return children({ currentUser: user, logout, switchIdentity: logout });

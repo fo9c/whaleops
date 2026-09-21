@@ -1,7 +1,8 @@
 import http from "node:http";
 import { closeApiResources, handleApi } from "./app.mjs";
 
-const port = Number(process.env.YINGYAN_API_PORT || 8234);
+const configuredPort = Number(process.env.YINGYAN_API_PORT);
+const port = Number.isFinite(configuredPort) && configuredPort >= 0 ? configuredPort : 8234;
 const host = process.env.YINGYAN_API_HOST || "127.0.0.1";
 
 const server = http.createServer(handleApi);

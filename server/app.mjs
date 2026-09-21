@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { execFile } from "node:child_process";
 import { storageSummary } from './storage-summary.mjs';
 import { videoDecompositionPrice } from '../shared/video-decomposition-pricing.mjs';
 import { accountStatus, accountList, authenticateAccount, updateAccount, verifyLicenseIssuancePassword, WORKSPACE_USERNAME } from './store.mjs';
@@ -4128,6 +4129,16 @@ export async function handleApi(request, response) {
       return json(response, 401, { error: "请先登录", code: "AUTH_REQUIRED" });
     }
 
+    if (request.method === "POST" && url.pathname === "/api/storage/open-folder") {
+      const address = String(request.socket.remoteAddress || '').replace(/^::ffff:/, '');
+      if (!context.session) return json(response, 401, { error: '请先登录' });
+      if (process.env.WHALEOPS_LOCAL_FOLDER_ACCESS !== '1' || !['127.0.0.1', '::1'].includes(address) || !request.headers.origin || originAllowed(request) === false) {
+        return json(response, 403, { error: '仅本机服务包支持打开数据文件夹；远程部署请联系管理员查看服务器目录。' });
+      }
+      const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+      await new Promise((resolve, reject) => execFile(command, [path.resolve(storageInfo.dataDirectory)], { windowsHide: true }, (error) => error ? reject(error) : resolve()));
+      return json(response, 200, { ok: true });
+    }
     if (request.method === "GET" && url.pathname === "/api/storage-summary") {
       return json(response, 200, await storageSummary(storageInfo));
     }

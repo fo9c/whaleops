@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { verifyLicenseSignature } from './license-trust.mjs';
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -995,7 +996,7 @@ function decodeSignedLicense(code) {
   try {
     const payloadBytes = Buffer.from(parts[1], "base64url");
     const signature = Buffer.from(parts[2], "base64url");
-    if (!crypto.verify(null, payloadBytes, ensureLicenseKeys().publicKey, signature)) throw new Error("signature");
+    if (!verifyLicenseSignature(payloadBytes, signature, ensureLicenseKeys().publicKey)) throw new Error("signature");
     payload = JSON.parse(payloadBytes.toString("utf8"));
   } catch {
     throw creditError("许可证签名无效或内容已被修改", "CREDIT_LICENSE_SIGNATURE_INVALID", 400);

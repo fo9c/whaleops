@@ -92,6 +92,13 @@
 .provider-setup-panel .password-field { margin-top: 14px; }
 .provider-setup-panel .auth-heading { margin-bottom: 22px; }
 .provider-setup-note { margin: 13px 0 0; color: #87909d; font-size: 10px; line-height: 1.5; text-align: center; }
+.storage-location-preview { margin: 4px 0 18px; padding: 12px; display: grid; gap: 6px; background: #f7f9fd; border: 1px solid #e1e7f1; border-radius: 9px; }
+.storage-location-preview small { color: #7e8999; font-size: 11px; }
+.storage-location-preview code { color: #42516a; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.storage-continue { width: 100%; min-height: 40px; margin-top: 10px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; color: #52627a; background: #fff; border: 1px solid #d7deea; border-radius: 9px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 650; }
+.storage-continue:hover:not(:disabled) { color: #315dcc; border-color: #aebfe7; background: #f8faff; }
+.storage-continue:disabled { opacity: .58; cursor: not-allowed; }
+.storage-continue svg { width: 15px; height: 15px; }
 .auth-retry { min-height: 32px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; color: var(--brand-700); background: #fff; border: 1px solid var(--brand-200); border-radius: 8px; cursor: pointer; font-size: 11px; }
 .auth-retry svg { width: 14px; height: 14px; }
 .auth-retry:disabled { opacity: .55; cursor: wait; }

@@ -86,6 +86,17 @@ export function SettingsPage({ notify }) {
   const [activeSection, setActiveSection] = useState("local");
   const [localData, setLocalData] = useState(null);
   const [localLoading, setLocalLoading] = useState(false);
+  const [openingFolder, setOpeningFolder] = useState(false);
+  async function openDataFolder() {
+    setOpeningFolder(true);
+    try {
+      const result = window.desktopApp?.storage?.open
+        ? await window.desktopApp.storage.open()
+        : await apiRequest('/api/storage/open-folder', { method: 'POST' });
+      if (result?.error) throw new Error(result.error);
+    } catch (error) { notify(error.message || '无法打开数据文件夹'); }
+    finally { setOpeningFolder(false); }
+  }
   const [credits, setCredits] = useState(null);
   const [creditsLoading, setCreditsLoading] = useState(false);
   const [redeemCode, setRedeemCode] = useState("");
@@ -166,7 +177,7 @@ export function SettingsPage({ notify }) {
       {activeSection === "local" && <div className="local-data-view">
         <article className="local-database-card">
           <header><span><Database/></span><div><h3>SQLite 数据库</h3><p>模型调用记录由本地 API 实时写入。</p></div><b className={localData?.ok ? "ready" : ""}>{localData?.ok ? "运行正常" : "等待连接"}</b></header>
-          <div className="local-path-row"><span>数据库文件</span><code>{localData?.database || "正在读取本地存储位置…"}</code><small>{formatBytes(stats.databaseBytes)}</small></div>
+          <div className="local-path-row"><span>数据库文件</span><code title={localData?.database}>{localData?.database || "正在读取本地存储位置…"}</code><small>{formatBytes(stats.databaseBytes)}</small><button type="button" className="local-open-folder" disabled={openingFolder} onClick={openDataFolder} title="打开当前服务的数据文件夹">{openingFolder ? <LoaderCircle size={16} /> : <ExternalLink size={16} />}{openingFolder ? '正在打开…' : '打开文件夹'}</button></div>
         </article>
 
         <section className="local-stats-grid" aria-label="本地记录统计">
