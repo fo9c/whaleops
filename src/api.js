@@ -1,5 +1,5 @@
-const desktopApi = typeof window !== "undefined" ? window.desktopApp?.apiBaseUrl : "";
-const API_BASE = desktopApi || (typeof location !== "undefined" && location.protocol === "file:" ? "http://127.0.0.1:8234" : "");
+const initialDesktopApi = typeof window !== "undefined" ? window.desktopApp?.apiBaseUrl : "";
+const FALLBACK_API_BASE = initialDesktopApi || (typeof location !== "undefined" && location.protocol === "file:" ? "http://127.0.0.1:8234" : "");
 const DEVICE_ID_KEY = "whale-ai.device-id";
 const SESSION_TOKEN_KEY = "whale-ai.desktop-session-token";
 export const AUTH_SESSION_INVALID_EVENT = "whale-ai:auth-session-invalid";
@@ -32,8 +32,15 @@ export function usesHeaderAuthTransport() {
   return window.location?.protocol === "file:" || Boolean(window.desktopApp?.apiBaseUrl);
 }
 
+async function ensureApiReady() {
+  if (typeof window !== "undefined" && !window.desktopApp?.apiBaseUrl && typeof window.desktopApp?.waitForApi === "function") {
+    await window.desktopApp.waitForApi();
+  }
+}
+
 function requestUrl(path) {
-  return /^https?:\/\//i.test(String(path || "")) ? String(path) : `${API_BASE}${path}`;
+  const base = typeof window !== "undefined" ? (window.desktopApp?.apiBaseUrl || FALLBACK_API_BASE) : FALLBACK_API_BASE;
+  return /^https?:\/\//i.test(String(path || "")) ? String(path) : `${base}${path}`;
 }
 
 function getFallbackSessionToken() {
@@ -106,6 +113,7 @@ function requestHeaders(options = {}) {
 }
 
 export async function apiRequest(path, options = {}) {
+  await ensureApiReady();
   const { timeoutMs, signal: providedSignal, ...requestOptions } = options;
   const controller = timeoutMs ? new AbortController() : null;
   const timeoutId = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -141,6 +149,7 @@ export async function apiRequest(path, options = {}) {
 }
 
 export async function uploadBinary(path, blob, headers = {}) {
+  await ensureApiReady();
   const response = await fetch(requestUrl(path), {
     method: "POST",
     credentials: "include",
@@ -161,6 +170,7 @@ export async function uploadBinary(path, blob, headers = {}) {
 }
 
 export async function fetchAuthenticatedMedia(path) {
+  await ensureApiReady();
   const response = await fetch(requestUrl(path), {
     credentials: "include",
     headers: requestHeaders(),
@@ -177,7 +187,8 @@ export async function fetchAuthenticatedMedia(path) {
 }
 
 export function apiUrl(path) {
-  return `${API_BASE}${path}`;
+  const base = typeof window !== "undefined" ? (window.desktopApp?.apiBaseUrl || FALLBACK_API_BASE) : FALLBACK_API_BASE;
+  return `${base}${path}`;
 }
 
 export async function streamApiRequest(path, body, onEvent) {
@@ -333,14 +344,22 @@ export function startCollectorWebLogin(url, mode = "smart") {
   });
 }
 
-export function getCollectorWebLoginStatus(platform, mode = "smart") {
-  return apiRequest(`/api/collector/login/status?platform=${encodeURIComponent(platform)}&mode=${encodeURIComponent(mode)}&ensure=1`, {
+export function getCollectorWebLoginStatus(platform, mode = "smart", ensureSession = false) {
+  return apiRequest(`/api/collector/login/status?platform=${encodeURIComponent(platform)}&mode=${encodeURIComponent(mode)}&ensure=${ensureSession ? "1" : "0"}`, {
     timeoutMs: 15_000,
   });
 }
 
 export function clearCollectorWebLogin(platform, mode = "smart") {
   return apiRequest("/api/collector/login/clear", {
+    method: "POST",
+    body: JSON.stringify({ platform, mode }),
+    timeoutMs: 30_000,
+  });
+}
+
+export function closeCollectorWebLogin(platform, mode = "smart") {
+  return apiRequest("/api/collector/login/close", {
     method: "POST",
     body: JSON.stringify({ platform, mode }),
     timeoutMs: 30_000,

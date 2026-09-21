@@ -4,11 +4,11 @@
 .app-shell .collection-library-shell .collection-toolbar-actions input { padding: 0; font-size: 13px; box-shadow: none; }
 .app-shell .collection-library-shell .collection-toolbar-actions > button { width: 100%; min-width: 0; min-height: 40px; height: 40px; justify-content: center; padding: 0 16px; font-size: 13px; box-shadow: none; }
 .app-shell .collection-library-shell .collection-filterbar { flex-wrap: wrap; padding: 10px 16px; gap: 10px 16px; background: #fff; }
-.app-shell .collection-library-shell .collection-filterbar nav { display: flex; gap: 3px; padding: 4px; border: 1px solid #e7eaf0; border-radius: 10px; background: #f3f5f8; }
-.app-shell .collection-library-shell .collection-filterbar nav button { min-height: 34px; padding: 0 13px; gap: 7px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #737e90; font-size: 13px; font-weight: 500; box-shadow: none; white-space: nowrap; }
-.app-shell .collection-library-shell .collection-filterbar nav button.active { background: #fff; border-color: #e1e6ef; color: #405d9f; box-shadow: 0 1px 3px #26365709; }
-.app-shell .collection-library-shell .collection-filterbar nav button span { min-width: 18px; height: 18px; padding: 0 4px; font-size: 11px; background: #e9edf3; color: #7b8798; }
-.app-shell .collection-library-shell .collection-filterbar nav button.active span { background: #eef2fc; color: #4965a3; }
+.app-shell :is(.collection-library-shell, .asset-library-shell) :is(.collection-filterbar, .asset-library-summary) nav { display: flex; gap: 3px; padding: 4px; border: 1px solid #e7eaf0; border-radius: 10px; background: #f3f5f8; }
+.app-shell :is(.collection-library-shell, .asset-library-shell) :is(.collection-filterbar, .asset-library-summary) nav button { min-height: 34px; padding: 0 13px; gap: 7px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #737e90; font-size: 13px; font-weight: 500; box-shadow: none; white-space: nowrap; }
+.app-shell :is(.collection-library-shell, .asset-library-shell) :is(.collection-filterbar, .asset-library-summary) nav button.active { background: #fff; border-color: #e1e6ef; color: #405d9f; box-shadow: 0 1px 3px #26365709; }
+.app-shell :is(.collection-library-shell, .asset-library-shell) :is(.collection-filterbar, .asset-library-summary) nav button span { box-sizing: content-box; flex: 0 0 4ch; width: 4ch; min-width: 4ch; height: 18px; padding: 0 4px; font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; background: #e9edf3; color: #7b8798; }
+.app-shell :is(.collection-library-shell, .asset-library-shell) :is(.collection-filterbar, .asset-library-summary) nav button.active span { background: #eef2fc; color: #4965a3; }
 .app-shell .character-library-shell .character-card-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .app-shell .character-library-shell .character-card-title b { flex: 0 0 auto; font-size: 14px; font-weight: 600; line-height: 22px; color: #354155; }
 .app-shell .character-library-shell .character-card-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 6px; border-radius: 5px; color: #718098; background: #f2f5f9; font-size: 11px; line-height: 18px; font-weight: 400; }

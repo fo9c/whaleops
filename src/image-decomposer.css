@@ -69,6 +69,12 @@
 .decompose-report-card header small { color:var(--muted); font-size:9px; }
 .decompose-report-card>p,.decompose-prompt-card>p { margin:0; color:#4d5561; font-size:10.5px; line-height:1.75; white-space:pre-wrap; }
 .decompose-report-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.decompose-report-grid > .decompose-report-card { height:200px; min-width:0; box-sizing:border-box; display:flex; flex-direction:column; overflow:hidden; }
+.decompose-report-grid > .decompose-report-card > header { flex:0 0 auto; }
+.decompose-report-grid .decompose-card-content { flex:1; min-height:0; overflow:auto; overflow-wrap:anywhere; scrollbar-width:none; }
+.decompose-card-content::-webkit-scrollbar { display:none; }
+.decompose-report-grid .decompose-card-content.is-empty { display:flex; align-items:center; justify-content:center; color:var(--muted); text-align:center; }
+.decompose-card-content:focus-visible { outline:2px solid var(--brand-300); outline-offset:-2px; border-radius:4px; }
 .decompose-structure-list { display:flex; flex-direction:column; gap:5px; }
 .decompose-structure-list>div { padding:8px; display:flex; align-items:flex-start; gap:9px; background:#f8f9fb; border-radius:7px; }
 .decompose-structure-list i { width:24px; flex:0 0 24px; color:var(--brand-600); font-size:9px; font-style:normal; font-weight:740; }

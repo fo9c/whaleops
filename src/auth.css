@@ -87,6 +87,11 @@
 .auth-loading > div { display: flex; flex-direction: column; align-items: center; gap: 13px; color: #78818e; font-size: 11px; }
 .auth-loading img { width: 154px; margin-bottom: 10px; }
 .auth-loading svg { width: 20px; color: var(--brand-500); }
+.provider-setup-shell { min-height: 650px; }
+.provider-setup-panel { padding-top: 48px; }
+.provider-setup-panel .password-field { margin-top: 14px; }
+.provider-setup-panel .auth-heading { margin-bottom: 22px; }
+.provider-setup-note { margin: 13px 0 0; color: #87909d; font-size: 10px; line-height: 1.5; text-align: center; }
 .auth-retry { min-height: 32px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; color: var(--brand-700); background: #fff; border: 1px solid var(--brand-200); border-radius: 8px; cursor: pointer; font-size: 11px; }
 .auth-retry svg { width: 14px; height: 14px; }
 .auth-retry:disabled { opacity: .55; cursor: wait; }

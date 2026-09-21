@@ -7,7 +7,7 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { createRecordVisibilityStore } from "../server/record-visibility-store.mjs";
 
-test("shared model histories use two groups before pagination while asset-library visibility stays unchanged", async context => {
+test("shared model histories use two groups before pagination while asset library includes all workflow outputs", async context => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-model-history-groups-"));
   const previous = process.env.YINGYAN_DATA_DIR;
   process.env.YINGYAN_DATA_DIR = directory;
@@ -70,13 +70,13 @@ test("shared model histories use two groups before pagination while asset-librar
   }
   for (const kind of ["image", "video"]) {
     const route = `/api/assets?kind=${kind}`;
-    assert.equal((await get(route)).assets.length, 4, "ordinary asset-library request still hides intermediate records");
+    assert.equal((await get(route)).assets.length, 6, "asset library includes direct and intermediate outputs for ordinary workspace users");
     assert.equal((await get(`${route}&modelHistory=1`)).assets.length, 2);
     assert.equal((await get(`${route}&modelHistory=1&sourceScope=all`)).assets.length, 6);
     assert.equal((await get(`${route}&modelHistory=1&sourceScope=generated_internal`)).assets.length, 4);
     assert.equal((await get(`${route}&modelHistory=1&sourceScope=user&limit=1`)).assets.length, 1);
   }
-  assert.equal((await get("/api/assets?modelHistory=1&sourceScope=all")).assets.length, 8, "model flag without image/video scope cannot broaden library history");
+  assert.equal((await get("/api/assets?modelHistory=1&sourceScope=all")).assets.length, 12, "unscoped library includes all image and video outputs");
   assert.deepEqual(database.prepare("SELECT * FROM record_visibility ORDER BY record_type, record_id").all(), originalMetadata, "group navigation never rewrites provenance");
   assert.equal((await fetch(`${baseUrl}/api/video-runs?sourceScope=generated_internal`)).status, 401);
 

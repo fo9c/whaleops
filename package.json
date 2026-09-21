@@ -1,6 +1,6 @@
 {
   "name": "ai-video-ui-prototype",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "鲸鱼 AI 电商视频工作台桌面端",
   "private": true,
   "type": "module",
@@ -17,7 +17,9 @@
     "desktop:dev": "node scripts/start-electron-dev.mjs",
     "desktop:preview": "electron .",
     "desktop:smoke": "node scripts/smoke-electron.mjs",
-    "desktop:build": "npm run build && electron-builder --win portable --x64",
+    "desktop:prepare": "node scripts/prepare-desktop-browser.mjs && node scripts/prepare-desktop-build.mjs",
+    "desktop:verify": "node scripts/verify-desktop-runtime.mjs",
+    "desktop:build": "npm run build && npm run desktop:prepare && npm run desktop:verify && electron-builder --win portable --x64",
     "build": "vite build && node scripts/prepare-sites-build.mjs",
     "preview": "vite preview",
     "test:references": "node --test tests/image-references.test.mjs",
@@ -49,24 +51,30 @@
     "asar": true,
     "compression": "maximum",
     "directories": {
+      "app": "release/desktop-stage/app",
       "output": "release"
     },
+    "npmRebuild": false,
+    "afterPack": "scripts/verify-desktop-package.cjs",
     "files": [
       "dist/client/**/*",
-      "server/**/*",
-      "shared/**/*",
       "electron/**/*",
       "package.json",
-      "node_modules/ws/**/*",
-      "node_modules/puppeteer-core/**/*",
-      "build-assets/provider-seed.json"
+      "!**/node_modules/**/*"
     ],
-    "asarUnpack": [
-      "server/**/*",
-      "shared/**/*",
-      "node_modules/ws/**/*",
-      "node_modules/puppeteer-core/**/*",
-      "build-assets/provider-seed.json"
+    "extraResources": [
+      {
+        "from": "release/desktop-stage/runtime",
+        "to": "runtime"
+      },
+      {
+        "from": "release/desktop-stage/runtime/node_modules",
+        "to": "runtime/node_modules"
+      },
+      {
+        "from": "release/desktop-stage/browser",
+        "to": "browser"
+      }
     ],
     "win": {
       "target": [
@@ -78,7 +86,8 @@
         }
       ],
       "artifactName": "Jingyu-AI-${version}-portable.${ext}",
-      "signAndEditExecutable": false
+      "signAndEditExecutable": false,
+      "icon": "build-assets/icon.ico"
     },
     "mac": {
       "target": [

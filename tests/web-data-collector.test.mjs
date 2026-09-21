@@ -161,7 +161,7 @@ test("public login status reports the selected smart or traditional transport", 
 
   const smart = await collector.status("status-owner", { mode: "smart" });
   assert.equal(smart.mode, "smart");
-  assert.equal(smart.transport, "cdp_headless_browser");
+  assert.equal(smart.transport, "cdp_visible_edge");
   assert.equal(smart.authenticated, false);
 
   const traditional = await collector.status("status-owner", { mode: "traditional" });

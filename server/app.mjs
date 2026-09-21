@@ -63,6 +63,7 @@ import {
   getProvider,
   getSuggestedUser,
   getVideoRun,
+  isVideoOutputDeleted,
   listAssets,
   listAudioTranscriptionRuns,
   listAssetsBySource,
@@ -339,7 +340,14 @@ function requestContext(request, response) {
   }
   const fileFallback = request.headers.origin === "null"
     && (/\bElectron\//i.test(String(request.headers["user-agent"] || "")) || process.env.YINGYAN_ALLOW_FILE_ORIGIN === "1");
-  const useInstanceFallback = !hadDeviceCookie && fileFallback && instanceId;
+  // Electron file:// fetches can omit Origin altogether and cannot reliably
+  // retain cross-origin cookies. Explicit desktop header sessions must use
+  // their stable installation ID on every request, including parallel loads.
+  const desktopHeader = (!request.headers.origin || request.headers.origin === "null")
+    && String(request.headers["x-auth-transport"] || "").toLowerCase() === "header"
+    && /\bElectron\//i.test(String(request.headers["user-agent"] || ""))
+    && isLoopbackAddress(String(request.socket.remoteAddress || "").replace(/^::ffff:/, ""));
+  const useInstanceFallback = instanceId && (desktopHeader || (!hadDeviceCookie && fileFallback));
   const deviceId = useInstanceFallback
     ? `device_fallback_${crypto.createHash("sha256").update(instanceId).digest("hex").slice(0, 32)}`
     : `device_${crypto.createHash("sha256").update(deviceToken).digest("hex").slice(0, 32)}`;
@@ -850,9 +858,9 @@ function visibleHistory(context, type, records, url, modelHistory = false) {
 function historyVisibilityOptions(context, url, modelHistory = false) {
   const sourceScope = url.searchParams.get("sourceScope") || (modelHistory ? "user" : "all");
   return {
-    // This opt-in changes model-history navigation only. Asset-library and
-    // legacy scope requests retain their existing internal visibility rules.
-    includeInternal: context.session.user.role === "admin" || (modelHistory && isModelHistoryScope(sourceScope)),
+    // The asset library aggregates all workspace outputs, including workflow intermediates.
+    // Model-history grouping and other tool history policies remain separate.
+    includeInternal: (!modelHistory && url.pathname === "/api/assets") || context.session.user.role === "admin" || (modelHistory && isModelHistoryScope(sourceScope)),
     recordVisibility: url.searchParams.get("recordVisibility") || "all",
     sourceScope,
   };
@@ -1441,7 +1449,7 @@ function publicVideoRun(run) {
   return {
     ...run,
     recordDeleted: recordLifecycle.isDeleted("video_run", run.id),
-    outputDeleted: outputs.length > 0 && outputs.every(asset => recordLifecycle.isDeleted("asset", asset.id)),
+    outputDeleted: isVideoOutputDeleted(run.id),
     // A stable playback path alongside (not instead of) the original audit URL.
     archivedVideoUrl: archived ? `/api/assets/${encodeURIComponent(archived.id)}/media` : null,
     inputMedia: (run.inputMedia || []).map(({ localFile, archiveKey, ...item }, index) => ({
@@ -1971,6 +1979,7 @@ async function refreshAudioTranscriptionTask(id) {
   if (!run) throw apiError("音频转写记录不存在", 404, "AUDIO_RUN_NOT_FOUND");
   if (!run.taskId || !run.queryEndpoint || ["completed", "failed"].includes(run.taskStatus)) return run;
   const upstream = await fetch(run.queryEndpoint, {
+    signal: AbortSignal.timeout(30000),
     // The async header belongs only on task submission. Sending it while
     // querying a task makes Bailian reject the request as an unsupported
     // asynchronous call for some API users.
@@ -2661,7 +2670,10 @@ async function refreshVideoTask(id) {
   const payload = await upstream.json().catch(() => ({}));
   if (!upstream.ok) throw upstreamError(payload, upstream.status);
   const output = payload.output || {};
-  const taskStatus = output.task_status || run.taskStatus;
+  if (!["PENDING", "RUNNING", "SUCCEEDED", "FAILED", "CANCELED", "UNKNOWN"].includes(output.task_status)) {
+    throw new Error("上游未返回有效任务状态，请稍后重新查询");
+  }
+  const taskStatus = output.task_status;
   const terminal = ["SUCCEEDED", "FAILED", "CANCELED", "UNKNOWN"].includes(taskStatus);
   const latencyMs = terminal ? Math.max(0, Date.now() - new Date(run.createdAt).getTime()) : run.latencyMs;
   const updated = updateVideoRun(id, {
@@ -4146,7 +4158,7 @@ export async function handleApi(request, response) {
         const origin = output || { originType: sources.length ? "upload" : "unknown", recordVisibility: "workspace", workflowType: "", parentRecordId: "", workflowStage: "" };
         return { ...file, sources, originType: origin.originType || "unknown", recordVisibility: origin.recordVisibility || "workspace",
           workflowType: origin.workflowType || "", parentRecordId: origin.parentRecordId || "", workflowStage: origin.workflowStage || "", sourceLabel: recordSourceLabel(origin) };
-      }).filter(file => (context.session.user.role === "admin" || file.recordVisibility !== "internal") && matchesSourceScope(file, url.searchParams.get("sourceScope") || "all"));
+      }).filter(file => matchesSourceScope(file, url.searchParams.get("sourceScope") || "all"));
       return json(response, 200, { files });
     }
     const managedMediaMatch = url.pathname.match(/^\/api\/managed-media\/([a-f0-9]{64})(?:\/(media))?$/);
@@ -4301,7 +4313,7 @@ export async function handleApi(request, response) {
         details: () => ({
           platform: target?.platform || null,
           contentId: target?.contentId || null,
-          transport: resolutionMode === "smart" ? "cdp_headless_browser" : "web_managed_browser",
+          transport: resolutionMode === "smart" ? "cdp_visible_edge" : "web_managed_browser",
           mode: resolutionMode,
           billableCall: false,
         }),
@@ -4341,6 +4353,16 @@ export async function handleApi(request, response) {
         details: { platform, mode: resolutionMode, billableCall: false },
       }, () => collector.clearLogin(context.session.user.id, { mode: resolutionMode }));
       return json(response, 200, result);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/collector/login/close") {
+      const body = await readBody(request);
+      assertNoRawPlatformSecrets(body, ["platform", "mode"]);
+      const platform = String(body.platform || "").trim().toLowerCase();
+      const resolutionMode = normalizeCollectorMode(body.mode);
+      const collector = webCollectorForPlatform(platform);
+      if (!collector?.closeLogin) throw new DataCollectionError("platform_login_unsupported", "该平台暂不支持关闭登录窗口", 501, { platform });
+      return json(response, 200, await collector.closeLogin(context.session.user.id, { mode: resolutionMode }));
     }
 
     if (request.method === "GET" && url.pathname === "/api/collector/records") {
@@ -4686,6 +4708,25 @@ export async function handleApi(request, response) {
     if (request.method === "GET" && url.pathname === "/api/settings/provider") {
       return json(response, 200, getProvider());
     }
+    // The packaged desktop app needs a first-run provider wizard before any
+    // account session exists. Keep this narrow: loopback Electron requests
+    // only, never LAN/browser traffic.
+    if (url.pathname === "/api/bootstrap/provider" && !context.session?.user) {
+      const desktopBootstrap = String(request.headers["x-desktop-bootstrap"] || "") === "1"
+        && /\bElectron\//i.test(String(request.headers["user-agent"] || ""))
+        && isLoopbackAddress(String(request.socket.remoteAddress || "").replace(/^::ffff:/, ""));
+      if (!desktopBootstrap) return json(response, 403, { error: "首次配置仅允许桌面应用本机操作" });
+      if (request.method === "GET") return json(response, 200, getProvider());
+      if (request.method === "POST") {
+        const body = await readBody(request);
+        validateProvider(body);
+        const candidate = { ...body, apiKey: String(body.apiKey || "").trim() };
+        if (!candidate.apiKey) return json(response, 400, { error: "请填写 API Key" });
+        const models = await fetchModelCatalog(candidate);
+        const saved = saveProvider(candidate);
+        return json(response, 200, { ...saved, test: { modelCount: models.length } });
+      }
+    }
     if (request.method === "PUT" && url.pathname === "/api/settings/provider") {
       if (context.session.user.role !== "admin") {
         return json(response, 403, { error: "仅管理员可修改模型服务商", code: "ADMIN_REQUIRED" });
@@ -4759,7 +4800,10 @@ export async function handleApi(request, response) {
       return sendImageReference(response, run, Number(parts[5]));
     }
     if (request.method === "GET" && url.pathname === "/api/video-runs") {
-      return json(response, 200, { runs: visibleHistory(context, "video_run", listVideoRuns(sharedVideoHistoryOwnerUserId(), historyVisibilityOptions(context, url, true)).map(publicVideoRun), url, true).map(record => historyRecordView(context, record)) });
+      // This endpoint serves the shared video workspace, including composite
+      // replacement/remake results. The model-history default (`user`) would
+      // hide workflow-originated runs and made replacement history appear empty.
+      return json(response, 200, { runs: visibleHistory(context, "video_run", listVideoRuns(sharedVideoHistoryOwnerUserId(), historyVisibilityOptions(context, url, false)).map(publicVideoRun), url, false).map(record => historyRecordView(context, record)) });
     }
     if (request.method === "GET" && url.pathname === "/api/audio-transcription-runs") {
       return json(response, 200, { runs: visibleHistory(context, "audio_transcription_run", listAudioTranscriptionRuns(historyOwnerUserId(context, url), historyVisibilityOptions(context, url)).map(publicAudioTranscriptionRun), url).map(record => historyRecordView(context, record)) });

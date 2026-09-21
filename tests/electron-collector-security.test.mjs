@@ -5,8 +5,8 @@ import test from "node:test";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 
-const nativeRequire = createRequire(import.meta.url);
 const mainPath = path.resolve("electron/main.cjs");
+const nativeRequire = createRequire(mainPath);
 const mainDirectory = path.dirname(mainPath);
 const mainSource = fs.readFileSync(mainPath, "utf8");
 
@@ -15,6 +15,7 @@ function loadMainPolicy({ lookup, fetchImpl } = {}) {
     cookies: { get: async () => [] },
     fetch: fetchImpl || (async () => new Response(null, { status: 404 })),
     getUserAgent: () => "collector-security-test",
+    clearCache: async () => {},
     on(event, handler) {
       this.events ||= new Map();
       this.events.set(event, handler);

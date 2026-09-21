@@ -1,5 +1,6 @@
 .collection-library-shell {
-  max-width: 1480px;
+  width: 100%;
+  max-width: none;
   height: calc(100dvh - 126px);
   min-height: 0;
   margin: 0 auto;

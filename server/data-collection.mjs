@@ -151,7 +151,12 @@ function classifySupportedUrl(value) {
   const host = url.hostname.toLowerCase().replace(/\.$/, "");
   const supported = SUPPORTED_HOSTS.get(host);
   if (!supported) {
-    throw collectionError("unsupported_host", "目前仅支持抖音、快手和小红书的公开链接", 400);
+    throw collectionError("unsupported_host", "目前仅支持抖音公开视频链接", 400);
+  }
+  if (supported.platform !== "douyin") {
+    throw collectionError("unsupported_host", "当前版本只处理抖音视频链接", 400, {
+      platform: supported.platform,
+    });
   }
 
   const definition = PLATFORM_DEFINITIONS[supported.platform];

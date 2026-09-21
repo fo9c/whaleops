@@ -215,6 +215,9 @@
 .model-refresh-button:hover { color: var(--blue-dark); background: var(--blue-soft); border-color: #cbd6f4; }
 .model-refresh-button svg { width: 13px; }
 .text-model-selector { position: relative; display: flex; flex-direction: column; gap: 7px; }
+.text-model-popover-trigger.is-readonly { cursor: default; color: #4d5c78; background: #f5f7fb; border-color: #e1e6ef; }
+.text-model-popover-trigger.is-readonly > svg { opacity: .35; }
+.text-model-popover-trigger.is-readonly:focus-visible { outline: 2px solid #b9c7e8; outline-offset: 2px; }
 .text-model-field-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .text-model-field-label b { color: #3b434e; font-size: 11.5px; font-weight: 690; }
 .text-model-field-label small { color: #929ba7; font-size: 10.5px; white-space: nowrap; }
@@ -275,8 +278,9 @@
 .developer-playground .text-history-strip { min-height: 64px; padding: 8px 12px; display: grid; grid-template-columns: 92px minmax(0,1fr); gap: 9px; align-items: center; position: relative; z-index: 2; overflow: hidden; flex: 0 0 auto; }
 .developer-playground .text-history-strip > span { font-size: 10.5px; }
 .developer-playground .text-history-strip > span svg { width: 13px; }
-.developer-playground .text-history-strip > div { width: 100%; min-width: 0; max-width: 100%; overflow-x: auto; overflow-y: hidden; contain: inline-size; }
-.developer-playground .text-history-strip button { min-width: 156px; max-width: 205px; height: 44px; padding: 6px 9px; }
+.developer-playground .text-history-strip > div { width: 100%; min-width: 0; max-width: 100%; display: flex; align-items: center; overflow-x: auto; overflow-y: hidden; contain: inline-size; }
+.developer-playground .text-history-strip button { flex: 0 0 190px; width: 190px; min-width: 190px; max-width: 190px; height: 54px; min-height: 54px; box-sizing: border-box; padding: 6px 10px; justify-content: center; gap: 3px; }
+.developer-playground .text-history-strip button :is(b, small) { display: block; flex: 0 0 auto; line-height: 18px; }
 .developer-playground .text-history-strip button b { font-size: 11px; }
 .developer-playground .text-history-strip button small { width: 100%; min-width: 0; font-size: 9px; }
 .developer-playground .text-conversation-panel { height: 100%; min-height: 0; }

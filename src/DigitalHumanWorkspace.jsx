@@ -13,8 +13,16 @@ import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
 import { TASK_MODELS } from "../shared/task-model-routing.mjs";
+import { digitalHumanPrice } from "../shared/digital-human-pricing.mjs";
 import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
 import { requireNavigableRecord, useRecordNavigation } from "./useRecordNavigation.js";
+
+function DigitalHumanEstimate({ settings }) {
+  const points = settings.smartDuration
+    ? `${digitalHumanPrice(2, settings.resolution)}–${digitalHumanPrice(30, settings.resolution)}`
+    : digitalHumanPrice(settings.storyboardDuration, settings.resolution);
+  return <span title={settings.smartDuration ? "智能时长按最终成片时长结算" : "包含10积分基础费及视频生成费用"}>预计消耗 {points} 积分</span>;
+}
 
 const WORKSPACE_STORAGE_KEY = "whale-ai.digital-human-workspace.v2";
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -342,7 +350,7 @@ function CreatePanel({ avatar, setAvatar, script, setScript, settings, setSettin
     </div><div className={`video-duration-control video-duration-compact ${settings.smartDuration ? "smart" : "fixed"}${durationAdjusting && !settings.smartDuration ? " adjusting" : ""}`}><header><span><b>视频时长</b><span className="video-duration-readout">{settings.smartDuration ? "自动" : settings.storyboardDuration + " 秒"}</span></span><div className="video-duration-mode-switch" role="group" aria-label="视频时长方式"><button type="button" className={settings.smartDuration ? "active" : ""} aria-pressed={Boolean(settings.smartDuration)} onClick={() => { setDurationAdjusting(false); setSettings(current => ({ ...current, smartDuration: true })); }}><Sparkles/>智能</button><button type="button" className={!settings.smartDuration ? "active" : ""} aria-pressed={!settings.smartDuration} onClick={() => setSettings(current => ({ ...current, smartDuration: false }))}><Clock3/>固定</button></div></header><div className="video-duration-axis">{!settings.smartDuration && <output className="video-duration-value" style={{ left: `calc(${durationProgress}% + ${17 - durationProgress * .34}px)` }} aria-hidden="true">{settings.storyboardDuration} 秒</output>}<input disabled={settings.smartDuration} type="range" min="0" max="30" step="1" value={settings.storyboardDuration} style={{ "--video-duration-progress": `${durationProgress}%` }} aria-label="固定视频时长，当前最长 30 秒" aria-valuemin={2} aria-valuemax={30} aria-valuetext={`${settings.smartDuration ? "智能时长，由视频模型自动决定（2–30 秒）" : settings.storyboardDuration + " 秒"}`} onInput={(event) => updateDuration(event.target.value)} onChange={(event) => updateDuration(event.target.value)} onPointerDown={(event) => { if (event.button !== 0 || settings.smartDuration) return; event.currentTarget.setPointerCapture(event.pointerId); setDurationAdjusting(true); }} onPointerUp={() => setDurationAdjusting(false)} onPointerCancel={() => setDurationAdjusting(false)} onLostPointerCapture={() => setDurationAdjusting(false)} onKeyDown={(event) => { if (DURATION_ADJUST_KEYS.has(event.key)) setDurationAdjusting(true); }} onKeyUp={(event) => { if (DURATION_ADJUST_KEYS.has(event.key)) setDurationAdjusting(false); }} onBlur={() => setDurationAdjusting(false)}/><div className="video-duration-markers" aria-hidden="true">{durationMarkers.map((marker) => <i key={marker} style={{ left: `${(marker / 30) * 100}%` }}><em/><small>{marker}s</small></i>)}</div></div></div><VideoAudioSetting checked={settings.audio} onChange={(audio) => setSettings((current) => ({ ...current, audio }))}/></section>
   </div><footer className="dh-create-footer video-generation-submit">
     <button type="button" className="video-generation-primary" disabled={!avatar || !script.trim() || busy} onClick={submit}>{busy ? <LoaderCircle className="rotating"/> : <Zap/>}<span>{busy ? "正在整理人物与演绎规则" : "开始生成"}</span></button>
-    <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{avatar && script.trim() && !busy && <><span aria-hidden="true">·</span><CreditCost action="model.text.generate" details={{ model: TASK_MODELS.visionQuality }}/></>}</p>
+    <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{avatar && script.trim() && !busy && <><span aria-hidden="true">·</span><DigitalHumanEstimate settings={settings}/></>}</p>
   </footer></section>;
 }
 function RuleSelect({ label, value, options, onChange, disabled }) {

@@ -46,6 +46,7 @@ import {
 import {
   apiRequest,
   clearCollectorWebLogin,
+  closeCollectorWebLogin,
   createClientId,
   fetchAuthenticatedMedia,
   getCollectorRecords,
@@ -74,13 +75,6 @@ const PLATFORM_RULES = Object.freeze({
   "douyin.com": { platform: "douyin", label: "抖音", kind: "direct" },
   "www.douyin.com": { platform: "douyin", label: "抖音", kind: "direct" },
   "v.douyin.com": { platform: "douyin", label: "抖音", kind: "short" },
-  "kuaishou.com": { platform: "kuaishou", label: "快手", kind: "direct" },
-  "www.kuaishou.com": { platform: "kuaishou", label: "快手", kind: "direct" },
-  "v.kuaishou.com": { platform: "kuaishou", label: "快手", kind: "short" },
-  "xiaohongshu.com": { platform: "xiaohongshu", label: "小红书", kind: "direct" },
-  "www.xiaohongshu.com": { platform: "xiaohongshu", label: "小红书", kind: "direct" },
-  "xhslink.com": { platform: "xiaohongshu", label: "小红书", kind: "short" },
-  "www.xhslink.com": { platform: "xiaohongshu", label: "小红书", kind: "short" },
 });
 
 function identifyUrl(value) {
@@ -119,7 +113,7 @@ function identifyUrl(value) {
 
   const rule = PLATFORM_RULES[url.hostname.toLowerCase().replace(/\.$/, "")];
   if (!rule) {
-    return { state: "invalid", message: "目前仅支持抖音、快手和小红书的公开作品链接" };
+    return { state: "invalid", message: "目前仅支持抖音公开作品链接" };
   }
   if (rule.kind === "short") {
     if (!url.pathname || url.pathname === "/") {
@@ -599,7 +593,7 @@ function VideoResult({ result }) {
 }
 
 
-function LoginDialog({ dialog, onClose, onLogin, onRetry }) {
+function LoginDialog({ dialog, onClose, onLogin, onRetry, onContinue }) {
   const dialogRef = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -611,6 +605,9 @@ function LoginDialog({ dialog, onClose, onLogin, onRetry }) {
   const waitingConfirmation = dialog?.mode === "waiting_confirmation";
   const verification = dialog?.mode === "verification";
   const reauth = dialog?.mode === "reauth";
+  const authenticatedReady = dialog?.mode === "authenticated_ready";
+  const browserLogin = ["login", "browser_login", "opening"].includes(dialog?.mode)
+    && dialog?.transport === "visible_edge";
   useEffect(() => {
     if (!dialog) return undefined;
     const background = [...document.querySelectorAll(".sidebar, .page-header, .data-input-column, .data-result-panel")];
@@ -665,7 +662,9 @@ function LoginDialog({ dialog, onClose, onLogin, onRetry }) {
     };
   }, [dialog, waiting]);
   if (!dialog) return null;
-  const title = desktopRequired
+  const title = authenticatedReady
+    ? "抖音已登录"
+    : desktopRequired
     ? "请在桌面版完成登录"
     : webQr
       ? qrExpired
@@ -673,8 +672,10 @@ function LoginDialog({ dialog, onClose, onLogin, onRetry }) {
         : waitingConfirmation
           ? `请在${dialog.platformLabel} App 中确认登录`
           : `扫码登录${dialog.platformLabel}`
-    : verification
+      : verification
       ? `需要完成${dialog.platformLabel}安全验证`
+      : browserLogin
+        ? "在独立 Edge 窗口登录抖音"
       : reauth
         ? `需要重新登录${dialog.platformLabel}`
       : webFlow
@@ -685,8 +686,14 @@ function LoginDialog({ dialog, onClose, onLogin, onRetry }) {
       {!waiting && <button className="data-dialog-close" type="button" aria-label="关闭" onClick={onClose}><X /></button>}
       <div className={`data-dialog-icon ${verification ? "warning" : ""}`}>{desktopRequired ? <MonitorUp /> : verification ? <AlertCircle /> : <LockKeyhole />}</div>
       <h2 id="data-login-title">{title}</h2>
-      {waiting ? <>
-        <p>{webFlow ? "正在由后端建立隔离的平台会话并获取登录二维码。" : "登录窗口已经打开，请在那里完成扫码、账号登录或验证码。窗口关闭后会自动继续解析。"}</p>
+      {authenticatedReady ? <>
+        <p>已确认当前 Edge 登录会话可用。点击下方按钮关闭登录窗口，并继续解析当前视频。</p>
+        <div className="data-dialog-security"><ShieldCheck /><span>登录资料保存在采集浏览器的独立会话中，不会写入普通 Edge 配置。</span></div>
+      </> : browserLogin ? <>
+        <p>{waiting ? "正在打开独立 Edge 登录窗口，请稍候。" : "独立 Edge 登录窗口已经打开。请在该窗口中完成扫码或账号验证，完成后回到这里等待状态变为已登录。"}</p>
+        <div className="data-dialog-security"><MonitorUp /><span>这是采集专用浏览器资料，不会读取或修改你日常 Edge 的 Cookie。</span></div>
+      </> : waiting ? <>
+        <p>{webFlow ? "正在打开抖音登录窗口并获取二维码。" : "登录窗口已经打开，请在那里完成扫码、账号登录或验证码。完成后回到这里，系统会继续检测。"}</p>
         <div className="data-dialog-wait"><LoaderCircle className="data-spinner" /><span><b>{webFlow ? "正在生成安全登录二维码" : "正在等待登录结果"}</b><small>请勿在本工具内输入平台密码</small></span></div>
       </> : webQr ? <>
         <p>{qrExpired
@@ -718,8 +725,8 @@ function LoginDialog({ dialog, onClose, onLogin, onRetry }) {
       </>}
       <footer>
         {!waiting && <button type="button" className="secondary" autoFocus={desktopRequired} onClick={onClose}>{desktopRequired ? "我知道了" : "暂不登录"}</button>}
-        {!waiting && !desktopRequired && <button type="button" className="primary" autoFocus={!webQr} onClick={verification ? onRetry : onLogin}>
-          {webFlow ? <RefreshCw /> : <ExternalLink />}{webQr ? "刷新二维码" : webFlow ? "获取登录二维码" : verification ? `打开${dialog.platformLabel}验证窗口` : reauth ? `打开${dialog.platformLabel}重新登录` : `前往${dialog.platformLabel}登录`}
+        {!waiting && !desktopRequired && <button type="button" className="primary" autoFocus={!webQr} onClick={authenticatedReady ? onContinue : verification ? onRetry : onLogin}>
+          {authenticatedReady ? <Check /> : webQr ? <RefreshCw /> : <ExternalLink />}{authenticatedReady ? "关闭登录窗口并继续采集" : webQr ? "刷新二维码" : verification ? `打开${dialog.platformLabel}验证窗口` : browserLogin ? `打开${dialog.platformLabel}登录窗口` : reauth ? `打开${dialog.platformLabel}重新登录` : `前往${dialog.platformLabel}登录`}
         </button>}
       </footer>
     </section>
@@ -3017,7 +3024,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
       // Both extraction strategies intentionally share the same owner-scoped
       // backend browser profile. The mode changes how the page is inspected,
       // never which Cookie jar is used.
-      transport: "web",
+      transport: "visible_edge",
       platform: target.platform,
       platformLabel: target.platformLabel || recognition.platformLabel || "平台",
       target,
@@ -3090,17 +3097,15 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
         if (loginStatus?.authenticated) {
           setPlatformLoginStatus(loginStatus);
           loginPollId.current += 1;
-          setLoginDialog(null);
-          await resolveWebPage(dialogState.target, url.trim(), currentRequest);
+          setLoginDialog(previous => previous ? { ...previous, mode: "authenticated_ready" } : previous);
           return;
         }
         setLoginDialog(previous => previous ? {
           ...previous,
-          mode: loginStatus?.state === "waiting_confirmation"
-            ? "waiting_confirmation"
-            : loginStatus?.state === "qr_expired"
-              ? "qr_expired"
-              : "web_qr",
+          // The QR, if any, lives in the visible Edge window. Keep the web
+          // dialog in browser-login mode instead of rendering a second stale
+          // QR state inside the app.
+          mode: "browser_login",
           qrCode: loginStatus?.qrCode || previous.qrCode,
           expiresAt: loginStatus?.expiresAt || previous.expiresAt,
         } : previous);
@@ -3128,6 +3133,18 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
     }
     if (pollId === loginPollId.current) {
       setLoginDialog(previous => previous ? { ...previous, mode: "qr_expired" } : previous);
+    }
+  };
+
+  const continueAfterLogin = async () => {
+    const current = loginDialog;
+    if (!current || current.mode !== "authenticated_ready") return;
+    loginPollId.current += 1;
+    setLoginDialog(null);
+    try {
+      await resolveWebPage(current.target, url.trim(), requestId.current);
+    } finally {
+      await closeCollectorWebLogin(current.platform, collectorMode).catch(() => {});
     }
   };
 
@@ -3183,7 +3200,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
       }
       const nextDialog = {
         ...current,
-        mode: loginStatus?.state === "waiting_confirmation" ? "waiting_confirmation" : "web_qr",
+        mode: "browser_login",
         qrCode: loginStatus?.qrCode || "",
         expiresAt: loginStatus?.expiresAt || null,
       };
@@ -3240,7 +3257,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
       if (!target) return;
       const dialogState = {
         mode: "opening",
-        transport: "web",
+        transport: "visible_edge",
         platform: target.platform,
         platformLabel: target.platformLabel || "抖音",
         target,
@@ -3254,7 +3271,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
       }
       const nextDialog = {
         ...dialogState,
-        mode: loginStatus?.state === "waiting_confirmation" ? "waiting_confirmation" : "web_qr",
+        mode: "browser_login",
         qrCode: loginStatus?.qrCode || "",
         expiresAt: loginStatus?.expiresAt || null,
       };
@@ -3442,6 +3459,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
       onClose={dismissLoginDialog}
       onLogin={startLogin}
       onRetry={openVerification}
+      onContinue={continueAfterLogin}
     />
     <RecordDeleteDialog
       open={Boolean(deleteDialog)}

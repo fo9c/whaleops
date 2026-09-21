@@ -3143,6 +3143,12 @@ function syncImageAssets(run) {
   })).filter(Boolean);
 }
 
+export function isVideoOutputDeleted(runId) {
+  if (database.prepare("SELECT 1 FROM deleted_assets WHERE kind = 'video' AND source_run_id = ? AND source_index = 0").get(runId)) return true;
+  const outputs = listAssetsBySource("video", runId);
+  return outputs.length > 0 && outputs.every(asset => recordLifecycle.isDeleted("asset", asset.id));
+}
+
 function syncVideoAsset(run) {
   if (!run?.videoUrl) return null;
   return insertAsset({

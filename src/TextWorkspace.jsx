@@ -2,12 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
-  Activity,
   Bot,
   Check,
   ChevronDown,
   ChevronRight,
-  CircleHelp,
   Clock3,
   Code2,
   Database,
@@ -17,7 +15,6 @@ import {
   MessageSquareText,
   Paperclip,
   Plus,
-  RefreshCw,
   Settings2,
   ShieldCheck,
   Sparkles,
@@ -164,7 +161,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   const [provider, setProvider] = useState(null);
   const [models, setModels] = useState(FALLBACK_MODELS);
   const [modelsLoading, setModelsLoading] = useState(false);
-  const [model, setModel] = useState(savedSession.model || "qwen3.8-flash");
+  const [model, setModel] = useState(currentUser?.role === "admin" ? (savedSession.model || "qwen3.8-flash") : "qwen3.8-flash");
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [modelCategory, setModelCategory] = useState("recommended");
   const [temperature, setTemperature] = useState(savedSession.temperature || "");
@@ -211,7 +208,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   useEffect(() => {
     getProvider().then((providerData) => {
       setProvider(providerData);
-      setModel(savedSession.model || providerData.defaultModel || "qwen3.8-flash");
+      setModel(currentUser?.role === "admin" ? (savedSession.model || providerData.defaultModel || "qwen3.8-flash") : "qwen3.8-flash");
       refreshModels(false);
     }).catch(() => setProvider({ hasApiKey: false, defaultModel: "qwen3.8-flash" }));
   }, []);
@@ -496,13 +493,12 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
 
         {inputStage === "advanced" && <div className="text-stage-content" key="advanced">
           <section className="text-input-card options-card developer-options model-card curated-model-card" ref={modelMenuRoot}>
-            <InputCardHeading icon={Bot} title="模型" actions={<button className="model-refresh-button" type="button" onClick={() => refreshModels()} aria-label="刷新模型目录">{modelsLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}</button>}/>
+            <InputCardHeading icon={Bot} title="模型"/>
             <div className="text-model-selector">
-              <span className="text-model-field-label"><b>精选模型</b><small>从 {models.length} 个目录型号中筛选</small></span>
-              <button type="button" className="text-model-popover-trigger" aria-haspopup="menu" aria-expanded={modelMenuOpen} onClick={() => setModelMenuOpen((open) => !open)}>
+              <button type="button" className={`text-model-popover-trigger ${currentUser?.role !== "admin" ? "is-readonly" : ""}`} aria-haspopup="menu" aria-expanded={currentUser?.role === "admin" && modelMenuOpen} aria-disabled={currentUser?.role !== "admin"} onClick={() => { if (currentUser?.role === "admin") setModelMenuOpen((open) => !open); }}>
                 <span><b>{selectedRecommendation.name}<em>{selectedRecommendation.badge}</em></b><small>{model}</small></span><ChevronDown/>
               </button>
-              {modelMenuOpen && <div className="text-model-menu" role="menu" aria-label="选择推荐文本模型">
+              {currentUser?.role === "admin" && modelMenuOpen && <div className="text-model-menu" role="menu" aria-label="选择文本模型">
                 <div className="text-model-category-tabs" role="tablist" aria-label="模型分类">
                   {MODEL_CATEGORIES.map((category) => <button type="button" role="tab" aria-selected={modelCategory === category.id} className={modelCategory === category.id ? "active" : ""} key={category.id} onClick={() => setModelCategory(category.id)}>{category.label}</button>)}
                 </div>
@@ -512,11 +508,6 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
                   </button>)}
                 </div>
               </div>}
-            </div>
-            <div className="model-capability-row">
-              <span><Activity/>{curatedModels.length} 个精选</span>
-              <span className={thinkingSupport === "optional" ? "supported" : ""}>Thinking · {thinkingSupport === "optional" ? "支持" : thinkingSupport === "unsupported" ? "不支持" : "未声明"}</span>
-              {selectedModel?.capabilities?.vision && <span className="supported">可识别图像</span>}
             </div>
           </section>
 
@@ -541,31 +532,6 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
             {thinking === "on" && <NumberParameter label="thinking_budget" value={thinkingBudget} onChange={setThinkingBudget} min="1" max="131072" step="1" hint="tokens" placeholder="模型默认"/>}
           </section>
 
-          <section className="text-input-card options-card developer-options">
-            <InputCardHeading icon={Code2} title="高级兼容参数"/>
-            <div className="developer-parameter-grid">
-              <NumberParameter label="presence_penalty" value={presencePenalty} onChange={setPresencePenalty} min="-2" max="2" hint="部分 Qwen"/>
-              <NumberParameter label="frequency_penalty" value={frequencyPenalty} onChange={setFrequencyPenalty} min="-2" max="2" hint="兼容扩展"/>
-              <NumberParameter label="seed" value={seed} onChange={setSeed} min="0" max="9007199254740991" step="1" hint="best effort"/>
-              <label className="developer-parameter"><span><code>response_format</code><small>模型相关</small></span><select value={responseFormat} onChange={(event) => setResponseFormat(event.target.value)}><option value="text">default · 不发送</option><option value="json_object">json_object</option></select></label>
-            </div>
-            <label className="stop-field"><span><code>stop</code><small>逗号分隔，最多 4 个</small></span><input value={stop} onChange={(event) => setStop(event.target.value)} placeholder="END, ###"/></label>
-          </section>
-          <section className="text-input-card parameter-guide-card">
-            <InputCardHeading icon={CircleHelp} title="调用规则"/>
-            <div className="parameter-compatibility-note"><CircleHelp/><span>{thinkingSupport === "optional" ? "当前模型默认明确发送 enable_thinking: false；只有手动切换为 on 才会启用思考。" : "当前模型未确认支持 Thinking，因此完全不发送相关字段，避免兼容性错误。"} 其他留空参数也不会出现在请求中。</span></div>
-          </section>
-          <section className="text-input-card parameter-guide-card">
-            <InputCardHeading icon={FileText} title="参数说明"/>
-            <div className="parameter-reference">
-              <p><code>temperature / top_p</code><span>都控制随机性，通常只调其中一个；留空时由当前模型决定默认值。</span></p>
-              <p><code>max_tokens</code><span>只限制最大输出，实际可用上限取决于模型。</span></p>
-              <p><code>presence_penalty</code><span>降低整段内容的重复，百炼仅对部分千问模型明确支持。</span></p>
-              <p><code>frequency_penalty / response_format</code><span>作为 OpenAI 兼容扩展保留，默认省略；模型不支持时上游会直接返回错误。</span></p>
-              <p><code>seed / stop</code><span>seed 只提供尽力复现；stop 在生成指定字符串前停止。</span></p>
-              <a href="https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope" target="_blank" rel="noreferrer">查看百炼 OpenAI Chat 官方参数文档</a>
-            </div>
-          </section>
         </div>}
       </div>
       <footer className="video-submit-footer video-generation-submit">

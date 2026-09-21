@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, Download, FileText, HardDrive, Link2, LoaderCircle, Search, Trash2 } from "lucide-react";
+import { AlertCircle, Download, FileText, HardDrive, Link2, LoaderCircle, Trash2 } from "lucide-react";
 import { apiRequest, fetchAuthenticatedMedia } from "./api.js";
-import { RecordSourceBadge, RecordSourceFilter } from "./RecordSource.jsx";
+import { RecordSourceBadge } from "./RecordSource.jsx";
 import "./managed-media.css";
 
 function bytes(value) {
@@ -73,11 +73,8 @@ export function DeleteManagedFile({ file, onClose, onDeleted }) {
   </div>, document.body);
 }
 
-export function ManagedMediaPanel({ currentUser, notify }) {
+export function ManagedMediaPanel({ notify, query = "", retainedOnly = false, onSummaryChange }) {
   const [files, setFiles] = useState([]);
-  const [sourceScope, setSourceScope] = useState("all");
-  const [retainedOnly, setRetainedOnly] = useState(false);
-  const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -89,7 +86,7 @@ export function ManagedMediaPanel({ currentUser, notify }) {
     const controller = new AbortController();
     const sequence = ++requestSequence.current;
     setLoading(true); setError("");
-    const search = new URLSearchParams({ sourceScope });
+    const search = new URLSearchParams({ sourceScope: "all" });
     if (retainedOnly) search.set("retainedOnly", "true");
     apiRequest(`/api/managed-media?${search}`, { signal: controller.signal }).then((result) => {
       if (sequence === requestSequence.current) setFiles(result.files || []);
@@ -97,7 +94,7 @@ export function ManagedMediaPanel({ currentUser, notify }) {
       if (!controller.signal.aborted && sequence === requestSequence.current) setError(caught.message || "读取本地文件失败");
     }).finally(() => { if (sequence === requestSequence.current) setLoading(false); });
     return () => { controller.abort(); requestSequence.current += 1; };
-  }, [sourceScope, retainedOnly, refresh]);
+  }, [retainedOnly, refresh]);
 
   async function download(file) {
     if (!file.available || !file.mediaPath || downloading) return;
@@ -115,10 +112,10 @@ export function ManagedMediaPanel({ currentUser, notify }) {
 
   const visible = files.filter((file) => !query.trim() || `${file.name || ""} ${file.sourceLabel || ""}`.toLowerCase().includes(query.trim().toLowerCase()));
   const available = visible.filter((file) => file.available && !file.removedAt);
+  const summary = loading ? "正在读取本地资产…" : error ? "本地资产读取失败" : `${available.length} 个本地文件 · ${bytes(available.reduce((total, file) => total + (Number(file.byteSize) || 0), 0))} · 当前筛选 ${visible.length} 项`;
+  useEffect(() => { onSummaryChange?.(summary); }, [summary, onSummaryChange]);
 
   return <section className="managed-media-panel" aria-label="本地文件管理">
-    <div className="managed-media-toolbar"><RecordSourceFilter value={sourceScope} onChange={setSourceScope} currentUser={currentUser} library/><label className="managed-media-retained"><input type="checkbox" checked={retainedOnly} onChange={(event) => setRetainedOnly(event.target.checked)}/>仅看可安全清理的文件</label><label className="managed-media-search"><Search/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索文件名称" aria-label="搜索本地文件"/></label></div>
-    <p className="managed-media-summary"><HardDrive/>{available.length} 个本地文件 · {bytes(available.reduce((total, file) => total + (Number(file.byteSize) || 0), 0))}<span>文件按引用统一管理，可单独清理不再使用的文件。</span></p>
     {loading ? <div className="managed-media-empty"><LoaderCircle className="rotating"/>正在读取本地文件</div> : error ? <div className="managed-media-empty" role="alert"><AlertCircle/>{error}<button type="button" onClick={() => setRefresh((value) => value + 1)}>重新读取</button></div> : visible.length ? <div className="managed-media-list">{visible.map((file) => <article className="managed-media-row" key={file.id}>
       <span className="managed-media-file-icon"><FileText/></span><div className="managed-media-file-copy"><b title={file.name}>{file.name || "未命名文件"}</b><div><RecordSourceBadge record={file}/><small>{bytes(file.byteSize)} · {file.removedAt ? "已清理" : file.available ? "本地已保存" : "文件不可用"}</small></div>{file.retainedBy?.length > 0 ? <p><Link2/>仍被 {file.retainedBy.length} 项使用：{file.retainedBy.map(referenceName).join("、")}</p> : <p>当前没有有效作品引用</p>}{file.sources?.length > 0 && <details><summary>查看来源记录</summary><div>{file.sources.map((source, index) => <div key={source.id || index}><span>{referenceName(source)}</span><RecordSourceBadge record={source} link/></div>)}</div></details>}</div>
       <div className="managed-media-file-actions"><button type="button" disabled={!file.available || !file.mediaPath || Boolean(downloading)} aria-label={`下载 ${file.name || "归档文件"}`} title="下载文件" onClick={() => download(file)}>{downloading === file.id ? <LoaderCircle className="rotating"/> : <Download/>}</button><button type="button" className="danger" disabled={!file.canDelete || !file.available || Boolean(file.removedAt)} aria-label={`删除本地文件 ${file.name || "归档文件"}`} title={file.retainedBy?.length ? "仍被其他作品使用，暂不能删除" : "删除本地文件"} onClick={() => setSelected(file)}><Trash2/></button></div>

@@ -463,3 +463,4 @@
   .video-pending-preview::before, .video-pending-progress > i { animation: none; }
   .video-pending-progress > i { width: 68%; background: #6d83b7; opacity: .64; }
 }
+.video-gallery-preview { position: relative; min-width: 0; }

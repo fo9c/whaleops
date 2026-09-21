@@ -6,12 +6,20 @@ const host = process.env.YINGYAN_API_HOST || "127.0.0.1";
 
 const server = http.createServer(handleApi);
 server.listen(port, host, () => {
-  process.stdout.write(`YINGYAN_API_READY http://${host}:${port}\n`);
+  process.stdout.write(`YINGYAN_API_READY http://${host}:${server.address().port}\n`);
 });
 
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.on(signal, () => server.close(async () => {
-    await closeApiResources();
-    process.exit(0);
-  }));
+let closing = false;
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  const forcedExit = setTimeout(() => process.exit(0), 5000);
+  forcedExit.unref();
+  // Close browsers even when an active media stream delays server.close().
+  const stopped = new Promise(resolve => server.close(resolve));
+  Promise.allSettled([stopped, closeApiResources()]).then(() => process.exit(0));
 }
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, shutdown);
+// The desktop owns this child. A crash/close of the parent must not leave
+// an orphan API or collector occupying ports and profiles on the machine.
+if (process.send) process.on("disconnect", shutdown);

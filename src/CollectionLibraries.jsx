@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  CalendarDays,
   Check,
   CircleCheck,
   ChevronDown,
   Download,
   Film,
-  HardDrive,
   Image as ImageIcon,
   Layers3,
   LoaderCircle,
@@ -25,9 +23,9 @@ import {
 } from "lucide-react";
 import { apiRequest, apiUrl, fetchAuthenticatedMedia } from "./api.js";
 import { useMediaUrl } from "./AssetLibrary.jsx";
-import "./character-library-surface.css";
 import { RecordFilterSelect, RecordSourceBadge, RecordSourceFilter, matchesRecordSource } from "./RecordSource.jsx";
 import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
+import "./character-library-surface.css";
 import { requireNavigableRecord, useRecordNavigation } from "./useRecordNavigation.js";
 
 const MATERIAL_ACCEPT = "image/*,video/*";
@@ -105,9 +103,9 @@ function TypeSelect({ value, onChange, options, placeholder = "请选择", disab
       document.removeEventListener("pointerdown", closeOnOutside);
       document.removeEventListener("keydown", closeOnEscape);
     };
-  if (ariaLabel === "筛选角色类型") return <RecordFilterSelect value={value} onChange={onChange} options={options} disabled={disabled} ariaLabel={ariaLabel} icon={Tag}/>;
   }, [open]);
 
+  if (ariaLabel === "筛选角色类型") return <RecordFilterSelect value={value} onChange={onChange} options={options} disabled={disabled} ariaLabel={ariaLabel} icon={Tag}/>;
   return <div className={`type-select ${open ? "is-open" : ""}`} ref={rootRef}>
     <button type="button" className="type-select-trigger" aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} disabled={disabled} onClick={() => setOpen((current) => !current)}>
       <span className={selected ? "" : "placeholder"}>{selected?.label || placeholder}</span><ChevronDown/>
@@ -435,11 +433,10 @@ function CharacterDetail({ character, onClose, onSaved, onDeleted, notify }) {
   return <><div className="collection-detail-backdrop" onMouseDown={requestClose}><section ref={dialogRef} className="collection-detail-dialog character-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="character-detail-title" tabIndex="-1" onMouseDown={(event) => event.stopPropagation()}>
     <div className="collection-detail-media character-detail-media"><div><CharacterMediaView character={character} detail source={source}/>{needsMediaRetry && <><button type="button" className="collection-media-retry" onClick={() => retryInput.current?.click()} disabled={busy}>{uploadingMedia ? <LoaderCircle className="rotating"/> : <Upload/>}{uploadingMedia ? "正在重传" : "重新选择参考图"}</button><input ref={retryInput} className="sr-only" type="file" accept={CHARACTER_ACCEPT} aria-label="选择需要重新上传的角色参考图" tabIndex="-1" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; retryMedia(file); }}/></>}</div></div>
     <aside className="collection-detail-info material-info-panel"><header><div><h2 id="character-detail-title">角色详情</h2></div><button type="button" aria-label="关闭角色详情" onClick={requestClose} disabled={busy}><X/></button></header>
-      <dl className="collection-facts"><div><dt>文件大小</dt><dd>{character.byteSize > 0 ? formatBytes(character.byteSize) : "—"}</dd></div><div><dt>建立时间</dt><dd>{character.createdAt ? formatTime(character.createdAt) : "—"}</dd></div></dl>
-      </div>
-      </div>
       <div className="material-info-scroll">
       <div className={`collection-editor ${editable ? "" : "readonly"}`}><label><span>角色名称</span><input data-dialog-initial value={name} readOnly={!editable} disabled={busy} maxLength="80" onChange={(event) => setName(event.target.value)}/></label><label><span>角色类型</span><TypeSelect value={category} onChange={setCategory} options={CHARACTER_TYPES} disabled={!editable || busy} ariaLabel="角色类型"/></label><label><span>角色设定</span><textarea value={description} readOnly={!editable} disabled={busy} maxLength="1200" placeholder="描述外观、气质、服装、镜头风格和适用场景" onChange={(event) => setDescription(event.target.value)}/></label></div>
+      <dl className="collection-facts"><div><dt>文件大小</dt><dd>{character.byteSize > 0 ? formatBytes(character.byteSize) : "—"}</dd></div><div><dt>建立时间</dt><dd>{character.createdAt ? formatTime(character.createdAt) : "—"}</dd></div></dl>
+      </div>
       {editable && <div className="collection-detail-primary"><button type="button" className="save" onClick={save} disabled={busy || !name.trim()}>{saving ? <LoaderCircle className="rotating"/> : <Save/>}{saving ? "正在保存" : "保存角色设定"}</button><button type="button" className="delete" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash2/>删除角色</button></div>}
     </aside>
   </section></div><RecordDeleteDialog open={confirmDelete} type="character" recordId={character.id} title={character.name || "当前角色"} onClose={() => setConfirmDelete(false)} onConfirm={remove}/></>;
@@ -500,16 +497,16 @@ function LibraryCreateDialog({ initialFile = null, character = false, onClose, o
         </div>
         <div className="library-draft-actions"><button type="button" onClick={requestClose} disabled={busy}>取消</button><button type="submit" className="save" disabled={busy || !file || !name.trim()}>{busy ? <LoaderCircle className="rotating"/> : <Save/>}{busy ? "正在保存" : `保存${noun}信息`}</button></div>
       </aside>
-}
-
     </form>
   </div>;
+}
+
 function CharacterCreateDialog(props) {
   return <LibraryCreateDialog {...props} character/>;
 }
-  const [draftFile, setDraftFile] = useState(null);
 
 export function MaterialLibrary({ currentUser, notify }) {
+  const [draftFile, setDraftFile] = useState(null);
   const [materials, setMaterials] = useState([]);
   const [materialFacets, setMaterialFacets] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -563,23 +560,22 @@ export function MaterialLibrary({ currentUser, notify }) {
     requestSequence.current += 1;
     setMaterials((items) => items.map((item) => item.id === updated.id ? updated : item));
     setMaterialFacets((items) => [updated, ...items.filter((item) => item.id !== updated.id)]);
-  }
-
     setSelected(updated);
     setLoading(false);
+  }
+
   function finishMaterial(created) {
     requestSequence.current += 1;
     setMaterials((items) => [created, ...items.filter((item) => item.id !== created.id)]);
     setMaterialFacets((items) => [created, ...items.filter((item) => item.id !== created.id)]);
     setQuery(""); setKind("all"); setLoading(false); setDraftFile(null);
   }
-    {draftFile && <LibraryCreateDialog initialFile={draftFile} onClose={() => setDraftFile(null)} onCreated={finishMaterial} notify={notify}/>}
 
   return <section className="collection-library-shell">
+    {draftFile && <LibraryCreateDialog initialFile={draftFile} onClose={() => setDraftFile(null)} onCreated={finishMaterial} notify={notify}/>}
     <header className="collection-library-toolbar"><div><span><Layers3/></span><div><h2>可复用素材</h2><p>收藏生成作品或上传本地图像、视频，用于后续生产任务。</p></div></div><div className="collection-toolbar-actions"><label><Search/><input data-dialog-fallback value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索名称、描述或标签" aria-label="搜索素材名称、描述或标签"/></label><button type="button" className="primary" onClick={() => input.current?.click()} disabled={uploading}>{uploading ? <LoaderCircle className="rotating"/> : <Upload/>}{uploading ? "正在上传" : "上传素材"}</button><input ref={input} className="sr-only" type="file" accept={MATERIAL_ACCEPT} aria-label="选择需要上传的素材文件" tabIndex="-1" disabled={uploading} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; upload(file); }}/></div></header>
     <div className="collection-filterbar"><nav aria-label="素材类型筛选">{[["all", "全部"], ["image", "图像"], ["video", "视频"]].map(([value, label]) => <button type="button" key={value} className={kind === value ? "active" : ""} onClick={() => setKind(value)}>{label}<span>{value === "all" ? materialFacets.length : materialFacets.filter((item) => item.kind === value).length}</span></button>)}</nav></div>
     <div className="collection-library-content">{loading ? <div className="collection-empty"><LoaderCircle className="rotating"/><h3>正在读取素材库</h3></div> : visible.length ? <div className="collection-grid">{visible.map((material) => <MaterialCard key={material.id} material={material} onOpen={setSelected}/>)}</div> : <div className="collection-empty"><Layers3/><h3>这里还没有匹配的素材</h3><p>可以从图像生成作品一键加入，也可直接上传本地图像或视频。</p><button type="button" onClick={() => input.current?.click()} disabled={uploading}><Upload/>上传第一个素材</button></div>}</div>
-    <footer className="collection-library-footer"><span><HardDrive/>统一管理媒体文件与作品来源</span><b>{visible.filter((item) => item.status === "ready").length}/{visible.length} 可使用</b></footer>
     {selected && <MaterialDetail key={selected.id} material={selected} editable notify={notify} onClose={() => setSelected(null)} onSaved={updateMaterial} onDeleted={(removed) => { requestSequence.current += 1; setMaterials((items) => items.filter((item) => item.id !== removed.id)); setMaterialFacets((items) => items.filter((item) => item.id !== removed.id)); setSelected(null); setLoading(false); }}/>}
   </section>;
 }
@@ -647,7 +643,6 @@ export function CharacterLibrary({ currentUser, notify, openRecordRequest }) {
     <header className="collection-library-toolbar"><div><span><Users/></span><div><h2>角色资料</h2><p>管理默认角色和自建人物，留存参考图、设定和稳定特征。</p></div></div><div className="collection-toolbar-actions"><label><Search/><input data-dialog-fallback value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索角色名称或设定" aria-label="搜索角色名称或设定"/></label><button type="button" className="primary" onClick={() => setCreating(true)}><UserPlus/>新建角色</button></div></header>
     <div className="collection-filterbar"><nav aria-label="角色范围筛选">{[["all", "全部角色"], ["system", "默认角色"], ["custom", "自建角色"]].map(([value, label]) => <button type="button" key={value} className={scope === value ? "active" : ""} onClick={() => setScope(value)}>{label}<span>{value === "all" ? characterFacets.length : characterFacets.filter((item) => value === "system" ? item.isSystem : !item.isSystem).length}</span></button>)}</nav></div>
     <div className="collection-library-content">{loading ? <div className="collection-empty"><LoaderCircle className="rotating"/><h3>正在读取角色库</h3></div> : visible.length ? <div className="collection-grid character-grid">{visible.map((character) => <CharacterCard key={character.id} character={character} currentUser={currentUser} onOpen={setSelected}/>)}</div> : <div className="collection-empty"><Users/><h3>这里还没有匹配的角色</h3><p>上传一张主参考图，补充人物设定后即可用于后续生成。</p><button type="button" onClick={() => setCreating(true)}><UserPlus/>创建我的角色</button></div>}</div>
-    <footer className="collection-library-footer"><span><CalendarDays/>默认角色只读，自建角色可编辑与删除</span><b>{characterFacets.filter((item) => !item.isSystem).length} 个自建角色</b></footer>
     {selected && <CharacterDetail key={selected.id} character={selected} currentUser={currentUser} notify={notify} onClose={() => setSelected(null)} onSaved={updateCharacter} onDeleted={(removed) => { requestSequence.current += 1; setCharacters((items) => items.filter((item) => item.id !== removed.id)); setCharacterFacets((items) => items.filter((item) => item.id !== removed.id)); setSelected(null); setLoading(false); }}/>}
     {creating && <CharacterCreateDialog notify={notify} onClose={() => setCreating(false)} onCreated={(created) => { requestSequence.current += 1; setCharacters((items) => [created, ...items.filter((item) => item.id !== created.id)]); setCharacterFacets((items) => [created, ...items.filter((item) => item.id !== created.id)]); setScope("custom"); setQuery(""); setCreating(false); setSelected(created); setLoading(false); }}/>}
   </section>;

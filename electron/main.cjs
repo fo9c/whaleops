@@ -8,7 +8,7 @@ const {
   shell,
   session: electronSession,
 } = require("electron");
-const { spawn } = require("node:child_process");
+const { launchLocalApi } = require("./local-api.cjs");
 const { createHash } = require("node:crypto");
 const { promises: dns } = require("node:dns");
 const fs = require("node:fs");
@@ -18,8 +18,8 @@ const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 
 const APP_ID = "com.yingyan.ai";
-const DEV_URL = process.env.ELECTRON_RENDERER_URL;
-const SMOKE_MODE = process.env.ELECTRON_SMOKE === "1";
+const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
+const SMOKE_MODE = process.env.ELECTRON_SMOKE === "1" && Boolean(process.env.ELECTRON_SMOKE_DATA_DIR);
 const COLLECTOR_MEDIA_SCHEME = "yingyan-media";
 const MAX_COLLECTOR_MEDIA_BYTES = 1024 * 1024 * 1024;
 const MAX_COLLECTOR_MEDIA_REDIRECTS = 4;
@@ -68,7 +68,10 @@ const COLLECTOR_PLATFORMS = Object.freeze({
 });
 
 let apiProcess;
+let apiRuntime;
+let quitting = false;
 let mainWindow;
+let localApiUrl = process.env.YINGYAN_API_URL || "http://127.0.0.1:8234";
 const platformLoginOperations = new Map();
 const hardenedCollectorSessions = new WeakSet();
 
@@ -124,7 +127,8 @@ const legacyUserDataPath = path.join(app.getPath("appData"), "影研 AI");
 app.setName("鲸鱼 AI");
 // Existing packaged installations keep using their original data directory so
 // a branding-only update cannot hide the SQLite database or encrypted keys.
-if (fs.existsSync(legacyUserDataPath)) app.setPath("userData", legacyUserDataPath);
+if (SMOKE_MODE) app.setPath("userData", path.resolve(process.env.ELECTRON_SMOKE_DATA_DIR));
+else if (fs.existsSync(legacyUserDataPath)) app.setPath("userData", legacyUserDataPath);
 app.setAppUserModelId(APP_ID);
 
 function isExternalUrl(url) {
@@ -1386,26 +1390,36 @@ async function resolveAuthenticatedPage(request) {
   }
 }
 
-function startLocalApi() {
-  if (process.env.ELECTRON_API_EXTERNAL === "1") return;
-  const apiPort = process.env.YINGYAN_API_PORT || "8234";
-  const serverPath = app.isPackaged
-    ? path.join(process.resourcesPath, "app.asar.unpacked", "server", "index.mjs")
+async function startLocalApi() {
+  if (!app.isPackaged && process.env.ELECTRON_API_EXTERNAL === "1") {
+    localApiUrl = process.env.YINGYAN_API_URL || localApiUrl;
+    return localApiUrl;
+  }
+  const isolatedRuntime = SMOKE_MODE ? process.env.ELECTRON_SMOKE_RUNTIME_DIR : "";
+  const serverPath = isolatedRuntime
+    ? path.join(isolatedRuntime, "server", "index.mjs")
+    : app.isPackaged ? path.join(process.resourcesPath, "runtime", "server", "index.mjs")
     : path.join(__dirname, "..", "server", "index.mjs");
-  const providerSeedPath = app.isPackaged
-    ? path.join(process.resourcesPath, "app.asar.unpacked", "provider-seed.json")
-    : process.env.YINGYAN_PROVIDER_SEED || "";
-  apiProcess = spawn(process.execPath, [serverPath], {
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: "1",
-      YINGYAN_API_HOST: "127.0.0.1",
-      YINGYAN_API_PORT: apiPort,
-      YINGYAN_DATA_DIR: app.getPath("userData"),
-      ...(providerSeedPath ? { YINGYAN_PROVIDER_SEED: providerSeedPath } : {}),
-    },
-    stdio: SMOKE_MODE ? "inherit" : "ignore",
+  const browserExecutable = app.isPackaged && process.platform === "win32"
+    ? path.join(process.resourcesPath, "browser", "chrome.exe") : undefined;
+  apiRuntime = await launchLocalApi({
+    executable: process.execPath,
+    serverPath,
+    dataDirectory: app.getPath("userData"),
+    browserExecutable,
+    packaged: app.isPackaged || Boolean(isolatedRuntime),
   });
+  apiProcess = apiRuntime.child;
+  localApiUrl = apiRuntime.url;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("desktop:api-ready", { apiBaseUrl: localApiUrl });
+  }
+  apiProcess.once("exit", () => {
+    if (quitting || SMOKE_MODE) return;
+    dialog.showErrorBox("鲸鱼 AI 本地服务已停止", `请重新打开程序。\n日志：${apiRuntime.logPath}`);
+    app.quit();
+  });
+  return localApiUrl;
 }
 
 function createMainWindow() {
@@ -1420,6 +1434,7 @@ function createMainWindow() {
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
+    additionalArguments: localApiUrl ? [`--yingyan-api-url=${localApiUrl}`] : [],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -1453,48 +1468,37 @@ function createMainWindow() {
       const state = await window.webContents.executeJavaScript(`(async () => {
         const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
         const deadline = Date.now() + 20000;
-        let authenticatedVia = "existing-session";
         let loginSubmitted = false;
+
+        if (!window.desktopApp?.apiBaseUrl?.startsWith("http://127.0.0.1:")) throw new Error("Missing desktop API bridge");
 
         while (Date.now() < deadline) {
           const heading = document.querySelector("h1")?.textContent?.trim() || "";
-
-          if (heading === "选择你的身份" && !loginSubmitted) {
-            const identityButtons = [...document.querySelectorAll("button.identity-option")];
-            const adminButton = identityButtons.find((button) =>
-              button.querySelector("b")?.textContent?.trim().toLowerCase() === "admin"
-            );
-            if (!adminButton) throw new Error("Auth gate did not provide the Admin identity");
-
-            adminButton.click();
+          if (heading === "工作台登录" && !loginSubmitted) {
+            const input = document.querySelector('input[type="password"]');
+            if (!input) throw new Error("Workspace password field missing");
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "jingyu123");
+            input.dispatchEvent(new Event("input", { bubbles: true }));
             await delay(50);
-            const submitButton = document.querySelector("button.auth-submit");
-            if (!submitButton || submitButton.disabled) {
-              throw new Error("Auth gate Admin submit button is unavailable");
-            }
-            authenticatedVia = "admin-selection";
             loginSubmitted = true;
-            submitButton.click();
-          } else if (heading !== "选择你的身份") {
-            const retryButton = document.querySelector(".auth-error-block button");
-            if (retryButton && !retryButton.disabled) retryButton.click();
+            input.closest("form").requestSubmit();
           }
-
           if (document.querySelector(".app-shell")) break;
           await delay(100);
         }
-
+        if (!document.querySelector(".app-shell")) throw new Error("Workspace login failed: " + (document.querySelector(".auth-message")?.textContent || "timeout"));
         while (Date.now() < deadline) {
           const images = [...document.images];
-          const heading = document.querySelector(".page-header h1")?.textContent?.trim() || "";
           const loadedImages = images.filter((image) => image.complete && image.naturalWidth > 0).length;
-          if (heading === "视频模型调用" && loadedImages === images.length) {
+          if (loadedImages === images.length) {
             return {
               title: document.title,
-              heading,
+              workspaceReady: true,
+              rendererProtocol: location.protocol,
+              apiBaseUrl: window.desktopApp.apiBaseUrl,
               imageCount: images.length,
               loadedImages,
-              authenticatedVia
+              authenticatedVia: "workspace-password"
             };
           }
           await delay(100);
@@ -1505,24 +1509,25 @@ function createMainWindow() {
           heading: document.querySelector("h1")?.textContent?.trim() || "",
           imageCount: document.images.length,
           loadedImages: [...document.images].filter((image) => image.complete && image.naturalWidth > 0).length,
-          authenticatedVia,
           timedOut: true
         };
       })()`);
 
-      if (state.timedOut || state.heading !== "视频模型调用" || state.loadedImages !== state.imageCount) {
+      if (state.timedOut || !state.workspaceReady || state.rendererProtocol !== "file:" || state.loadedImages !== state.imageCount) {
         throw new Error(`Unexpected renderer state: ${JSON.stringify(state)}`);
       }
 
-      const qaDirectory = path.join(process.cwd(), "qa");
+      const qaDirectory = process.env.ELECTRON_SMOKE_REPORT_DIR || path.join(app.getPath("userData"), "qa");
       fs.mkdirSync(qaDirectory, { recursive: true });
+      const screenshot = await window.webContents.capturePage();
+      fs.writeFileSync(path.join(qaDirectory, "electron-smoke.png"), screenshot.toPNG());
       fs.writeFileSync(path.join(qaDirectory, "electron-smoke.json"), JSON.stringify(state, null, 2), "utf8");
       process.stdout.write(`ELECTRON_SMOKE_OK ${JSON.stringify(state)}\n`);
-      apiProcess?.kill();
+      await apiRuntime?.stop();
       app.exit(0);
     } catch (error) {
       process.stderr.write(`ELECTRON_SMOKE_FAILED ${error.stack || error.message}\n`);
-      apiProcess?.kill();
+      await apiRuntime?.stop();
       app.exit(1);
     }
   });
@@ -1558,22 +1563,46 @@ ipcMain.handle("collector:saveMedia", (event, request) => (
   saveCollectorMedia(event, request)
 ));
 
-app.whenReady().then(() => {
+const ownsDesktopInstance = !app.isPackaged || app.requestSingleInstanceLock();
+if (!ownsDesktopInstance) app.quit();
+else Promise.resolve(app.whenReady()).then(async () => {
   Menu.setApplicationMenu(null);
   registerCollectorMediaProtocol();
-  startLocalApi();
   createMainWindow();
+  void startLocalApi().catch((error) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("desktop:api-error", { message: error.message, logPath: apiRuntime?.logPath || "" });
+    } else {
+      dialog.showErrorBox("鲸鱼 AI 启动失败", error.stack || error.message);
+      app.quit();
+    }
+  });
 
   app.on("activate", () => {
     if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
   });
+}).catch((error) => {
+  dialog.showErrorBox("鲸鱼 AI 启动失败", error.stack || error.message);
+  app.quit();
 });
 
-app.on("before-quit", () => {
-  apiProcess?.kill();
+app.on("second-instance", () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+});
+
+app.on("before-quit", (event) => {
+  if (!apiRuntime) return;
+  event.preventDefault();
+  if (quitting) return;
+  quitting = true;
+  void apiRuntime.stop().finally(() => app.exit(0));
 });
 
 app.on("window-all-closed", () => {
-  apiProcess?.kill();
-  if (process.platform !== "darwin") app.quit();
+  // This workbench owns its backend, so closing the last window closes the
+  // entire app on all platforms, including its background collection sessions.
+  app.quit();
 });

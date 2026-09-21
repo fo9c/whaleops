@@ -9,7 +9,7 @@ const ORIGINS = {
   workflow: { label: "复合功能生成", icon: GitBranch },
   upload: { label: "本地上传", icon: Upload },
   builtin: { label: "系统内置", icon: Library },
-  unknown: { label: "历史来源待确认", icon: CircleHelp },
+  unknown: { label: "历史记录", icon: CircleHelp },
 };
 const LINKED_WORKFLOWS = new Set(["digital-human", "one-click-remake", "one-click-remake-turbo", "video-replacement", "shot-timeline", "image-decompose", "video-breakdown", "character-reference"]);
 
@@ -32,7 +32,7 @@ export function RecordSourceFilter({ value, onChange, currentUser, library = fal
     ...(library ? [{ value: "all", label: "全部来源" }] : []),
     { value: "direct", label: library ? "独立生成" : "本功能生成" },
     { value: "workflow", label: "复合功能生成" },
-    ...(!library ? [{ value: "all", label: "全部记录" }] : ["upload", "builtin", "unknown"].map((key) => ({ value: key, label: ORIGINS[key].label }))),
+    ...(!library ? [{ value: "all", label: "全部记录" }] : ["upload", "builtin"].map((key) => ({ value: key, label: ORIGINS[key].label }))),
     ...(currentUser?.role === "admin" ? [{ value: "internal", label: "流程内部" }] : []),
   ] : [
     { value: "all", label: "全部记录", root: true },
@@ -98,6 +98,10 @@ export function RecordFilterSelect({ value, onChange, options, disabled = false,
 
 export function RecordSourceBadge({ record, link = false }) {
   const origin = recordOrigin(record);
+  // Legacy records may not have an explicit provenance row. Keep the
+  // underlying `unknown` value for filtering/audit, but do not expose the
+  // internal migration state as a user-facing badge.
+  if (origin === "unknown") return null;
   const { label, icon: Icon } = ORIGINS[origin];
   const internal = record?.recordVisibility === "internal";
   const text = `${internal ? "流程内部 · " : ""}${record?.sourceLabel || label}`;

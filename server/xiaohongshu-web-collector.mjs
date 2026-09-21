@@ -156,8 +156,23 @@ function sessionCookieFingerprint(cookies) {
 }
 
 async function pageCookies(page) {
-  if (typeof page.browserContext === "function") return page.browserContext().cookies();
-  if (typeof page.cookies === "function") return page.cookies("https://www.xiaohongshu.com/");
+  if (typeof page?.target === "function") {
+    let client;
+    try {
+      client = await page.target().createCDPSession();
+      const result = await client.send("Network.getAllCookies");
+      if (Array.isArray(result?.cookies)) return result.cookies;
+    } catch {}
+    finally { await client?.detach?.().catch(() => {}); }
+  }
+  // Some managed Chromium builds do not implement Storage.getCookies for
+  // BrowserContext; keep this only as a compatibility fallback.
+  if (typeof page.browserContext === "function") {
+    try { return await page.browserContext().cookies(); } catch {}
+  }
+  if (typeof page.cookies === "function") {
+    try { return await page.cookies("https://www.xiaohongshu.com/"); } catch {}
+  }
   return [];
 }
 

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  AudioLines, AudioWaveform, Check, ChevronDown, CircleCheck, CircleHelp, Clock3, Copy,
+  AudioLines, AudioWaveform, Check, ChevronDown, CircleCheck, CircleHelp, Clipboard, Clock3, Copy,
   Database, Download, FileAudio, FileVideo, Gauge, Headphones, LoaderCircle, Mic2,
   Paperclip, Radio, Trash2, UploadCloud, X, Zap,
 } from "lucide-react";
@@ -30,24 +30,29 @@ function TranscriptActions({ run, notify }) {
   </div>;
 }
 
-function TranscriptReader({ text }) {
+function TranscriptReader({ text, notify }) {
   const contentRef = useRef(null);
   const [expanded, setExpanded] = useState(false);
-  const [overflows, setOverflows] = useState(false);
-  useEffect(() => {
+  const [contentHeight, setContentHeight] = useState(0);
+  const overflows = contentHeight > 280;
+  useLayoutEffect(() => {
     const element = contentRef.current;
     if (!element) return;
-    const measure = () => setOverflows(element.scrollHeight > 280);
+    const measure = () => setContentHeight(Math.ceil(element.getBoundingClientRect().height));
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, [text]);
   return <div className="audio-transcript-copy audio-transcript-reader">
-    <div ref={contentRef} className={`audio-transcript-reader-content${expanded ? " expanded" : ""}`} role="region" aria-label="识别文本" tabIndex={0}>{text}</div>
-    {overflows && <button type="button" className="audio-transcript-expand" aria-expanded={expanded} onClick={() => {
-      setExpanded((value) => !value);
-    }}>{expanded ? "收起全文" : "展开全文"}<ChevronDown className={expanded ? "expanded" : ""}/></button>}
+    <div className="audio-transcript-reader-toolbar">
+      {overflows ? <button type="button" className="audio-transcript-expand" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}><b>识别文案</b><span>{expanded ? "收起全文" : "展开全文"}<ChevronDown className={expanded ? "expanded" : ""}/></span></button> : <div className="audio-transcript-reader-heading">识别文案</div>}
+      <button type="button" className="audio-transcript-header-copy" aria-label="复制识别文案" onClick={async () => {
+        try { await navigator.clipboard.writeText(text); notify?.("识别文案已复制"); }
+        catch { notify?.("复制失败，请手动选择文字或导出文件。"); }
+      }}><Clipboard/>复制</button>
+    </div>
+    <div className={`audio-transcript-reader-content${expanded ? " expanded" : ""}`} style={{ height: contentHeight ? (expanded ? contentHeight : Math.min(280, contentHeight)) : undefined }} role="region" aria-label="识别文本" tabIndex={0}><div ref={contentRef}>{text}</div></div>
   </div>;
 }
 import { audioResultStatus, EMPTY_AUDIO_TRANSCRIPT } from "../shared/audio-result-status.mjs";
@@ -67,13 +72,13 @@ const FALLBACK_TEMPLATE = {
       id: "recommended",
       label: "推荐",
       description: "优先用于文件转写",
-      models: [{ id: "qwen3-asr-flash", name: "多语种高性价比", badge: "推荐", description: "多语种识别质量、速度与成本均衡", transport: "bailian-qwen3-sync", acceptsFile: true, supportsVideo: true, maxBytes: 10 * 1024 * 1024, maxDurationSeconds: 300 }],
+      models: [{ id: LONG_AUDIO_MODEL, name: "长音频识别", badge: "时间轴", description: "带时间轴的音视频转写", transport: "bailian-filetrans", acceptsFile: true, supportsVideo: true, maxBytes: 2 * 1024 * 1024 * 1024, maxDurationSeconds: 43200 }],
     }],
   },
 };
 
 const RECOGNITION_MODES = [
-  { id: "smart", label: "智能语音识别", description: "自动适配长短音频", model: SHORT_AUDIO_MODEL, inputMode: "media", icon: Headphones },
+  { id: "smart", label: "智能语音识别", description: "带时间轴的音视频转写", model: LONG_AUDIO_MODEL, inputMode: "media", icon: Headphones },
   { id: "complex", label: "复杂环境音频", description: "音乐与环境声识别", model: "qwen-audio-3.0-asr-flash", inputMode: "media", icon: AudioWaveform },
 ];
 
@@ -175,20 +180,21 @@ function initialFieldValues(fields) {
   return Object.fromEntries((fields || []).map((field) => [field.key, field.defaultValue ?? ""]));
 }
 
-function ModelMenu({ groups, groupId, setGroupId, model, setModel, open, setOpen, rootRef }) {
+function ModelMenu({ groups, groupId, setGroupId, model, setModel, open, setOpen, rootRef, readOnly }) {
   const selected = groups.flatMap((group) => group.models).find((item) => item.id === model) || groups[0]?.models[0];
-  const activeGroup = groups.find((group) => group.id === groupId) || groups[0];
+  const visibleGroups = groups.filter((group) => group.id !== "compatibility");
+  const activeGroup = visibleGroups.find((group) => group.id === groupId) || visibleGroups[0];
   return <div className="audio-model-selector" ref={rootRef}>
-    <button type="button" className="audio-model-trigger" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+    <button type="button" className={`audio-model-trigger${readOnly ? " is-readonly" : ""}`} aria-haspopup="menu" aria-disabled={readOnly} aria-expanded={!readOnly && open} onClick={() => { if (!readOnly) setOpen((value) => !value); }}>
       <span><b>{selected?.name || "选择识别模型"}{selected?.badge && <em>{selected.badge}</em>}</b><small>{selected?.id || "暂无可用模型"}</small></span><ChevronDown/>
     </button>
-    {open && <div className="audio-model-menu" role="menu" aria-label="选择语音识别模型">
-      <div className="audio-model-groups" role="tablist">
-        {groups.map((group) => <button type="button" role="tab" aria-selected={activeGroup?.id === group.id} className={activeGroup?.id === group.id ? "active" : ""} key={group.id} onClick={() => setGroupId(group.id)}>{group.label}<small>{group.models.length}</small></button>)}
+    {!readOnly && open && <div className="audio-model-menu" role="menu" aria-label="选择语音识别模型">
+      <div className="audio-model-groups" role="tablist" aria-label="语音模型分类">
+        {visibleGroups.map((group) => <button type="button" role="tab" aria-selected={activeGroup?.id === group.id} className={activeGroup?.id === group.id ? "active" : ""} key={group.id} onClick={() => setGroupId(group.id)}>{group.label}<small>{group.models.length}</small></button>)}
       </div>
       <div className="audio-model-options">
         {(activeGroup?.models || []).map((item) => <button type="button" role="menuitemradio" aria-checked={model === item.id} className={model === item.id ? "active" : ""} key={item.id} onClick={() => { setModel(item.id); setOpen(false); }}>
-          <span><b>{item.name}<em>{item.badge}</em></b><small>{item.description}</small><code>{item.id}</code></span>{model === item.id && <Check/>}
+          <span><b>{item.name}<em>{item.badge}</em></b><small>{item.description}</small><code>{item.id}</code></span><span className="audio-model-check">{model === item.id && <Check/>}</span>
         </button>)}
       </div>
       {activeGroup?.id === "realtime" && <p className="audio-realtime-note"><Radio/>选择后，基础参数会切换成麦克风实时听写，并使用独立 WebSocket 会话。</p>}
@@ -198,7 +204,7 @@ function ModelMenu({ groups, groupId, setGroupId, model, setModel, open, setOpen
   </div>;
 }
 
-export function AudioTranscriptionWorkspace({ notify, openSettings }) {
+export function AudioTranscriptionWorkspace({ currentUser, notify, openSettings }) {
   const [inputStage, setInputStage] = useState("basic");
   const [template, setTemplate] = useState(FALLBACK_TEMPLATE);
   const [provider, setProvider] = useState(null);
@@ -208,8 +214,8 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
   const [readingMedia, setReadingMedia] = useState(false);
   const fileReadVersion = useRef(0);
   const [dragging, setDragging] = useState(false);
-  const [model, setModel] = useState("qwen3-asr-flash");
-  const [modelGroup, setModelGroup] = useState("recommended");
+  const [model, setModel] = useState(LONG_AUDIO_MODEL);
+  const [modelGroup, setModelGroup] = useState("long");
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [advancedValues, setAdvancedValues] = useState({});
   const [runs, setRuns] = useState([]);
@@ -233,17 +239,16 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
   const selectedMaxBytes = selectedModel?.maxBytes || template.tool.maxBytes;
   const selectedMaxDurationSeconds = selectedModel?.maxDurationSeconds || template.tool.maxDurationSeconds || null;
   const smartMode = isSmartAudioModel(model);
-  const shortModel = allModels.find((item) => item.id === SHORT_AUDIO_MODEL);
   const longModel = allModels.find((item) => item.id === LONG_AUDIO_MODEL);
   const uploadMaxBytes = smartMode ? (longModel?.maxBytes || selectedMaxBytes) : selectedMaxBytes;
   const uploadMaxDuration = smartMode ? (longModel?.maxDurationSeconds || selectedMaxDurationSeconds) : selectedMaxDurationSeconds;
 
   useEffect(() => {
-    if (!smartMode || readingMedia) return;
-    const nextModel = selectSmartAudioModel({ byteSize: file?.size, durationMs, shortModel });
+    if (!smartMode) return;
+    const nextModel = selectSmartAudioModel();
     setModel(nextModel);
     setModelGroup(nextModel === LONG_AUDIO_MODEL ? "long" : "recommended");
-  }, [smartMode, file, durationMs, readingMedia, shortModel]);
+  }, [smartMode, model]);
 
   useEffect(() => {
     const nextMode = isRealtime || selectedModel?.supportsVideo === false ? "audio" : "media";
@@ -523,7 +528,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
         {inputStage === "basic" ? <div className="text-stage-content">
           <section className="audio-input-card audio-mode-card">
             <InputCardHeading icon={AudioLines} title="识别模式"/>
-            <RecognitionModeMenu model={model} onSelect={(item) => { setModel(item.id === "smart" ? selectSmartAudioModel({ byteSize: file?.size, durationMs, shortModel }) : item.model); setMode(item.inputMode); setModelGroup(item.id === "complex" ? "enhanced" : "recommended"); }}/>
+            <RecognitionModeMenu model={model} onSelect={(item) => { setModel(item.id === "smart" ? selectSmartAudioModel() : item.model); setMode(item.inputMode); setModelGroup(item.id === "complex" ? "enhanced" : "long"); }}/>
           </section>
           {!isRealtime ? <section className="audio-input-card">
             <InputCardHeading icon={Paperclip} title="识别素材"/>
@@ -542,8 +547,7 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
         </div> : <div className="text-stage-content">
           <section className="audio-input-card audio-model-card">
             <InputCardHeading icon={Mic2} title="识别模型"/>
-            <ModelMenu groups={template.tool.modelGroups} groupId={modelGroup} setGroupId={setModelGroup} model={model} setModel={setModel} open={modelMenuOpen} setOpen={setModelMenuOpen} rootRef={modelRoot}/>
-            <div className="audio-model-meta"><span><Database/>{template.provider.label}</span><span className={isRealtime ? "realtime" : "ready"}>{isRealtime ? <Radio/> : <CircleCheck/>}{isRealtime ? "实时会话" : `${Math.round(selectedMaxBytes / 1024 / 1024)}MB · ${formatLimit(selectedMaxDurationSeconds)}`}</span></div>
+            <ModelMenu groups={template.tool.modelGroups} groupId={modelGroup} setGroupId={setModelGroup} model={model} setModel={setModel} open={modelMenuOpen} setOpen={setModelMenuOpen} rootRef={modelRoot} readOnly={currentUser?.role !== "admin"}/>
           </section>
         </div>}
       </div>
@@ -558,11 +562,11 @@ export function AudioTranscriptionWorkspace({ notify, openSettings }) {
       {runs.length > 0 && <div className="audio-history-strip"><span><Clock3/>识别记录</span><div>{runs.map((run) => <button type="button" className={selectedRun?.id === run.id ? "active" : ""} key={run.id} onClick={() => setSelectedRun(run)}><b>{run.sourceName}</b><small>{run.recordVisibility === "internal" ? "流程内部 · " : ""}{run.ownerDisplayName ? `${run.ownerDisplayName} · ` : ""}{run.model} · {formatDate(run.createdAt)}</small></button>)}</div></div>}
       <div className="audio-result-scroll">
         {realtimeSession ? <div className="audio-live-result"><span className="audio-live-pulse"><Radio/></span><p><b>实时听写中</b><small>{model} · {formatDuration(realtimeSeconds * 1000)}</small></p><div>{realtimeTranscript || "正在聆听…"}</div></div> : submitting ? <div className="audio-processing"><span><LoaderCircle className="rotating"/></span><h3>正在处理音频</h3><p>文件会先安全归档；长音频任务提交后将在后台持续查询真实进度。</p></div> : selectedRun ? <article className={`audio-transcript-result ${audioResultStatus(selectedRun)}`}>
-          <header><div><span>{audioResultStatus(selectedRun) === "completed" ? <CircleCheck/> : ["queued", "running"].includes(selectedRun.taskStatus) ? <LoaderCircle className="rotating"/> : <CircleHelp/>}</span><p><b>{statusLabel(audioResultStatus(selectedRun))}</b><small>{selectedRun.sourceName} · {formatDuration(selectedRun.sourceDurationMs)}</small></p></div>{selectedRun.transcriptText && <TranscriptActions run={selectedRun} notify={notify}/>}</header>
+          <header><div className="audio-result-summary"><span>{audioResultStatus(selectedRun) === "completed" ? <CircleCheck/> : ["queued", "running"].includes(selectedRun.taskStatus) ? <LoaderCircle className="rotating"/> : <CircleHelp/>}</span><p><b>{statusLabel(audioResultStatus(selectedRun))}</b><small className="audio-result-source"><span title={selectedRun.sourceName}>{selectedRun.sourceName}</span><span>· {formatDuration(selectedRun.sourceDurationMs)}</span></small></p></div>{selectedRun.transcriptText && <TranscriptActions run={selectedRun} notify={notify}/>}</header>
           {selectedRun.sourceArchived && <section className="audio-original-preview">
             {mediaPreviewUrl ? (selectedRun.sourceMimeType?.startsWith("video/") ? <video controls preload="metadata" src={mediaPreviewUrl}/> : <audio controls preload="metadata" src={mediaPreviewUrl}/>) : <div><LoaderCircle className={mediaPreviewError ? "" : "rotating"}/><span>{mediaPreviewError || "正在载入本地原文件…"}</span></div>}
           </section>}
-          {audioResultStatus(selectedRun) === "completed" ? <TranscriptReader key={selectedRun.id} text={selectedRun.transcriptText || EMPTY_AUDIO_TRANSCRIPT}/> : ["queued", "running"].includes(selectedRun.taskStatus) ? <div className="audio-pending-copy"><LoaderCircle className="rotating"/><div><b>{refreshErrors[selectedRun.id] ? "暂时无法查询百炼状态" : selectedRun.taskStatus === "queued" ? "任务已进入百炼队列" : "模型正在处理长音频"}</b><p>{refreshErrors[selectedRun.id] || "可以离开本工具，记录会保存在本地并在返回后继续更新。"}</p></div></div> : <div className="audio-error-copy"><CircleHelp/><div><b>{selectedRun.errorCode || "识别未完成"}</b><p>{selectedRun.errorMessage || "请检查服务商模型、文件格式和接口兼容性。"}</p></div></div>}
+          {audioResultStatus(selectedRun) === "completed" ? <TranscriptReader notify={notify} key={selectedRun.id} text={selectedRun.transcriptText || EMPTY_AUDIO_TRANSCRIPT}/> : ["queued", "running"].includes(selectedRun.taskStatus) ? <div className="audio-pending-copy"><LoaderCircle className="rotating"/><div><b>{refreshErrors[selectedRun.id] ? "暂时无法查询百炼状态" : selectedRun.taskStatus === "queued" ? "任务已进入百炼队列" : "模型正在处理长音频"}</b><p>{refreshErrors[selectedRun.id] || "可以离开本工具，记录会保存在本地并在返回后继续更新。"}</p></div></div> : <div className="audio-error-copy"><CircleHelp/><div><b>{selectedRun.errorCode || "识别未完成"}</b><p>{selectedRun.errorMessage || "请检查服务商模型、文件格式和接口兼容性。"}</p></div></div>}
           <div className="audio-run-metrics"><span><Mic2/><b>{selectedRun.model}</b><small>识别模型</small></span><span><Gauge/><b>{selectedRun.latencyMs ? `${selectedRun.latencyMs} ms` : "—"}</b><small>接口耗时</small></span><span><Database/><b>{selectedRun.sourceArchived ? "已归档" : "未归档"}</b><small>本地源文件</small></span></div>
           {selectedRun.segments?.length > 0 && <section className="audio-segments"><h3>时间片段</h3>{selectedRun.segments.map((segment, index) => <p key={`${segment.start || 0}-${index}`}><time>{formatTimestamp(segment.start)} – {formatTimestamp(segment.end)}</time><span>{segment.text || ""}</span></p>)}</section>}
         </article> : <div className="audio-empty-state"><span><AudioLines/></span><h3>上传音频开始识别</h3><p>左侧选择模式、提交音频，并在高级参数中选择当前服务商的 ASR 模型。识别文字和运行数据会保存在本机。</p><div><span><FileAudio/>音频文件</span><span><FileVideo/>视频音轨</span><span><Database/>SQLite 记录</span></div></div>}

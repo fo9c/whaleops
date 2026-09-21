@@ -23,9 +23,18 @@ function collectorSaveRequest(input) {
   };
 }
 
+const apiArgument = process.argv.find((argument) => argument.startsWith("--yingyan-api-url="));
+let apiBaseUrl = apiArgument
+  ? apiArgument.slice("--yingyan-api-url=".length)
+  : process.env.YINGYAN_API_URL || "";
+let apiReadyResolve;
+const apiReady = new Promise((resolve) => { apiReadyResolve = resolve; });
+if (apiBaseUrl) apiReadyResolve(apiBaseUrl);
+
 contextBridge.exposeInMainWorld("desktopApp", {
   platform: process.platform,
-  apiBaseUrl: process.env.YINGYAN_API_URL || "http://127.0.0.1:8234",
+  get apiBaseUrl() { return apiBaseUrl; },
+  waitForApi: () => apiReady,
   getInfo: () => ipcRenderer.invoke("app:getInfo"),
   collector: Object.freeze({
     getPlatformLoginStatus: (platform) => (
@@ -44,4 +53,9 @@ contextBridge.exposeInMainWorld("desktopApp", {
       ipcRenderer.invoke("collector:saveMedia", collectorSaveRequest(request))
     ),
   }),
+});
+
+ipcRenderer.on("desktop:api-ready", (_event, payload) => {
+  apiBaseUrl = typeof payload?.apiBaseUrl === "string" ? payload.apiBaseUrl : "";
+  if (apiBaseUrl) apiReadyResolve(apiBaseUrl);
 });

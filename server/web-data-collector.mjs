@@ -727,12 +727,48 @@ export function findBrowserExecutable(environment = process.env, platform = proc
 }
 
 async function pageCookies(page) {
-  if (typeof page.browserContext === "function") {
-    const context = page.browserContext();
-    if (typeof context.cookies === "function") return context.cookies();
+  // Puppeteer BrowserContext.cookies() maps to Storage.getCookies, which is
+  // unavailable in some managed/older Chromium CDP contexts. Read the same
+  // browser profile through Network.getAllCookies instead.
+  if (typeof page?.target === "function") {
+    let client;
+    try {
+      client = await page.target().createCDPSession();
+      const result = await client.send("Network.getAllCookies");
+      if (Array.isArray(result?.cookies)) return result.cookies;
+    } catch {}
+    finally { await client?.detach?.().catch(() => {}); }
   }
-  if (typeof page.cookies === "function") return page.cookies("https://www.douyin.com/");
+  // Keep deterministic collector test doubles compatible without ever using
+  // BrowserContext.cookies() in a real Chromium session. Managed Chromium
+  // maps that API to Storage.getCookies, which is unsupported in the desktop
+  // CDP context used by the collector. Real Puppeteer pages always expose
+  // target(); only use this fallback for light-weight test doubles that do
+  // not have a CDP target at all.
+  if (typeof page?.target !== "function" && typeof page?.browserContext === "function") {
+    try {
+      const contextCookies = await page.browserContext()?.cookies?.();
+      if (Array.isArray(contextCookies)) return contextCookies;
+    } catch {}
+  }
+  // Do not fall back to BrowserContext.cookies()/page.cookies(): both map to
+  // Storage.getCookies on managed Chromium and can throw an unsupported-CDP
+  // error. An empty result is handled as login_required by the caller.
   return [];
+}
+
+async function gotoDouyinWithRetry(page, url, options = {}) {
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await page.goto(url, options);
+    } catch (error) {
+      lastError = error;
+      if (!/detached frame|target closed|session closed/i.test(String(error?.message || error)) || attempt === 2) throw error;
+      await new Promise(resolve => setTimeout(resolve, 450));
+    }
+  }
+  throw lastError;
 }
 
 async function inspectDouyinPage(page, expectedContentId = "") {
@@ -1238,7 +1274,7 @@ export class WebDataCollector {
       platformLabel: "抖音",
       supported: true,
       mode: resolutionMode,
-      transport: resolutionMode === "smart" ? "cdp_headless_browser" : "web_managed_browser",
+      transport: resolutionMode === "smart" ? "cdp_visible_edge" : "web_managed_browser",
       authenticated: evidence.authenticated,
       requiresLogin: !evidence.authenticated,
       action: evidence.authenticated ? null : "start_web_login",
@@ -1289,13 +1325,23 @@ export class WebDataCollector {
       : [];
     const launchOptions = {
       executablePath: this.executablePath,
-      headless: true,
+      // Use a visible persistent browser for platform login/challenge flows.
+      // Set YINGYAN_COLLECTOR_HEADLESS=1 only for controlled server runs.
+      headless: process.env.YINGYAN_COLLECTOR_HEADLESS === "1",
       userDataDir,
-      defaultViewport: { width: 1280, height: 900, deviceScaleFactor: 1 },
+      defaultViewport: process.env.YINGYAN_COLLECTOR_HEADLESS === "1"
+        ? { width: 1280, height: 900, deviceScaleFactor: 1 }
+        : null,
       protocolTimeout: 30_000,
       args: [
         ...sandboxArgs,
         ...COLLECTOR_CACHE_ARGS,
+        // The isolated collector profile must not write crash reports into the
+        // user's regular Edge Crashpad directory. On macOS this can make a
+        // visible launch fail before DevTools is available, which surfaces to
+        // the UI as an opaque WEB_LOGIN_FAILED/about:blank state.
+        "--disable-crash-reporter",
+        "--disable-breakpad",
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-background-networking",
@@ -1303,6 +1349,7 @@ export class WebDataCollector {
         "--disable-features=Translate,MediaRouter,OptimizationHints",
         "--disable-sync",
         "--mute-audio",
+        ...(process.env.YINGYAN_COLLECTOR_HEADLESS === "1" ? [] : ["--window-size=1280,900"]),
       ],
     };
     try {
@@ -1333,28 +1380,73 @@ export class WebDataCollector {
         );
       }
     }
-    const pages = await browser.pages();
-    const page = pages[0] || await browser.newPage();
+    // Do not reuse Puppeteer's initial about:blank page. Douyin's login
+    // overlay replaces that document during redirects, leaving a detached
+    // frame behind. Create a fresh owned page and close only the launcher's
+    // blank tabs before wiring interception/listeners.
+    const initialPages = await browser.pages();
+    // Real Puppeteer launches expose newPage(), allowing us to close the
+    // launcher's blank tab before the visible login window is handed to the
+    // user. Deterministic test doubles may only expose their initial page;
+    // retain that page in that case rather than failing session creation.
+    const page = typeof browser.newPage === "function"
+      ? await browser.newPage()
+      : initialPages[0];
+    if (!page) throw collectorError("browser_session_unavailable", "平台登录会话暂时不可用，请稍后重试", 503, { platform: PLATFORM });
+    if (typeof browser.newPage === "function") {
+      await Promise.all(initialPages.map((initialPage) => initialPage.close().catch(() => {})));
+    }
     await page.setCacheEnabled?.(false);
     const originalUserAgent = await browser.userAgent();
     const userAgent = originalUserAgent.replace(/HeadlessChrome\//, "Chrome/");
     await page.setUserAgent(userAgent);
+    // A request can be emitted just as interception is disabled for the
+    // interactive login page. Gate the handler so it never calls
+    // continue()/abort() after Puppeteer has turned interception off.
+    let requestInterceptionEnabled = true;
     await page.setRequestInterception(true);
     page.on("request", async (request) => {
+      const alreadyHandled = () => typeof request.isInterceptResolutionHandled === "function"
+        && request.isInterceptResolutionHandled();
+      const settle = async (method, ...args) => {
+        if (alreadyHandled()) return;
+        try { await request[method](...args); } catch {}
+      };
+      // A request may have entered this callback just before login toggled
+      // interception off. It still needs one best-effort resolution; leaving
+      // it pending or calling continue() after the toggle can crash the API.
+      if (!requestInterceptionEnabled) {
+        await settle("continue");
+        return;
+      }
       const requestUrl = request.url();
       try {
-        if (!pageRequestAllowed(requestUrl, request.resourceType?.())) return request.abort("blockedbyclient");
+        if (!pageRequestAllowed(requestUrl, request.resourceType?.())) {
+          await settle("abort", "blockedbyclient");
+          return;
+        }
         const parsed = new URL(requestUrl);
         if (parsed.protocol === "https:") await this.assertResourceHostname(parsed.hostname);
-        if (request.isNavigationRequest() && request.frame() === page.mainFrame() && !loginNavigationAllowed(requestUrl)) {
-          return request.abort("blockedbyclient");
+        if (!requestInterceptionEnabled) {
+          await settle("continue");
+          return;
         }
-        return request.continue();
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame() && !loginNavigationAllowed(requestUrl)) {
+          await settle("abort", "blockedbyclient");
+          return;
+        }
+        await settle("continue");
       } catch {
-        return request.abort("blockedbyclient");
+        await settle("abort", "blockedbyclient");
       }
     });
     page.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+    const closeExtraPages = async () => {
+      const pages = await browser.pages().catch(() => []);
+      await Promise.all(pages
+        .filter((candidate) => /^(?:about:blank|edge:\/\/newtab\/?|chrome:\/\/newtab\/?)/i.test(String(candidate.url?.() || "")))
+        .map((candidate) => candidate.close().catch(() => {})));
+    };
     const session = {
       ownerKey,
       browser,
@@ -1367,6 +1459,10 @@ export class WebDataCollector {
       lastActiveAt: Date.now(),
       operation: Promise.resolve(),
       networkMediaCandidates: [],
+      setRequestInterceptionEnabled(enabled) {
+        requestInterceptionEnabled = Boolean(enabled);
+      },
+      closeExtraPages,
     };
     // Some Douyin builds expose only a blob/MSE element in the DOM. Capture
     // the underlying first-party response URL while the exact page is being
@@ -1487,7 +1583,6 @@ export class WebDataCollector {
       }).catch(() => ({ qr: "", scanned: false, expired: false }));
       if (!state.qr) state.qr = await qrCodeFromDouyinPage(session.page, { qrCode: state.qr });
       if (state.scanned) session.state = "waiting_confirmation";
-      else if (state.expired) session.state = "qr_expired";
       else if (state.qr && state.qr.length <= QR_MAX_LENGTH) {
         session.state = "qr_ready";
         session.qrCode = state.qr;
@@ -1514,6 +1609,12 @@ export class WebDataCollector {
       session.state = "opening_login";
       session.qrCode = null;
       session.qrExpiresAt = null;
+      // Login pages use additional first-party challenge/redirect resources
+      // that are not part of the video extraction allowlist. Let the visible
+      // Edge login page load normally; extraction interception is restored in
+      // resolve() before visiting the canonical video URL.
+      session.setRequestInterceptionEnabled(false);
+      await session.page.setRequestInterception(false).catch(() => {});
       // A server restart can reconnect to the isolated persistent profile
       // while an older service worker/cache still reflects the previous
       // request policy. Clear executable web caches only; platform cookies and
@@ -1523,7 +1624,8 @@ export class WebDataCollector {
       // `error_code: 22 (非法应用)` response. Start from the normal web
       // surface instead, then open its first-party login overlay so the QR is
       // issued in the same context as a regular browser visit.
-      await session.page.goto("https://www.douyin.com/", { waitUntil: "domcontentloaded", timeout: 15_000 });
+      await gotoDouyinWithRetry(session.page, "https://www.douyin.com/", { waitUntil: "domcontentloaded", timeout: 15_000 });
+      await session.closeExtraPages?.();
       const clickLoginDeadline = Date.now() + 4_000;
       do {
         const clicked = await session.page.evaluate(() => {
@@ -1536,7 +1638,7 @@ export class WebDataCollector {
           };
           const normalize = (value) => String(value || "").replace(/[\s\u200b]+/g, "").trim();
           const matches = (value) => /^(?:登录|登录\/注册|立即登录|扫码登录|登录账号|点击登录|登录后继续)$/.test(normalize(value));
-          const candidates = [...document.querySelectorAll('button, [role="button"], a, [role="link"]')]
+          const candidates = [...document.querySelectorAll('button, [role="button"], a, [role="link"], [id*="login"], [class*="login"]')]
             .filter(visible)
             .map((element, index) => {
               const text = normalize(element.textContent);
@@ -1559,7 +1661,11 @@ export class WebDataCollector {
         if (clicked) break;
         await new Promise((resolve) => setTimeout(resolve, 250));
       } while (Date.now() < clickLoginDeadline);
-      const deadline = Date.now() + 12_000;
+      // A visible browser is the source of truth for login. Do not require a
+      // QR image to be extracted into the webpage: Douyin can render the QR in
+      // a canvas, replace the login frame, or show a phone/verification flow.
+      // In all of those cases the user can still finish login in the window.
+      const deadline = Date.now() + 2_500;
       let pageState = null;
       do {
         // A dedicated login route can perform one extra client-side redirect;
@@ -1580,16 +1686,15 @@ export class WebDataCollector {
           action: "refresh_web_login",
         });
       }
-      if (!pageState?.qrCode || !pageState.qrCode.startsWith("data:image/") || pageState.qrCode.length > QR_MAX_LENGTH) {
-        session.state = "login_unavailable";
-        throw collectorError("login_unavailable", "抖音登录页没有返回可用二维码，请稍后重试", 502, {
-          platform: PLATFORM,
-          action: "refresh_web_login",
-        });
+      if (pageState?.qrCode && pageState.qrCode.startsWith("data:image/") && pageState.qrCode.length <= QR_MAX_LENGTH) {
+        // Keep QR extraction as a compatibility signal for older clients, but
+        // never make it a prerequisite for the visible-browser workflow.
+        session.state = "qr_ready";
+        session.qrCode = pageState.qrCode;
+        session.qrExpiresAt = new Date(Date.now() + 2 * 60 * 1000).toISOString();
+      } else {
+        session.state = "browser_open";
       }
-      session.state = "qr_ready";
-      session.qrCode = pageState.qrCode;
-      session.qrExpiresAt = new Date(Date.now() + 2 * 60 * 1000).toISOString();
       return this.publicStatus(session, currentEvidence, { includeQr: true, mode: resolutionMode });
     });
   }
@@ -1609,6 +1714,8 @@ export class WebDataCollector {
       });
     }
     return this.runExclusive(session, async () => {
+      session.setRequestInterceptionEnabled(true);
+      await session.page.setRequestInterception(true).catch(() => {});
       const cookies = await pageCookies(session.page);
       const evidence = authenticatedCookieEvidence(cookies);
       if (!evidence.authenticated) {
@@ -1623,7 +1730,7 @@ export class WebDataCollector {
       const apiDetailPromise = resolutionMode === "smart"
         ? waitForDouyinDetailResponse(session.page, expectedVideoId(target))
         : Promise.resolve(null);
-      await session.page.goto(target.canonicalUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
+      await gotoDouyinWithRetry(session.page, target.canonicalUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
       const [renderedPage, apiDetail] = await Promise.all([
         inspectDouyinPage(session.page, expectedVideoId(target)),
         apiDetailPromise,
@@ -1748,7 +1855,7 @@ export class WebDataCollector {
           ok: true,
           platform: PLATFORM,
           mode: resolutionMode,
-          transport: resolutionMode === "smart" ? "cdp_headless_browser" : "web_managed_browser",
+          transport: resolutionMode === "smart" ? "cdp_visible_edge" : "web_managed_browser",
           state: "resolved",
           code: "VIDEO_ARCHIVED",
           metadata,
@@ -1918,6 +2025,19 @@ export class WebDataCollector {
       state: "login_cleared",
       cleared: true,
     };
+  }
+
+  async closeLogin(ownerUserId, { mode = "smart" } = {}) {
+    const resolutionMode = normalizeCollectorMode(mode);
+    const key = this.sessionKey(ownerUserId);
+    const session = this.sessions.get(key);
+    if (session) {
+      await this.runExclusive(session, async () => {
+        this.sessions.delete(key);
+        await session.browser.close().catch(() => {});
+      });
+    }
+    return { ...this.publicStatus(null, undefined, { includeQr: false, mode: resolutionMode }), state: "login_window_closed" };
   }
 
   async closeIdleSessions(now = Date.now()) {

@@ -3,6 +3,7 @@ import electronExecutable from "electron";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import os from "node:os";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -22,14 +23,23 @@ if (process.platform === "darwin" && process.env.ELECTRON_FORCE_GUI_SMOKE !== "1
   process.exit(0);
 }
 
-const child = spawn(electronExecutable, [root], {
-  cwd: root,
+// Exercise the staged artifact outside this checkout: no accidental fallback
+// to development node_modules and no writes to the user's real desktop data.
+const isolated = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-desktop-ui-"));
+const stage = path.join(root, "release", "desktop-stage");
+fs.cpSync(path.join(stage, "app"), path.join(isolated, "app"), { recursive: true });
+fs.cpSync(path.join(stage, "runtime"), path.join(isolated, "runtime"), { recursive: true });
+const child = spawn(electronExecutable, [path.join(isolated, "app")], {
+  cwd: isolated,
   stdio: "inherit",
   env: {
     ...process.env,
     ELECTRON_SMOKE: "1",
-    YINGYAN_API_PORT: "8788",
-    YINGYAN_API_URL: "http://127.0.0.1:8788",
+    ELECTRON_SMOKE_DATA_DIR: path.join(isolated, "user-data"),
+    ELECTRON_SMOKE_RUNTIME_DIR: path.join(isolated, "runtime"),
+    ELECTRON_SMOKE_REPORT_DIR: path.join(root, "qa", "desktop-0.2.1"),
+    ELECTRON_API_EXTERNAL: "0",
+    ELECTRON_RENDERER_URL: "",
   },
 });
 

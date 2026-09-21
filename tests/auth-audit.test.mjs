@@ -253,6 +253,16 @@ test("fixed password accounts preserve device sessions, shared business access a
   assert.equal(copiedElectron.authenticated, false);
   assert.equal(copiedElectron.sessionRejection, "SESSION_DEVICE_MISMATCH");
 
+  const { origin: _fileOrigin, ...originlessDesktop } = adminHeaders;
+  const originlessSession = await session(originlessDesktop);
+  assert.equal(originlessSession.authenticated, true, "Electron file fetch may omit Origin");
+  const noisyCookie = await session({ ...originlessDesktop, cookie: `yingyan_device=${crypto.randomBytes(32).toString("base64url")}` });
+  assert.equal(noisyCookie.authenticated, true, "desktop header transport uses its stable installation ID");
+  const copiedOriginless = await session({ ...originlessDesktop, "x-device-id": "other-desktop-installation" });
+  assert.equal(copiedOriginless.sessionRejection, "SESSION_DEVICE_MISMATCH");
+  const ordinaryClient = await session({ ...originlessDesktop, "user-agent": "ordinary-web-client" });
+  assert.equal(ordinaryClient.authenticated, false, "normal clients do not gain desktop device fallback");
+
   const previousTrustProxy = process.env.YINGYAN_TRUST_PROXY;
   try {
     process.env.YINGYAN_TRUST_PROXY = "1";

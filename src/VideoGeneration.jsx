@@ -11,7 +11,8 @@ import {
 } from "lucide-react";
 import { apiRequest, createClientId, fetchAuthenticatedMedia, getProvider } from "./api.js";
 import { newestFirst, visibleVideoTasks } from "./video-gallery-order.js";
-import { AssetDetail, useAssetMediaUrl } from "./AssetLibrary.jsx";
+import { AssetDetail, assetDownloadProps, useAssetMediaUrl } from "./AssetLibrary.jsx";
+import { Download, FolderPlus } from "lucide-react";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { CreditCost } from "./credit-preview.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
@@ -21,14 +22,22 @@ import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
 
-function VideoAssetPreview({ asset, onOpen }) {
+function VideoAssetPreview({ asset, onOpen, notify }) {
   const source = useAssetMediaUrl(asset);
-  return <button type="button" className="video-asset-preview" onClick={() => onOpen(asset)}>
+  const [materialState, setMaterialState] = useState("idle");
+  async function addToMaterials() {
+    if (materialState !== "idle") return;
+    setMaterialState("adding");
+    try {
+      const result = await apiRequest("/api/materials/from-asset", { method: "POST", body: JSON.stringify({ assetId: asset.id }) });
+      setMaterialState("added");
+      notify(result.created === false ? "该作品已在素材库中" : "已添加到素材库");
+    } catch (error) { setMaterialState("idle"); notify(error.message); }
+  }
+  return <div className="video-gallery-preview image-gallery-preview"><button type="button" aria-label="查看视频详情" className="video-asset-preview" onClick={() => onOpen(asset)}>
     <GlassVideo src={source || undefined} muted preload="metadata"/>
     <span className="video-asset-status"><CircleCheck/>已完成</span>
-    <span className={`video-asset-storage ${asset.isLocal ? "local" : "temporary"}`}>{asset.isLocal ? <HardDrive/> : <Clock3/>}{asset.isLocal ? "已保存" : "临时链接"}</span>
-    <i><Play/>播放与详情</i>
-  </button>;
+  </button><div className="image-gallery-actions"><a className="image-gallery-action" {...assetDownloadProps(asset, notify)} href={source || undefined} aria-disabled={!source} aria-label="下载视频" title="下载视频"><Download/></a><button type="button" className={`image-gallery-action ${materialState === "added" ? "added" : ""}`} disabled={materialState !== "idle"} aria-label={materialState === "added" ? "已添加到素材库" : "添加到素材库"} title={materialState === "added" ? "已添加到素材库" : "添加到素材库"} onClick={addToMaterials}>{materialState === "adding" ? <LoaderCircle className="rotating"/> : materialState === "added" ? <Check/> : <FolderPlus/>}</button></div></div>;
 }
 
 const MODEL_OPTIONS = [
@@ -196,12 +205,11 @@ function DirectMediaTile({ item, index, canRemove, uploading, onRemove, onSelect
   </article>;
 }
 
-function VideoTaskPlaceholder({ run, refreshing, onRefresh, onEdit, onViewDetails }) {
+function VideoTaskPlaceholder({ run, queryError, refreshing, onRefresh, onEdit, onViewDetails }) {
   const taskStatus = run.taskStatus || "SUBMITTING";
   const failed = PROBLEM_STATUSES.has(taskStatus);
-  const taskDuration = run.parameters?.duration ?? run.duration;
-  const taskRatio = run.parameters?.ratio || run.ratio || "adaptive";
-  const taskResolution = run.parameters?.resolution || run.resolution || "720P";
+  const missingOutput = taskStatus === "SUCCEEDED";
+  const attention = failed || missingOutput || Boolean(queryError);
   const stage = {
     SUBMITTING: "正在创建异步视频任务",
     PENDING: "任务已进入队列，等待模型处理",
@@ -212,22 +220,20 @@ function VideoTaskPlaceholder({ run, refreshing, onRefresh, onEdit, onViewDetail
     UNKNOWN: "任务状态无法确认，可在详情中查看上游响应",
     SUBMIT_FAILED: "任务未成功创建，可在详情中查看具体原因",
   }[taskStatus] || "正在准备视频结果";
-  const badge = failed ? "未完成" : taskStatus === "SUBMITTING" ? "创建中" : taskStatus === "PENDING" ? "排队中" : taskStatus === "SUCCEEDED" ? "整理中" : "生成中";
+  const badge = failed ? "未完成" : missingOutput ? "作品加载异常" : queryError ? "状态查询异常" : "生成中";
   return <article className={`video-asset-card video-pending-card ${failed ? "failed" : ""}`}>
-    <div className="video-asset-preview video-pending-preview" aria-live="polite" aria-label={failed ? "视频生成未完成" : "视频正在生成"}>
-      <span className={`video-asset-status ${failed ? "failed" : "pending"}`}>{failed ? <CircleHelp/> : <LoaderCircle className="rotating"/>}{badge}</span>
+    <div className="video-asset-preview video-pending-preview" aria-live="polite" aria-label={badge}>
+      <span className={`video-asset-status ${attention ? "failed" : "pending"}`}>{attention ? <CircleHelp/> : <LoaderCircle className="rotating"/>}{badge}</span>
       <div className="video-pending-visual">
         <div className="video-pending-poster" aria-hidden="true"><Film/><i/><i/><i/></div>
-        <b>{failed ? "本次视频没有生成" : "视频正在生成"}</b>
-        <small>{stage}</small>
+        <b>{attention ? badge : "视频正在生成"}</b>
+        <small>{missingOutput ? "视频已生成成功，但作品未能加载；请刷新查询，不必重新生成" : queryError ? "暂时无法查询上游状态，正在自动重试，不代表生成失败" : stage}</small>
       </div>
-      {!failed && <div className="video-pending-progress" aria-hidden="true"><i/></div>}
+      {!attention && <div className="video-pending-progress" aria-hidden="true"><i/></div>}
+      {(missingOutput || queryError) && <button type="button" disabled={refreshing} onClick={() => onRefresh(run.id)}>重新查询</button>}
     </div>
-    <div className="video-asset-meta"><span>{taskDuration === -1 || run.smartDuration ? "智能时长" : `${taskDuration || 5}s`}</span><span>{taskRatio}</span><span>{taskResolution}</span></div>
-    <footer><div><b>{run.prompt || "未填写视频提示词"}</b><RecordSourceBadge record={run}/><small>{run.model} · {modeLabel(run.mode)} · {formatTime(run.createdAt)}</small></div>
-      {!run.local && !failed && <button type="button" className="video-card-refresh-action" disabled={refreshing} onClick={() => onRefresh(run.id)}><RefreshCw className={refreshing ? "rotating" : ""}/>刷新</button>}
+    <footer><div><b title={run.prompt || "未填写视频提示词"}>{run.prompt || "未填写视频提示词"}</b><RecordSourceBadge record={run}/><small>创建于 {formatTime(run.createdAt)}</small></div>
       <button type="button" onClick={() => onEdit(run)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" title="查看详情" onClick={() => onViewDetails(run)}><Maximize2/></button>
-      {run.local && !failed && <em>正在提交</em>}
     </footer>
   </article>;
 }
@@ -320,6 +326,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
   const [restoringMedia, setRestoringMedia] = useState(false);
   const [pendingSubmission, setPendingSubmission] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [queryErrors, setQueryErrors] = useState({});
   const [uploadingIds, setUploadingIds] = useState(new Set());
   const [inputStage, setInputStage] = useState("basic");
   const [mode, setMode] = useState("text");
@@ -647,11 +654,13 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
     setRefreshing(true);
     try {
       const run = await apiRequest(`/api/video-runs/${encodeURIComponent(id)}/refresh`, { method: "POST" });
+      setQueryErrors(errors => ({ ...errors, [id]: null }));
       if (id === selectedRunId && !deletedRunIds.current.has(id)) setLastRun(run);
       await refreshRuns();
       if (!silent || !RUNNING_STATUSES.has(run.taskStatus)) notify(`任务状态：${statusLabel(run.taskStatus)}`);
       return run;
     } catch (requestError) {
+      setQueryErrors(errors => ({ ...errors, [id]: requestError.message }));
       if (!silent) notify(requestError.message);
     } finally {
       setRefreshing(false);
@@ -672,6 +681,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
       try {
         const refreshed = await Promise.allSettled(ids.map((id) => apiRequest(`/api/video-runs/${encodeURIComponent(id)}/refresh`, { method: "POST" })));
         if (disposed) return;
+        setQueryErrors(errors => ({ ...errors, ...Object.fromEntries(refreshed.map((result, index) => [ids[index], result.status === "rejected" ? (result.reason?.message || "查询失败") : null])) }));
         const current = refreshed.find((result) => result.status === "fulfilled" && result.value?.id === lastRun?.id);
         if (current?.status === "fulfilled" && !deletedRunIds.current.has(current.value.id)) setLastRun(current.value);
         await refreshRuns();
@@ -905,10 +915,10 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
       </ModelResultHeader>
       <div className="video-assets-surface">
         {(taskEntries.length || assets.length) ? <div className="video-assets-grid">
-          {taskEntries.map((run) => <VideoTaskPlaceholder run={run} refreshing={refreshing} onRefresh={refreshRun} onEdit={recreateRun} onViewDetails={openFailureDetails} key={run.id}/>)}
+          {taskEntries.map((run) => <VideoTaskPlaceholder run={run} queryError={queryErrors[run.id]} refreshing={refreshing} onRefresh={refreshRun} onEdit={recreateRun} onViewDetails={openFailureDetails} key={run.id}/>)}
           {orderedAssets.map((asset) => {
           return <article className="video-asset-card" key={asset.id}>
-            <VideoAssetPreview asset={asset} onOpen={openAsset}/>
+            <VideoAssetPreview asset={asset} onOpen={openAsset} notify={notify}/>
             <footer><div><b title={asset.prompt || asset.title || "未命名视频"}>{asset.prompt || asset.title || "未命名视频"}</b><RecordSourceBadge record={asset}/><small>生成于 {formatTime(asset.createdAt)}</small></div><button type="button" onClick={() => openRun(asset.sourceRunId)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" onClick={() => openAsset(asset)}><Maximize2/></button></footer>
           </article>;
         })}</div> : <div className="video-assets-empty"><span><Film/></span><h3>最近生成的视频会出现在这里</h3><p>点击生成后会先显示任务卡片与生成中画面，视频完成后原位替换为真实作品。</p><button type="button" onClick={openAssets}><Archive/>查看全局资产库</button></div>}

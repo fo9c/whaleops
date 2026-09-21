@@ -1,0 +1,9 @@
+{
+  "title": "鲸鱼 AI",
+  "workspaceReady": true,
+  "rendererProtocol": "file:",
+  "apiBaseUrl": "http://127.0.0.1:56077",
+  "imageCount": 1,
+  "loadedImages": 1,
+  "authenticatedVia": "workspace-password"
+}

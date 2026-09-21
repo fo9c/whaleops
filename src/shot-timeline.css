@@ -61,9 +61,9 @@
 @container shot-input (max-width: 360px) { .shot-submit-area { grid-template-columns: minmax(0, 1fr); } }
 .shot-spinner { animation: shot-spin .85s linear infinite; }
 @keyframes shot-spin { to { transform: rotate(360deg); } }
-.shot-test-output > header > button, .shot-prompt-card header button { min-height: 34px; padding: 0 11px; display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; color: var(--text-2); background: #fff; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; font-size: 11px; }
+.shot-test-output > header > button, .shot-prompt-card header button, .audio-transcript-header-copy { min-height: 34px; padding: 0 11px; display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; color: var(--text-2); background: #fff; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; font-size: 11px; }
 .shot-test-output > header > button:disabled { opacity: .45; }
-.shot-test-output > header > button svg, .shot-prompt-card header button svg { width: 14px; }
+.shot-test-output > header > button svg, .shot-prompt-card header button svg, .audio-transcript-header-copy svg { width: 14px; }
 .shot-test-output { position: relative; }
 .shot-test-output > header { flex: 0 0 auto; }
 .shot-test-output > header > .shot-result-title { flex: 1; }

@@ -34,10 +34,9 @@ const SECTION_LABELS = {
   subjects: "主体与商品",
   composition: "构图与镜头",
   lighting: "光线与色彩",
-  materials: "材质与细节",
+  materials: "材质、细节与风格",
   textContent: "画面文字",
   sellingPoints: "商品卖点",
-  style: "风格与氛围",
 };
 
 function readImage(file) {
@@ -160,7 +159,11 @@ function LoadingResult({ stage, progress, isLong, sliceCount }) {
 }
 
 function AnalysisResult({ result, notify }) {
-  const sections = Object.entries(SECTION_LABELS).filter(([key]) => result.analysis?.[key]);
+  const sections = Object.entries(SECTION_LABELS).map(([key, title]) => {
+    const values = key === "materials" ? [result.analysis?.materials, result.analysis?.style] : [result.analysis?.[key]];
+    const content = values.map((value) => (Array.isArray(value) ? value.filter((item) => typeof item === "string" && item.trim()).join("；") : typeof value === "string" ? value : "").trim()).filter(Boolean).join("\n\n");
+    return { key, title, content };
+  });
   return <div className="decompose-report">
     <section className="decompose-report-summary">
       <div><span><Sparkles/></span><p><small>画面结论</small><b>{result.summary || "图像提示词拆解完成"}</b></p></div>
@@ -170,7 +173,7 @@ function AnalysisResult({ result, notify }) {
       <header><h3>长图结构</h3><small>{result.meta?.sliceCount || result.longImageStructure.length} 个分析片段</small></header>
       <div className="decompose-structure-list">{result.longImageStructure.map((item, index) => <div key={`${item.title}-${index}`}><i>{String(index + 1).padStart(2, "0")}</i><p><b>{item.title}</b><span>{item.purpose || item.description}</span></p></div>)}</div>
     </section>}
-    <div className="decompose-report-grid">{sections.map(([key, title]) => <section className="decompose-report-card" key={key}><header><h3>{title}</h3></header><p>{Array.isArray(result.analysis[key]) ? result.analysis[key].join("；") : result.analysis[key]}</p></section>)}</div>
+    <div className="decompose-report-grid">{sections.map(({ key, title, content }) => <section className="decompose-report-card" key={key}><header><h3>{title}</h3></header><p className={`decompose-card-content${content ? "" : " is-empty"}`} tabIndex={content ? 0 : undefined} role={content ? "region" : undefined} aria-label={content ? title : undefined}>{content || "未识别到相关内容"}</p></section>)}</div>
     <section className="decompose-prompt-card">
       <header><div><ImageIcon/><span><small>可用于生成</small><h3>完整提示词</h3></span></div><CopyButton value={result.prompt} notify={notify}/></header>
       <p className="prompt-content-surface">{result.prompt}</p>

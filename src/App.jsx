@@ -806,7 +806,14 @@ function VideoReplacementWorkspace({ notify, active, entryVersion, openRecordReq
     <main className="video-replacement-result">
       <header className="video-workspace-result-header"><VideoWorkspaceHeading icon={resultView === "inspiration" ? Sparkles : Video} title={resultView === "inspiration" ? "灵感" : "替换预览"} description={resultView === "inspiration" ? "查看真实视频内容替换效果" : status === "completed" ? "真实视频已生成" : status === "failed" ? "任务未完成，可查看错误并重试" : run ? "异步任务已提交，正在查询状态" : "选择历史记录，或上传素材开始新的替换"}/><div className="replacement-result-actions"><button ref={historyButtonRef} type="button" aria-expanded={historyOpen} aria-controls="replacement-history-panel" onClick={() => setHistoryOpen(value => !value)}><History/>历史生成记录<small>{historyRuns.length >= 100 ? "99+" : historyRuns.length}</small><ChevronDown/></button><button type="button" aria-pressed={resultView === "inspiration"} onClick={openInspiration}><Sparkles/>灵感</button><button type="button" className="danger" disabled={!run?.id || deleting} onClick={() => setDeleteTarget(run)}>{deleting ? <i className="spinner"/> : <Trash2/>}{deleting ? "正在删除" : "删除记录"}</button></div></header>
       {historyOpen && <section ref={historyPanelRef} id="replacement-history-panel" className="replacement-history replacement-history-popover" aria-label="视频内容替换历史记录">
-        {!historyRuns.length && <p>{historyLoading ? "正在加载记录…" : "暂无历史生成记录"}</p>}
+        {!historyRuns.length && <div className={`replacement-history-empty${historyLoading ? " is-loading" : ""}`} role="status">
+          <span className="replacement-history-empty-icon" aria-hidden="true">{historyLoading ? <RefreshCw className="rotating"/> : <History/>}</span>
+          <div className="replacement-history-empty-copy">
+            <b>{historyLoading ? "正在读取历史记录" : "还没有视频内容替换记录"}</b>
+            <p>{historyLoading ? "正在同步工作台中的生成记录，请稍候。" : "完成一次视频内容替换后，原片、替换素材和生成结果会自动保存在这里。"}</p>
+          </div>
+          {!historyLoading && <button type="button" className="replacement-history-empty-action" disabled={busy || deleting} onClick={startNewReplacement}><Plus/>开始第一次替换</button>}
+        </div>}
         <div className="replacement-history-row"><div className="replacement-history-head"><div><b>历史生成记录</b><span>{historyRuns.length}</span></div><button type="button" disabled={busy || deleting} onClick={startNewReplacement}><Plus/>重新创作</button></div><div className="replacement-history-list">
           {historyRuns.map((historyRun) => {
             const historyStatus = replacementVisualStatus(historyRun);
@@ -1076,9 +1083,9 @@ function WorkspaceApp({ currentUser, onLogout }) {
   return <div className="app-shell">
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={navigateTool} dataMode={dataMode} setDataMode={setDataMode} currentUser={currentUser} onLogout={onLogout}/>
     <main className={`main-shell${isAudioTranscription ? " audio-transcription-main" : ""}${isData ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}${isImageDecompose ? " image-decompose-main" : ""}${isOneClickRemake ? " one-click-remake-main" : ""}${isReplicate ? " video-replacement-main" : ""}${isDigitalHuman ? " digital-human-main" : ""}`}>
-      {!isText && !isImage && !isGenerate && !isAudioTranscription && !isDigitalHuman && !isReplicate && !isShotTimelineTest && !isImageDecompose && !isData && !isOneClickRemake && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
+      {!isSettings && !isAssets && !isMaterials && !isCharacters && !isText && !isImage && !isGenerate && !isAudioTranscription && !isDigitalHuman && !isReplicate && !isShotTimelineTest && !isImageDecompose && !isData && !isOneClickRemake && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
       {visitedTools.has("text-chat") && <WorkspaceRoute active={isText}><TextWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
-      {visitedTools.has("audio-transcription") && <WorkspaceRoute active={isAudioTranscription}><AudioTranscriptionWorkspace notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
+      {visitedTools.has("audio-transcription") && <WorkspaceRoute active={isAudioTranscription}><AudioTranscriptionWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
       {visitedTools.has("image-decompose") && <WorkspaceRoute active={isImageDecompose}><ImageDecomposer openRecordRequest={openRecordRequests["image-decompose"]} notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("assets") && <WorkspaceRoute active={isAssets}><AssetLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}

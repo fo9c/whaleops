@@ -10,10 +10,8 @@ import {
   FolderArchive,
   FolderOpen,
   FolderPlus,
-  Grid2X2,
   Image as ImageIcon,
   Images,
-  List,
   LoaderCircle,
   Monitor,
   RefreshCw,
@@ -321,10 +319,8 @@ export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }
   const [models, setModels] = useState(STABLE_IMAGE_MODELS);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  const [modelGroupView, setModelGroupView] = useState("recommended");
   const [runs, setRuns] = useState([]);
   const [assets, setAssets] = useState([]);
-  const [galleryView, setGalleryView] = useState("grid");
   const [sourceScope, setSourceScope] = useState("user");
   const sourceScopeRef = useRef(sourceScope);
   sourceScopeRef.current = sourceScope;
@@ -356,11 +352,8 @@ export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }
   const visibleLibraryCharacters = normalizedLibraryQuery ? libraryCharacters.filter((item) => `${item.name || ""} ${item.category || ""} ${item.description || ""}`.toLocaleLowerCase("zh-CN").includes(normalizedLibraryQuery)) : libraryCharacters;
   const localAssetCount = assets.filter((asset) => asset.isLocal).length;
   const imageModels = getImageModels(models);
-  const modelGroups = [
-    { id: "recommended", label: "推荐与通用", items: imageModels.filter((item) => item.group === "recommended") },
-    { id: "compatibility", label: "专项与兼容", items: imageModels.filter((item) => item.group !== "recommended") },
-  ].filter((group) => group.items.length);
-  const visibleModels = modelGroups.find((group) => group.id === modelGroupView)?.items || modelGroups[0]?.items || [];
+  // 高级参数只向用户展示推荐与通用模型；兼容型号仍由底层目录保留，便于历史记录回填。
+  const visibleModels = imageModels.filter((item) => item.group === "recommended");
   const selectedModel = imageModels.find((item) => item.id === model) || {
     id: model,
     name: "自定义模型",
@@ -949,13 +942,12 @@ export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }
           <section className="text-input-card options-card developer-options image-options-card image-model-card" ref={modelMenuRoot}>
             <InputCardHeading icon={Settings2} title="模型与输出参数" actions={<button className="model-refresh-button" type="button" onClick={() => refreshImageModels()} aria-label="刷新图像模型目录">{modelsLoading ? <LoaderCircle className="rotating"/> : <RefreshCw/>}</button>}/>
             <div className="image-popover-field image-model-selector">
-              <span className="image-model-field-label"><b>图像模型</b><small>{imageModels.length} 个稳定型号</small></span>
-              <button type="button" className="text-model-popover-trigger image-model-trigger" aria-haspopup="menu" aria-expanded={modelMenuOpen} onClick={() => setModelMenuOpen((open) => { if (!open) setModelGroupView(selectedModel.group === "compatibility" ? "compatibility" : "recommended"); return !open; })}><span><b>{selectedModel.name}<em>{selectedModel.badge}</em></b><small>{model}</small></span><ChevronDown/></button>
-              {modelMenuOpen && <div className="image-preset-menu image-model-menu" role="menu" aria-label="选择图像模型">
-                <div className="image-model-category-tabs" role="tablist" aria-label="稳定模型分类">{modelGroups.map((group) => <button type="button" role="tab" aria-selected={modelGroupView === group.id} className={modelGroupView === group.id ? "active" : ""} key={group.id} onClick={() => setModelGroupView(group.id)}>{group.label}<small>{group.items.length}</small></button>)}</div>
+              <span className="image-model-field-label"><b>图像模型</b><small>{visibleModels.length} 个推荐型号</small></span>
+              <button type="button" className={`text-model-popover-trigger image-model-trigger ${currentUser?.role !== "admin" ? "is-readonly" : ""}`} aria-haspopup="menu" aria-expanded={currentUser?.role === "admin" && modelMenuOpen} aria-disabled={currentUser?.role !== "admin"} onClick={() => { if (currentUser?.role === "admin") setModelMenuOpen((open) => !open); }}><span><b>{selectedModel.name}<em>{selectedModel.badge}</em></b><small>{model}</small></span><ChevronDown/></button>
+              {currentUser?.role === "admin" && modelMenuOpen && <div className="image-preset-menu image-model-menu" role="menu" aria-label="选择图像模型">
                 <div className="image-model-menu-list">
                   {visibleModels.map((item) => <button type="button" role="menuitemradio" aria-checked={model === item.id} className={model === item.id ? "active" : ""} key={item.id} onClick={() => selectImageModel(item.id)}><span><b>{item.name}<em>{item.badge}</em></b><small>{item.description}</small><code>{item.id}</code></span>{model === item.id && <Check/>}</button>)}
-                  {!imageModels.length && <p>{modelsLoading ? "正在同步模型目录…" : "当前目录没有稳定图像模型"}</p>}
+                  {!visibleModels.length && <p>{modelsLoading ? "正在同步模型目录…" : "当前目录没有推荐图像模型"}</p>}
                 </div>
               </div>}
             </div>
@@ -981,13 +973,12 @@ export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }
 
     <section className="text-conversation-panel image-result-panel">
       <ModelResultHeader title="图像记录" summary={`${assets.length} 张图像 · ${runs.length} 次调用${runningGenerations.length ? ` · ${runningGenerations.length} 项制作中` : ""}`}>
-        <div className="image-view-switcher" role="group" aria-label="作品查看方式"><button type="button" aria-label="四宫格" title="四宫格" className={galleryView === "grid" ? "active" : ""} aria-pressed={galleryView === "grid"} onClick={() => setGalleryView("grid")}><Grid2X2/><span className="model-action-label">四宫格</span></button><button type="button" aria-label="列表" title="列表" className={galleryView === "list" ? "active" : ""} aria-pressed={galleryView === "list"} onClick={() => setGalleryView("list")}><List/><span className="model-action-label">列表</span></button></div>
         <RecordSourceFilter value={sourceScope} onChange={setSourceScope} currentUser={currentUser}/>
         <button type="button" className="asset-library-link" aria-label="资产库" title="资产库" onClick={openAssets}><FolderArchive/><span className="model-action-label">资产库</span></button>
       </ModelResultHeader>
 
       <div className="image-preview-surface">
-        {(((["user", "all"].includes(sourceScope)) && pendingGenerations.length) || assets.length) ? <div className={`image-gallery-grid ${galleryView === "list" ? "list-view" : "grid-view"}`}>
+        {(((["user", "all"].includes(sourceScope)) && pendingGenerations.length) || assets.length) ? <div className="image-gallery-grid grid-view">
           {["user", "all"].includes(sourceScope) && pendingGenerations.flatMap((generation) => Array.from({ length: generation.count }, (_, index) => <GenerationPlaceholder generation={generation} index={index} key={`${generation.id}-${index}`}/>))}
           {assets.map((asset) => <ImageGalleryAsset asset={asset} onOpen={openAsset} onAddToMaterials={addToMaterials} materialState={materialStates[asset.id]} key={asset.id}/>)}</div> : <div className="image-empty-state"><div className="image-empty-heading"><span><ImageIcon/></span><div><h3>尚无图像作品</h3><p>完成文生图或上传参考图进行图像编辑后，真实结果会出现在这里。点击作品可查看大图与完整参数。</p></div></div></div>}
       </div>
