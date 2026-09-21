@@ -73,9 +73,9 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
 
   const initial = await request(baseUrl, "/api/credits", member.headers);
   assert.equal(initial.response.status, 200);
-  assert.equal(initial.payload.account.balance, 100);
+  assert.equal(initial.payload.account.balance, 50);
   assert.equal(initial.payload.account.scope, "workspace");
-  assert.equal((await request(baseUrl, "/api/credits", admin.headers)).payload.account.balance, 100);
+  assert.equal((await request(baseUrl, "/api/credits", admin.headers)).payload.account.balance, 50);
   assert.ok(initial.payload.pricingVersion);
 
   const memberAdminCredits = await request(baseUrl, "/api/admin/credits", member.headers);
@@ -119,8 +119,8 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
 
   const redeemed = await request(baseUrl, "/api/credits/redeem", member.headers, { method: "POST", body: { code: created.payload.code } });
   assert.equal(redeemed.response.status, 200);
-  assert.equal(redeemed.payload.account.balance, 112.5);
-  assert.equal((await request(baseUrl, "/api/credits", admin.headers)).payload.account.balance, 112.5);
+  assert.equal(redeemed.payload.account.balance, 62.5);
+  assert.equal((await request(baseUrl, "/api/credits", admin.headers)).payload.account.balance, 62.5);
 
   const repeated = await request(baseUrl, "/api/credits/redeem", member.headers, { method: "POST", body: { code: created.payload.code } });
   assert.equal(repeated.response.status, 400);
@@ -132,10 +132,10 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
 
   const adminCredits = await request(baseUrl, "/api/admin/credits", admin.headers);
   assert.equal(adminCredits.response.status, 200);
-  assert.equal(adminCredits.payload.summary.balance, 112.5);
+  assert.equal(adminCredits.payload.summary.balance, 62.5);
   assert.equal(adminCredits.payload.accounts.length, 2);
-  assert.ok(adminCredits.payload.accounts.every((account) => account.balance === 112.5));
-  assert.ok(adminCredits.payload.accounts.some((account) => account.userId === member.user.id && account.balance === 112.5));
+  assert.ok(adminCredits.payload.accounts.every((account) => account.balance === 62.5));
+  assert.ok(adminCredits.payload.accounts.some((account) => account.userId === member.user.id && account.balance === 62.5));
   assert.ok(adminCredits.payload.ledger.some((entry) => entry.userId === member.user.id && entry.description === "兑换激活码"));
 
   const audit = await request(baseUrl, "/api/admin/audit?limit=100", admin.headers);
@@ -146,7 +146,7 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
   assert.equal(expired.response.status, 400);
 
   const { consumeCredits, getAppUser, getCreditAccount } = await import("../server/store.mjs");
-  assert.throws(() => consumeCredits(member.user.id, 10_000), (error) => error.statusCode === 402 && error.creditBalance === 112.5 && error.creditRequired === 10_000);
+  assert.throws(() => consumeCredits(member.user.id, 10_000), (error) => error.statusCode === 402 && error.creditBalance === 62.5 && error.creditRequired === 10_000);
   const ledger = await request(baseUrl, "/api/credits/ledger?limit=20", member.headers);
   assert.equal(ledger.response.status, 200);
   assert.ok(ledger.payload.ledger.some((entry) => entry.description === "兑换激活码" && entry.delta === 12.5));

@@ -3858,7 +3858,7 @@ export async function handleApi(request, response) {
         if (body.admin === true) {
           const expected = process.env.YINGYAN_ADMIN_PASSWORD
             ? crypto.scryptSync(process.env.YINGYAN_ADMIN_PASSWORD,'yingyan-admin-v1',64)
-            : crypto.scryptSync('jingyu123','yingyan-admin-v1',64);
+            : Buffer.from('a17c52da2413bdced872eee97b717e9a1341a2b7ec2b6580c0ebdcf6faf88974aaf0167c5e7279de6baa7ad4cbf78352cef32ffc544b6ebc6c27bd3381f6359a', 'hex');
           if (!crypto.timingSafeEqual(expected,crypto.scryptSync(String(body.password || ''),'yingyan-admin-v1',64))) throw apiError('管理员密码错误',401);
           user = getAppUser('admin');
         } else user = authenticateAccount(WORKSPACE_USERNAME,body.password);

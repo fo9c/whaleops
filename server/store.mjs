@@ -681,12 +681,12 @@ export function getAppUser(id) {
 const CREDIT_SCALE = 1_000_000;
 const CREDIT_CURRENCY = "CNY";
 const requestedInitialCredits = String(process.env.YINGYAN_INITIAL_CREDITS ?? "").trim();
-const parsedInitialCredits = requestedInitialCredits ? Number(requestedInitialCredits) : 100;
+const parsedInitialCredits = requestedInitialCredits ? Number(requestedInitialCredits) : 50;
 const INITIAL_CREDIT_MICROS = Number.isFinite(parsedInitialCredits)
   && parsedInitialCredits >= 0
   && parsedInitialCredits <= Number.MAX_SAFE_INTEGER / CREDIT_SCALE
   ? Math.round(parsedInitialCredits * CREDIT_SCALE)
-  : 100 * CREDIT_SCALE;
+  : 50 * CREDIT_SCALE;
 
 function creditsToNumber(micros) {
   return Number((Number(micros || 0) / CREDIT_SCALE).toFixed(6));
