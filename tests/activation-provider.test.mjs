@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import crypto from 'node:crypto';
+
+test('activation setup saves the shared encrypted provider without exposing secrets or opening active-user administration',async t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'whaleops-activation-provider-'));
+ process.env.YINGYAN_DATA_DIR=directory;
+ process.env.YINGYAN_PROVIDER_SEED='';
+ process.env.YINGYAN_REQUIRE_APP_LICENSE='1';
+ const {handleApi,closeApiResources}=await import('../server/app.mjs');
+ const store=await import('../server/store.mjs');
+ const server=http.createServer(handleApi);
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));await closeApiResources();fs.rmSync(directory,{recursive:true,force:true})});
+ const deviceToken='a'.repeat(48);
+ const deviceId='device_'+crypto.createHash('sha256').update(deviceToken).digest('hex').slice(0,32);
+ const token=store.createAuthSession({userId:'workspace-user',deviceId}).token;
+ const base=`http://127.0.0.1:${server.address().port}`;
+ const request=async(body,session=token,route='/api/software-license/provider',method='PUT')=>{
+  const response=await fetch(base+route,{method,headers:{origin:base,'content-type':'application/json',cookie:`yingyan_device=${deviceToken}`,...(session?{'x-session-token':session}: {})},...(method==='GET'?{}:{body:JSON.stringify(body)})});
+  return {status:response.status,data:await response.json()};
+ };
+ store.saveProvider({baseUrl:'https://old.example/v1',apiKey:'test-old-key',defaultModel:'test-model',workspaceId:'test-workspace',name:'test-provider'});
+ const original=store.getProvider({includeSecret:true});
+ assert.equal((await request({baseUrl:'https://new.example/v1',apiKey:'test-key'},null)).status,401);
+ for(const body of [{},{baseUrl:'https://new.example/v1'},{apiKey:'test-key'},{baseUrl:'http://new.example/v1',apiKey:'test-key'},{baseUrl:'https://user:pass@new.example/v1',apiKey:'test-key'},{baseUrl:'https://new.example/v1?secret=x',apiKey:'test-key'}])assert.equal((await request(body)).status,400);
+ assert.deepEqual(store.getProvider({includeSecret:true}),original);
+ const secret='test-new-key-for-encryption-check';
+ const result=await request({baseUrl:' https://new.example/v1/ ',apiKey:secret,defaultModel:'ignored',workspaceId:'ignored'});
+ assert.equal(result.status,200);
+ assert.deepEqual(result.data,{ok:true});
+ const saved=store.getProvider({includeSecret:true});
+ assert.equal(saved.baseUrl,'https://new.example/v1');assert.equal(saved.apiKey,secret);
+ assert.equal(saved.defaultModel,original.defaultModel);assert.equal(saved.workspaceId,original.workspaceId);
+ const audit=store.listAuditEvents({action:'provider.activation_setup'});
+ assert.equal(audit.length,1);assert.equal(JSON.stringify(audit).includes(secret),false);
+ process.env.YINGYAN_REQUIRE_APP_LICENSE='0';store.getSoftwareLicenseStatus(Date.now(),true);
+ const settings=await request(undefined,token,'/api/settings/provider','GET');
+ assert.equal(settings.status,200);assert.equal(settings.data.baseUrl,saved.baseUrl);assert.equal(settings.data.hasApiKey,true);assert.equal(settings.data.apiKey,undefined);
+ assert.equal((await request({baseUrl:'https://other.example/v1',apiKey:'another-test-key'})).status,403);
+ assert.equal((await request({baseUrl:'https://other.example/v1',apiKey:'another-test-key',defaultModel:'test-model'},token,'/api/settings/provider')).status,403);
+ assert.equal(store.getProvider({includeSecret:true}).apiKey,secret);
+});

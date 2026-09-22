@@ -9,7 +9,7 @@ test("task model routing separates pure text from visual analysis", () => {
   });
   assert.deepEqual(imageDecomposeModels("precise"), {
     visionModel: "qwen3-vl-plus",
-    textModel: "qwen3.8-27b",
+    textModel: "qwen3.8-flash",
   });
   assert.match(TASK_MODELS.visionQuality, /-vl-/);
   assert.doesNotMatch(TASK_MODELS.textQuality, /(?:-vl-|-omni-)/);

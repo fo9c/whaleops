@@ -149,7 +149,10 @@ export function AuthGate({ children }) {
     } catch (error) { setMessage(error.message); } finally { setBusy(false); }
   }
 
-  async function logout() { await logoutAuthSession(); setUser(null); setAdminView(false); setModeState("login"); }
+  async function logout() {
+    try { await logoutAuthSession(); }
+    finally { setUser(null); setAdminView(false); setModeState("login"); setPassword(""); }
+  }
   if (loading || providerReady === null || storageReady === null) return <div className="auth-screen auth-loading"><div><Brand/><LoaderCircle className="auth-spin"/><span>正在检查本地运行环境…</span></div></div>;
   if (!storageReady && window.desktopApp?.storage) return <DesktopStorageSetup info={storageInfo} onComplete={async () => { await window.desktopApp.storage.confirm(); setStorageReady(true); }} />;
   if (!providerReady) return <DesktopProviderSetup onComplete={() => setProviderReady(true)} />;

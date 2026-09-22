@@ -37,7 +37,6 @@ import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
 const FALLBACK_MODELS = [
   { id: "qwen3.8-flash", ownedBy: "system", capabilities: { chat: true, thinking: "optional", vision: false } },
   { id: "qwen3.8-max", ownedBy: "system", capabilities: { chat: true, thinking: "optional", vision: false } },
-  { id: "qwen3.8-27b", ownedBy: "system", capabilities: { chat: true, thinking: "optional", vision: false } },
   { id: "qwen3.7-flash", ownedBy: "system", capabilities: { chat: true, thinking: "optional", vision: false } },
 ];
 
@@ -51,7 +50,6 @@ const MODEL_CATEGORIES = [
 const RECOMMENDED_MODELS = [
   { id: "qwen3.8-flash", name: "通用首选", description: "速度、成本与文字质量均衡，适合日常接口测试", badge: "默认", categories: ["recommended", "value"] },
   { id: "qwen3.8-max", name: "高质量文本", description: "复杂写作、内容理解与高要求中文生成", badge: "文字", categories: ["recommended", "quality"] },
-  { id: "qwen3.8-27b", name: "均衡文本", description: "较强文字能力，同时兼顾延迟与调用成本", badge: "均衡", categories: ["quality", "value"] },
   { id: "deepseek-v4-pro", name: "复杂推理", description: "适合逻辑分析、复杂问题与长链路推理", badge: "推理", categories: ["recommended", "quality"] },
   { id: "kimi-k3", name: "长文理解", description: "适合长内容阅读、总结与中文资料处理", badge: "长文", categories: ["quality"] },
   { id: "qwen3-coder-plus", name: "代码开发", description: "代码生成、调试、解释与开发任务", badge: "代码", categories: ["quality"] },

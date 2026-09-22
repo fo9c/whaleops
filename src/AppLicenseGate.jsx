@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {apiRequest} from './api.js';
 import './app-license.css';
 import {ShieldCheck,Copy,Mail,LogOut} from 'lucide-react';
@@ -6,10 +6,11 @@ import {ActivationProviderSetup} from './ActivationProviderSetup.jsx';
 export function AppLicenseGate({children,user,logout}){
  const [status,setStatus]=useState(null),[error,setError]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false);
  const [providerBusy,setProviderBusy]=useState(false);
- async function refresh(){try{setStatus(await apiRequest('/api/software-license'));setError('')}catch(e){setError(e.message)}}
+ const activating=useRef(false);
+ async function refresh(){try{const next=await apiRequest('/api/software-license');if(!activating.current){setStatus(next);setError('')}}catch(e){if(!activating.current)setError(e.message)}}
  useEffect(()=>{refresh();const timer=setInterval(refresh,30000);return()=>clearInterval(timer)},[]);
- useEffect(()=>{const update=(event)=>{if(event.detail)setStatus(event.detail);else refresh()};window.addEventListener('whaleops:license-changed',update);return()=>window.removeEventListener('whaleops:license-changed',update)},[]);
- async function redeem(event){event.preventDefault();setBusy(true);setError('');try{setStatus(await apiRequest('/api/software-license/redeem',{method:'POST',body:JSON.stringify({code})}));setCode('')}catch(e){setError(e.message)}finally{setBusy(false)}}
+ useEffect(()=>{const update=(event)=>{if(activating.current)return;if(event.detail)setStatus(event.detail);else refresh()};window.addEventListener('whaleops:license-changed',update);return()=>window.removeEventListener('whaleops:license-changed',update)},[]);
+ async function redeem(event){event.preventDefault();if(activating.current)return;activating.current=true;setBusy(true);setError('');try{await apiRequest('/api/software-license/redeem',{method:'POST',body:JSON.stringify({code})});setCode('');await logout()}catch(e){activating.current=false;setError(e.message)}finally{setBusy(false)}}
  if(!status)return <div className="auth-screen"><div role="status">{error||'正在检查软件授权…'}{error&&<button onClick={refresh}>重试</button>}</div></div>;
  const blocked=status.required&&!status.active;
  if(!blocked)return children;
