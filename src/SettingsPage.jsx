@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import "./settings-surface.css";
 import { StorageSettings } from './StorageSettings.jsx';
+import { SoftwareLicenseSettings } from './SoftwareLicenseSettings.jsx';
 import { creditLedgerLabel } from "../shared/credit-ledger-label.mjs";
 import {
   AudioLines, BadgeCheck, Check, CircleHelp, Database, ExternalLink,
@@ -21,6 +22,7 @@ const EMPTY_PROVIDER = {
 };
 
 const SECTION_META = {
+  license: { title: '软件授权', description: '查看本机 ID、授权期限与激活记录，添加新的激活证明。' },
   storage: { title: "存储占用与清理", description: "查看服务端存储占用，清理不再使用的本地文件。" },
   local: { title: "本地数据", description: "查看当前服务保存的对话、消息与生成记录。" },
   credits: { title: "积分与激活码", description: "查看工作台积分余额、兑换激活码与积分流水。" },
@@ -163,6 +165,7 @@ export function SettingsPage({ notify }) {
       <div><h2>应用设置</h2><p>数据与工作台积分</p></div>
       <nav>
         <button className="settings-admin-entry" onClick={() => window.dispatchEvent(new Event('yingyan:admin'))}><LockKeyhole/><span><b>管理员登录</b><small>账号、服务商与审计</small></span></button>
+        <button className={activeSection === 'license' ? 'active' : ''} onClick={() => setActiveSection('license')}><ShieldCheck/><span><b>软件授权</b><small>本机 ID 与使用期限</small></span></button>
         <button className={activeSection === "local" ? "active" : ""} onClick={() => setActiveSection("local")}><Database/><span><b>本地数据</b><small>对话与运行数据</small></span></button>
         <button className={activeSection === "storage" ? "active" : ""} onClick={() => setActiveSection("storage")}><Database/><span><b>存储占用与清理</b><small>文件占用与安全清理</small></span></button>
         <button className={activeSection === "credits" ? "active" : ""} onClick={() => setActiveSection("credits")}><Coins/><span><b>积分与激活码</b><small>余额与兑换记录</small></span></button>
@@ -178,6 +181,7 @@ export function SettingsPage({ notify }) {
       </header>
 
       {activeSection === "storage" && <StorageSettings notify={notify}/>}
+      {activeSection === 'license' && <SoftwareLicenseSettings/>}
       {activeSection === "local" && <div className="local-data-view">
         <article className="local-database-card">
           <header><span><Database/></span><div><h3>SQLite 数据库</h3><p>模型调用记录由本地 API 实时写入。</p></div><b className={localData?.ok ? "ready" : ""}>{localData?.ok ? "运行正常" : "等待连接"}</b></header>

@@ -1,4 +1,4 @@
-import {getSoftwareLicenseStatus,redeemSoftwareLicense} from './store.mjs';
+import {getSoftwareLicenseStatus,redeemSoftwareLicense,getSoftwareLicenseDetails,clearSoftwareLicense} from './store.mjs';
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { storageSummary } from './storage-summary.mjs';
@@ -3843,9 +3843,32 @@ export async function handleApi(request, response) {
   }
 
   try {
-    if (url.pathname === '/api/software-license' || url.pathname === '/api/software-license/redeem') {
+    if (['/api/software-license','/api/software-license/redeem','/api/software-license/clear','/api/software-license/details','/api/software-license/provider'].includes(url.pathname)) {
       if (!context.session) return json(response,401,{error:'请先登录',code:'AUTH_REQUIRED'});
+      if (request.method === 'PUT' && url.pathname === '/api/software-license/provider') {
+        const body=await readBody(request);
+        if(getSoftwareLicenseStatus().active)return json(response,403,{error:'激活后请在管理员设置中修改模型服务商',code:'ACTIVATION_SETUP_CLOSED'});
+        if(!body||typeof body!=='object'||Array.isArray(body))return json(response,400,{error:'配置格式无效'});
+        if(typeof body.baseUrl!=='string'||typeof body.apiKey!=='string'||!body.baseUrl.trim()||!body.apiKey.trim())return json(response,400,{error:'请同时填写兼容地址和 API Key；不配置可直接跳过'});
+        if(body.baseUrl.length>2048||body.apiKey.length>8192)return json(response,400,{error:'配置内容过长'});
+        let address;
+        try{address=new URL(body.baseUrl.trim())}catch{return json(response,400,{error:'请输入有效的 HTTPS 兼容地址'})}
+        if(address.protocol!=='https:'||address.username||address.password||address.search||address.hash)return json(response,400,{error:'兼容地址需使用 HTTPS，且不能包含账号、查询参数或片段'});
+        const candidate={...getProvider(),baseUrl:address.href.replace(/\/$/,''),apiKey:body.apiKey.trim()};
+        validateProvider(candidate);
+        saveProvider(candidate);
+        audit(context,{action:'provider.activation_setup',outcome:'success',targetType:'provider',targetId:'primary',details:{apiKeyChanged:true}});
+        return json(response,200,{ok:true});
+      }
       if (request.method === 'GET' && url.pathname === '/api/software-license') return json(response,200,getSoftwareLicenseStatus());
+      if (request.method === 'GET' && url.pathname === '/api/software-license/details') return json(response,200,getSoftwareLicenseDetails());
+      if (request.method === 'POST' && url.pathname === '/api/software-license/clear') {
+        const body=await readBody(request);
+        if(body.confirm!==true)return json(response,400,{error:'请确认清除当前许可'});
+        const result=clearSoftwareLicense();
+        audit(context,{action:'software_license.clear',outcome:'success',targetType:'software_license',details:{}});
+        return json(response,200,result);
+      }
       if (request.method === 'POST' && url.pathname === '/api/software-license/redeem') {
         const body=await readBody(request);
         const result=redeemSoftwareLicense(context.session.user.id,body.code);

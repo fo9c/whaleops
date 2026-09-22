@@ -10,3 +10,10 @@ export function verifyLicenseSignature(payload, signature, localPublicKey) {
     try { return crypto.verify(null, payload, key, signature); } catch { return false; }
   });
 }
+
+export function decodeCanonicalBase64Url(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error('非规范 Base64URL 编码');
+  const bytes = Buffer.from(value, 'base64url');
+  if (bytes.toString('base64url') !== value) throw new Error('非规范 Base64URL 编码');
+  return bytes;
+}

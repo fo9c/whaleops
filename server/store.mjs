@@ -1,6 +1,6 @@
 import {createAppLicenseStore} from './app-license-store.mjs';
 import crypto from "node:crypto";
-import { verifyLicenseSignature } from './license-trust.mjs';
+import { verifyLicenseSignature, decodeCanonicalBase64Url } from './license-trust.mjs';
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -995,8 +995,8 @@ function decodeSignedLicense(code) {
   if (parts.length !== 3 || parts[0] !== LICENSE_PREFIX) throw creditError("许可证格式无效", "CREDIT_LICENSE_INVALID", 400);
   let payload;
   try {
-    const payloadBytes = Buffer.from(parts[1], "base64url");
-    const signature = Buffer.from(parts[2], "base64url");
+    const payloadBytes = decodeCanonicalBase64Url(parts[1]);
+    const signature = decodeCanonicalBase64Url(parts[2]);
     if (!verifyLicenseSignature(payloadBytes, signature, ensureLicenseKeys().publicKey)) throw new Error("signature");
     payload = JSON.parse(payloadBytes.toString("utf8"));
   } catch {
@@ -3660,3 +3660,5 @@ export const storageInfo = {
 const softwareLicenses = createAppLicenseStore(database, () => ensureLicenseKeys().publicKey);
 export const getSoftwareLicenseStatus = softwareLicenses.status;
 export const redeemSoftwareLicense = softwareLicenses.redeem;
+export const getSoftwareLicenseDetails = softwareLicenses.details;
+export const clearSoftwareLicense = softwareLicenses.clear;
