@@ -3884,6 +3884,7 @@ export async function handleApi(request, response) {
       }
       const created = createAuthSession({userId:user.id,deviceId:context.deviceId,clientInstanceId:context.clientInstanceId,ipAddress:context.ipAddress,userAgent:context.userAgent,maxAgeSeconds:SESSION_MAX_AGE_SECONDS});
       appendSetCookie(response,cookieValue(SESSION_COOKIE,created.token,request,SESSION_MAX_AGE_SECONDS));
+      getSoftwareLicenseStatus(Date.now(), true);
       audit(context,{action:'auth.login',outcome:'success',actorUserId:user.id,actorName:user.name,targetType:'user',targetId:user.id});
       return json(response,200,sessionResponse(created.session,'cookie',{...(fallbackSessionRequested(request)?{sessionToken:created.token}:{})}));
     }

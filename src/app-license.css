@@ -1,0 +1,12 @@
+.license-screen { padding: 24px; }
+.license-panel { box-sizing:border-box; width:min(100%,540px); padding:32px; background:#fff; border:1px solid #e4e8f0; border-radius:16px; box-shadow:0 12px 40px #24365c08; }
+.license-panel h1 { margin:0 0 10px; font-size:24px; line-height:1.35; color:#202733; }
+.license-panel p { font-size:13px; line-height:1.7; color:#758094; }
+.license-panel label,.license-device>span { font-size:13px; font-weight:500; color:#404b60; }
+.license-device { margin:24px 0; padding:14px; background:#f7f9fc; border:1px solid #e4e8ef; border-radius:8px; display:grid; grid-template-columns:1fr auto; gap:12px; align-items:center; }
+.license-device code { grid-column:1/-1; grid-row:2; overflow-wrap:anywhere; font-size:12px; line-height:1.6; color:#53617a; user-select:all; }
+.license-panel textarea { box-sizing:border-box; display:block; width:100%; min-height:116px; margin:10px 0 14px; padding:12px; resize:vertical; border:1px solid #dce2ed; border-radius:8px; font-size:13px; line-height:1.6; }
+.license-panel textarea:focus { outline:2px solid #4d6aff33; border-color:#536dfe; }
+.license-actions { display:flex; justify-content:center; gap:12px; margin-top:12px; }
+.license-actions button,.license-device button { border:1px solid #dce3ee; border-radius:7px; background:#fff; color:#516386; padding:8px 12px; font-size:13px; cursor:pointer; }
+@media(max-width:560px){.license-panel{padding:22px}.license-screen{padding:16px}}
