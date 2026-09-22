@@ -17,8 +17,15 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 Section "Whaleops"
-  IfFileExists "$INSTDIR\node.exe" 0 +2
-  ExecWait '"$INSTDIR\node.exe" "$INSTDIR\launcher.mjs" --stop'
+  IfFileExists "$INSTDIR\node.exe" 0 service_stopped
+  ClearErrors
+  ExecWait '"$INSTDIR\node.exe" "$INSTDIR\launcher.mjs" --stop' $0
+  IfErrors service_stop_failed
+  IntCmp $0 0 service_stopped
+  service_stop_failed:
+  MessageBox MB_ICONSTOP "旧服务未能停止，安装已取消。请停止 Whaleops 后重试。"
+  Abort
+  service_stopped:
   SetOutPath "$INSTDIR"
   File /r "${PAYLOAD}/*"
   CreateShortcut "$DESKTOP\Whaleops.lnk" "$INSTDIR\Whaleops.exe"
@@ -31,12 +38,21 @@ Section "Whaleops"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Whaleops" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"
-  ExecWait '"$INSTDIR\node.exe" "$INSTDIR\launcher.mjs" --stop'
+  ClearErrors
+  ExecWait '"$INSTDIR\node.exe" "$INSTDIR\launcher.mjs" --stop' $0
+  IfErrors uninstall_service_stop_failed
+  IntCmp $0 0 uninstall_service_stopped
+  uninstall_service_stop_failed:
+  MessageBox MB_ICONSTOP "服务未能停止，卸载已取消。请停止 Whaleops 后重试。"
+  Abort
+  uninstall_service_stopped:
   Delete "$DESKTOP\Whaleops.lnk"
   RMDir /r "$SMPROGRAMS\Whaleops"
   Delete "$INSTDIR\Whaleops.exe"
   Delete "$INSTDIR\node.exe"
   Delete "$INSTDIR\launcher.mjs"
+  Delete "$INSTDIR\windows-service-paths.mjs"
+  Delete "$INSTDIR\service-manifest.json"
   Delete "$INSTDIR\start-whaleops.cmd"
   Delete "$INSTDIR\start-whaleops.vbs"
   Delete "$INSTDIR\README.txt"
