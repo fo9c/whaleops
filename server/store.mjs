@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { assertProjectIdentifier, protectProjectMedia } from "./media-security.mjs";
 import { initializeRecordVisibility } from "./record-visibility-store.mjs";
 import { createRecordLifecycleStore, liveRecordPredicate } from "./record-lifecycle-store.mjs";
 
@@ -2395,23 +2396,35 @@ export function getLongVideoProject(id, ownerUserId) {
 }
 
 export function createLongVideoProject({ id = crypto.randomUUID(), ownerUserId, record = {} }) {
+  assertProjectIdentifier(id);
+  const safeRecord = protectProjectMedia(record);
   const now = new Date().toISOString();
   database.prepare(`
     INSERT INTO long_video_projects (id, owner_user_id, record_json, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?)
-  `).run(id, ownerUserId, JSON.stringify(sanitizeLongVideoValue(record) || {}), now, now);
+  `).run(id, ownerUserId, JSON.stringify(sanitizeLongVideoValue(safeRecord) || {}), now, now);
   return getLongVideoProject(id, ownerUserId);
 }
 
-export function updateLongVideoProject(id, ownerUserId, record = {}) {
+export function updateLongVideoProject(id, ownerUserId, record = {}, { uploadedMedia } = {}) {
+  assertProjectIdentifier(id);
   if (recordLifecycle.isDeleted("long_video_project", id)) throw Object.assign(new Error("制作记录已删除，请重新创建"), { statusCode: 410, code: "RECORD_DELETED" });
-  const current = database.prepare("SELECT id FROM long_video_projects WHERE id = ? AND owner_user_id = ?").get(id, ownerUserId);
+  const current = getLongVideoProject(id, ownerUserId);
   if (!current) return null;
+  const safeRecord = protectProjectMedia(record, current);
+  if (uploadedMedia) {
+    assertProjectIdentifier(uploadedMedia.id);
+    if (uploadedMedia.role === "source") safeRecord.source = { ...(safeRecord.source || {}), ...uploadedMedia };
+    else if (uploadedMedia.role === "material") {
+      const existing = safeRecord.materials.find(item => item.id === uploadedMedia.id);
+      safeRecord.materials = [...safeRecord.materials.filter(item => item.id !== uploadedMedia.id), { ...existing, ...uploadedMedia }];
+    } else throw Object.assign(new Error("制作素材类型不受支持"), { statusCode: 400, code: "LONG_VIDEO_MEDIA_ROLE_INVALID" });
+  }
   recordLifecycle.remember();
   database.prepare(`
     UPDATE long_video_projects SET record_json = ?, updated_at = ?
     WHERE id = ? AND owner_user_id = ?
-  `).run(JSON.stringify(sanitizeLongVideoValue(record) || {}), new Date().toISOString(), id, ownerUserId);
+  `).run(JSON.stringify(sanitizeLongVideoValue(safeRecord) || {}), new Date().toISOString(), id, ownerUserId);
   return getLongVideoProject(id, ownerUserId);
 }
 

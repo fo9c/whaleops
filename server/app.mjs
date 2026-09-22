@@ -11,6 +11,7 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { WebSocket } from "ws";
+import { assertProjectIdentifier, mediaDirectory, managedMediaPath, openManagedMedia, detectMedia, detectUploadedMedia, MEDIA_SECURITY_HEADERS } from "./media-security.mjs";
 import { publicRemakeInspiration, readRemakeInspiration, remakeInspirationDirectory } from './remake-inspiration.mjs';
 import {
   publicVideoReplacementInspirations,
@@ -172,7 +173,7 @@ const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 const DEVICE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 const AUTH_PASSWORD = process.env.YINGYAN_AUTH_PASSWORD || "jingyu@ai";
 const BASE_CORS_HEADERS = {
-  "access-control-allow-headers": "content-type,authorization,range,x-session-token,x-auth-transport,x-device-id,x-upload-model,x-upload-region,x-upload-media-type,x-upload-name,x-upload-size,x-audio-model,x-audio-mode,x-audio-name,x-audio-size,x-audio-duration-ms,x-audio-parameters,x-record-id,x-video-name,x-video-duration,x-video-width,x-video-height,x-remake-project-id,x-record-visibility,x-workflow-type,x-parent-record-id",
+  "access-control-allow-headers": "content-type,authorization,range,x-session-token,x-auth-transport,x-device-id,x-upload-model,x-upload-region,x-upload-media-type,x-long-video-role,x-long-video-media-id,x-upload-name,x-upload-size,x-audio-model,x-audio-mode,x-audio-name,x-audio-size,x-audio-duration-ms,x-audio-parameters,x-record-id,x-video-name,x-video-duration,x-video-width,x-video-height,x-remake-project-id,x-record-visibility,x-workflow-type,x-parent-record-id",
   "access-control-allow-methods": "GET,PUT,POST,DELETE,OPTIONS",
   "access-control-expose-headers": "content-length,content-range,accept-ranges",
   "access-control-allow-credentials": "true",
@@ -765,18 +766,7 @@ async function archiveAssetRecord(asset) {
 }
 
 function sendAssetMedia(response, asset, attachmentName = "") {
-  if (!asset?.localFile) return json(response, 404, { error: "资产尚未保存到本地" });
-  const safeName = path.basename(asset.localFile);
-  const filePath = path.join(storageInfo.assetsDirectory, safeName);
-  if (!fs.existsSync(filePath)) return json(response, 404, { error: "本地资产文件不存在" });
-  response.writeHead(200, {
-    ...responseCors(response),
-    "content-type": asset.mimeType || (asset.kind === "video" ? "video/mp4" : "image/png"),
-    "content-length": fs.statSync(filePath).size,
-    "cache-control": "private, max-age=31536000, immutable",
-    ...(attachmentName ? { "content-disposition": attachmentDisposition(attachmentName) } : {}),
-  });
-  fs.createReadStream(filePath).pipe(response);
+  return sendLibraryMedia({ headers: {} }, response, asset, storageInfo.assetsDirectory, "资产", attachmentName);
 }
 
 async function sendAssetDownload(response, asset) {
@@ -799,6 +789,7 @@ async function sendAssetDownload(response, asset) {
     "content-type": upstream.headers.get("content-type")?.split(";")[0] || asset.mimeType || (asset.kind === "video" ? "video/mp4" : "image/png"),
     ...(contentLength ? { "content-length": contentLength } : {}),
     "content-disposition": attachmentDisposition(filename),
+    ...MEDIA_SECURITY_HEADERS,
     "cache-control": "private, no-store",
   });
   Readable.fromWeb(upstream.body).pipe(response);
@@ -887,8 +878,19 @@ function canDeleteLongVideoProject(context, record) {
   return Boolean(context.session?.user && record);
 }
 
+function publicLongVideoMedia(media) {
+  if (!media || typeof media !== "object") return media;
+  const { localFile, ...value } = media;
+  return value;
+}
+
 function longVideoProjectView(context, record) {
-  return record ? { ...historyRecordView(context, record), recordDeleted: recordLifecycle.isDeleted("long_video_project", record.id), viewerCanDelete: canDeleteLongVideoProject(context, record) } : record;
+  return record ? {
+    ...historyRecordView(context, record),
+    source: publicLongVideoMedia(record.source),
+    materials: (record.materials || []).map(publicLongVideoMedia),
+    recordDeleted: recordLifecycle.isDeleted("long_video_project", record.id), viewerCanDelete: canDeleteLongVideoProject(context, record),
+  } : record;
 }
 
 function requireConversationWriteAccess(context, conversationId) {
@@ -1005,46 +1007,11 @@ function parseDateFilter(value, label, endOfDay = false) {
   return parsed.toISOString();
 }
 
-function readFileHeader(filePath, length = 32) {
-  const descriptor = fs.openSync(filePath, "r");
-  try {
-    const buffer = Buffer.alloc(length);
-    const bytesRead = fs.readSync(descriptor, buffer, 0, length, 0);
-    return buffer.subarray(0, bytesRead);
-  } finally {
-    fs.closeSync(descriptor);
-  }
-}
-
-function detectLibraryMedia(filePath, declaredMimeType = "") {
-  const header = readFileHeader(filePath);
-  const ascii = header.toString("ascii");
-  if (header.length >= 8 && header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
-    return { kind: "image", mimeType: "image/png", extension: "png" };
-  }
-  if (header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) {
-    return { kind: "image", mimeType: "image/jpeg", extension: "jpg" };
-  }
-  if (ascii.startsWith("GIF87a") || ascii.startsWith("GIF89a")) {
-    return { kind: "image", mimeType: "image/gif", extension: "gif" };
-  }
-  if (ascii.startsWith("RIFF") && ascii.slice(8, 12) === "WEBP") {
-    return { kind: "image", mimeType: "image/webp", extension: "webp" };
-  }
-  if (header.length >= 4 && header.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) {
-    return { kind: "video", mimeType: "video/webm", extension: "webm" };
-  }
-  if (header.length >= 12 && ascii.slice(4, 8) === "ftyp") {
-    const quickTime = ascii.slice(8, 12) === "qt  " || declaredMimeType === "video/quicktime";
-    return quickTime
-      ? { kind: "video", mimeType: "video/quicktime", extension: "mov" }
-      : { kind: "video", mimeType: "video/mp4", extension: "mp4" };
-  }
-  throw apiError("文件内容不是受支持的图像或视频", 415, "UNSUPPORTED_MEDIA_TYPE");
+function detectLibraryMedia(filePath) {
+  return detectUploadedMedia(filePath, ["image", "video"]);
 }
 
 async function receiveLibraryMedia(request, {
-  recordId,
   directory,
   allowedKinds,
   maxBytes = LIBRARY_VIDEO_MAX_BYTES,
@@ -1052,16 +1019,15 @@ async function receiveLibraryMedia(request, {
   const declaredSize = Number(request.headers["x-upload-size"]) || Number(request.headers["content-length"]) || 0;
   if (declaredSize > maxBytes) throw apiError(`文件不能超过 ${Math.round(maxBytes / 1024 / 1024)}MB`, 413, "UPLOAD_TOO_LARGE");
   const originalName = decodeUploadHeader(request.headers["x-upload-name"], "upload.bin").slice(-240);
-  const declaredMimeType = typeof request.headers["content-type"] === "string"
-    ? request.headers["content-type"].split(";")[0].trim().toLowerCase()
-    : "application/octet-stream";
+  const root = mediaDirectory(directory);
   const { temporaryPath, receivedBytes } = await writeUploadToTemporaryFile(request, maxBytes, {
     directory,
-    prefix: `${recordId}-upload`,
+    prefix: "library-upload",
   });
   let finalPath = null;
+  let finalCreated = false;
   try {
-    const detected = detectLibraryMedia(temporaryPath, declaredMimeType);
+    const detected = detectLibraryMedia(temporaryPath);
     if (!allowedKinds.includes(detected.kind)) {
       throw apiError(allowedKinds.length === 1 && allowedKinds[0] === "image"
         ? "角色库只支持上传图像"
@@ -1070,9 +1036,11 @@ async function receiveLibraryMedia(request, {
     if (detected.kind === "image" && receivedBytes > LIBRARY_IMAGE_MAX_BYTES) {
       throw apiError("图像不能超过 20MB", 413, "UPLOAD_TOO_LARGE");
     }
-    const localFile = `${recordId}-${crypto.randomUUID()}.${detected.extension}`;
-    finalPath = path.join(directory, localFile);
-    fs.renameSync(temporaryPath, finalPath);
+    const localFile = `media-${crypto.randomUUID()}.${detected.extension}`;
+    finalPath = managedMediaPath(root, localFile);
+    fs.copyFileSync(temporaryPath, finalPath, fs.constants.COPYFILE_EXCL);
+    finalCreated = true;
+    fs.rmSync(temporaryPath);
     fs.chmodSync(finalPath, 0o600);
     return {
       localFile,
@@ -1083,7 +1051,7 @@ async function receiveLibraryMedia(request, {
     };
   } catch (error) {
     try { if (fs.existsSync(temporaryPath)) fs.rmSync(temporaryPath, { force: true }); } catch {}
-    try { if (finalPath && fs.existsSync(finalPath)) fs.rmSync(finalPath, { force: true }); } catch {}
+    try { if (finalCreated) fs.rmSync(finalPath, { force: true }); } catch {}
     throw error;
   }
 }
@@ -1109,35 +1077,45 @@ function parseByteRange(value, totalBytes) {
 
 function sendLibraryMedia(request, response, record, directory, label, attachmentName = "") {
   if (!record?.localFile) return json(response, 404, { error: `${label}尚未上传媒体文件` });
-  const filePath = path.join(directory, path.basename(record.localFile));
-  if (!fs.existsSync(filePath)) return json(response, 404, { error: `${label}媒体文件不存在` });
-  const totalBytes = fs.statSync(filePath).size;
+  let file;
+  try { file = openManagedMedia(directory, record.localFile); }
+  catch { return json(response, 404, { error: `${label}媒体文件不存在或不可安全读取` }); }
+  const { fd, filePath, size: totalBytes } = file;
+  let detected;
+  try { detected = detectMedia(fd); }
+  catch (error) { fs.closeSync(fd); throw error; }
   const range = parseByteRange(request.headers.range, totalBytes);
   if (range === false) {
+    fs.closeSync(fd);
     response.writeHead(416, {
-      ...responseCors(response),
+      ...responseCors(response), ...MEDIA_SECURITY_HEADERS,
       "content-range": `bytes */${totalBytes}`,
       "accept-ranges": "bytes",
       "cache-control": "private, no-store",
     });
     return response.end();
   }
+  // Ignore historical/client MIME labels: unknown bytes must never become a
+  // same-origin HTML/SVG document when a saved URL is opened directly.
+  const downloadName = attachmentName || (!detected ? record.name || record.originalName || "media.bin" : "");
   const headers = {
-    ...responseCors(response),
-    "content-type": record.mimeType || "application/octet-stream",
+    ...responseCors(response), ...MEDIA_SECURITY_HEADERS,
+    "content-type": detected?.mimeType || "application/octet-stream",
     "accept-ranges": "bytes",
-    "cache-control": "private, max-age=3600",
-    ...(attachmentName ? { "content-disposition": attachmentDisposition(attachmentName) } : {}),
+    "cache-control": detected ? "private, max-age=3600" : "private, no-store",
+    ...(downloadName ? { "content-disposition": attachmentDisposition(downloadName) } : {}),
   };
   if (range) {
     headers["content-range"] = `bytes ${range.start}-${range.end}/${totalBytes}`;
     headers["content-length"] = range.end - range.start + 1;
-    response.writeHead(206, headers);
-    return fs.createReadStream(filePath, range).pipe(response);
-  }
-  headers["content-length"] = totalBytes;
-  response.writeHead(200, headers);
-  return fs.createReadStream(filePath).pipe(response);
+  } else headers["content-length"] = totalBytes;
+  response.writeHead(range ? 206 : 200, headers);
+  // The verified descriptor is reused for streaming, so swapping the path
+  // after validation cannot redirect a response to a different file.
+  const stream = fs.createReadStream(filePath, { fd, autoClose: true, ...(range || {}) });
+  stream.on("error", () => response.destroy());
+  response.on("close", () => stream.destroy());
+  return stream.pipe(response);
 }
 
 async function createMaterialFromAsset(asset, ownerUserId, input = {}) {
@@ -1246,17 +1224,7 @@ function publicImageRun(run) {
 }
 
 function sendImageReference(response, run, index) {
-  const reference = run?.inputImages?.[index];
-  if (!reference?.localFile) return json(response, 404, { error: "这张历史参考图没有本地归档" });
-  const filePath = path.join(storageInfo.referencesDirectory, path.basename(reference.localFile));
-  if (!fs.existsSync(filePath)) return json(response, 404, { error: "本地参考图文件不存在" });
-  response.writeHead(200, {
-    ...responseCors(response),
-    "content-type": reference.type || "image/png",
-    "content-length": fs.statSync(filePath).size,
-    "cache-control": "private, max-age=31536000, immutable",
-  });
-  fs.createReadStream(filePath).pipe(response);
+  return sendLibraryMedia({ headers: {} }, response, run?.inputImages?.[index], storageInfo.referencesDirectory, "参考图");
 }
 
 async function completeImage(input, ownerUserId = null, { onCallStart = null } = {}) {
@@ -1795,7 +1763,9 @@ function decodeUploadHeader(value, fallback = "") {
 }
 
 async function writeUploadToTemporaryFile(request, maxBytes, { directory = os.tmpdir(), prefix = "yingyan-video-upload" } = {}) {
-  const temporaryPath = path.join(directory, `${prefix}-${crypto.randomUUID()}.part`);
+  if (!/^[a-zA-Z0-9_-]{1,80}$/.test(prefix)) throw apiError("上传临时文件标识无效", 400, "UNSAFE_MEDIA_PATH");
+  const root = mediaDirectory(directory);
+  const temporaryPath = managedMediaPath(root, `${prefix}-${crypto.randomUUID()}.part`);
   let receivedBytes = 0;
   const limiter = new Transform({
     transform(chunk, _encoding, callback) {
@@ -1805,8 +1775,9 @@ async function writeUploadToTemporaryFile(request, maxBytes, { directory = os.tm
     },
   });
   try {
-    await pipeline(request, limiter, fs.createWriteStream(temporaryPath, { flags: "wx" }));
+    await pipeline(request, limiter, fs.createWriteStream(temporaryPath, { flags: "wx", mode: 0o600 }));
     if (!receivedBytes) throw new Error("上传文件为空");
+    managedMediaPath(root, path.basename(temporaryPath));
     return { temporaryPath, receivedBytes };
   } catch (error) {
     fs.rmSync(temporaryPath, { force: true });
@@ -2551,49 +2522,41 @@ async function uploadVideoAsset(request) {
 }
 
 async function uploadLongVideoProjectMedia(request, project, ownerUserId) {
+  assertProjectIdentifier(project.id);
   const role = decodeUploadHeader(request.headers["x-long-video-role"], "source").trim().toLowerCase();
   if (!["source", "material"].includes(role)) throw apiError("制作素材类型不受支持", 400, "LONG_VIDEO_MEDIA_ROLE_INVALID");
+  const mediaId = assertProjectIdentifier(decodeUploadHeader(request.headers["x-long-video-media-id"], role === "source" ? "source" : crypto.randomUUID()));
+  if (role === "material" && mediaId === "source") throw apiError("素材标识不能使用 source", 400, "INVALID_LONG_VIDEO_ID");
   const name = decodeUploadHeader(request.headers["x-upload-name"], "upload.bin").slice(-240);
-  const mimeType = String(request.headers["content-type"] || "application/octet-stream").split(";")[0].trim();
   const maxBytes = role === "source" ? 500 * 1024 * 1024 : 100 * 1024 * 1024;
   const declaredSize = Number(request.headers["x-upload-size"]) || Number(request.headers["content-length"]) || 0;
-  if (declaredSize > maxBytes) throw apiError(`${role === "source" ? "参考视频" : "目标素材"}不能超过 ${Math.round(maxBytes / 1024 / 1024)}MB`, 400, "LONG_VIDEO_MEDIA_TOO_LARGE");
-  if (role === "source" && !/^video\//i.test(mimeType)) throw apiError("参考视频必须是视频文件", 400, "LONG_VIDEO_SOURCE_TYPE_INVALID");
+  if (declaredSize > maxBytes) throw apiError(`${role === "source" ? "参考视频" : "目标素材"}不能超过 ${Math.round(maxBytes / 1024 / 1024)}MB`, 413, "LONG_VIDEO_MEDIA_TOO_LARGE");
+  const root = mediaDirectory(storageInfo.longVideoDirectory);
   const { temporaryPath, receivedBytes } = await writeUploadToTemporaryFile(request, maxBytes, {
-    directory: storageInfo.longVideoDirectory,
-    prefix: `${project.id}-${role}`,
+    directory: storageInfo.longVideoDirectory, prefix: "long-video-upload",
   });
-  const localFile = `${project.id}-${crypto.randomUUID()}.${videoInputExtension({ name }, mimeType)}`;
-  const finalPath = path.join(storageInfo.longVideoDirectory, localFile);
+  let finalPath;
+  let finalCreated = false;
   try {
-    fs.renameSync(temporaryPath, finalPath);
+    const detected = detectUploadedMedia(temporaryPath, role === "source" ? ["video"] : ["image", "video"]);
+    const localFile = `media-${crypto.randomUUID()}.${detected.extension}`;
+    finalPath = managedMediaPath(root, localFile);
+    fs.copyFileSync(temporaryPath, finalPath, fs.constants.COPYFILE_EXCL);
+    finalCreated = true;
     fs.chmodSync(finalPath, 0o600);
     const current = getLongVideoProject(project.id, ownerUserId);
     if (!current) throw apiError("制作记录不存在", 404, "LONG_VIDEO_PROJECT_NOT_FOUND");
     const { id, ownerUserId: _owner, createdAt: _created, updatedAt: _updated, ...record } = current;
-    const media = {
-      id: decodeUploadHeader(request.headers["x-long-video-media-id"], crypto.randomUUID()).slice(0, 120),
-      role,
-      name,
-      mimeType,
-      size: receivedBytes,
-      localFile,
-      uploadedAt: new Date().toISOString(),
-    };
-    if (role === "source") {
-      record.source = { ...(record.source || {}), ...media };
-    } else {
-      const materials = Array.isArray(record.materials) ? record.materials.filter((item) => item?.id !== media.id) : [];
-      materials.push(media);
-      if (["one-click-remake", "one-click-remake-turbo"].includes(record.workflowType)) {
-        if (materials.length > 200) throw apiError("制作记录素材过多，请删除不再使用的素材后重试", 400, "REMAKE_MEDIA_LIMIT");
-        record.materials = materials;
-      } else record.materials = materials.slice(-20);
+    const media = { id: mediaId, role, name, mimeType: detected.mimeType, size: receivedBytes, localFile, uploadedAt: new Date().toISOString() };
+    if (role === "material") {
+      const limit = ["one-click-remake", "one-click-remake-turbo"].includes(record.workflowType) ? 200 : 20;
+      const count = (record.materials || []).filter(item => item?.id !== mediaId).length;
+      if (count >= limit) throw apiError("制作记录素材过多，请删除不再使用的素材后重试", 400, "REMAKE_MEDIA_LIMIT");
     }
-    const updated = updateLongVideoProject(project.id, ownerUserId, record);
-    return { project: updated, media: role === "source" ? updated?.source : updated?.materials?.find((item) => item.id === media.id) };
+    const updated = updateLongVideoProject(project.id, ownerUserId, record, { uploadedMedia: media });
+    return { project: updated, media: role === "source" ? updated?.source : updated?.materials?.find(item => item.id === mediaId) };
   } catch (error) {
-    try { fs.rmSync(finalPath, { force: true }); } catch {}
+    try { if (finalCreated) fs.rmSync(finalPath, { force: true }); } catch {}
     throw error;
   } finally {
     try { fs.rmSync(temporaryPath, { force: true }); } catch {}
@@ -3647,6 +3610,7 @@ function assertBreakdownPayload(body, kind) {
 
 function assertLongVideoProjectPayload(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("制作记录数据格式不正确");
+  if (body.id !== undefined) assertProjectIdentifier(body.id);
   const inspect = (value, depth = 0) => {
     if (depth > 8 || value == null) return;
     if (typeof value === "string") {
@@ -4486,7 +4450,7 @@ export async function handleApi(request, response) {
       return json(response, 200, { project: longVideoProjectView(context, record) });
     }
     if (request.method === "PUT" && longVideoProjectMatch) {
-      const id = decodeURIComponent(longVideoProjectMatch[1]);
+      const id = assertProjectIdentifier(decodeURIComponent(longVideoProjectMatch[1]));
       let body = {};
       const current = getLongVideoProject(id, null);
       if (!current) return json(response, 404, { error: "制作记录不存在" });
@@ -4506,7 +4470,7 @@ export async function handleApi(request, response) {
 
     const longVideoUploadMatch = url.pathname.match(/^\/api\/long-video\/projects\/([^/]+)\/upload$/);
     if (request.method === "POST" && longVideoUploadMatch) {
-      const id = decodeURIComponent(longVideoUploadMatch[1]);
+      const id = assertProjectIdentifier(decodeURIComponent(longVideoUploadMatch[1]));
       const project = requireOwnedRecord(context, getLongVideoProject(id, null), "制作记录");
       const result = await audited(context, {
         action: "long_video.project.media.upload",
@@ -4519,7 +4483,7 @@ export async function handleApi(request, response) {
           billableCall: false,
         }),
       }, () => uploadLongVideoProjectMedia(request, project, project.ownerUserId));
-      return json(response, 200, { ...result, project: longVideoProjectView(context, result.project) });
+      return json(response, 200, { ...result, media: publicLongVideoMedia(result.media), project: longVideoProjectView(context, result.project) });
     }
 
     const longVideoMediaMatch = url.pathname.match(/^\/api\/long-video\/projects\/([^/]+)\/media\/([^/]+)$/);

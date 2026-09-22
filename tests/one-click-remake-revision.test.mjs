@@ -18,7 +18,7 @@ const sourceSections = [
 ];
 const originalText = sourceSections.map((section) => section.spokenText).join("");
 const baseInput = {
-  visionModel: "qwen3-vl-plus", textModel: "qwen3.8-27b", source: { duration: 8, width: 1080, height: 1920 },
+  visionModel: "qwen3-vl-plus", textModel: "qwen3.8-flash", source: { duration: 8, width: 1080, height: 1920 },
   analysis: { summary: "介绍水杯，再演示使用", sections: sourceSections, replicaPrompt: "保持原厨房、原人物和动作节奏。" },
   prompt: "保持原厨房、原人物和动作节奏。", transcript: originalText, changes: {},
 };
@@ -136,7 +136,7 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
     const [visionCall, textCall] = calls;
     assert.equal(visionCall.model, "qwen3-vl-plus");
     assert.equal(visionCall.messages[1].content.filter((part) => part.type === "image_url").length, 1);
-    assert.equal(textCall.model, "qwen3.8-27b");
+    assert.equal(textCall.model, "qwen3.8-flash");
     assert.equal(Array.isArray(textCall.messages[1].content), false, "pure-text synthesis must not contain image parts");
     assert.doesNotMatch(JSON.stringify(textCall), /禁止泄漏/);
     const charged = listCreditLedger(account.user.id).filter((entry) => entry.referenceId?.startsWith(result.data.operationId));
@@ -208,7 +208,7 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
     const materials = Array.from({ length: 120 }, (_, index) => ({ id: `frame-${index + 1}`, name: `frame-${index + 1}.jpg`, role: "material" }));
     const create = await originalFetch(`${baseUrl}/api/long-video/projects`, { method: "POST", headers, body: JSON.stringify({ id: "revision-archive-test", workflowType: "one-click-remake", materials, analysis: baseInput.analysis }) });
     assert.equal(create.status, 201);
-    const uploaded = await originalFetch(`${baseUrl}/api/long-video/projects/revision-archive-test/upload`, { method: "POST", headers: { ...headers, "content-type": "image/png", "x-long-video-role": "material", "x-long-video-media-id": "target-product", "x-upload-name": "product.png" }, body: Buffer.from("product-fixture") });
+    const uploaded = await originalFetch(`${baseUrl}/api/long-video/projects/revision-archive-test/upload`, { method: "POST", headers: { ...headers, "content-type": "image/png", "x-long-video-role": "material", "x-long-video-media-id": "target-product", "x-upload-name": "product.png" }, body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6f1sAAAAASUVORK5CYII=", "base64") });
     assert.equal(uploaded.status, 200);
     const { project, media } = await uploaded.json();
     assert.equal(project.materials.length, 121);
@@ -216,7 +216,7 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
     assert.equal(media.id, "target-product");
     assert.deepEqual(project.analysis.sections, sourceSections);
     const bytes = await originalFetch(`${baseUrl}${media.mediaPath}`, { headers });
-    assert.equal(await bytes.text(), "product-fixture");
+    assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6f1sAAAAASUVORK5CYII=", "base64"));
     const listed = await originalFetch(`${baseUrl}/api/long-video/projects`, { headers }).then((response) => response.json());
     assert.equal(listed.projects.find((item) => item.id === project.id).materials.length, 121);
   });
