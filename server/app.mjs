@@ -1,3 +1,4 @@
+import {getSoftwareLicenseStatus,redeemSoftwareLicense} from './store.mjs';
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { storageSummary } from './storage-summary.mjs';
@@ -3842,6 +3843,21 @@ export async function handleApi(request, response) {
   }
 
   try {
+    if (url.pathname === '/api/software-license' || url.pathname === '/api/software-license/redeem') {
+      if (!context.session) return json(response,401,{error:'请先登录',code:'AUTH_REQUIRED'});
+      if (request.method === 'GET' && url.pathname === '/api/software-license') return json(response,200,getSoftwareLicenseStatus());
+      if (request.method === 'POST' && url.pathname === '/api/software-license/redeem') {
+        const body=await readBody(request);
+        const result=redeemSoftwareLicense(context.session.user.id,body.code);
+        audit(context,{action:'software_license.redeem',outcome:'success',targetType:'software_license',details:{addedDays:result.addedDays,expiresAt:result.expiresAt}});
+        return json(response,200,result);
+      }
+      return json(response,405,{error:'请求方法不支持'});
+    }
+    if (context.session && !(context.session.user.role === 'admin' && url.pathname.startsWith('/api/admin/')) && !url.pathname.startsWith('/api/auth/') && !url.pathname.startsWith('/api/bootstrap/') && url.pathname !== '/api/health') {
+      const license=getSoftwareLicenseStatus();
+      if (!license.active) return json(response,403,{error:'软件授权未激活或已到期，请激活或续期',code:'APP_LICENSE_REQUIRED',license});
+    }
     if (request.method === "GET" && url.pathname === "/api/health") {
       return json(response, 200, context.session
         ? { ok: true, database: storageInfo.databasePath, stats: getDatabaseStats() }

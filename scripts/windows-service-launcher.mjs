@@ -14,6 +14,8 @@ const nodeExecutable = process.execPath;
 const dataRoot = path.join(process.env.APPDATA || path.join(process.env.USERPROFILE || packageRoot, "AppData", "Roaming"), "whaleops");
 fs.mkdirSync(dataRoot, { recursive: true });
 const bundledBrowser = path.join(packageRoot, 'browser', 'chrome.exe');
+// Installed browser-service builds require activation even with a fresh database.
+process.env.YINGYAN_REQUIRE_APP_LICENSE = '1';
 if (fs.existsSync(bundledBrowser)) process.env.YINGYAN_BROWSER_EXECUTABLE = bundledBrowser;
 
 // Per-user single instance; control traffic stays on a local named pipe.

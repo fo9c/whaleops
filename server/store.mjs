@@ -1,3 +1,4 @@
+import {createAppLicenseStore} from './app-license-store.mjs';
 import crypto from "node:crypto";
 import { verifyLicenseSignature } from './license-trust.mjs';
 import fs from "node:fs";
@@ -3655,3 +3656,7 @@ export const storageInfo = {
   charactersDirectory,
   host: os.hostname(),
 };
+
+const softwareLicenses = createAppLicenseStore(database, () => ensureLicenseKeys().publicKey);
+export const getSoftwareLicenseStatus = softwareLicenses.status;
+export const redeemSoftwareLicense = softwareLicenses.redeem;

@@ -1,3 +1,4 @@
+import {AppLicenseGate} from "./AppLicenseGate.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronLeft, ChevronRight,
@@ -153,7 +154,7 @@ export function AuthGate({ children }) {
   if (!storageReady && window.desktopApp?.storage) return <DesktopStorageSetup info={storageInfo} onComplete={async () => { await window.desktopApp.storage.confirm(); setStorageReady(true); }} />;
   if (!providerReady) return <DesktopProviderSetup onComplete={() => setProviderReady(true)} />;
   if (user && adminView && user.role === "admin") return <AdminView currentUser={user} exit={() => setAdminView(false)} logout={logout}/>;
-  if (user && !adminView) return children({ currentUser: user, logout, switchIdentity: logout });
+  if (user && !adminView) return <AppLicenseGate user={user} logout={logout}>{children({ currentUser: user, logout, switchIdentity: logout })}</AppLicenseGate>;
   return <AuthForm {...{ mode, setMode, password, setPassword, message, busy, submit, onAdminShortcut }}/>;
 }
 
