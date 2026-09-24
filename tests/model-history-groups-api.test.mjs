@@ -38,7 +38,8 @@ test("shared model histories use two groups before pagination while asset librar
     store.saveExchange({ conversationId: `text-${id}`, title: id, model: "test", prompt: "test", answer: "test", ownerUserId });
     store.saveImageRun({ id: `image-${id}`, prompt: id, model: "test", mode: "test", protocol: "test", ownerUserId, resultImages: [`https://example.invalid/${id}.png`] });
     store.saveVideoRun({ id: `video-${id}`, prompt: id, model: "test", mode: "test", region: "test", taskId: id, taskStatus: "SUCCEEDED", createEndpoint: "test", queryEndpoint: "test", ownerUserId, videoUrl: `https://example.invalid/${id}.mp4` });
-    if (classification) for (const [type, prefix] of [["conversation", "text"], ["image_run", "image"], ["video_run", "video"]]) {
+    store.saveAudioTranscriptionRun({ id: `audio-${id}`, ownerUserId, providerKey: "test", model: "test", mode: "audio", taskStatus: "completed", sourceName: `${id}.wav`, sourceMimeType: "audio/wav", sourceByteSize: 4, transcriptText: "test" });
+    if (classification) for (const [type, prefix] of [["conversation", "text"], ["image_run", "image"], ["video_run", "video"], ["audio_transcription_run", "audio"]]) {
       visibility.set(type, `${prefix}-${id}`, classification);
     }
   };
@@ -59,7 +60,7 @@ test("shared model histories use two groups before pagination while asset librar
     assert.equal(response.status, 200, route);
     return response.json();
   };
-  const modelLists = [["/api/conversations", "conversations", "text"], ["/api/image-runs", "runs", "image"], ["/api/video-runs", "runs", "video"]];
+  const modelLists = [["/api/conversations", "conversations", "text"], ["/api/image-runs", "runs", "image"], ["/api/video-runs", "runs", "video"], ["/api/audio-transcription-runs", "runs", "audio"]];
   for (const [route, field, prefix] of modelLists) {
     const expectedUser = [`${prefix}-direct`, `${prefix}-legacy`].sort();
     assert.deepEqual((await get(route))[field].map(row => row.id).sort(), expectedUser, "default is shared user-created records, not original owner");

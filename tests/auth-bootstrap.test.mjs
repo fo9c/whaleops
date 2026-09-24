@@ -19,9 +19,13 @@ function close(server) {
 test("fixed accounts reject local and remote registration while password login works remotely", async (context) => {
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const previousTrustProxy = process.env.YINGYAN_TRUST_PROXY;
+  const previousAuthPassword = process.env.YINGYAN_AUTH_PASSWORD;
+  const previousAdminPassword = process.env.YINGYAN_ADMIN_PASSWORD;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-auth-bootstrap-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
   process.env.YINGYAN_TRUST_PROXY = "1";
+  delete process.env.YINGYAN_AUTH_PASSWORD;
+  delete process.env.YINGYAN_ADMIN_PASSWORD;
   const { handleApi, closeApiResources } = await import("../server/app.mjs?auth-bootstrap=" + Date.now());
   const store = await import("../server/store.mjs");
   const api = http.createServer(handleApi);
@@ -33,12 +37,34 @@ test("fixed accounts reject local and remote registration while password login w
     else process.env.YINGYAN_DATA_DIR = previousDataDirectory;
     if (previousTrustProxy === undefined) delete process.env.YINGYAN_TRUST_PROXY;
     else process.env.YINGYAN_TRUST_PROXY = previousTrustProxy;
+    if (previousAuthPassword === undefined) delete process.env.YINGYAN_AUTH_PASSWORD;
+    else process.env.YINGYAN_AUTH_PASSWORD = previousAuthPassword;
+    if (previousAdminPassword === undefined) delete process.env.YINGYAN_ADMIN_PASSWORD;
+    else process.env.YINGYAN_ADMIN_PASSWORD = previousAdminPassword;
     fs.rmSync(dataDirectory, { recursive: true, force: true });
   });
   const deviceHeaders = (id, ip) => ({
     "content-type": "application/json", "x-device-id": id, "x-forwarded-for": ip,
     origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header",
   });
+  const bootstrapPreflight = await fetch(baseUrl + "/api/bootstrap/provider", {
+    method: "OPTIONS",
+    headers: {
+      origin: "null",
+      "user-agent": "Mozilla/5.0 Electron/44.0.0",
+      "access-control-request-method": "GET",
+      "access-control-request-headers": "x-desktop-bootstrap,x-device-id,x-auth-transport",
+    },
+  });
+  assert.equal(bootstrapPreflight.status, 204);
+  assert.equal(bootstrapPreflight.headers.get("access-control-allow-origin"), "null");
+  assert.match(bootstrapPreflight.headers.get("access-control-allow-headers") || "", /x-desktop-bootstrap/i);
+  const bootstrap = await fetch(baseUrl + "/api/bootstrap/provider", {
+    headers: { ...deviceHeaders("bootstrap", "127.0.0.1"), "x-desktop-bootstrap": "1" },
+  });
+  assert.equal(bootstrap.status, 200);
+  assert.equal((await bootstrap.json()).hasApiKey, false);
+
   for (const [id, ip] of [["remote-first", "203.0.113.24"], ["local", "127.0.0.1"], ["remote-later", "198.51.100.42"]]) {
     for (const route of ["/api/auth/users", "/api/auth/register"]) {
       const response = await fetch(baseUrl + route, { method: "POST", headers: deviceHeaders(id, ip), body: JSON.stringify({ name: id, role: "admin", password: "any" }) });

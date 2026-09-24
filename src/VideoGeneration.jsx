@@ -610,6 +610,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
     }
     const draftRun = {
       id: createClientId("local-"),
+      idempotencyKey: createClientId("video-"),
       local: true,
       originType: "direct",
       taskStatus: "SUBMITTING",
@@ -629,6 +630,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
     try {
       const result = await apiRequest("/api/videos/tasks", {
         method: "POST",
+        idempotencyKey: draftRun.idempotencyKey,
         body: JSON.stringify({
           mode, model, region, prompt,
           media: validMedia.map(({ type, url, name, size, durationSeconds, uploadedModel, mimeType, expiresAt, archiveKey }) => ({ type, url, name, size, durationSeconds, uploadedModel, mimeType, expiresAt, archiveKey })),

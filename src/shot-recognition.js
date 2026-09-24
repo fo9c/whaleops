@@ -1,4 +1,4 @@
-import { apiRequest } from "./api.js";
+import { apiRequest, createClientId } from "./api.js";
 import { normalizeTranscriptSegments } from "./video-breakdown-asr.js";
 import { alignTranscriptToShots, detectShotBoundaries, limitShotBoundaries, representativeFrameTime, selectTimelineAsrModel, shotScanRate } from "./shot-timeline.js";
 
@@ -242,6 +242,7 @@ async function transcribeVideo(file, duration, asrModel, scope, setRunId, remake
   }
   const payload = await request("/api/audio/transcriptions", {
     method: "POST",
+    idempotencyKey: createClientId("asr-"),
     body: file,
     headers: {
       "X-Record-Visibility": "internal",

@@ -109,6 +109,7 @@ import {
   updateMaterial,
   updateVideoRun,
   consumeCredits,
+  refundCreditCharge,
   createCreditActivationCode,
   getCreditAdminSummary,
   getCreditAccount,
@@ -171,9 +172,9 @@ const SESSION_COOKIE = "yingyan_session";
 const DEVICE_COOKIE = "yingyan_device";
 const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 const DEVICE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
-const AUTH_PASSWORD = process.env.YINGYAN_AUTH_PASSWORD || "jingyu@ai";
+const AUTH_PASSWORD = process.env.YINGYAN_AUTH_PASSWORD || "jingyu123";
 const BASE_CORS_HEADERS = {
-  "access-control-allow-headers": "content-type,authorization,range,x-session-token,x-auth-transport,x-device-id,x-upload-model,x-upload-region,x-upload-media-type,x-long-video-role,x-long-video-media-id,x-upload-name,x-upload-size,x-audio-model,x-audio-mode,x-audio-name,x-audio-size,x-audio-duration-ms,x-audio-parameters,x-record-id,x-video-name,x-video-duration,x-video-width,x-video-height,x-remake-project-id,x-record-visibility,x-workflow-type,x-parent-record-id",
+  "access-control-allow-headers": "content-type,authorization,range,idempotency-key,x-idempotency-key,x-session-token,x-auth-transport,x-device-id,x-desktop-bootstrap,x-upload-model,x-upload-region,x-upload-media-type,x-long-video-role,x-long-video-media-id,x-upload-name,x-upload-size,x-audio-model,x-audio-mode,x-audio-name,x-audio-size,x-audio-duration-ms,x-audio-parameters,x-record-id,x-video-name,x-video-duration,x-video-width,x-video-height,x-remake-project-id,x-record-visibility,x-workflow-type,x-parent-record-id",
   "access-control-allow-methods": "GET,PUT,POST,DELETE,OPTIONS",
   "access-control-expose-headers": "content-length,content-range,accept-ranges",
   "access-control-allow-credentials": "true",
@@ -342,6 +343,7 @@ function requestContext(request, response) {
     appendSetCookie(response, cookieValue(DEVICE_COOKIE, deviceToken, request, DEVICE_MAX_AGE_SECONDS));
   }
   const fileFallback = request.headers.origin === "null"
+    && isLoopbackAddress(String(request.socket.remoteAddress || "").replace(/^::ffff:/, ""))
     && (/\bElectron\//i.test(String(request.headers["user-agent"] || "")) || process.env.YINGYAN_ALLOW_FILE_ORIGIN === "1");
   // Electron file:// fetches can omit Origin altogether and cannot reliably
   // retain cross-origin cookies. Explicit desktop header sessions must use
@@ -380,6 +382,12 @@ function requestContext(request, response) {
     ipAddress: ip.address,
     ipSource: ip.source,
     userAgent: String(request.headers["user-agent"] || "").slice(0, 1024),
+    // A caller supplied idempotency key is scoped to the current action by
+    // recordModelCallStart.  It only protects billable submissions; other
+    // requests may safely ignore it.
+    idempotencyKey: String(request.headers["idempotency-key"] || request.headers["x-idempotency-key"] || "")
+      .trim().slice(0, 160).replace(/[^A-Za-z0-9._:-]/g, ""),
+    creditCharges: [],
   };
 }
 
@@ -534,7 +542,16 @@ function buildCompletionRequest(input, provider, stream) {
 }
 
 function upstreamError(payload, status) {
-  return new Error(payload?.error?.message || payload?.message || `模型调用失败（${status}）`);
+  const error = new Error(payload?.error?.message || payload?.message || `模型调用失败（${status}）`);
+  // A concrete HTTP response means the provider rejected the request.  It is
+  // safe to return a pre-authorized charge.  Transport failures and malformed
+  // successful responses intentionally remain "unknown" and are not refunded
+  // automatically because the provider may have accepted the task.
+  error.providerResponse = true;
+  error.providerStatus = Number(status) || null;
+  error.statusCode = Number(status) >= 400 ? 502 : 400;
+  error.code = "UPSTREAM_PROVIDER_REJECTED";
+  return error;
 }
 
 function parseExtraParameters(value) {
@@ -1869,7 +1886,10 @@ async function uploadBailianTemporaryFile({ provider, model, region, filePath, n
 function audioTaskStatus(value) {
   const status = String(value || "").toUpperCase();
   if (["SUCCEEDED", "SUCCESS", "COMPLETED"].includes(status)) return "completed";
-  if (["FAILED", "CANCELED", "CANCELLED", "UNKNOWN"].includes(status)) return "failed";
+  if (["FAILED", "CANCELED", "CANCELLED"].includes(status)) return "failed";
+  // UNKNOWN is a provider/query ambiguity, not a confirmed failed task.
+  // Preserve it so callers keep polling and never issue an automatic refund.
+  if (status === "UNKNOWN") return "unknown";
   if (["RUNNING", "PROCESSING"].includes(status)) return "running";
   return "queued";
 }
@@ -1972,7 +1992,7 @@ async function refreshAudioTranscriptionTask(id) {
     return updateAudioTranscriptionRun(id, {
       ...common,
       errorCode: status === "failed" ? payload?.output?.code || payload?.code || "AUDIO_TRANSCRIPTION_FAILED" : null,
-      errorMessage: status === "failed" ? payload?.output?.message || payload?.message || "长音频转写失败" : null,
+      errorMessage: status === "failed" ? payload?.output?.message || payload?.message || "长音频转写失败" : status === "unknown" ? "上游暂时无法确认任务状态，将继续查询" : null,
     });
   }
   const inlineResult = payload?.output?.result && typeof payload.output.result === "object"
@@ -2296,9 +2316,12 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
   };
   const startedAt = Date.now();
   let localFileAvailable = true;
+  let billingReference = null;
   const chargeBeforeCall = (details) => {
     try {
-      onCallStart?.(details);
+      const charge = onCallStart?.(details);
+      billingReference = charge?.billingReference || null;
+      if (billingReference) requestSummary.billingReference = billingReference;
     } catch (error) {
       // A rejected charge (for example, insufficient credits) must not leave
       // an unreferenced archived upload behind.
@@ -2431,13 +2454,17 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
     return publicAudioTranscriptionRun(run);
   } catch (error) {
     const latencyMs = Date.now() - startedAt;
+    // A transport failure or malformed 2xx response does not prove that the
+    // provider rejected the paid request. Keep it as unknown so the balance
+    // is not refunded before the provider outcome is known.
+    const confirmedProviderFailure = Boolean(error?.upstreamPayload && Number(error?.statusCode) >= 400);
     const run = saveUploadRun({
       id: runId,
       ownerUserId,
       providerKey: providerTemplate.id,
       model,
       mode,
-      taskStatus: "failed",
+      taskStatus: confirmedProviderFailure ? "failed" : "unknown",
       sourceName,
       sourceMimeType,
       sourceByteSize: receivedBytes,
@@ -2447,8 +2474,8 @@ async function transcribeAudioUpload(request, ownerUserId, { onCallStart = null 
       parameters,
       response: stripTemporaryUrls(error.upstreamPayload || null),
       latencyMs,
-      errorCode: error.code || "AUDIO_TRANSCRIPTION_FAILED",
-      errorMessage: error.message,
+      errorCode: confirmedProviderFailure ? (error.code || "AUDIO_TRANSCRIPTION_FAILED") : (error.code || "AUDIO_PROVIDER_RESULT_UNKNOWN"),
+      errorMessage: confirmedProviderFailure ? error.message : `无法确认服务商是否已完成处理：${error.message}`,
     });
     error.audioRun = publicAudioTranscriptionRun(run);
     throw error;
@@ -2563,7 +2590,7 @@ async function uploadLongVideoProjectMedia(request, project, ownerUserId) {
   }
 }
 
-async function createVideoTask(input, ownerUserId = null, { onCallStart = null } = {}) {
+async function createVideoTask(input, ownerUserId = null, { onCallStart = null, billingReference = null, getBillingReference = null } = {}) {
   requireActiveWorkflow(input);
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
@@ -2596,6 +2623,7 @@ async function createVideoTask(input, ownerUserId = null, { onCallStart = null }
     "X-DashScope-Async": "enable",
     ...(request.hasOssMedia ? { "X-DashScope-OssResourceResolve": "enable" } : {}),
   };
+  const resolvedBillingReference = billingReference || (typeof getBillingReference === "function" ? getBillingReference() : null);
   let run;
   try {
     run = saveVideoRun({
@@ -2607,7 +2635,7 @@ async function createVideoTask(input, ownerUserId = null, { onCallStart = null }
     taskId,
     taskStatus: payload.output?.task_status || "PENDING",
     inputMedia,
-    request: { method: "POST", url: request.createEndpoint, headers: inspectedHeaders, body: request.inspectedPayload },
+    request: { method: "POST", url: request.createEndpoint, headers: inspectedHeaders, body: request.inspectedPayload, ...(resolvedBillingReference ? { billingReference: resolvedBillingReference } : {}) },
     parameters: request.parameters,
     response: { creation: payload, latest: payload },
     latencyMs,
@@ -3300,6 +3328,44 @@ async function audited(context, descriptor, operation) {
     });
     return result;
   } catch (error) {
+    if (error?.providerResponse === true && context?.creditCharges?.length) {
+      const refunds = [];
+      for (const charge of context.creditCharges) {
+        try {
+          const refunded = refundCreditCharge(context.session.user.id, charge.referenceId, {
+            reason: "模型服务明确拒绝，积分已退回",
+            metadata: {
+              action: descriptor.action,
+              operationId: charge.operationId,
+              providerStatus: error.providerStatus || null,
+              failureCode: error.code || null,
+            },
+          });
+          refunds.push({ ...refunded, referenceId: charge.referenceId });
+          if (refunded.refunded) {
+            try {
+              audit(context, {
+                action: `${descriptor.action}.refund`,
+                outcome: "success",
+                targetType: descriptor.targetType || null,
+                targetId: charge.operationId || charge.referenceId,
+                details: {
+                  phase: "refunded",
+                  referenceId: charge.referenceId,
+                  points: refunded.amount,
+                  providerStatus: error.providerStatus || null,
+                  reason: "provider-rejected",
+                },
+              });
+            } catch { /* the credit ledger remains authoritative */ }
+          }
+        } catch (refundError) {
+          console.error(`[credits] refund failed for ${charge.referenceId}:`, refundError.message);
+        }
+      }
+      error.creditRefunded = refunds.some((item) => item.refunded);
+      error.creditRefunds = refunds.map(({ referenceId, refunded, amount }) => ({ referenceId, refunded, amount }));
+    }
     const details = typeof descriptor.failureDetails === "function"
       ? descriptor.failureDetails(error)
       : typeof descriptor.details === "function"
@@ -3743,6 +3809,13 @@ export function recordModelCallStart(context, action, operationId, targetType, d
     const price = remakePrice(pricingInput.duration);
     credit = { ...credit, points: price.points, amountMicros: price.points * 1000000, ruleKey: 'workflow.one-click-remake', explanation: `一键做同款 · ${price.seconds} 秒 · ${price.points} 积分` };
   }
+  // Standard model calls do not have a business reference of their own.  A
+  // client idempotency key turns a fast double click into one billable
+  // operation and rejects the second provider call before it is sent.
+  if (!context.remakeProjectId && context.idempotencyKey) {
+    billingReference = `${action}:${context.idempotencyKey}`;
+    duplicatePolicy = "reject";
+  }
   const charged = credit.amountMicros > 0
     ? consumeCredits(context.session.user.id, credit.points, {
         referenceId: billingReference,
@@ -3758,6 +3831,14 @@ export function recordModelCallStart(context, action, operationId, targetType, d
         },
       })
     : null;
+  if (charged && !charged.duplicate && billingReference && Array.isArray(context.creditCharges)) {
+    context.creditCharges.push({
+      referenceId: billingReference,
+      operationId,
+      points: credit.points,
+      action,
+    });
+  }
   audit(context, {
     action,
     outcome: "success",
@@ -3783,6 +3864,12 @@ export function recordModelCallStart(context, action, operationId, targetType, d
       ...(workflowBilling ? { workflowBilling } : {}),
     },
   });
+  return {
+    ...credit,
+    billingReference,
+    charged: Boolean(charged && !charged.duplicate),
+    duplicate: Boolean(charged?.duplicate),
+  };
 }
 
 const accountAttempts = new Map();
@@ -3861,7 +3948,7 @@ export async function handleApi(request, response) {
         if (body.admin === true) {
           const expected = process.env.YINGYAN_ADMIN_PASSWORD
             ? crypto.scryptSync(process.env.YINGYAN_ADMIN_PASSWORD,'yingyan-admin-v1',64)
-            : Buffer.from('a17c52da2413bdced872eee97b717e9a1341a2b7ec2b6580c0ebdcf6faf88974aaf0167c5e7279de6baa7ad4cbf78352cef32ffc544b6ebc6c27bd3381f6359a', 'hex');
+            : Buffer.from('1ffbddb413ec53c4654b648c76eb9824f85769bfba98120ef3451ade3b6c7d081cb315a428c74afe3c3570d67bfa7e4785177010c87b8366dc20fb02b7acc08c', 'hex');
           if (!crypto.timingSafeEqual(expected,crypto.scryptSync(String(body.password || ''),'yingyan-admin-v1',64))) throw apiError('管理员密码错误',401);
           user = getAppUser('admin');
         } else user = authenticateAccount(WORKSPACE_USERNAME,body.password);
@@ -4114,6 +4201,26 @@ export async function handleApi(request, response) {
         suggestedUserId: context.deviceBinding?.userId || null,
         ...identityBindingState(context.deviceBinding),
       });
+    }
+
+    // The packaged desktop app needs a first-run provider wizard before any
+    // account session exists. Keep this narrow: loopback Electron requests
+    // only, never LAN/browser traffic. This must precede the general auth gate.
+    if (url.pathname === "/api/bootstrap/provider" && !context.session?.user) {
+      const desktopBootstrap = String(request.headers["x-desktop-bootstrap"] || "") === "1"
+        && /\bElectron\//i.test(String(request.headers["user-agent"] || ""))
+        && isLoopbackAddress(String(request.socket.remoteAddress || "").replace(/^::ffff:/, ""));
+      if (!desktopBootstrap) return json(response, 403, { error: "首次配置仅允许桌面应用本机操作" });
+      if (request.method === "GET") return json(response, 200, getProvider());
+      if (request.method === "POST") {
+        const body = await readBody(request);
+        validateProvider(body);
+        const candidate = { ...body, apiKey: String(body.apiKey || "").trim() };
+        if (!candidate.apiKey) return json(response, 400, { error: "请填写 API Key" });
+        const models = await fetchModelCatalog(candidate);
+        const saved = saveProvider(candidate);
+        return json(response, 200, { ...saved, test: { modelCount: models.length } });
+      }
     }
 
     if (!context.session) {
@@ -4723,25 +4830,6 @@ export async function handleApi(request, response) {
     if (request.method === "GET" && url.pathname === "/api/settings/provider") {
       return json(response, 200, getProvider());
     }
-    // The packaged desktop app needs a first-run provider wizard before any
-    // account session exists. Keep this narrow: loopback Electron requests
-    // only, never LAN/browser traffic.
-    if (url.pathname === "/api/bootstrap/provider" && !context.session?.user) {
-      const desktopBootstrap = String(request.headers["x-desktop-bootstrap"] || "") === "1"
-        && /\bElectron\//i.test(String(request.headers["user-agent"] || ""))
-        && isLoopbackAddress(String(request.socket.remoteAddress || "").replace(/^::ffff:/, ""));
-      if (!desktopBootstrap) return json(response, 403, { error: "首次配置仅允许桌面应用本机操作" });
-      if (request.method === "GET") return json(response, 200, getProvider());
-      if (request.method === "POST") {
-        const body = await readBody(request);
-        validateProvider(body);
-        const candidate = { ...body, apiKey: String(body.apiKey || "").trim() };
-        if (!candidate.apiKey) return json(response, 400, { error: "请填写 API Key" });
-        const models = await fetchModelCatalog(candidate);
-        const saved = saveProvider(candidate);
-        return json(response, 200, { ...saved, test: { modelCount: models.length } });
-      }
-    }
     if (request.method === "PUT" && url.pathname === "/api/settings/provider") {
       if (context.session.user.role !== "admin") {
         return json(response, 403, { error: "仅管理员可修改模型服务商", code: "ADMIN_REQUIRED" });
@@ -4815,13 +4903,13 @@ export async function handleApi(request, response) {
       return sendImageReference(response, run, Number(parts[5]));
     }
     if (request.method === "GET" && url.pathname === "/api/video-runs") {
-      // This endpoint serves the shared video workspace, including composite
-      // replacement/remake results. The model-history default (`user`) would
-      // hide workflow-originated runs and made replacement history appear empty.
-      return json(response, 200, { runs: visibleHistory(context, "video_run", listVideoRuns(sharedVideoHistoryOwnerUserId(), historyVisibilityOptions(context, url, false)).map(publicVideoRun), url, false).map(record => historyRecordView(context, record)) });
+      // Video model history follows the same two-group filter as text and
+      // image history. The asset library remains the place that aggregates
+      // every workspace output, including workflow intermediates.
+      return json(response, 200, { runs: visibleHistory(context, "video_run", listVideoRuns(sharedVideoHistoryOwnerUserId(), historyVisibilityOptions(context, url, true)).map(publicVideoRun), url, true).map(record => historyRecordView(context, record)) });
     }
     if (request.method === "GET" && url.pathname === "/api/audio-transcription-runs") {
-      return json(response, 200, { runs: visibleHistory(context, "audio_transcription_run", listAudioTranscriptionRuns(historyOwnerUserId(context, url), historyVisibilityOptions(context, url)).map(publicAudioTranscriptionRun), url).map(record => historyRecordView(context, record)) });
+      return json(response, 200, { runs: visibleHistory(context, "audio_transcription_run", listAudioTranscriptionRuns(historyOwnerUserId(context, url), historyVisibilityOptions(context, url, true)).map(publicAudioTranscriptionRun), url, true).map(record => historyRecordView(context, record)) });
     }
     if (request.method === "GET" && /^\/api\/audio-transcription-runs\/[^/]+\/media$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/")[3]);
@@ -5201,22 +5289,39 @@ export async function handleApi(request, response) {
       }, () => transcribeAudioUpload(request, context.session.user.id, {
         onCallStart: (metadata) => {
           callMetadata = metadata;
-          recordModelCallStart(context, "model.audio.transcribe", crypto.randomUUID(), "audio_transcription_run", {
+          const charge = recordModelCallStart(context, "model.audio.transcribe", crypto.randomUUID(), "audio_transcription_run", {
             model: metadata.model,
             mode: metadata.mode,
             source: { name: metadata.sourceName, mimeType: metadata.sourceMimeType, size: metadata.sourceByteSize, durationMs: metadata.sourceDurationMs || null },
             parameters: metadata.parameters,
           });
           providerCallAttempted = true;
+          return charge;
         },
       }));
-      return json(response, 200, { run });
+      let creditRefunded = false;
+      if (run?.taskStatus === "failed" && run.request?.billingReference) {
+        const refund = refundCreditCharge(context.session.user.id, run.request.billingReference, {
+          reason: "语音识别任务失败，积分已退回",
+          metadata: { action: "model.audio.transcribe", runId: run.id, failureCode: run.errorCode || null },
+        });
+        creditRefunded = Boolean(refund.refunded);
+      }
+      return json(response, 200, { run, creditRefunded });
     }
     if (request.method === "POST" && /^\/api\/audio-transcription-runs\/[^/]+\/refresh$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/")[3]);
       requireOwnedRecord(context, getAudioTranscriptionRun(id), "音频转写记录");
       const run = await refreshAudioTranscriptionTask(id);
-      return json(response, 200, { run: publicAudioTranscriptionRun(run) });
+      let creditRefunded = false;
+      if (run?.taskStatus === "failed" && run.request?.billingReference) {
+        const refund = refundCreditCharge(context.session.user.id, run.request.billingReference, {
+          reason: "语音识别任务失败，积分已退回",
+          metadata: { action: "model.audio.transcribe", runId: run.id, failureCode: run.errorCode || null },
+        });
+        creditRefunded = Boolean(refund.refunded);
+      }
+      return json(response, 200, { run: publicAudioTranscriptionRun(run), creditRefunded });
     }
     if (request.method === "POST" && url.pathname === "/api/audio/realtime/sessions") {
       const input = await readBody(request);
@@ -5282,6 +5387,7 @@ export async function handleApi(request, response) {
       let body = {};
       const operationId = crypto.randomUUID();
       let providerCallAttempted = false;
+      let billingReference = null;
       const result = await audited(context, {
         action: "model.video.generate",
         targetType: "video_run",
@@ -5304,12 +5410,22 @@ export async function handleApi(request, response) {
         else if (body.mode === "replacement") body = { ...body, recordVisibility: "workspace", workflowType: "video-replacement", workflowStage: "替换成片" };
         return createVideoTask(body, context.session.user.id, {
           onCallStart: () => {
-            recordModelCallStart(context, "model.video.generate", operationId, "video_run", videoAuditDetails(body));
+            const charge = recordModelCallStart(context, "model.video.generate", operationId, "video_run", videoAuditDetails(body));
+            billingReference = charge?.billingReference || null;
             providerCallAttempted = true;
           },
+          getBillingReference: () => billingReference,
         });
       });
-      return json(response, 200, result);
+      let creditRefunded = false;
+      if (result?.run?.taskStatus && ["FAILED", "CANCELED"].includes(result.run.taskStatus) && result.run.request?.billingReference) {
+        const refund = refundCreditCharge(context.session.user.id, result.run.request.billingReference, {
+          reason: "视频任务失败，积分已退回",
+          metadata: { action: "model.video.generate", runId: result.run.id, failureCode: result.run.errorCode || null },
+        });
+        creditRefunded = Boolean(refund.refunded);
+      }
+      return json(response, 200, { ...result, creditRefunded });
     }
     if (request.method === "POST" && url.pathname === "/api/video-replacement/analyze") {
       let body = {};
@@ -5583,8 +5699,8 @@ export async function handleApi(request, response) {
         const firstTerminal = terminalStatuses.has(refreshed?.taskStatus) && !terminalStatuses.has(previous?.taskStatus);
         if (firstTerminal) {
           audit(context, {
-            action: refreshed.taskStatus === "SUCCEEDED" ? "model.video.completed" : "model.video.failed",
-            outcome: refreshed.taskStatus === "SUCCEEDED" ? "success" : "failure",
+            action: refreshed.taskStatus === "SUCCEEDED" ? "model.video.completed" : refreshed.taskStatus === "UNKNOWN" ? "model.video.unknown" : "model.video.failed",
+            outcome: refreshed.taskStatus === "SUCCEEDED" ? "success" : refreshed.taskStatus === "UNKNOWN" ? "unknown" : "failure",
             targetType: "video_run",
             targetId: id,
             details: {
@@ -5598,7 +5714,15 @@ export async function handleApi(request, response) {
             ...(refreshed.taskStatus === "SUCCEEDED" ? {} : { errorMessage: refreshed.errorMessage || refreshed.taskStatus }),
           });
         }
-        return json(response, 200, publicVideoRun(refreshed));
+        let creditRefunded = false;
+        if (refreshed?.taskStatus && ["FAILED", "CANCELED"].includes(refreshed.taskStatus) && refreshed.request?.billingReference) {
+          const refund = refundCreditCharge(context.session.user.id, refreshed.request.billingReference, {
+            reason: "视频任务失败，积分已退回",
+            metadata: { action: "model.video.generate", runId: refreshed.id, failureCode: refreshed.errorCode || null },
+          });
+          creditRefunded = Boolean(refund.refunded);
+        }
+        return json(response, 200, { ...publicVideoRun(refreshed), creditRefunded });
       } catch (error) {
         audit(context, {
           action: "model.video.refresh",
@@ -5861,6 +5985,8 @@ export async function handleApi(request, response) {
       ...(error.code ? { code: error.code } : {}),
       ...(Number.isFinite(error.creditBalance) ? { creditBalance: error.creditBalance } : {}),
       ...(Number.isFinite(error.creditRequired) ? { creditRequired: error.creditRequired } : {}),
+      ...(typeof error.creditRefunded === "boolean" ? { creditRefunded: error.creditRefunded } : {}),
+      ...(Array.isArray(error.creditRefunds) ? { creditRefunds: error.creditRefunds } : {}),
       ...(collectionDetails?.platform ? { platform: collectionDetails.platform } : {}),
       ...(collectionDetails?.contentId ? { contentId: collectionDetails.contentId } : {}),
       ...(collectionDetails?.action ? { action: collectionDetails.action } : {}),

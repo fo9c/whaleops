@@ -1,6 +1,6 @@
 import {createAppLicenseStore} from './app-license-store.mjs';
 import crypto from "node:crypto";
-import { verifyLicenseSignature, decodeCanonicalBase64Url } from './license-trust.mjs';
+import { verifyLicenseSignature, decodeCanonicalBase64Url, RELEASE_LICENSE_PUBLIC_KEY } from './license-trust.mjs';
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -913,6 +913,88 @@ export function hasCreditCharge(userId, referenceId) {
   return Boolean(database.prepare("SELECT id FROM credit_ledger WHERE reference_id = ? AND entry_type = 'consume'").get(referenceId));
 }
 
+/**
+ * Return the original debit and whether it has already been refunded.  The
+ * shared wallet deliberately keeps the consume row as an immutable audit
+ * record; a refund is a separate positive ledger entry linked to it.
+ */
+export function getCreditCharge(userId, referenceId) {
+  void userId;
+  const charge = database.prepare(`
+    SELECT id, user_id AS userId, delta_micros AS deltaMicros, reference_id AS referenceId,
+           description, metadata_json AS metadataJson, created_at AS createdAt
+    FROM credit_ledger
+    WHERE reference_id = ? AND entry_type = 'consume'
+    ORDER BY rowid DESC LIMIT 1
+  `).get(referenceId);
+  if (!charge) return null;
+  const refund = database.prepare(`
+    SELECT id, delta_micros AS deltaMicros, reference_id AS referenceId, metadata_json AS metadataJson,
+           created_at AS createdAt
+    FROM credit_ledger
+    WHERE entry_type = 'refund' AND json_extract(metadata_json, '$.originalChargeId') = ?
+    ORDER BY rowid DESC LIMIT 1
+  `).get(charge.id);
+  return {
+    ...charge,
+    amountMicros: Math.abs(Number(charge.deltaMicros || 0)),
+    metadata: parseJson(charge.metadataJson, {}),
+    refunded: Boolean(refund),
+    refund: refund ? { ...refund, metadata: parseJson(refund.metadataJson, {}) } : null,
+  };
+}
+
+/**
+ * Refund one failed provider call exactly once.  The consume ledger remains
+ * intact for audit and a linked refund row restores the shared balance.
+ */
+export function refundCreditCharge(userId, referenceId, {
+  reason = "模型调用失败，积分退回",
+  metadata = {},
+} = {}) {
+  const user = getAppUser(userId);
+  if (!user) throw creditError("用户不存在或已停用", "USER_NOT_FOUND", 404);
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const charge = getCreditCharge(user.id, referenceId);
+    if (!charge) {
+      database.exec("COMMIT");
+      return { refunded: false, missing: true, amount: 0, amountMicros: 0, account: getCreditAccount(user.id) };
+    }
+    if (charge.refunded) {
+      database.exec("COMMIT");
+      return { refunded: false, duplicate: true, amount: 0, amountMicros: 0, account: getCreditAccount(user.id) };
+    }
+    const amountMicros = Math.abs(Number(charge.deltaMicros || 0));
+    if (!amountMicros) {
+      database.exec("COMMIT");
+      return { refunded: false, amount: 0, amountMicros: 0, account: getCreditAccount(user.id) };
+    }
+    const current = ensureCreditAccount(user.id);
+    const nextBalance = assertCreditBalance(Number(current.balanceMicros || 0) + amountMicros);
+    database.prepare("UPDATE workspace_credit_account SET balance_micros = ?, updated_at = ? WHERE id = 1").run(nextBalance, new Date().toISOString());
+    insertCreditLedger({
+      userId: user.id,
+      deltaMicros: amountMicros,
+      balanceAfterMicros: nextBalance,
+      entryType: "refund",
+      referenceId: `refund:${referenceId}`,
+      description: reason,
+      metadata: {
+        originalChargeId: charge.id,
+        originalReferenceId: referenceId,
+        refundReason: reason,
+        ...metadata,
+      },
+    });
+    database.exec("COMMIT");
+    return { refunded: true, amount: creditsToNumber(amountMicros), amountMicros, account: getCreditAccount(user.id) };
+  } catch (error) {
+    try { database.exec("ROLLBACK"); } catch {}
+    throw error;
+  }
+}
+
 export function consumeCredits(userId, amount, { referenceId = null, description = "模型调用", metadata = {}, duplicatePolicy = null } = {}) {
   const amountMicros = parseCreditAmount(amount);
   const user = getAppUser(userId);
@@ -988,6 +1070,17 @@ function ensureLicenseKeys() {
       ? crypto.createPublicKey(fs.readFileSync(licensePublicKeyPath))
       : crypto.createPublicKey(privateKey);
   return { privateKey, publicKey };
+}
+
+// Software activation is a verifier role. A fresh client must never create a
+// signing key merely because it is checking a code. Credit-code issuance may
+// still use ensureLicenseKeys() on an explicitly configured issuer/admin node;
+// the software-license store below only receives this public verifier key.
+function softwareLicenseVerifierKey() {
+  const configuredPublic = envKey("YINGYAN_LICENSE_PUBLIC_KEY");
+  if (configuredPublic) return crypto.createPublicKey(configuredPublic);
+  if (fs.existsSync(licensePublicKeyPath)) return crypto.createPublicKey(fs.readFileSync(licensePublicKeyPath));
+  return crypto.createPublicKey(RELEASE_LICENSE_PUBLIC_KEY);
 }
 
 function decodeSignedLicense(code) {
@@ -3070,14 +3163,26 @@ export function setDigitalHumanAvatar(id, { localFile, mimeType, byteSize }) {
   recordLifecycle.remember();
   const current = getDigitalHumanRecord(id);
   if (!current) return null;
-  if (current.avatarLocalFile && current.avatarLocalFile !== localFile) {
-    try { fs.rmSync(path.join(digitalHumanDirectory, path.basename(current.avatarLocalFile)), { force: true }); } catch {}
-  }
+  const previousLocalFile = current.avatarLocalFile ? path.basename(current.avatarLocalFile) : "";
   database.prepare(`
     UPDATE digital_human_records
     SET avatar_local_file = ?, avatar_mime_type = ?, avatar_byte_size = ?, updated_at = ?
     WHERE id = ?
   `).run(path.basename(localFile), mimeType || null, Number(byteSize) || null, new Date().toISOString(), id);
+  if (previousLocalFile && previousLocalFile !== path.basename(localFile)) {
+    // Remove only this record's stale source edge after the new reference is
+    // committed. The lifecycle graph then keeps a shared old avatar and
+    // cleans an unreferenced one through the same guarded path as other media.
+    const relativePath = `digital-human-inputs/${previousLocalFile}`;
+    const mediaId = crypto.createHash("sha256").update(relativePath).digest("hex");
+    try {
+      database.prepare("DELETE FROM managed_media_sources WHERE media_id=? AND record_type='digital_human_record' AND record_id=?").run(mediaId, id);
+      recordLifecycle.cleanup(mediaId);
+    } catch {
+      // A retained or legacy file stays in place; losing a shared avatar is
+      // worse than leaving a reclaimable orphan for explicit storage cleanup.
+    }
+  }
   return getDigitalHumanRecord(id);
 }
 
@@ -3670,7 +3775,7 @@ export const storageInfo = {
   host: os.hostname(),
 };
 
-const softwareLicenses = createAppLicenseStore(database, () => ensureLicenseKeys().publicKey);
+const softwareLicenses = createAppLicenseStore(database, softwareLicenseVerifierKey);
 export const getSoftwareLicenseStatus = softwareLicenses.status;
 export const redeemSoftwareLicense = softwareLicenses.redeem;
 export const getSoftwareLicenseDetails = softwareLicenses.details;

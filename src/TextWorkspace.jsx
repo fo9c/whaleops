@@ -326,6 +326,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
     const displayPrompt = prompt;
     const currentAttachments = attachments;
     const streamMessageId = createClientId("stream-");
+    const idempotencyKey = createClientId("text-");
     const history = messages.filter((item) => !item.pending).map(({ role, content }) => ({ role, content }));
     const userMessage = {
       role: "user",
@@ -373,7 +374,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
           setConversationId(data.conversationId);
           setMessages((items) => items.map((item) => item.id === streamMessageId ? data.message : item));
         }
-      });
+      }, { idempotencyKey });
       await refreshConversations();
       notify("流式调用完成，消息与运行指标已写入 SQLite");
     } catch (error) {

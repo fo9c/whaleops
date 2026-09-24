@@ -1,5 +1,9 @@
 const initialDesktopApi = typeof window !== "undefined" ? window.desktopApp?.apiBaseUrl : "";
-const FALLBACK_API_BASE = initialDesktopApi || (typeof location !== "undefined" && location.protocol === "file:" ? "http://127.0.0.1:8234" : "");
+// Packaged desktop builds bind the API to a random loopback port. Never fall
+// back to a fixed port: that can silently target an unrelated service (or a
+// port where this app is not listening).
+let resolvedDesktopApi = initialDesktopApi || "";
+const FALLBACK_API_BASE = initialDesktopApi || "";
 const DEVICE_ID_KEY = "whale-ai.device-id";
 const SESSION_TOKEN_KEY = "whale-ai.desktop-session-token";
 export const AUTH_SESSION_INVALID_EVENT = "whale-ai:auth-session-invalid";
@@ -33,13 +37,42 @@ export function usesHeaderAuthTransport() {
 }
 
 async function ensureApiReady() {
-  if (typeof window !== "undefined" && !window.desktopApp?.apiBaseUrl && typeof window.desktopApp?.waitForApi === "function") {
-    await window.desktopApp.waitForApi();
+  if (typeof window === "undefined" || !window.desktopApp) return;
+  const desktop = window.desktopApp;
+  const currentBase = desktop.apiBaseUrl;
+  if (currentBase) resolvedDesktopApi = currentBase;
+  if (resolvedDesktopApi) return;
+  if (typeof desktop.waitForApi !== "function") {
+    throw new Error("桌面本地服务桥接未就绪，请重新启动应用");
+  }
+
+  let timeoutId;
+  try {
+    const readyBase = await Promise.race([
+      Promise.resolve().then(() => desktop.waitForApi()),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error("等待桌面本地服务启动超时，请重试检查或重新启动应用")), 35000);
+      }),
+    ]);
+    const apiBase = typeof readyBase === "string" && readyBase ? readyBase : desktop.apiBaseUrl;
+    if (!apiBase) throw new Error("桌面本地服务没有返回连接地址，请重新启动应用");
+    const parsed = new URL(apiBase);
+    if (parsed.protocol !== "http:" || parsed.hostname !== "127.0.0.1" || !parsed.port) {
+      throw new Error("桌面本地服务返回了无效的本机连接地址");
+    }
+    resolvedDesktopApi = parsed.origin;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 }
 
 function requestUrl(path) {
-  const base = typeof window !== "undefined" ? (window.desktopApp?.apiBaseUrl || FALLBACK_API_BASE) : FALLBACK_API_BASE;
+  const base = typeof window !== "undefined"
+    ? (resolvedDesktopApi || window.desktopApp?.apiBaseUrl || FALLBACK_API_BASE)
+    : FALLBACK_API_BASE;
+  if (!base && typeof window !== "undefined" && window.location?.protocol === "file:") {
+    throw new Error("桌面本地服务尚未就绪，请重新检查或重新启动应用");
+  }
   return /^https?:\/\//i.test(String(path || "")) ? String(path) : `${base}${path}`;
 }
 
@@ -104,6 +137,9 @@ function requestHeaders(options = {}) {
     headers.set("Content-Type", "application/json");
   }
   headers.set("X-Device-ID", getDeviceId());
+  if (options.idempotencyKey) {
+    headers.set("Idempotency-Key", String(options.idempotencyKey).slice(0, 160));
+  }
   if (usesHeaderAuthTransport()) {
     headers.set("X-Auth-Transport", "header");
     const sessionToken = getFallbackSessionToken();
@@ -138,9 +174,11 @@ export async function apiRequest(path, options = {}) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401) handleUnauthorized(path);
-    const error = new Error(payload.error || `请求失败（${response.status}）`);
+    const refundNotice = payload.creditRefunded === true ? "（本次扣除的积分已退回）" : "";
+    const error = new Error(`${payload.error || `请求失败（${response.status}）`}${refundNotice}`);
     error.status = response.status;
     error.payload = payload;
+    error.creditRefunded = payload.creditRefunded === true;
     const retryAfter = Number(response.headers.get("retry-after"));
     if (Number.isFinite(retryAfter) && retryAfter >= 0) error.retryAfterMs = Math.min(120_000, retryAfter * 1000);
     throw error;
@@ -159,9 +197,11 @@ export async function uploadBinary(path, blob, headers = {}) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401) handleUnauthorized(path);
-    const error = new Error(payload.error || `上传请求失败（${response.status}）`);
+    const refundNotice = payload.creditRefunded === true ? "（本次扣除的积分已退回）" : "";
+    const error = new Error(`${payload.error || `上传请求失败（${response.status}）`}${refundNotice}`);
     error.status = response.status;
     error.payload = payload;
+    error.creditRefunded = payload.creditRefunded === true;
     const retryAfter = Number(response.headers.get("retry-after"));
     if (Number.isFinite(retryAfter) && retryAfter >= 0) error.retryAfterMs = Math.min(120_000, retryAfter * 1000);
     throw error;
@@ -187,24 +227,28 @@ export async function fetchAuthenticatedMedia(path) {
 }
 
 export function apiUrl(path) {
-  const base = typeof window !== "undefined" ? (window.desktopApp?.apiBaseUrl || FALLBACK_API_BASE) : FALLBACK_API_BASE;
+  const base = typeof window !== "undefined"
+    ? (resolvedDesktopApi || window.desktopApp?.apiBaseUrl || FALLBACK_API_BASE)
+    : FALLBACK_API_BASE;
   return `${base}${path}`;
 }
 
-export async function streamApiRequest(path, body, onEvent) {
+export async function streamApiRequest(path, body, onEvent, options = {}) {
   await ensureApiReady();
   const response = await fetch(requestUrl(path), {
     method: "POST",
     credentials: "include",
-    headers: requestHeaders({ body }),
+    headers: requestHeaders({ ...options, body }),
     body: JSON.stringify(body),
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     if (response.status === 401) handleUnauthorized(path);
-    const error = new Error(payload.error || `请求失败（${response.status}）`);
+    const refundNotice = payload.creditRefunded === true ? "（本次扣除的积分已退回）" : "";
+    const error = new Error(`${payload.error || `请求失败（${response.status}）`}${refundNotice}`);
     error.status = response.status;
     error.payload = payload;
+    error.creditRefunded = payload.creditRefunded === true;
     const retryAfter = Number(response.headers.get("retry-after"));
     if (Number.isFinite(retryAfter) && retryAfter >= 0) error.retryAfterMs = Math.min(120_000, retryAfter * 1000);
     throw error;

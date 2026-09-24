@@ -1,7 +1,7 @@
 import {AppLicenseGate} from "./AppLicenseGate.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronLeft, ChevronRight,
+  ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronLeft, ChevronRight, FolderOpen,
   CircleAlert, Clock3, Cloud, Coins, Copy, Eye, FileClock, KeyRound, LayoutDashboard,
   LoaderCircle, LockKeyhole, LogOut, Menu, RefreshCw, Search, ShieldCheck,
   Ticket, TrendingDown, UserCheck, UserRound, UsersRound, WalletCards, X,
@@ -44,31 +44,6 @@ function AuthForm({ mode, setMode, password, setPassword, message, busy, submit,
   </section></div>;
 }
 
-function DesktopProviderSetup({ onComplete }) {
-  const [form, setForm] = useState({ name: "阿里云百炼", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", defaultModel: "qwen-plus", apiKey: "" });
-  const [busy, setBusy] = useState(false), [error, setError] = useState("");
-  async function submit(event) {
-    event.preventDefault(); setBusy(true); setError("");
-    try {
-      await apiRequest("/api/bootstrap/provider", { method: "POST", headers: { "X-Desktop-Bootstrap": "1" }, body: JSON.stringify(form), timeoutMs: 30000 });
-      onComplete();
-    } catch (err) { setError(err.message || "连接测试失败，请检查 API Key 和地址"); }
-    finally { setBusy(false); }
-  }
-  return <div className="auth-screen"><div className="auth-ambient auth-ambient-one"/><div className="auth-ambient auth-ambient-two"/><section className="auth-shell provider-setup-shell">
-    <aside className="auth-intro"><Brand/><div><span className="auth-kicker">FIRST RUN SETUP</span><h2>先连接模型服务<br/>再开始创作</h2><p>首次运行需要配置模型服务 API Key。密钥只保存在这台电脑的本地数据目录，不会写入安装包。</p></div><footer><ShieldCheck/><span>本地保存 · 不上传密钥</span></footer></aside>
-    <form className="auth-panel auth-account-panel provider-setup-panel" onSubmit={submit}><header className="auth-heading"><span><KeyRound/></span><h1>配置模型服务</h1><p>填写一次，之后启动会直接进入登录界面</p></header>
-      <label className="password-field"><span>服务商名称</span><div><Cloud/><input value={form.name} onChange={e => setForm({...form,name:e.target.value})}/></div></label>
-      <label className="password-field"><span>API 地址</span><div><ArrowRight/><input required value={form.baseUrl} onChange={e => setForm({...form,baseUrl:e.target.value})}/></div></label>
-      <label className="password-field"><span>默认模型 ID</span><div><LayoutDashboard/><input required value={form.defaultModel} onChange={e => setForm({...form,defaultModel:e.target.value})}/></div></label>
-      <label className="password-field"><span>API Key</span><div><KeyRound/><input required type="password" autoComplete="off" placeholder="粘贴服务商 API Key" value={form.apiKey} onChange={e => setForm({...form,apiKey:e.target.value})}/></div></label>
-      {error && <div className="auth-message error" role="alert"><CircleAlert/><span>{error}</span></div>}
-      <button className="auth-submit" disabled={busy}>{busy ? <><LoaderCircle className="auth-spin"/>正在测试连接</> : <>保存并继续<ArrowRight/></>}</button>
-      <p className="provider-setup-note">点击继续会立即测试 API 连接并读取模型列表。</p>
-    </form>
-  </section></div>;
-}
-
 function DesktopStorageSetup({ info, onComplete }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   async function openFolder() {
@@ -91,25 +66,32 @@ function DesktopStorageSetup({ info, onComplete }) {
   </section></div>;
 }
 
+function DesktopStartupError({ message }) {
+  return <div className="auth-screen"><div className="auth-ambient auth-ambient-one"/><div className="auth-ambient auth-ambient-two"/><section className="auth-shell provider-setup-shell">
+    <aside className="auth-intro"><Brand/><div><span className="auth-kicker">LOCAL SERVICE</span><h2>先连接本机服务<br/>再继续使用</h2><p>登录、模型环境配置和软件激活都需要本机服务正常运行。现有数据不会因重试而改变。</p></div><footer><ShieldCheck/><span>服务仅在本机回环地址运行</span></footer></aside>
+    <section className="auth-panel auth-account-panel provider-setup-panel"><header className="auth-heading"><span><CircleAlert/></span><h1>无法连接本地服务</h1><p>暂时无法读取配置，因此不会跳过首次设置或进入登录页。</p></header>
+      <div className="auth-message error" role="alert"><CircleAlert/><span>{message || "本机服务没有正常响应，请重新检查。"}</span></div>
+      <button className="auth-submit" type="button" onClick={() => window.location.reload()}>重新检查<RefreshCw/></button>
+    </section>
+  </section></div>;
+}
+
 export function AuthGate({ children }) {
   const [user, setUser] = useState(null), [loading, setLoading] = useState(true), [mode, setModeState] = useState("login");
   const [password, setPassword] = useState(""), [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false), [adminView, setAdminView] = useState(false), [providerReady, setProviderReady] = useState(null), [storageReady, setStorageReady] = useState(null), [storageInfo, setStorageInfo] = useState(null);
+  const [busy, setBusy] = useState(false), [adminView, setAdminView] = useState(false), [storageReady, setStorageReady] = useState(null), [storageInfo, setStorageInfo] = useState(null), [startupError, setStartupError] = useState("");
   const shortcutClicks = useRef(0), shortcutTimer = useRef(null);
   const resetShortcut = () => { shortcutClicks.current = 0; if (shortcutTimer.current) clearTimeout(shortcutTimer.current); shortcutTimer.current = null; };
   const setMode = (next) => { resetShortcut(); setModeState(next); setMessage(""); setPassword(""); };
 
   useEffect(() => {
-    if (window.desktopApp?.storage) window.desktopApp.storage.getInfo().then(info => { setStorageInfo(info); setStorageReady(Boolean(info?.configured)); }).catch(() => setStorageReady(true));
+    if (window.desktopApp?.storage) window.desktopApp.storage.getInfo().then(info => { setStorageInfo(info); setStorageReady(Boolean(info?.configured)); }).catch(error => { setStorageReady(true); setStartupError(error.message || "无法读取本地数据目录"); });
     else setStorageReady(true);
-    apiRequest("/api/bootstrap/provider", { headers: { "X-Desktop-Bootstrap": "1" }, timeoutMs: 15000 })
-      .then((provider) => setProviderReady(Boolean(provider.hasApiKey)))
-      .catch(() => setProviderReady(true));
     getAuthSession()
       .then((payload) => setUser(payload.authenticated ? payload.user : null))
       .catch((error) => {
         setUser(null);
-        if (error.status !== 401) setMessage(error.message);
+        if (error.status !== 401) setStartupError(error.message || "无法连接本地服务");
       })
       .finally(() => setLoading(false));
     const invalid = () => {
@@ -153,9 +135,9 @@ export function AuthGate({ children }) {
     try { await logoutAuthSession(); }
     finally { setUser(null); setAdminView(false); setModeState("login"); setPassword(""); }
   }
-  if (loading || providerReady === null || storageReady === null) return <div className="auth-screen auth-loading"><div><Brand/><LoaderCircle className="auth-spin"/><span>正在检查本地运行环境…</span></div></div>;
+  if (loading || storageReady === null) return <div className="auth-screen auth-loading"><div><Brand/><LoaderCircle className="auth-spin"/><span>正在检查本地运行环境…</span></div></div>;
+  if (startupError && window.desktopApp) return <DesktopStartupError message={startupError}/>;
   if (!storageReady && window.desktopApp?.storage) return <DesktopStorageSetup info={storageInfo} onComplete={async () => { await window.desktopApp.storage.confirm(); setStorageReady(true); }} />;
-  if (!providerReady) return <DesktopProviderSetup onComplete={() => setProviderReady(true)} />;
   if (user && adminView && user.role === "admin") return <AdminView currentUser={user} exit={() => setAdminView(false)} logout={logout}/>;
   if (user && !adminView) return <AppLicenseGate user={user} logout={logout}>{children({ currentUser: user, logout, switchIdentity: logout })}</AppLicenseGate>;
   return <AuthForm {...{ mode, setMode, password, setPassword, message, busy, submit, onAdminShortcut }}/>;

@@ -722,6 +722,7 @@ export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }
     const phase = GENERATION_PHASES[0];
     const pending = {
       id: createClientId(),
+      idempotencyKey: createClientId("image-"),
       status: "running",
       startedAt: Date.now(),
       phaseIndex: 0,
@@ -769,6 +770,7 @@ export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }
     try {
       const result = await apiRequest("/api/images/generate", {
         method: "POST",
+        idempotencyKey: pending.idempotencyKey,
         body: JSON.stringify(requestBody),
       });
       replacePendingGeneration(pending.id, (current) => ({ ...current, status: "finishing", phaseIndex: 3, stage: "作品已生成，正在写入资产库", progress: 100 }));

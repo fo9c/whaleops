@@ -2460,6 +2460,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     if (keyframeAttachments.length) {
       const visualResult = await apiRequest("/api/chat", {
         method: "POST",
+        idempotencyKey: createClientId("breakdown-visual-"),
         body: JSON.stringify({
           recordVisibility: "internal", workflowType: "video-breakdown", parentRecordId: historyRef.current.find(item => item.id === selectedHistoryId && item.stableKey === sourceKey)?.id || historyRef.current.find(item => item.stableKey === sourceKey && item.ownerUserId === currentUser?.id)?.id,
           conversationId: null,
@@ -2495,7 +2496,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     }, (event, data) => {
       if (event === "delta") responseText += data.content || "";
       if (event === "done") responseText = data.message?.content || responseText;
-    });
+    }, { idempotencyKey: createClientId("breakdown-text-") });
     if (analysisToken !== analysisTokenRef.current || sourceKey !== fileKeyRef.current) {
       const stale = new Error("分析来源已切换");
       stale.code = "STALE_ANALYSIS";
