@@ -18,6 +18,7 @@ const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 
 const APP_ID = "com.yingyan.ai";
+const GPU_FALLBACK_ARG = "--yingyan-disable-gpu-fallback";
 const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
 const SMOKE_MODE = process.env.ELECTRON_SMOKE === "1" && Boolean(process.env.ELECTRON_SMOKE_DATA_DIR);
 const COLLECTOR_MEDIA_SCHEME = "yingyan-media";
@@ -69,7 +70,11 @@ const COLLECTOR_PLATFORMS = Object.freeze({
 
 let apiProcess;
 let apiRuntime;
+let localApiError = "";
 let quitting = false;
+let gpuFallbackRestartStarted = false;
+let gpuProcessCrashedDuringStartup = false;
+let rendererProcessGoneDuringStartup = false;
 let mainWindow;
 // Keep the renderer bridge empty until the embedded API reports its actual
 // random loopback port. Passing the old fixed-port fallback here creates a
@@ -125,7 +130,12 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-if (SMOKE_MODE) app.disableHardwareAcceleration();
+app.setName("whaleops");
+if (SMOKE_MODE && process.env.ELECTRON_SMOKE_APP_DATA_DIR) {
+  const smokeAppData = path.resolve(process.env.ELECTRON_SMOKE_APP_DATA_DIR);
+  fs.mkdirSync(smokeAppData, { recursive: true });
+  app.setPath("appData", smokeAppData);
+}
 
 // Keep the legacy folder name only as a migration lookup. It is not exposed
 // as a product name and must remain readable so existing installations retain
@@ -140,7 +150,6 @@ function readConfiguredStoragePath() {
       ? value.dataDirectory : "";
   } catch { return ""; }
 }
-app.setName("whaleops");
 // Existing packaged installations keep using their original data directory so
 // a branding-only update cannot hide the SQLite database or encrypted keys.
 if (SMOKE_MODE) app.setPath("userData", path.resolve(process.env.ELECTRON_SMOKE_DATA_DIR));
@@ -148,6 +157,116 @@ else if (readConfiguredStoragePath()) app.setPath("userData", readConfiguredStor
 else if (fs.existsSync(legacyUserDataPath)) app.setPath("userData", legacyUserDataPath);
 else if (fs.existsSync(defaultUserDataPath)) app.setPath("userData", defaultUserDataPath);
 app.setAppUserModelId(APP_ID);
+
+const GPU_FALLBACK_MARKER_PATH = path.join(app.getPath("userData"), "desktop-gpu-fallback.json");
+const GPU_FALLBACK_ACTIVE = process.argv.includes(GPU_FALLBACK_ARG) || fs.existsSync(GPU_FALLBACK_MARKER_PATH);
+const DISABLE_HARDWARE_ACCELERATION = GPU_FALLBACK_ACTIVE
+  || (SMOKE_MODE && process.env.ELECTRON_SMOKE_DISABLE_HARDWARE_ACCELERATION !== "0");
+const RENDERER_DIAGNOSTICS_PATH = path.join(app.getPath("userData"), "desktop-renderer.log");
+if (DISABLE_HARDWARE_ACCELERATION) app.disableHardwareAcceleration();
+
+function redactRendererDiagnostic(value) {
+  return String(value ?? "")
+    .replace(/\b(?:sk|rk|pk)-[A-Za-z0-9_-]{12,}\b/gi, "[redacted]")
+    .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [redacted]")
+    .replace(/\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*)[^,\s;]+/gi, "$1[redacted]")
+    .replace(/([?&](?:key|token|password|secret)=)[^&#\s]+/gi, "$1[redacted]")
+    .replace(/\s+/g, " ")
+    .slice(0, 800);
+}
+
+function rendererDiagnosticSource(value) {
+  try {
+    const source = new URL(String(value || ""));
+    const tail = source.pathname.split("/").filter(Boolean).slice(-4).join("/");
+    return `${source.protocol}//${source.host}/${tail}`;
+  } catch {
+    return redactRendererDiagnostic(value).slice(-180);
+  }
+}
+
+function writeRendererDiagnostic(eventName, details = {}) {
+  try {
+    fs.mkdirSync(path.dirname(RENDERER_DIAGNOSTICS_PATH), { recursive: true });
+    const record = { at: new Date().toISOString(), event: eventName, ...details };
+    fs.appendFileSync(RENDERER_DIAGNOSTICS_PATH, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+  } catch {
+    // Diagnostics must never prevent the desktop app from starting.
+  }
+}
+
+function safeRendererMessage(value) {
+  return redactRendererDiagnostic(value);
+}
+
+function showStartupFallbackMessage(window, message, detail = "") {
+  if (!window || window.isDestroyed()) return;
+  const messageLiteral = JSON.stringify(safeRendererMessage(message));
+  const detailLiteral = JSON.stringify(safeRendererMessage(detail));
+  void window.webContents.executeJavaScript(`(() => {
+    const message = document.getElementById("desktop-startup-message");
+    const detail = document.getElementById("desktop-startup-detail");
+    if (message) message.textContent = ${messageLiteral};
+    if (detail) detail.textContent = ${detailLiteral};
+  })()`).catch(() => {});
+}
+
+async function retryRendererWithSoftwareGraphics(window, reason) {
+  if (gpuFallbackRestartStarted || quitting) return;
+  gpuFallbackRestartStarted = true;
+  writeRendererDiagnostic("renderer-startup-failed", { reason: safeRendererMessage(reason), gpuFallbackActive: GPU_FALLBACK_ACTIVE });
+
+  if (GPU_FALLBACK_ACTIVE) {
+    try { fs.rmSync(GPU_FALLBACK_MARKER_PATH, { force: true }); } catch {}
+    writeRendererDiagnostic("renderer-startup-failed-after-gpu-fallback", {});
+    showStartupFallbackMessage(window, "界面仍未能加载", "请将本机数据目录中的 desktop-renderer.log 提供给支持人员。");
+    if (!SMOKE_MODE) {
+      dialog.showErrorBox("鲸鱼 AI 界面启动失败", `已尝试兼容图形模式，但界面仍未能加载。\n诊断日志：${RENDERER_DIAGNOSTICS_PATH}`);
+    }
+    return;
+  }
+
+  // Windows packaged builds can hit the same Chromium GPU startup failure as
+  // macOS.  Keep development/smoke runs visible for diagnostics, but allow
+  // the one-time persisted software-rendering restart on both desktop OSes.
+  if (!app.isPackaged || SMOKE_MODE) {
+    showStartupFallbackMessage(window, "界面没有正常启动", `诊断日志：${RENDERER_DIAGNOSTICS_PATH}`);
+    if (!SMOKE_MODE) dialog.showErrorBox("鲸鱼 AI 界面启动失败", `界面没有正常启动。\n诊断日志：${RENDERER_DIAGNOSTICS_PATH}`);
+    return;
+  }
+
+  showStartupFallbackMessage(window, "检测到显示初始化异常，正在切换兼容模式重启…");
+  try {
+    fs.mkdirSync(path.dirname(GPU_FALLBACK_MARKER_PATH), { recursive: true });
+    fs.writeFileSync(GPU_FALLBACK_MARKER_PATH, JSON.stringify({ enabledAt: new Date().toISOString(), reason: safeRendererMessage(reason) }) + "\n", { mode: 0o600 });
+    const args = process.argv.slice(1).filter(argument => argument !== GPU_FALLBACK_ARG);
+    args.push(GPU_FALLBACK_ARG);
+    quitting = true;
+    await apiRuntime?.stop();
+    app.releaseSingleInstanceLock();
+    app.relaunch({ args });
+    app.exit(0);
+  } catch (error) {
+    quitting = false;
+    try { fs.rmSync(GPU_FALLBACK_MARKER_PATH, { force: true }); } catch {}
+    writeRendererDiagnostic("gpu-fallback-restart-failed", { message: safeRendererMessage(error?.message) });
+    showStartupFallbackMessage(window, "兼容模式重启失败", `诊断日志：${RENDERER_DIAGNOSTICS_PATH}`);
+    dialog.showErrorBox("鲸鱼 AI 无法自动修复显示", `兼容模式重启失败。\n诊断日志：${RENDERER_DIAGNOSTICS_PATH}`);
+  }
+}
+
+app.on("child-process-gone", (_event, details = {}) => {
+  const type = safeRendererMessage(details.type || "unknown");
+  const reason = safeRendererMessage(details.reason || "unknown");
+  if (type === "GPU") gpuProcessCrashedDuringStartup = true;
+  if (type === "GPU" || reason !== "clean-exit") {
+    writeRendererDiagnostic("child-process-gone", {
+      type,
+      reason,
+      exitCode: Number.isFinite(details.exitCode) ? details.exitCode : null,
+    });
+  }
+});
 
 function isExternalUrl(url) {
   let target;
@@ -1411,6 +1530,10 @@ async function resolveAuthenticatedPage(request) {
 async function startLocalApi() {
   if (!app.isPackaged && process.env.ELECTRON_API_EXTERNAL === "1") {
     localApiUrl = process.env.YINGYAN_API_URL || localApiUrl;
+    localApiError = "";
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("desktop:api-ready", { apiBaseUrl: localApiUrl });
+    }
     return localApiUrl;
   }
   const isolatedRuntime = SMOKE_MODE ? process.env.ELECTRON_SMOKE_RUNTIME_DIR : "";
@@ -1429,6 +1552,7 @@ async function startLocalApi() {
   });
   apiProcess = apiRuntime.child;
   localApiUrl = apiRuntime.url;
+  localApiError = "";
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send("desktop:api-ready", { apiBaseUrl: localApiUrl });
   }
@@ -1441,6 +1565,7 @@ async function startLocalApi() {
 }
 
 function createMainWindow() {
+  let rendererStartupSettled = false;
   const window = new BrowserWindow({
     width: 1480,
     height: 960,
@@ -1452,7 +1577,7 @@ function createMainWindow() {
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
-    additionalArguments: localApiUrl ? [`--yingyan-api-url=${localApiUrl}`] : [],
+      additionalArguments: localApiUrl ? [`--yingyan-api-url=${localApiUrl}`] : [],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -1468,6 +1593,55 @@ function createMainWindow() {
     return { action: "deny" };
   });
 
+  window.webContents.on("console-message", (_event, detailsOrLevel, legacyMessage, legacyLineNumber, legacySourceId) => {
+    const details = detailsOrLevel && typeof detailsOrLevel === "object"
+      ? detailsOrLevel
+      : { level: detailsOrLevel, message: legacyMessage, lineNumber: legacyLineNumber, sourceId: legacySourceId };
+    const level = typeof details.level === "number"
+      ? details.level
+      : String(details.level || "").toLowerCase() === "error" ? 3 : 0;
+    if (level < 3) return;
+    writeRendererDiagnostic("console-error", {
+      message: safeRendererMessage(details.message),
+      source: rendererDiagnosticSource(details.sourceId),
+      line: Number.isFinite(details.lineNumber) ? details.lineNumber : null,
+    });
+  });
+
+  window.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame) return;
+    writeRendererDiagnostic("main-frame-load-failed", {
+      errorCode,
+      description: safeRendererMessage(errorDescription),
+      source: rendererDiagnosticSource(validatedURL),
+    });
+    if (!SMOKE_MODE) {
+      window.show();
+      showStartupFallbackMessage(window, "界面文件加载失败", `诊断日志：${RENDERER_DIAGNOSTICS_PATH}`);
+    }
+  });
+
+  window.webContents.on("preload-error", (_event, preloadPath, error) => {
+    writeRendererDiagnostic("preload-error", {
+      source: rendererDiagnosticSource(preloadPath),
+      message: safeRendererMessage(error?.message || error),
+    });
+  });
+
+  window.webContents.on("render-process-gone", (_event, details = {}) => {
+    rendererProcessGoneDuringStartup = true;
+    writeRendererDiagnostic("render-process-gone", {
+      reason: safeRendererMessage(details.reason || "unknown"),
+      exitCode: Number.isFinite(details.exitCode) ? details.exitCode : null,
+    });
+    if (app.isPackaged && !SMOKE_MODE && !rendererStartupSettled && !gpuFallbackRestartStarted) {
+      const reason = String(details.reason || "").toLowerCase();
+      if (["crashed", "killed", "oom", "launch-failed"].includes(reason)) {
+        void retryRendererWithSoftwareGraphics(window, `renderer process ${reason}`);
+      }
+    }
+  });
+
   window.webContents.on("will-navigate", (event, url) => {
     if (isExternalUrl(url)) {
       event.preventDefault();
@@ -1479,19 +1653,103 @@ function createMainWindow() {
     if (!SMOKE_MODE) window.show();
   });
 
+  window.webContents.once("did-finish-load", () => {
+    if (SMOKE_MODE) return;
+    const timer = setTimeout(async () => {
+      if (window.isDestroyed()) return;
+      let state;
+      try {
+        state = await window.webContents.executeJavaScript(`(() => {
+          const root = document.getElementById("root");
+          const rect = root?.getBoundingClientRect();
+          const style = root ? getComputedStyle(root) : null;
+          return {
+            fallbackVisible: Boolean(document.getElementById("desktop-startup-fallback")),
+            rootHasChildren: Boolean(root && root.childElementCount > 0),
+            rootVisible: Boolean(rect && rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity) > 0),
+            readyState: document.readyState
+          };
+        })()`);
+      } catch (error) {
+        writeRendererDiagnostic("renderer-startup-probe-failed", { message: safeRendererMessage(error?.message) });
+        state = null;
+      }
+
+      const rendererMounted = Boolean(state && !state.fallbackVisible && state.rootHasChildren && state.rootVisible);
+      if (rendererMounted && !gpuProcessCrashedDuringStartup && !rendererProcessGoneDuringStartup) {
+        rendererStartupSettled = true;
+        writeRendererDiagnostic("renderer-mounted", { hardwareAccelerationDisabled: DISABLE_HARDWARE_ACCELERATION });
+        return;
+      }
+      writeRendererDiagnostic("renderer-mount-timeout", {
+        fallbackVisible: state?.fallbackVisible ?? null,
+        rootHasChildren: state?.rootHasChildren ?? null,
+        rootVisible: state?.rootVisible ?? null,
+        readyState: state?.readyState ?? "unavailable",
+        gpuProcessCrashed: gpuProcessCrashedDuringStartup,
+        rendererProcessGone: rendererProcessGoneDuringStartup,
+        hardwareAccelerationDisabled: DISABLE_HARDWARE_ACCELERATION,
+      });
+      if (!gpuProcessCrashedDuringStartup) {
+        rendererStartupSettled = true;
+        showStartupFallbackMessage(window, "界面启动失败", `请将本机数据目录中的 desktop-renderer.log 提供给支持人员。`);
+        dialog.showErrorBox("鲸鱼 AI 界面启动失败", `未检测到图形进程异常，已停止自动重启以避免影响性能。\n诊断日志：${RENDERER_DIAGNOSTICS_PATH}`);
+        return;
+      }
+      await retryRendererWithSoftwareGraphics(window, "startup window did not mount visible React content");
+    }, 12000);
+    window.once("closed", () => clearTimeout(timer));
+  });
+
   window.webContents.once("did-finish-load", async () => {
     if (!SMOKE_MODE) return;
 
     try {
+      const expectActivation = process.env.ELECTRON_SMOKE_EXPECT_ACTIVATION === "1";
       const state = await window.webContents.executeJavaScript(`(async () => {
         const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
         const deadline = Date.now() + 20000;
+        const expectActivation = ${JSON.stringify(expectActivation)};
         let loginSubmitted = false;
-
-        if (!window.desktopApp?.apiBaseUrl?.startsWith("http://127.0.0.1:")) throw new Error("Missing desktop API bridge");
+        let storageConfirmed = false;
+        let latestApiBaseUrl = "";
 
         while (Date.now() < deadline) {
           const heading = document.querySelector("h1")?.textContent?.trim() || "";
+          const authRequest = performance.getEntriesByType("resource")
+            .find((entry) => entry.name.includes("/api/auth/session") || entry.name.includes("/api/auth/login"));
+          const apiBaseUrl = window.desktopApp?.apiBaseUrl || (authRequest ? new URL(authRequest.name).origin : "");
+          latestApiBaseUrl = apiBaseUrl;
+          const localApiReady = apiBaseUrl.startsWith("http://127.0.0.1:");
+          if (heading === "配置数据位置" && !storageConfirmed) {
+            const continueButton = document.querySelector(".storage-continue");
+            if (!continueButton) throw new Error("Desktop data-location confirmation button missing");
+            storageConfirmed = true;
+            continueButton.click();
+            await delay(100);
+            continue;
+          }
+          if (expectActivation && heading === "激活鲸鱼 AI") {
+            return {
+              title: document.title,
+              activationReady: true,
+              heading,
+              activationCodeFieldVisible: Boolean(document.querySelector("#software-license-code")),
+              optionalProviderSetupAvailable: Boolean(document.querySelector(".license-provider-setup")),
+              rendererProtocol: location.protocol,
+              apiBaseUrl,
+              authenticatedVia: "workspace-password"
+            };
+          }
+          if (heading === "工作台登录" && !localApiReady) {
+            return {
+              smokeError: "Missing desktop API bridge",
+              heading,
+              apiBaseUrl,
+              rendererProtocol: location.protocol,
+              apiRequests: performance.getEntriesByType("resource").map((entry) => entry.name).filter((name) => name.includes("/api/"))
+            };
+          }
           if (heading === "工作台登录" && !loginSubmitted) {
             const input = document.querySelector('input[type="password"]');
             if (!input) throw new Error("Workspace password field missing");
@@ -1501,10 +1759,20 @@ function createMainWindow() {
             loginSubmitted = true;
             input.closest("form").requestSubmit();
           }
-          if (document.querySelector(".app-shell")) break;
+          if (!expectActivation && document.querySelector(".app-shell")) break;
           await delay(100);
         }
-        if (!document.querySelector(".app-shell")) throw new Error("Workspace login failed: " + (document.querySelector(".auth-message")?.textContent || "timeout"));
+        if (expectActivation) {
+          const currentHeading = document.querySelector("h1")?.textContent?.trim() || "timeout";
+          const authMessage = document.querySelector(".auth-message")?.textContent?.trim() || "";
+          const screenText = (document.body?.innerText || "").slice(0, 600);
+          const apiRequests = performance.getEntriesByType("resource")
+            .map((entry) => entry.name)
+            .filter((name) => name.includes("/api/"))
+            .map((name) => new URL(name).pathname);
+          return { smokeError: "Activation gate did not load", heading: currentHeading, message: authMessage, screenText, apiRequests, rendererProtocol: location.protocol, apiBaseUrl: latestApiBaseUrl };
+        }
+        if (!document.querySelector(".app-shell")) return { smokeError: "Workspace login failed", heading: document.querySelector("h1")?.textContent?.trim() || "timeout", message: document.querySelector(".auth-message")?.textContent || "", rendererProtocol: location.protocol, apiBaseUrl: latestApiBaseUrl };
         while (Date.now() < deadline) {
           const images = [...document.images];
           const loadedImages = images.filter((image) => image.complete && image.naturalWidth > 0).length;
@@ -1513,7 +1781,7 @@ function createMainWindow() {
               title: document.title,
               workspaceReady: true,
               rendererProtocol: location.protocol,
-              apiBaseUrl: window.desktopApp.apiBaseUrl,
+              apiBaseUrl: latestApiBaseUrl,
               imageCount: images.length,
               loadedImages,
               authenticatedVia: "workspace-password"
@@ -1531,7 +1799,19 @@ function createMainWindow() {
         };
       })()`);
 
-      if (state.timedOut || !state.workspaceReady || state.rendererProtocol !== "file:" || state.loadedImages !== state.imageCount) {
+      const validateActivation = process.env.ELECTRON_SMOKE_EXPECT_ACTIVATION === "1";
+      const validActivation = state.activationReady
+        && state.heading === "激活鲸鱼 AI"
+        && state.activationCodeFieldVisible
+        && state.optionalProviderSetupAvailable
+        && state.rendererProtocol === "file:"
+        && /^http:\/\/127\.0\.0\.1:\d+$/.test(state.apiBaseUrl)
+        && state.authenticatedVia === "workspace-password";
+      const validWorkspace = !state.timedOut
+        && state.workspaceReady
+        && state.rendererProtocol === "file:"
+        && state.loadedImages === state.imageCount;
+      if (validateActivation ? !validActivation : !validWorkspace) {
         throw new Error(`Unexpected renderer state: ${JSON.stringify(state)}`);
       }
 
@@ -1551,9 +1831,17 @@ function createMainWindow() {
   });
 
   if (DEV_URL) {
-    window.loadURL(DEV_URL);
+    window.loadURL(DEV_URL).catch(error => {
+      writeRendererDiagnostic("renderer-navigation-rejected", { message: safeRendererMessage(error?.message) });
+    });
   } else {
-    window.loadFile(path.join(__dirname, "..", "dist", "client", "index.html"));
+    window.loadFile(path.join(__dirname, "..", "dist", "client", "index.html")).catch(error => {
+      writeRendererDiagnostic("renderer-file-load-rejected", { message: safeRendererMessage(error?.message) });
+      if (!SMOKE_MODE) {
+        window.show();
+        showStartupFallbackMessage(window, "界面文件加载失败", `诊断日志：${RENDERER_DIAGNOSTICS_PATH}`);
+      }
+    });
   }
 
   return window;
@@ -1564,6 +1852,7 @@ ipcMain.handle("app:getInfo", () => ({
   version: app.getVersion(),
   platform: process.platform,
 }));
+ipcMain.handle("desktop:get-api-state", () => ({ apiBaseUrl: localApiUrl, error: localApiError }));
 
 ipcMain.handle("storage:getInfo", () => ({
   dataDirectory: app.getPath("userData"),
@@ -1601,15 +1890,22 @@ if (!ownsDesktopInstance) app.quit();
 else Promise.resolve(app.whenReady()).then(async () => {
   Menu.setApplicationMenu(null);
   registerCollectorMediaProtocol();
+  // Create the renderer first so the user sees the startup screen immediately.
+  // The preload/API client still waits for the health-checked random loopback
+  // URL before making any request, so this does not reintroduce the old
+  // connection race.
   createMainWindow();
-  void startLocalApi().catch((error) => {
+  try {
+    await startLocalApi();
+  } catch (error) {
+    localApiError = error.message || "内置服务启动失败";
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("desktop:api-error", { message: error.message, logPath: apiRuntime?.logPath || "" });
     } else {
       dialog.showErrorBox("鲸鱼 AI 启动失败", error.stack || error.message);
       app.quit();
     }
-  });
+  }
 
   app.on("activate", () => {
     if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();

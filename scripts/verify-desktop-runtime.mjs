@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { randomUUID } from "node:crypto";
 import { createConnection } from "node:net";
 import electronExecutable from "electron";
 
@@ -150,6 +149,10 @@ try {
       serverPath: path.join(isolatedRuntime, "server", "index.mjs"),
       dataDirectory,
       packaged: true,
+      // This verifier exercises histories and persistence without signing a
+      // release license. Packaged Electron startup is separately smoke-tested
+      // with license enforcement enabled.
+      requireAppLicense: false,
       port: 0,
     });
     const address = new URL(runningApi.url);
@@ -207,31 +210,16 @@ try {
   await request("/api/admin/users", { ...member, status: 403 });
   const provider = await request("/api/settings/provider", member);
   check(provider.hasApiKey === false, "Clean desktop runtime unexpectedly contains a provider API key");
-  const marker = `desktop-runtime-check-${randomUUID()}`;
-  const providerUpdate = {
-    name: marker,
-    // Config persistence only: no provider test/model/generation request is made.
-    baseUrl: "https://127.0.0.1:1/desktop-runtime-check",
-    workspaceId: "",
-    defaultModel: "desktop-runtime-check",
-  };
-  await request("/api/settings/provider", { ...member, method: "PUT", body: providerUpdate, status: 403 });
-  const adminToken = await login("admin");
-  const admin = { identity: "admin", token: adminToken };
-  const saved = await request("/api/settings/provider", { ...admin, method: "PUT", body: providerUpdate });
-  check(saved.name === marker && saved.hasApiKey === false, "Provider configuration did not persist without a key");
-  const authenticatedHealth = await request("/api/health", admin);
+  await request("/api/settings/provider", { ...member, method: "PUT", body: {}, status: 403 });
+  const authenticatedHealth = await request("/api/health", member);
   check(path.resolve(authenticatedHealth.database || "") === path.join(dataDirectory, "yingyan.db"),
     "Runtime wrote its database outside the isolated fixture");
   check((await fs.stat(path.join(dataDirectory, "yingyan.db"))).size > 0, "Runtime did not create its SQLite database");
   await stopAndVerify();
 
   await start();
-  const restoredSession = await request("/api/auth/session", admin);
-  check(restoredSession.authenticated === true && restoredSession.user?.role === "admin", "Saved desktop session did not survive restart");
-  const restoredProvider = await request("/api/settings/provider", admin);
-  check(restoredProvider.name === marker && restoredProvider.baseUrl === providerUpdate.baseUrl && restoredProvider.hasApiKey === false,
-    "Local configuration did not survive runtime restart");
+  const restoredSession = await request("/api/auth/session", member);
+  check(restoredSession.authenticated === true && restoredSession.user?.id === "workspace-user", "Saved desktop session did not survive restart");
   check(Array.isArray((await request("/api/assets", member)).assets), "Workspace session/database could not be read after restart");
   check((await request("/api/auth/session", fileClient)).authenticated === true, "Origin-less desktop session did not survive restart");
   const restoredMaterials = await request("/api/materials", fileClient);

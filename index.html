@@ -7,7 +7,28 @@
     <title>鲸鱼 AI</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="desktop-startup-fallback" role="status" aria-live="polite" style="box-sizing:border-box;min-height:100vh;padding:32px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#f4f6f8;color:#253246;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;text-align:center">
+        <div aria-hidden="true" style="width:48px;height:48px;display:grid;place-items:center;border-radius:15px;background:#eaf1ff;color:#315fce;font-size:23px;font-weight:750">鲸</div>
+        <strong style="font-size:17px;font-weight:650">鲸鱼 AI 正在启动</strong>
+        <span id="desktop-startup-message" style="color:#748094;font-size:13px">正在载入工作台和本地服务，请稍候…</span>
+        <span id="desktop-startup-detail" style="max-width:520px;color:#8993a3;font-size:12px"></span>
+      </div>
+    </div>
+    <script>
+      window.addEventListener("error", (event) => {
+        const target = event.target;
+        if (target instanceof HTMLScriptElement || target instanceof HTMLLinkElement) {
+          console.error("Renderer resource failed to load", target.src || target.href || "unknown resource");
+          return;
+        }
+        console.error("Renderer uncaught error", event.message || "unknown error", event.filename || "", event.lineno || 0);
+      }, true);
+      window.addEventListener("unhandledrejection", (event) => {
+        const reason = event.reason;
+        console.error("Renderer unhandled rejection", reason instanceof Error ? reason.stack || reason.message : String(reason));
+      });
+    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

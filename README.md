@@ -1,6 +1,6 @@
 # 鲸鱼 AI · 电商视频工作台
 
-面向企业内部员工的 AI 电商内容生产工具。项目包含 React/Vite 界面、Electron 桌面壳、本地 Node API、SQLite 数据库和阿里云百炼 OpenAI 兼容接口连接。
+面向企业内部员工的 AI 电商内容生产工具。项目包含 React/Vite 界面、本地 Node API、SQLite 数据库和阿里云百炼 OpenAI 兼容接口连接。Windows 当前稳定交付采用启动本地服务并打开系统浏览器的安装 EXE；同时保留可独立验收的 Electron 窗口发行线，待 Windows 真机验收完成后再决定是否提升为默认交付。
 
 ## 当前能力
 
@@ -11,14 +11,15 @@
 - 视频参数与任务：地域、模型、分辨率、比例、2–30 秒或智能时长、音频、随机种子、提示词改写、水印、兼容扩展字段，以及异步创建、15 秒轮询、真实视频预览和 SQLite 任务历史。
 - API 请求查验：文字、图像和视频工具均可查看脱敏后的 Request JSON、原始 Response、usage、耗时和 request ID。
 - 爆款视频复刻：保留既有静态交互原型，后续继续扩展真实服务。
-- Electron 桌面端：同一套页面可在独立 Windows 软件窗口中运行。
+- Windows 桌面安装版：安装 EXE 携带 Node、后端依赖和采集浏览器，启动本机回环服务并打开系统浏览器；数据与安装目录分离，支持单实例复用和开始菜单停止服务。详见 [`docs/windows-desktop-package.md`](docs/windows-desktop-package.md)。
+- Electron 实验发行版：自包含窗口、Node/SQLite、本地 API 和采集浏览器，使用随机回环端口与独立用户数据目录。便携版构建命令为 `npm run desktop:build:electron:win`；推荐的 Windows NSIS 安装版构建命令为 `npm run desktop:build:electron:win:installer`。安装版只在安装时展开完整资源，后续启动直接运行已安装文件；升级与回滚约定见 [`docs/desktop-upgrade-plan.md`](docs/desktop-upgrade-plan.md)。
 
 > 文字、图像和视频工具已接入真实百炼接口并复用同一 API Key；文字走 OpenAI 兼容端点，Qwen-Image 与 Wan 3.0 按官方要求走 Workspace 原生端点。只有员工主动点击调用按钮时才会创建模型任务。API Key 不会回传到前端，保存时使用本机随机密钥和 AES-256-GCM 加密。
 
 ## 本地配置与数据
 
 - 开发数据保存在项目的 `.data/` 目录，已加入 `.gitignore`。
-- Electron 正式应用的数据保存在系统应用数据目录。
+- Windows 安装版的数据保存在 `%APPDATA%\\whaleops\\`（也支持明确配置的自定义目录）。
 - SQLite 保存服务商元数据、文本对话与模型运行记录，以及图像和视频调用的请求 JSON、参数、响应、任务状态、结果 URL、耗时和请求 ID；各类调用记录均支持显式确认后删除。API Key 以加密字段保存，解密密钥单独存放且权限为仅当前用户可读写。
 
 从百炼导出的纵向 CSV 导入服务商配置：
@@ -42,7 +43,7 @@ npm run dev
 
 页面地址：`http://127.0.0.1:5174/`
 
-开发阶段只运行页面服务即可，修改代码后浏览器会自动刷新；等页面与功能确认完成后再统一打包 Electron，避免反复生成 EXE。
+开发阶段只运行页面服务即可，修改代码后浏览器会自动刷新；确认功能后使用 `npm run windows:installer` 生成 Windows 浏览器服务安装 EXE；需要验收 Electron 便携版时使用 `npm run desktop:build:electron:win`，需要验收 Electron 安装版时使用 `npm run desktop:build:electron:win:installer`。两条发行线都必须在源码目录外验证激活、登录、持久化和退出清理。
 
 ## Windows 10 局域网预览
 
@@ -82,7 +83,7 @@ SQLite 数据库、加密密钥、设置、审计记录、生成素材和平台�
 
 如果还在 Docker 前面配置了另一层 HTTPS 反向代理，并且外部域名或端口与本机入口不同，请在 `.env` 中设置完整来源，例如 `YINGYAN_ALLOWED_ORIGINS=https://ai.example.internal`；多个来源用英文逗号分隔，不支持通配符。直接使用 `http://localhost:5174/` 或局域网 `http://<Windows IPv4>:5174/` 时无需填写。
 
-积分规则由 API 在启动时统一加载。默认新身份获得 100 积分（1 积分 = 1 元）；可在 `.env` 中用 `YINGYAN_INITIAL_CREDITS` 调整初始额度，用 `YINGYAN_CREDIT_PRICING_VERSION` 标记规则版本，用 `YINGYAN_CREDIT_PRICING_SOURCE` 标记规则来源，并通过 `YINGYAN_CREDIT_PRICING_JSON` 按调用类型或具体模型覆盖价格。修改计价环境变量后需要重启 API 容器，历史扣费会保留原规则版本和来源。
+积分规则由 API 在启动时统一加载。当前新工作台默认获得 50 积分，计价约定为 1 元 = 10 积分；可在 `.env` 中用 `YINGYAN_INITIAL_CREDITS` 调整初始额度，用 `YINGYAN_CREDIT_PRICING_VERSION` 标记规则版本，用 `YINGYAN_CREDIT_PRICING_SOURCE` 标记规则来源，并通过 `YINGYAN_CREDIT_PRICING_JSON` 按调用类型或具体模型覆盖价格。修改计价环境变量后需要重启 API 容器，历史扣费会保留原规则版本和来源。
 
 > 不要执行 `docker compose down -v`，也不要手动删除 `.data`。本项目只适合放在可信任的局域网，不要直接映射到公网。
 
@@ -98,7 +99,7 @@ pnpm dev:lan
 # 仅启动本地 API
 npm run api
 
-# 启动 Electron 开发窗口
+# （兼容诊断）启动旧 Electron 开发窗口
 npm run desktop:dev
 
 # 生成网页构建产物
@@ -107,7 +108,7 @@ npm run build
 # 运行站点适配测试
 npm run test:sites
 
-# 最终确认后打包 Windows 便携版
+# 构建并验证 Windows 浏览器服务安装版
 npm run desktop:build
 ```
 
@@ -117,7 +118,7 @@ npm run desktop:build
 src/          React 页面与样式
 public/       页面图片素材
 server/       本地 API、SQLite、Key 加密与百炼调用
-electron/     Electron 主进程与预加载脚本
+electron/     兼容诊断用的旧 Electron 主进程与预加载脚本
 scripts/      开发、构建和检查脚本
 tests/        页面服务测试
 references/   选定的设计方向参考
@@ -128,5 +129,6 @@ qa/           设计与运行检查证据
 
 - React 19
 - Vite 6
-- Electron 44
+- Windows 安装版：包内 Node 22、SQLite 与 Chromium；不需要用户另装技术栈
+- Electron 44（仅开发/兼容诊断脚本）
 - Lucide 图标

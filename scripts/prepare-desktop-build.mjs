@@ -5,12 +5,23 @@ import { fileURLToPath } from "node:url";
 // Desktop packaging uses this generated application directory, never the
 // development package.json. Only the API's runtime dependency closure is copied.
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const stageRoot = path.join(projectRoot, "release", "desktop-stage");
 const modulesRoot = path.join(projectRoot, "node_modules");
 const browserSource = path.join(projectRoot, "release", "desktop-browser", "chrome-win64");
-const skipBrowser = process.argv.includes("--skip-browser");
-const unknownArguments = process.argv.slice(2).filter(argument => argument !== "--skip-browser");
-if (unknownArguments.length) throw new Error(`Unknown arguments: ${unknownArguments.join(" ")}`);
+const argumentsList = process.argv.slice(2);
+let skipBrowser = false;
+let stageName = "desktop-stage";
+let target = "win32-x64";
+for (let index = 0; index < argumentsList.length; index += 1) {
+  const argument = argumentsList[index];
+  if (argument === "--skip-browser") skipBrowser = true;
+  else if (argument === "--stage-name" && argumentsList[index + 1]) stageName = argumentsList[++index];
+  else if (argument === "--target" && argumentsList[index + 1]) target = argumentsList[++index];
+  else throw new Error(`Unknown or incomplete argument: ${argument}`);
+}
+if (!/^desktop-stage(?:-[a-z0-9-]+)?$/.test(stageName)) throw new Error("Stage name must be desktop-stage or a desktop-stage-* name");
+if (!/^(?:win32-x64|darwin-arm64)$/.test(target)) throw new Error("Supported desktop targets are win32-x64 and darwin-arm64");
+if (target === "darwin-arm64" && !skipBrowser) throw new Error("macOS staging must not include the Windows collection browser");
+const stageRoot = path.join(projectRoot, "release", stageName);
 
 async function exists(file) {
   try { await fs.access(file); return true; } catch { return false; }
@@ -106,7 +117,7 @@ const runtimePackages = await collectRuntimeDependencies();
 await fs.mkdir(path.join(projectRoot, "release"), { recursive: true });
 await requireDirectory(path.join(projectRoot, "release"));
 if (await exists(stageRoot)) await requireDirectory(stageRoot);
-if (stageRoot !== path.join(projectRoot, "release", "desktop-stage")) throw new Error("Unsafe desktop staging path");
+if (stageRoot !== path.join(projectRoot, "release", stageName)) throw new Error("Unsafe desktop staging path");
 await fs.rm(stageRoot, { recursive: true, force: true });
 const appRoot = path.join(stageRoot, "app");
 const runtimeRoot = path.join(stageRoot, "runtime");
@@ -149,7 +160,7 @@ if (!skipBrowser) {
 const manifest = {
   name: applicationPackage.name,
   version: applicationPackage.version,
-  target: "win32-x64",
+  target,
   bundledBrowser: !skipBrowser,
   packages: [...runtimePackages.values()].sort((left, right) => left.path.localeCompare(right.path, "en")),
 };

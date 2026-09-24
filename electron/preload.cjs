@@ -27,14 +27,40 @@ const apiArgument = process.argv.find((argument) => argument.startsWith("--yingy
 let apiBaseUrl = apiArgument
   ? apiArgument.slice("--yingyan-api-url=".length)
   : process.env.YINGYAN_API_URL || "";
+let apiStartupError = "";
 let apiReadyResolve;
 const apiReady = new Promise((resolve) => { apiReadyResolve = resolve; });
 if (apiBaseUrl) apiReadyResolve(apiBaseUrl);
 
+function acceptApiState(state = {}) {
+  if (typeof state.apiBaseUrl === "string" && state.apiBaseUrl) {
+    apiBaseUrl = state.apiBaseUrl;
+    apiStartupError = "";
+    apiReadyResolve(apiBaseUrl);
+    return;
+  }
+  if (typeof state.error === "string" && state.error) {
+    apiStartupError = state.error;
+    apiReadyResolve("");
+  }
+}
+
+// The desktop window is shown before its local API has finished starting.
+// Ask the main process for the current state as well as listening for its
+// event, so a fast API startup cannot be lost before this preload subscribes.
+ipcRenderer.on("desktop:api-ready", (_event, payload) => acceptApiState(payload));
+ipcRenderer.on("desktop:api-error", (_event, payload) => acceptApiState({ error: payload?.message }));
+if (!apiBaseUrl) {
+  ipcRenderer.invoke("desktop:get-api-state").then(acceptApiState).catch(() => {});
+}
+
 contextBridge.exposeInMainWorld("desktopApp", {
   platform: process.platform,
   get apiBaseUrl() { return apiBaseUrl; },
-  waitForApi: () => apiReady,
+  waitForApi: () => apiReady.then((url) => {
+    if (url) return url;
+    throw new Error(apiStartupError || "桌面本地服务启动失败");
+  }),
   getInfo: () => ipcRenderer.invoke("app:getInfo"),
   storage: Object.freeze({
     getInfo: () => ipcRenderer.invoke("storage:getInfo"),
@@ -58,9 +84,4 @@ contextBridge.exposeInMainWorld("desktopApp", {
       ipcRenderer.invoke("collector:saveMedia", collectorSaveRequest(request))
     ),
   }),
-});
-
-ipcRenderer.on("desktop:api-ready", (_event, payload) => {
-  apiBaseUrl = typeof payload?.apiBaseUrl === "string" ? payload.apiBaseUrl : "";
-  if (apiBaseUrl) apiReadyResolve(apiBaseUrl);
 });

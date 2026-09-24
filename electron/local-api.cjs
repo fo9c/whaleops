@@ -3,7 +3,7 @@ const path = require("node:path");
 const http = require("node:http");
 const { spawn } = require("node:child_process");
 
-function runtimeEnvironment({ packaged, dataDirectory, browserExecutable, port = 0 }) {
+function runtimeEnvironment({ packaged, dataDirectory, browserExecutable, port = 0, requireAppLicense = true }) {
   const env = { ...process.env };
   // An installed app must not inherit another checkout's paths, seed keys or
   // Node hooks. OS proxy settings and certificate configuration stay intact.
@@ -12,6 +12,9 @@ function runtimeEnvironment({ packaged, dataDirectory, browserExecutable, port =
       if (/^(YINGYAN_|ELECTRON_)/.test(key) || ["NODE_PATH", "NODE_OPTIONS"].includes(key)) delete env[key];
     }
     env.NODE_ENV = "production";
+    // The packaged desktop build must always present the software activation
+    // gate on a clean data directory; never inherit a development override.
+    env.YINGYAN_REQUIRE_APP_LICENSE = requireAppLicense ? "1" : "0";
   }
   return {
     ...env,
@@ -41,7 +44,7 @@ function healthCheck(url) {
   });
 }
 
-async function launchLocalApi({ executable, serverPath, dataDirectory, browserExecutable, packaged = false, port = 0, timeoutMs = 30000 }) {
+async function launchLocalApi({ executable, serverPath, dataDirectory, browserExecutable, packaged = false, port = 0, timeoutMs = 30000, requireAppLicense = true }) {
   if (!fs.existsSync(serverPath)) throw new Error("程序中的本地服务文件缺失，请重新下载完整程序");
   if (browserExecutable && !fs.existsSync(browserExecutable)) throw new Error("程序中的采集浏览器缺失，请重新下载完整程序");
   fs.mkdirSync(dataDirectory, { recursive: true });
@@ -54,7 +57,7 @@ async function launchLocalApi({ executable, serverPath, dataDirectory, browserEx
   log.write(`\n[${new Date().toISOString()}] Starting bundled API\n`);
   const child = spawn(executable, [serverPath], {
     cwd: dataDirectory,
-    env: runtimeEnvironment({ packaged, dataDirectory, browserExecutable, port }),
+    env: runtimeEnvironment({ packaged, dataDirectory, browserExecutable, port, requireAppLicense }),
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
