@@ -1,4 +1,4 @@
-# 鲸鱼 AI · 电商视频工作台
+# 鲸鱼 AI 视频网站 · Whaleops
 
 面向企业内部员工的 AI 电商内容生产工具。项目包含 React/Vite 界面、本地 Node API、SQLite 数据库和阿里云百炼 OpenAI 兼容接口连接。Windows 当前稳定交付采用启动本地服务并打开系统浏览器的安装 EXE；同时保留可独立验收的 Electron 窗口发行线，待 Windows 真机验收完成后再决定是否提升为默认交付。
 
@@ -36,7 +36,7 @@ npm run provider:import -- "/absolute/path/to/api-key.csv"
 
 ```bash
 git clone <仓库地址>
-cd yingyan-ai-video-studio
+cd "克隆后的项目目录"
 npm install
 npm run dev
 ```
@@ -63,7 +63,7 @@ http://<Windows IPv4>:5174/
 
 ## Windows 10 Docker 部署（推荐）
 
-这个方式不需要在 Windows 上单独安装 Node.js、Nginx 或 Chromium。Docker Compose 会自动构建两个镜像：网页容器和 API 容器；无需在 Docker Desktop 界面里手动创建镜像。
+这个方式不需要在 Windows 上单独安装 Node.js、Nginx 或 Chromium。Docker Compose 当前构建一个 `whaleops:latest` 镜像，在同一容器内提供网页和 API 服务；无需在 Docker Desktop 界面里手动创建镜像。
 
 ### 第一次部署
 
@@ -71,7 +71,7 @@ http://<Windows IPv4>:5174/
 2. 安装 Git，或先从 GitHub 下载并解压项目。
 3. 双击 `deploy\windows\01-first-deploy-and-start.cmd`。它会检查 Docker、创建数据目录、构建镜像、启动服务并打开页面。首次构建需下载 Node、Nginx 和 Chromium 镜像层，会比以后慢。
 
-本机打开 `http://localhost:5174/`。同一 Wi-Fi 的其他电脑打开 `http://<Windows 主机 IPv4>:5174/`。可在 Windows 终端运行 `ipconfig`，在 Wi-Fi 网卡下查看 IPv4。如果 Windows 防火墙询问，只允许“专用网络”。
+本机打开 `http://localhost:8234/`。同一 Wi-Fi 的其他电脑打开 `http://<Windows 主机 IPv4>:8234/`。可在 Windows 终端运行 `ipconfig`，在 Wi-Fi 网卡下查看 IPv4。如果 Windows 防火墙询问，只允许“专用网络”。
 
 ### 以后双击哪个文件
 
@@ -81,7 +81,7 @@ http://<Windows IPv4>:5174/
 
 SQLite 数据库、加密密钥、设置、审计记录、生成素材和平台登录会话默认保存在项目的 `.data` 目录，不在 Docker 镜像中。重建或更新镜像不会删除它们。备份位于 `backups\data-日期时间`。要改网页端口或数据位置，先复制 `.env.docker.example` 为 `.env` 后修改；Windows 自定义数据路径请使用正斜杠，例如 `D:/JingyuAIData`。
 
-如果还在 Docker 前面配置了另一层 HTTPS 反向代理，并且外部域名或端口与本机入口不同，请在 `.env` 中设置完整来源，例如 `YINGYAN_ALLOWED_ORIGINS=https://ai.example.internal`；多个来源用英文逗号分隔，不支持通配符。直接使用 `http://localhost:5174/` 或局域网 `http://<Windows IPv4>:5174/` 时无需填写。
+如果还在 Docker 前面配置了另一层 HTTPS 反向代理，并且外部域名或端口与本机入口不同，请在 `.env` 中设置完整来源，例如 `YINGYAN_ALLOWED_ORIGINS=https://ai.example.internal`；多个来源用英文逗号分隔，不支持通配符。直接使用 `http://localhost:8234/` 或局域网 `http://<Windows IPv4>:8234/` 时无需填写。
 
 积分规则由 API 在启动时统一加载。当前新工作台默认获得 50 积分，计价约定为 1 元 = 10 积分；可在 `.env` 中用 `YINGYAN_INITIAL_CREDITS` 调整初始额度，用 `YINGYAN_CREDIT_PRICING_VERSION` 标记规则版本，用 `YINGYAN_CREDIT_PRICING_SOURCE` 标记规则来源，并通过 `YINGYAN_CREDIT_PRICING_JSON` 按调用类型或具体模型覆盖价格。修改计价环境变量后需要重启 API 容器，历史扣费会保留原规则版本和来源。
 
@@ -132,3 +132,9 @@ qa/           设计与运行检查证据
 - Windows 安装版：包内 Node 22、SQLite 与 Chromium；不需要用户另装技术栈
 - Electron 44（仅开发/兼容诊断脚本）
 - Lucide 图标
+
+## Docker 命名与历史版本
+
+项目统一称为“鲸鱼 AI 视频网站”，应用名为 Whaleops。Compose 项目名为 `whaleops`，当前构建镜像为 `whaleops:latest`。旧分离架构镜像统一命名为 `whaleops-web:<版本>` 和 `whaleops-api:<版本>`；9月7日整合镜像保留为 `whaleops:legacy-20260907`。镜像标签的调整不会重写旧镜像内部文件。
+
+保留 `YINGYAN_*` 环境变量、原数据库文件名、Cookie、存储键和应用 ID 作为兼容标识，以继续读取已有数据与会话。Docker 镜像命名与数据目录独立，勿因项目改名删除 `.data`。旧停止容器保留为历史实例；下一次启动使用新的 Compose 项目。

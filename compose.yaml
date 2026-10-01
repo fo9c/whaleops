@@ -1,10 +1,10 @@
-name: yingyan-ai
+name: whaleops
 
 services:
   app:
     build:
       context: .
-    image: whale-ai:latest
+    image: whaleops:latest
     init: true
     restart: unless-stopped
     environment:
