@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight,
+  ArrowLeft, Check, CheckCircle2, ChevronDown, ChevronRight,
   CircleAlert, Clock3, FileText, Image as ImageIcon, LoaderCircle,
-  Mic2, Monitor, Play, RefreshCw, Settings2, SlidersHorizontal, Sparkles, UploadCloud,
-  Trash2, UserRound, Video, Volume2, WandSparkles, X, Zap,
+  History, Mic2, Monitor, RefreshCw, Settings2, SlidersHorizontal, Sparkles, UploadCloud,
+  SquarePen, Trash2, UserRound, Video, X, Zap,
 } from "lucide-react";
 import { AspectRatioGlyph } from "./AspectRatioGlyph.jsx";
 import { apiRequest, apiUrl, createClientId, fetchAuthenticatedMedia, getProvider } from "./api.js";
-import { CreditCost, CreditCostGroup } from "./credit-preview.jsx";
+import { CreditCostGroup } from "./credit-preview.jsx";
 import "./digital-human.css";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
+import { GlassVideo } from "./GlassVideo.jsx";
+import { RecordFilterSelect } from "./RecordSource.jsx";
+import { VideoAudioSetting } from "./VideoAudioSetting.jsx";
 import { TASK_MODELS } from "../shared/task-model-routing.mjs";
 import { digitalHumanPrice } from "../shared/digital-human-pricing.mjs";
 import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
@@ -28,9 +31,9 @@ const WORKSPACE_STORAGE_KEY = "whale-ai.digital-human-workspace.v2";
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const DURATION_ADJUST_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 const STAGES = [
-  ["内容整理", "识别人物与演绎规则"],
-  ["动作分镜", "生成并审核四格分镜"],
-  ["视频生成", "按确认结果生成视频"],
+  ["确认规则", "演绎规则"],
+  ["审核分镜", "动作分镜"],
+  ["生成视频", "口播视频"],
 ];
 const STATUS_META = {
   analyzing: ["内容整理中", "running"],
@@ -72,10 +75,6 @@ const SAMPLE_SCRIPT = "做 GEO 优化，千万别只看报价。真正重要的�
 
 function ratioOption(ratio) { return RATIO_OPTIONS.find((item) => item.id === ratio) || RATIO_OPTIONS[0]; }
 function resolutionOption(resolution) { return RESOLUTION_OPTIONS.find((item) => item.id === resolution) || RESOLUTION_OPTIONS[0]; }
-function ratioCss(ratio) {
-  const [width, height] = String(ratio || "9:16").split(":").map(Number);
-  return `${width || 9} / ${height || 16}`;
-}
 function nearestOption(value, options, fallback) {
   const text = String(value || "").trim();
   return options.includes(text) ? text : options.find((option) => text.includes(option) || option.includes(text)) || fallback;
@@ -288,34 +287,40 @@ function todayLabel() {
 function StatusBadge({ status }) {
   const [label, tone] = STATUS_META[status] || ["处理中", "running"];
   const running = ["analyzing", "storyboarding", "video-generating"].includes(status);
-  return <span className={`dh-status-badge is-${tone}`}>{running ? <LoaderCircle className="rotating"/> : status === "failed" ? <CircleAlert/> : <CheckCircle2/>}{label}</span>;
+  return <span className={`dh-status-badge is-${tone}`}>{running ? <LoaderCircle className="rotating" aria-hidden="true"/> : status === "failed" ? <CircleAlert aria-hidden="true"/> : <CheckCircle2 aria-hidden="true"/>}{label}</span>;
 }
-function StageRail({ activeStage, status }) {
-  return <ol className="dh-stage-rail" aria-label="数字人口播生产流程">{STAGES.map(([title, description], index) => {
-    const done = index < activeStage || status === "completed";
-    const active = index === activeStage && status !== "completed";
-    return <li className={`${done ? "is-done" : ""} ${active ? "is-active" : ""}`} key={title}><span>{done ? <Check/> : index + 1}</span><div><b>{title}</b><small>{description}</small></div></li>;
-  })}</ol>;
+export function getDigitalHumanStepState(record, index) {
+  return { done: record.status === "completed" || index < record.stage, available: index <= record.stage };
+}
+function StageRail({ record, selectedStage, onSelect }) {
+  return <nav className="dh-step-navigation" aria-label="数字人口播制作步骤">{STAGES.map(([title], index) => {
+    const { done, available } = getDigitalHumanStepState(record, index);
+    return <button type="button" className={`${done ? "is-done" : ""} ${selectedStage === index ? "is-selected" : ""}`} key={title} disabled={!available} aria-pressed={selectedStage === index} aria-label={`${title}${done ? "，已完成" : !available ? "，尚未开始" : ""}`} onClick={() => onSelect(index)}><span aria-hidden="true">{done ? <Check aria-hidden="true"/> : index + 1}</span><b>{title}</b></button>;
+  })}</nav>;
+}
+function HistoryActions({ count, inspiration = false, showInspiration, showHistory, record, busy, onDelete }) {
+  return <div className="replacement-result-actions dh-history-actions">
+    {showInspiration && <button type="button" aria-pressed={inspiration} onClick={showInspiration}><Sparkles aria-hidden="true"/>灵感</button>}
+    <button type="button" className="shot-history-toggle" aria-pressed={!inspiration} onClick={showHistory}><History aria-hidden="true"/>历史生成记录<small>{count >= 100 ? "99+" : count}</small></button>
+    {record && <button type="button" className="shot-delete-record" disabled={busy || record.sample} onClick={onDelete}><Trash2 aria-hidden="true"/>删除记录</button>}
+  </div>;
 }
 function RecordPoster({ record }) {
   const source = record.videoUrl || record.storyboardUrl || record.avatarUrl;
   const running = ["analyzing", "storyboarding", "video-generating"].includes(record.status);
-  return <div className={`dh-record-poster ${running ? "is-loading" : ""}`}>{record.videoUrl ? <video src={record.videoUrl} muted preload="metadata"/> : source ? <img src={source} alt=""/> : <img src="./assets/whale-ai-logo.png" alt=""/>}{running && <span><LoaderCircle className="rotating"/></span>}</div>;
+  return <div className={`dh-record-poster ${running ? "is-loading" : ""}`} aria-hidden="true">{record.videoUrl ? <GlassVideo src={record.videoUrl} muted preload="metadata" disablePictureInPicture/> : source ? <img src={source} alt="" width={84} height={84} loading="lazy"/> : <img src="./assets/whale-ai-logo.png" alt="" width={84} height={84} loading="lazy"/>}{running && <span><LoaderCircle className="rotating" aria-hidden="true"/></span>}</div>;
 }
-function RecordsList({ records, openRecord }) {
-  const [inspiration, setInspiration] = useState(true);
-  const [filter, setFilter] = useState("all");
+function RecordsList({ records, openRecord, inspiration, setInspiration, filter, setFilter }) {
   const filtered = records.filter((record) => filter === "all" || (filter === "review" ? ["rules-review", "storyboard-review"].includes(record.status) : ["analyzing", "storyboarding", "video-generating"].includes(record.status)));
   return <section className="dh-records-panel">
-    <header className="dh-records-head video-workspace-result-header"><VideoWorkspaceHeading icon={inspiration ? Sparkles : Video} title={inspiration ? "灵感" : "口播生产记录"} description={inspiration ? "从人物与文案到自然口播" : `${records.length} 条记录`}/><div className="dh-filter-tabs"><button type="button" className={inspiration ? "active" : ""} aria-pressed={inspiration} onClick={() => setInspiration(true)}><Sparkles/>灵感</button><button type="button" className={!inspiration ? "active" : ""} aria-pressed={!inspiration} onClick={() => setInspiration(false)}>历史生成记录 {records.length >= 100 ? "99+" : records.length}</button></div></header>
-    {inspiration ? <div className="dh-inspiration-flow"><div className="dh-flow-intro"><span>创作流程</span><h3>一张人物图，一段口播稿</h3><p>先确认演绎方向，再审核动作分镜，最后生成口播视频。</p></div><ol>{[
-      [UserRound, "人物与口播稿", "上传清晰人物图，填写希望表达的内容。", "准备素材"],
-      [SlidersHorizontal, "确认演绎规则", "整理人物身份、语气与动作风格，由你确认表达方向。", "人工确认"],
-      [ImageIcon, "审核动作分镜", "查看生成的动作节点，检查人物一致性与动作衔接。", "人工审核"],
-      [Video, "生成口播视频", "使用确认后的分镜与文案生成视频，完成后在历史中回看。", "查看成片"],
-    ].map(([Icon, title, description, badge], index) => <li key={title}><div className="dh-flow-icon"><Icon/></div><div><small>0{index + 1} · {badge}</small><h4>{title}</h4><p>{description}</p></div></li>)}</ol><p className="dh-flow-note">流程说明 · 此处不自动创建任务或消耗积分</p></div> : <>
+    <header className="dh-records-head video-workspace-result-header"><VideoWorkspaceHeading icon={inspiration ? Sparkles : History} title={inspiration ? "灵感" : "历史生成记录"} description={inspiration ? "人物图 + 口播稿，三步完成" : "回看口播创作与生成结果"}/><HistoryActions count={records.length} inspiration={inspiration} showInspiration={() => setInspiration(true)} showHistory={() => setInspiration(false)}/></header>
+    {inspiration ? <div className="dh-inspiration-flow"><div className="dh-flow-intro"><h3>先定演绎，再看分镜</h3><p>上传人物图与口播稿，即可开始。</p></div><ol>{[
+      [SlidersHorizontal, "确认规则", "确认人物身份、动作频率与演绎风格。"],
+      [ImageIcon, "审核分镜", "检查人物、构图与四个动作节点。"],
+      [Video, "生成视频", "确认分镜后生成，结果保存在历史记录。"],
+    ].map(([Icon, title, description], index) => <li key={title}><span className="dh-flow-number" aria-hidden="true">{index + 1}</span><div className="dh-flow-icon"><Icon aria-hidden="true"/></div><div><h4>{title}</h4><p>{description}</p></div></li>)}</ol></div> : <>
     <div className="dh-filter-tabs dh-history-filter"><button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>全部</button><button type="button" aria-pressed={filter === "review"} onClick={() => setFilter("review")}>待审核</button><button type="button" aria-pressed={filter === "working"} onClick={() => setFilter("working")}>处理中</button></div>
-    <div className="dh-records-scroll">{filtered.length ? filtered.map((record) => <button type="button" className="dh-record-row" key={record.id} onClick={() => openRecord(record.id)}><RecordPoster record={record}/><span className="dh-record-copy"><span><b>{record.title}</b><StatusBadge status={record.status}/></span><small>{record.script}</small><em><Clock3/>{record.ownerDisplayName ? `${record.ownerDisplayName} · ` : ""}{record.createdAt}<i/>{record.settings.ratio}<i/>{resolutionOption(record.settings.resolution).label}<i/>{record.settings.storyboardDuration}s</em></span><span className="dh-record-progress" aria-label={`流程进度 ${record.stage + 1} / ${STAGES.length}`}>{STAGES.map((stage, index) => <i className={index <= record.stage ? "active" : ""} key={stage[0]}/>)}</span><ChevronRight className="dh-record-arrow"/></button>) : <div className="dh-records-empty"><img src="./assets/whale-ai-logo.png" alt=""/><b>当前筛选下没有记录</b><small>新任务会按创建时间依次出现在这里</small></div>}</div>
+    <div className="dh-records-scroll">{filtered.length ? filtered.map((record) => <button type="button" className="dh-record-row" key={record.id} onClick={() => openRecord(record.id)}><RecordPoster record={record}/><span className="dh-record-copy"><span><b>{record.title}</b><StatusBadge status={record.status}/></span><small>{record.settings.ratio} · {record.settings.resolution} · {record.settings.smartDuration ? "智能时长" : `${record.settings.storyboardDuration}s`}</small><em>{record.sample ? "示例流程" : record.createdAt}{record.ownerDisplayName && ` · ${record.ownerDisplayName}`}</em></span><ChevronRight className="dh-record-arrow"/></button>) : <div className="dh-records-empty"><History aria-hidden="true"/><b>暂无记录</b></div>}</div>
     </>}
   </section>;
 }
@@ -328,7 +333,7 @@ function AvatarInput({ avatar, setAvatar, notify }) {
     if (!file.type.startsWith("image/") || file.size > MAX_IMAGE_BYTES) return notify("请上传 10MB 以内的 PNG、JPG 或 WebP 人物图");
     try { setAvatar({ name: file.name, type: file.type, size: file.size, dataUrl: await readImage(file) }); } catch (error) { notify(error.message); }
   };
-  return <div className="dh-avatar-field dh-input-card"><InputCardHeading icon={UserRound} title="主体人物"/>{avatar ? <div className="dh-avatar-preview"><img src={avatar.dataUrl} alt="已上传主体人物"/><div><b>{avatar.name}</b><small>{fileSizeLabel(avatar.size)} · 已就绪</small><button type="button" onClick={() => input.current?.click()}><RefreshCw/>更换图片</button></div><button type="button" className="dh-avatar-remove" aria-label="移除人物图" onClick={() => setAvatar(null)}><X/></button></div> : <button type="button" className={`dh-avatar-dropzone ${dragging ? "is-dragging" : ""}`} onClick={() => input.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}><UploadCloud/><b>拖入人物图或点击选择</b><small>建议正面、五官清晰、光线均匀</small></button>}<input ref={input} className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => chooseFile(event.target.files?.[0])}/></div>;
+  return <div className="dh-avatar-field dh-input-card"><InputCardHeading icon={UserRound} title="主体人物"/>{avatar ? <div className="dh-avatar-preview"><img src={avatar.dataUrl} alt="已上传主体人物" width={120} height={164}/><div><b title={avatar.name}>{avatar.name}</b><small>{fileSizeLabel(avatar.size)}</small><button type="button" onClick={() => input.current?.click()}><RefreshCw aria-hidden="true"/>重新上传</button></div><button type="button" className="dh-avatar-remove" aria-label="移除人物图" onClick={() => setAvatar(null)}><X aria-hidden="true"/></button></div> : <button type="button" className={`dh-avatar-dropzone ${dragging ? "is-dragging" : ""}`} onClick={() => input.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files?.[0]); }}><UploadCloud aria-hidden="true"/><b>上传人物图</b><small>PNG、JPG、WebP · 最大 10MB</small></button>}<input ref={input} className="sr-only" aria-label="选择主体人物图片" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { chooseFile(event.target.files?.[0]); event.target.value = ""; }}/></div>;
 }
 function CreatePanel({ avatar, setAvatar, script, setScript, settings, setSettings, busy, submit, notify }) {
   const [openMenu, setOpenMenu] = useState(null);
@@ -345,45 +350,81 @@ function CreatePanel({ avatar, setAvatar, script, setScript, settings, setSettin
     <AvatarInput avatar={avatar} setAvatar={setAvatar} notify={notify}/>
     <div className="dh-script-field dh-input-card"><InputCardHeading icon={SquarePen} title="口播稿"/><PromptEditor label="口播稿" value={script} maxLength={4000} minHeight={154} onChange={(event) => setScript(event.target.value)} placeholder="粘贴需要人物口播的完整文案…"/></div>
     <section className="dh-input-card dh-output-settings video-output-card video-popover-card"><InputCardHeading icon={Settings2} title="生成参数"/><div className="image-compact-presets video-output-presets">
-      <div className="image-popover-field"><button type="button" className="image-popover-trigger ratio-popover-trigger" aria-label="视频比例" aria-haspopup="menu" aria-expanded={openMenu === "ratio"} onClick={() => setOpenMenu((current) => current === "ratio" ? null : "ratio")}><AspectRatioGlyph ratio={selectedRatio.id}/><span><b>{selectedRatio.label}</b><small>{selectedRatio.id}</small></span><ChevronDown/></button>{openMenu === "ratio" && <div className="image-preset-menu ratio-preset-menu" role="menu" aria-label="选择视频画面比例">{RATIO_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={settings.ratio === item.id} className={settings.ratio === item.id ? "active" : ""} key={item.id} onClick={() => { setSettings((current) => ({ ...current, ratio: item.id })); setOpenMenu(null); }}><AspectRatioGlyph ratio={item.id}/><span><b>{item.id}</b><small>{item.label}</small></span>{settings.ratio === item.id && <Check/>}</button>)}</div>}</div>
-      <div className="image-popover-field"><button type="button" className="image-popover-trigger" aria-label="视频画质" aria-haspopup="menu" aria-expanded={openMenu === "resolution"} onClick={() => setOpenMenu((current) => current === "resolution" ? null : "resolution")}><span className="video-quality-glyph" aria-hidden="true"><Monitor/></span><span><b>{selectedResolution.label}</b><small>{selectedResolution.id.toLowerCase()}</small></span><ChevronDown/></button>{openMenu === "resolution" && <div className="image-preset-menu image-quality-menu" role="menu" aria-label="选择视频画质">{RESOLUTION_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={settings.resolution === item.id} className={settings.resolution === item.id ? "active" : ""} key={item.id} onClick={() => { setSettings((current) => ({ ...current, resolution: item.id })); setOpenMenu(null); }}><span><b>{item.label}</b><small>{item.hint}</small></span>{settings.resolution === item.id && <Check/>}</button>)}</div>}</div>
-    </div><div className={`video-duration-control video-duration-compact ${settings.smartDuration ? "smart" : "fixed"}${durationAdjusting && !settings.smartDuration ? " adjusting" : ""}`}><header><span><b>视频时长</b><span className="video-duration-readout">{settings.smartDuration ? "自动" : settings.storyboardDuration + " 秒"}</span></span><div className="video-duration-mode-switch" role="group" aria-label="视频时长方式"><button type="button" className={settings.smartDuration ? "active" : ""} aria-pressed={Boolean(settings.smartDuration)} onClick={() => { setDurationAdjusting(false); setSettings(current => ({ ...current, smartDuration: true })); }}><Sparkles/>智能</button><button type="button" className={!settings.smartDuration ? "active" : ""} aria-pressed={!settings.smartDuration} onClick={() => setSettings(current => ({ ...current, smartDuration: false }))}><Clock3/>固定</button></div></header><div className="video-duration-axis">{!settings.smartDuration && <output className="video-duration-value" style={{ left: `calc(${durationProgress}% + ${17 - durationProgress * .34}px)` }} aria-hidden="true">{settings.storyboardDuration} 秒</output>}<input disabled={settings.smartDuration} type="range" min="0" max="30" step="1" value={settings.storyboardDuration} style={{ "--video-duration-progress": `${durationProgress}%` }} aria-label="固定视频时长，当前最长 30 秒" aria-valuemin={2} aria-valuemax={30} aria-valuetext={`${settings.smartDuration ? "智能时长，由视频模型自动决定（2–30 秒）" : settings.storyboardDuration + " 秒"}`} onInput={(event) => updateDuration(event.target.value)} onChange={(event) => updateDuration(event.target.value)} onPointerDown={(event) => { if (event.button !== 0 || settings.smartDuration) return; event.currentTarget.setPointerCapture(event.pointerId); setDurationAdjusting(true); }} onPointerUp={() => setDurationAdjusting(false)} onPointerCancel={() => setDurationAdjusting(false)} onLostPointerCapture={() => setDurationAdjusting(false)} onKeyDown={(event) => { if (DURATION_ADJUST_KEYS.has(event.key)) setDurationAdjusting(true); }} onKeyUp={(event) => { if (DURATION_ADJUST_KEYS.has(event.key)) setDurationAdjusting(false); }} onBlur={() => setDurationAdjusting(false)}/><div className="video-duration-markers" aria-hidden="true">{durationMarkers.map((marker) => <i key={marker} style={{ left: `${(marker / 30) * 100}%` }}><em/><small>{marker}s</small></i>)}</div></div></div><VideoAudioSetting checked={settings.audio} onChange={(audio) => setSettings((current) => ({ ...current, audio }))}/></section>
+      <div className="image-popover-field"><button type="button" className="image-popover-trigger ratio-popover-trigger" aria-label="视频比例" aria-haspopup="menu" aria-expanded={openMenu === "ratio"} onClick={() => setOpenMenu((current) => current === "ratio" ? null : "ratio")}><AspectRatioGlyph ratio={selectedRatio.id}/><span><b>{selectedRatio.label}</b><small>{selectedRatio.id}</small></span><ChevronDown aria-hidden="true"/></button>{openMenu === "ratio" && <div className="image-preset-menu ratio-preset-menu" role="menu" aria-label="选择视频画面比例">{RATIO_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={settings.ratio === item.id} className={settings.ratio === item.id ? "active" : ""} key={item.id} onClick={() => { setSettings((current) => ({ ...current, ratio: item.id })); setOpenMenu(null); }}><AspectRatioGlyph ratio={item.id}/><span><b>{item.id}</b><small>{item.label}</small></span>{settings.ratio === item.id && <Check aria-hidden="true"/>}</button>)}</div>}</div>
+      <div className="image-popover-field"><button type="button" className="image-popover-trigger" aria-label="视频画质" aria-haspopup="menu" aria-expanded={openMenu === "resolution"} onClick={() => setOpenMenu((current) => current === "resolution" ? null : "resolution")}><span className="video-quality-glyph" aria-hidden="true"><Monitor/></span><span><b>{selectedResolution.label}</b><small>{selectedResolution.id.toLowerCase()}</small></span><ChevronDown aria-hidden="true"/></button>{openMenu === "resolution" && <div className="image-preset-menu image-quality-menu" role="menu" aria-label="选择视频画质">{RESOLUTION_OPTIONS.map((item) => <button type="button" role="menuitemradio" aria-checked={settings.resolution === item.id} className={settings.resolution === item.id ? "active" : ""} key={item.id} onClick={() => { setSettings((current) => ({ ...current, resolution: item.id })); setOpenMenu(null); }}><span><b>{item.label}</b><small>{item.hint}</small></span>{settings.resolution === item.id && <Check aria-hidden="true"/>}</button>)}</div>}</div>
+    </div><div className={`video-duration-control video-duration-compact ${settings.smartDuration ? "smart" : "fixed"}${durationAdjusting && !settings.smartDuration ? " adjusting" : ""}`}><header><span><b>视频时长</b><span className="video-duration-readout">{settings.smartDuration ? "自动" : settings.storyboardDuration + " 秒"}</span></span><div className="video-duration-mode-switch" role="group" aria-label="视频时长方式"><button type="button" className={settings.smartDuration ? "active" : ""} aria-pressed={Boolean(settings.smartDuration)} onClick={() => { setDurationAdjusting(false); setSettings(current => ({ ...current, smartDuration: true })); }}><Sparkles aria-hidden="true"/>智能</button><button type="button" className={!settings.smartDuration ? "active" : ""} aria-pressed={!settings.smartDuration} onClick={() => setSettings(current => ({ ...current, smartDuration: false }))}><Clock3 aria-hidden="true"/>固定</button></div></header><div className="video-duration-axis">{!settings.smartDuration && <output className="video-duration-value" style={{ left: `calc(${durationProgress}% + ${17 - durationProgress * .34}px)` }} aria-hidden="true">{settings.storyboardDuration} 秒</output>}<input disabled={settings.smartDuration} type="range" min="0" max="30" step="1" value={settings.storyboardDuration} style={{ "--video-duration-progress": `${durationProgress}%` }} aria-label="固定视频时长，当前最长 30 秒" aria-valuemin={2} aria-valuemax={30} aria-valuetext={`${settings.smartDuration ? "智能时长，由视频模型自动决定（2–30 秒）" : settings.storyboardDuration + " 秒"}`} onInput={(event) => updateDuration(event.target.value)} onChange={(event) => updateDuration(event.target.value)} onPointerDown={(event) => { if (event.button !== 0 || settings.smartDuration) return; event.currentTarget.setPointerCapture(event.pointerId); setDurationAdjusting(true); }} onPointerUp={() => setDurationAdjusting(false)} onPointerCancel={() => setDurationAdjusting(false)} onLostPointerCapture={() => setDurationAdjusting(false)} onKeyDown={(event) => { if (DURATION_ADJUST_KEYS.has(event.key)) setDurationAdjusting(true); }} onKeyUp={(event) => { if (DURATION_ADJUST_KEYS.has(event.key)) setDurationAdjusting(false); }} onBlur={() => setDurationAdjusting(false)}/><div className="video-duration-markers" aria-hidden="true">{durationMarkers.map((marker) => <i key={marker} style={{ left: `${(marker / 30) * 100}%` }}><em/><small>{marker}s</small></i>)}</div></div></div><VideoAudioSetting checked={settings.audio} onChange={(audio) => setSettings((current) => ({ ...current, audio }))}/></section>
   </div><footer className="dh-create-footer video-generation-submit">
-    <button type="button" className="video-generation-primary" disabled={!avatar || !script.trim() || busy} onClick={submit}>{busy ? <LoaderCircle className="rotating"/> : <Zap/>}<span>{busy ? "正在整理人物与演绎规则" : "开始生成"}</span></button>
+    <button type="button" className="video-generation-primary" disabled={!avatar || !script.trim() || busy} onClick={submit}>{busy ? <LoaderCircle className="rotating" aria-hidden="true"/> : <Zap aria-hidden="true"/>}<span>{busy ? "正在整理人物与演绎规则" : "开始生成"}</span></button>
     <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{avatar && script.trim() && !busy && <><span aria-hidden="true">·</span><DigitalHumanEstimate settings={settings}/></>}</p>
   </footer></section>;
 }
 function RuleSelect({ label, value, options, onChange, disabled }) {
-  return <label className="dh-rule-select"><span>{label}</span><select value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled}>{options.map((option) => <option value={option} key={option}>{option}</option>)}</select></label>;
+  return <div className="dh-rule-select"><span>{label}</span>{disabled ? <b>{value}</b> : <RecordFilterSelect value={value} onChange={onChange} options={options.map(option => ({ value: option, label: option }))} ariaLabel={label} icon={SlidersHorizontal}/>}</div>;
 }
 
-function DetailPage({ record, back, editInputs, updateRules, confirmRules, confirmStoryboard, retry, returnToRules, refreshVideo, deleteRecord, busy }) {
-  const [promptOpen, setPromptOpen] = useState(false);
+function PromptDisclosure({ title, value }) {
+  const [open, setOpen] = useState(false);
+  const contentId = `dh-prompt-${title === "分镜提示词" ? "storyboard" : "video"}`;
+  return <section className={`dh-prompt-disclosure ${open ? "is-open" : ""}`}><button type="button" aria-expanded={open} aria-controls={contentId} onClick={() => setOpen(current => !current)}><FileText aria-hidden="true"/><span>{title}</span><ChevronDown aria-hidden="true"/></button><div id={contentId} className="dh-disclosure-content" inert={!open ? true : undefined}><div><p className="prompt-content-surface">{value}</p></div></div></section>;
+}
+function StageMessage({ title, error }) {
+  return <div className={`dh-stage-message ${error ? "is-error" : ""}`} role={error ? "alert" : "status"}>{error ? <CircleAlert aria-hidden="true"/> : <LoaderCircle className="rotating" aria-hidden="true"/>}<b>{title}{!error && "…"}</b>{error && <p>{error}</p>}</div>;
+}
+function StageEstimate({ record }) {
+  const settings = record.settings;
+  const videoStage = record.status === "storyboard-review" || record.errorStage === "video";
+  return <CreditCostGroup items={videoStage ? [{ action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }, { action: "model.video.generate", details: { model: "wan3.0-video", duration: settings.smartDuration ? -1 : settings.storyboardDuration, smartDuration: Boolean(settings.smartDuration), resolution: settings.resolution } }] : [{ action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }, { action: "model.image.generate", details: { model: "qwen-image-3.0", n: 1, size: ratioOption(settings.ratio).size } }]}/>;
+}
+function DetailPage({ record, count, back, editInputs, updateRules, confirmRules, confirmStoryboard, retry, returnToRules, refreshVideo, deleteRecord, busy }) {
+  const [selectedStage, setSelectedStage] = useState(record.stage);
+  const previousStage = useRef({ id: record.id, stage: record.stage });
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const editableRules = record.status === "rules-review";
-  const hasStoryboard = Boolean(record.storyboardUrl) || ["storyboarding", "storyboard-review", "video-generating", "completed"].includes(record.status) || (record.status === "failed" && record.errorStage === "storyboard");
-  const hasVideoStage = ["video-generating", "completed"].includes(record.status) || (record.status === "failed" && record.errorStage === "video");
-  const settings = record.settings || DEFAULT_SETTINGS;
-  return <section className="dh-detail-page"><header className="dh-detail-head"><button type="button" onClick={back}><ArrowLeft/>返回生产记录</button><div><span>{record.sample ? "示例流程" : "数字人口播任务"}</span><h2>{record.title}</h2><small>{record.createdAt} · {settings.ratio} · {resolutionOption(settings.resolution).label} · {settings.smartDuration ? "智能时长" : settings.storyboardDuration + "s 分镜"}</small></div><StatusBadge status={record.status}/></header><div className="dh-detail-body"><aside><StageRail activeStage={record.stage} status={record.status}/></aside><div className="dh-review-scroll">
-    <section className="dh-review-card dh-source-review"><header><div><UserRound/><span><b>输入内容</b><small>用户上传的人物 A 与原始口播稿 T</small></span></div><em>01 · 内容整理</em></header><div className="dh-source-grid"><img src={record.avatarUrl || "./assets/whale-ai-logo.png"} alt="主体人物 A"/><div className="dh-source-copy"><span>主体人物 A</span><p>{record.script}</p><div><i>{settings.ratio}</i><i>{resolutionOption(settings.resolution).label}</i><i>{settings.smartDuration ? "智能时长" : settings.storyboardDuration + "s 分镜"}</i><i>{settings.audio ? "生成声音" : "无声视频"}</i></div></div></div></section>
-    <section className={`dh-review-card dh-rule-review ${record.status === "analyzing" ? "is-pending" : ""}`}><header><div><FileText/><span><b>整理后的演绎规则</b><small>文本模型结合人物图与口播目的生成，可在确认前调整</small></span></div>{record.storyboardPrompt && <button type="button" onClick={() => setPromptOpen((value) => !value)}>{promptOpen ? "收起模板" : "查看分镜模板"}</button>}</header>{record.status === "analyzing" ? <div className="dh-inline-loading"><LoaderCircle className="rotating"/><div><b>正在识别人物与口播意图</b><small>分析人物特征、演绎身份、内容类型、表达目的和自然动作范围</small></div></div> : <><div className="dh-analysis-summary"><span><small>人物特征</small><b>{record.rules.personFeatures}</b></span><span><small>内容判断</small><b>{record.rules.contentType}</b></span><span><small>表达目的</small><b>{record.rules.purpose}</b></span></div><div className="dh-rule-fields"><RuleSelect label="演绎身份" value={record.rules.speakerRole} options={ROLE_OPTIONS} disabled={!editableRules} onChange={(value) => updateRules(record.id, { speakerRole: value })}/><RuleSelect label="动作频率" value={record.rules.motionFrequency} options={FREQUENCY_OPTIONS} disabled={!editableRules} onChange={(value) => updateRules(record.id, { motionFrequency: value })}/><RuleSelect label="演绎风格" value={record.rules.performanceStyle} options={STYLE_OPTIONS} disabled={!editableRules} onChange={(value) => updateRules(record.id, { performanceStyle: value })}/></div><div className="dh-rule-chips"><span>{record.rules.tone}</span><span>{record.rules.gazePolicy}</span>{record.rules.actionNotes.map((item) => <span key={item}>{item}</span>)}</div>{promptOpen && <p className="dh-full-prompt prompt-content-surface">{record.storyboardPrompt || buildDigitalHumanStoryboardPrompt(record.script, record.rules, record.settings)}</p>}</>}</section>
-    <section className={`dh-review-card dh-storyboard-review ${!hasStoryboard ? "is-locked" : ""}`}><header><div><ImageIcon/><span><b>动作分镜审核</b><small>系统图片 B · 四个动作节点保持与所选画面比例一致</small></span></div><em>02 · 动作分镜</em></header>{!hasStoryboard ? <div className="dh-locked-stage"><span>2</span><div><b>确认演绎规则后生成</b><small>系统会把确认后的身份、频率和风格套入对应比例的四格模板。</small></div></div> : record.status === "storyboarding" ? <div className="dh-storyboard-loading"><LoaderCircle className="rotating"/><b>正在生成动作分镜 B</b><small>已锁定演绎规则，正在保持人物身份并生成四个动作节点</small></div> : record.status === "failed" && record.errorStage === "storyboard" ? <div className="dh-storyboard-loading is-error"><CircleAlert/><b>分镜生成未完成</b><small>{record.error || "请重新创建分镜"}</small><button type="button" onClick={() => retry(record, "storyboard")}>重新生成</button></div> : <div className="dh-storyboard-layout"><div className="dh-storyboard-media" style={{ aspectRatio: ratioCss(settings.ratio) }}><img src={record.storyboardUrl} alt="四宫格动作分镜 B"/><span>系统图片 B · 2×2 · 每格 {settings.ratio}</span></div><ol>{record.scenes.map(([title, description, time], index) => <li key={`${title}-${index}`}><span>{index + 1}</span><div><b>{title}<em>{time}</em></b><small>{description}</small></div></li>)}</ol></div>}</section>
-    <section className={`dh-review-card dh-video-stage ${!hasVideoStage ? "is-locked" : ""}`}><header><div><Video/><span><b>视频生成</b><small>确认分镜后创建真实异步视频任务并持续查询结果</small></span></div><em>03 · 视频生成</em></header>{!hasVideoStage ? <div className="dh-locked-stage"><span>3</span><div><b>确认动作分镜后开始</b><small>人物 A、分镜 B、口播稿和生成参数将组成不可变的视频生成清单。</small></div></div> : record.status === "video-generating" ? <div className="dh-video-generating"><span><LoaderCircle className="rotating"/></span><div><b>视频正在生成</b><small>{record.videoTaskId ? `任务 ${record.videoTaskId}` : "异步任务已经提交"} · 完成后会在当前记录中自动出现</small><button type="button" onClick={() => refreshVideo(record)}><RefreshCw/>查询最新状态</button></div></div> : record.status === "failed" && record.errorStage === "video" ? <div className="dh-storyboard-loading is-error"><CircleAlert/><b>视频生成未完成</b><small>{record.error || "请重新创建视频任务"}</small><button type="button" onClick={() => retry(record, "video")}>重新生成视频</button></div> : record.videoUrl ? <div className="dh-final-video"><video src={record.videoUrl} controls autoPlay muted playsInline/><div><CheckCircle2/><span><b>视频已完成</b><small>{settings.ratio} · {settings.resolution} · {settings.smartDuration ? "智能时长" : settings.storyboardDuration + "s"} · {settings.audio ? "生成声音" : "无声视频"}</small></span></div></div> : null}</section>
-  </div></div><footer className="dh-detail-actions">
-    {!record.sample && <div className="dh-delete-record"><button type="button" className="danger" disabled={busy} onClick={() => setConfirmingDelete(true)}><Trash2/>删除本条记录</button></div>}
-    <RecordDeleteDialog open={confirmingDelete} type="digital_human_record" recordId={record.id} title={record.title} onClose={() => setConfirmingDelete(false)} onConfirm={options => deleteRecord(record, options)}/>
-    <div className="dh-detail-primary-actions">
-    <>
-    {record.status === "rules-review" && <><button type="button" className="secondary" onClick={() => editInputs(record)}>修改输入内容</button><button type="button" className="primary" disabled={busy} onClick={() => confirmRules(record)}><ImageIcon/><span className="submit-credit-label"><b>确认规则，生成分镜</b><CreditCostGroup items={[{ action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }, { action: "model.image.generate", details: { model: "qwen-image-3.0", n: 1, size: ratioOption(settings.ratio).size } }]}/></span></button></>}
-    {record.status === "storyboarding" && <button type="button" className="primary" disabled><LoaderCircle className="rotating"/>分镜生成中</button>}
-    {record.status === "storyboard-review" && <><button type="button" className="secondary" onClick={() => returnToRules(record)}>修改演绎规则</button><button type="button" className="primary" disabled={busy} onClick={() => confirmStoryboard(record)}><Mic2/><span className="submit-credit-label"><b>确认分镜，生成视频</b><CreditCostGroup items={[{ action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }, { action: "model.video.generate", details: { model: "wan3.0-video", duration: settings.smartDuration ? -1 : settings.storyboardDuration, smartDuration: Boolean(settings.smartDuration), resolution: settings.resolution } }]}/></span></button></>}
-    {record.status === "video-generating" && <><button type="button" className="secondary" onClick={back}>返回记录列表</button><button type="button" className="primary" disabled={busy} onClick={() => refreshVideo(record)}><RefreshCw/>查询视频状态</button></>}
-    {record.status === "completed" && <><button type="button" className="secondary" onClick={back}>返回记录列表</button><a className="primary" href={record.videoUrl} target="_blank" rel="noreferrer"><Play/>打开生成视频</a></>}
-    {record.status === "failed" && <><button type="button" className="secondary" onClick={back}>返回记录列表</button><button type="button" className="primary" disabled={busy} onClick={() => retry(record, record.errorStage || "storyboard")}><RefreshCw/><span className="submit-credit-label"><b>重新尝试</b>{record.errorStage === "video" ? <CreditCostGroup items={[{ action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }, { action: "model.video.generate", details: { model: "wan3.0-video", duration: settings.smartDuration ? -1 : settings.storyboardDuration, smartDuration: Boolean(settings.smartDuration), resolution: settings.resolution } }]}/> : <CreditCostGroup items={[{ action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }, { action: "model.image.generate", details: { model: "qwen-image-3.0", n: 1, size: ratioOption(settings.ratio).size } }]}/>}</span></button></>}
-    {record.status === "analyzing" && <button type="button" className="primary" disabled><LoaderCircle className="rotating"/>内容整理中</button>}
-    </>
+  const [mediaError, setMediaError] = useState(false);
+  const videoRef = useRef(null);
+  useEffect(() => {
+    const previous = previousStage.current;
+    setSelectedStage(current => previous.id !== record.id || current === previous.stage ? record.stage : current);
+    previousStage.current = { id: record.id, stage: record.stage };
+  }, [record.id, record.stage]);
+  useEffect(() => { setMediaError(false); }, [record.id, record.videoUrl]);
+  const settings = record.settings;
+  const editableRules = record.status === "rules-review" && !busy;
+  const lookingBack = selectedStage < record.stage && record.status !== "completed";
+  const showEstimate = !lookingBack && !busy && (["rules-review", "storyboard-review"].includes(record.status) || record.status === "failed" && record.errorStage !== "analysis");
+  let action = () => {}, label = "正在整理内容", ActionIcon = LoaderCircle, actionDisabled = true;
+  if (record.status === "completed") { action = () => editInputs(record); label = "重新创作"; ActionIcon = RefreshCw; actionDisabled = busy; }
+  else if (lookingBack) { action = () => setSelectedStage(record.stage); label = "返回当前步骤"; ActionIcon = ArrowLeft; actionDisabled = false; }
+  else if (record.status === "rules-review") { action = () => confirmRules(record); label = "确认规则，生成分镜"; ActionIcon = Zap; actionDisabled = busy; }
+  else if (record.status === "storyboard-review") { action = () => confirmStoryboard(record); label = "确认分镜，生成视频"; ActionIcon = Zap; actionDisabled = busy; }
+  else if (record.status === "storyboarding") label = "正在生成分镜";
+  else if (record.status === "video-generating") { action = () => refreshVideo(record); label = "查询视频状态"; ActionIcon = RefreshCw; actionDisabled = busy; }
+  else if (record.status === "failed") { action = () => retry(record, record.errorStage || "storyboard"); label = record.errorStage === "analysis" ? "修改输入，重新创作" : "重新尝试"; ActionIcon = RefreshCw; actionDisabled = busy; }
+  return <>
+    <div className="dh-create-column">
+      <VideoWorkspaceHeading as="header" className="dh-intro-card" intro icon={Mic2} title="数字人口播" description="确认规则 → 审核分镜 → 生成视频"/>
+      <section className="dh-create-panel dh-detail-input">
+        <div className="dh-create-scroll">
+          <section className="dh-input-card"><InputCardHeading icon={UserRound} title="主体人物"/><div className="dh-avatar-preview dh-avatar-archived"><img src={record.avatarUrl || "./assets/whale-ai-logo.png"} alt="本条记录的主体人物" width={120} height={164}/><div><b title={record.avatarName}>{record.avatarName || "人物图片"}</b><small>{fileSizeLabel(record.avatarSize)}</small>{record.status === "rules-review" && <button type="button" disabled={busy} onClick={() => editInputs(record)}><SquarePen aria-hidden="true"/>修改输入</button>}</div></div></section>
+          <section className="dh-input-card"><InputCardHeading icon={SquarePen} title="口播稿"/><p className="dh-saved-script" id="dh-oral-script" tabIndex={0}>{record.script}</p></section>
+          {selectedStage === 0 && record.status !== "analyzing" && !(record.status === "failed" && record.errorStage === "analysis") ? <section className="dh-input-card"><InputCardHeading icon={SlidersHorizontal} title="演绎设置"/><div className="dh-rule-fields"><RuleSelect label="演绎身份" value={record.rules.speakerRole} options={ROLE_OPTIONS} disabled={!editableRules} onChange={(value) => updateRules(record.id, { speakerRole: value })}/><RuleSelect label="动作频率" value={record.rules.motionFrequency} options={FREQUENCY_OPTIONS} disabled={!editableRules} onChange={(value) => updateRules(record.id, { motionFrequency: value })}/><RuleSelect label="演绎风格" value={record.rules.performanceStyle} options={STYLE_OPTIONS} disabled={!editableRules} onChange={(value) => updateRules(record.id, { performanceStyle: value })}/></div></section> : <section className="dh-input-card"><InputCardHeading icon={Settings2} title="生成参数"/><dl className="dh-saved-settings"><div><dt>画面比例</dt><dd>{settings.ratio}</dd></div><div><dt>画质</dt><dd>{settings.resolution}</dd></div><div><dt>视频时长</dt><dd>{settings.smartDuration ? "智能" : `${settings.storyboardDuration}s`}</dd></div><div><dt>生成声音</dt><dd>{settings.audio ? "开启" : "关闭"}</dd></div></dl>{record.status === "storyboard-review" && <button type="button" className="dh-text-action" disabled={busy} onClick={() => returnToRules(record)}><ArrowLeft/>修改演绎规则</button>}</section>}
+        </div>
+        <StageRail record={record} selectedStage={selectedStage} onSelect={setSelectedStage}/>
+        <footer className="dh-create-footer video-generation-submit"><button type="button" className="video-generation-primary" disabled={actionDisabled} onClick={action}><ActionIcon aria-hidden="true" className={ActionIcon === LoaderCircle ? "rotating" : undefined}/><span>{label}</span></button><p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{showEstimate && <><span aria-hidden="true">·</span><StageEstimate record={record}/></>}</p></footer>
+      </section>
     </div>
-  </footer></section>;
+    <section className="dh-records-panel dh-detail-result">
+      <header className="dh-records-head video-workspace-result-header"><VideoWorkspaceHeading icon={selectedStage === 0 ? SlidersHorizontal : selectedStage === 1 ? ImageIcon : Video} title={STAGES[selectedStage][1]} description={record.sample ? "示例流程" : record.createdAt}/><HistoryActions count={count} showHistory={back} record={record} busy={busy} onDelete={() => setConfirmingDelete(true)}/></header>
+      <div className="dh-review-scroll">
+        <div className="dh-record-summary"><h3 title={record.title}>{record.title}</h3><StatusBadge status={record.status}/></div>
+        <div className="dh-stage-content" key={selectedStage}>
+          {selectedStage === 0 && (record.status === "analyzing" ? <StageMessage title="正在整理人物与演绎规则"/> : record.status === "failed" && record.errorStage === "analysis" ? <StageMessage title="内容整理未完成" error={record.error || "请修改输入后重试"}/> : <><section className="dh-review-card"><InputCardHeading icon={UserRound} title="人物与内容"/><dl className="dh-rule-summary"><div><dt>人物特征</dt><dd>{record.rules.personFeatures}</dd></div><div><dt>内容类型</dt><dd>{record.rules.contentType}</dd></div><div><dt>表达目的</dt><dd>{record.rules.purpose}</dd></div></dl></section><section className="dh-review-card"><InputCardHeading icon={Mic2} title="演绎方向"/><dl className="dh-rule-summary"><div><dt>语气</dt><dd>{record.rules.tone}</dd></div><div><dt>视线</dt><dd>{record.rules.gazePolicy}</dd></div><div><dt>动作</dt><dd>{record.rules.actionNotes.join("、")}</dd></div><div><dt>避免</dt><dd>{record.rules.avoid.join("、")}</dd></div></dl></section></>)}
+          {selectedStage === 1 && (record.status === "storyboarding" ? <StageMessage title="正在生成动作分镜"/> : record.status === "failed" && record.errorStage === "storyboard" ? <StageMessage title="分镜生成未完成" error={record.error || "请重新尝试"}/> : <><section className="dh-review-card"><InputCardHeading icon={ImageIcon} title="动作分镜"/><div className="dh-storyboard-layout"><div className="dh-storyboard-media">{record.storyboardUrl ? <img src={record.storyboardUrl} alt="四格动作分镜" width={400} height={400}/> : <span className="dh-empty-media">此记录未保存分镜图</span>}</div><ol>{(Array.isArray(record.scenes) ? record.scenes : []).map(([title, description], index) => <li key={`${title}-${index}`}><span>{index + 1}</span><div><b>{title}</b><p>{description}</p></div></li>)}</ol></div></section>{record.storyboardPrompt && <PromptDisclosure title="分镜提示词" value={record.storyboardPrompt}/>}</>)}
+          {selectedStage === 2 && (record.status === "video-generating" ? <StageMessage title="视频正在生成"/> : record.status === "failed" && record.errorStage === "video" ? <StageMessage title="视频生成未完成" error={record.error || "请重新尝试"}/> : record.videoUrl ? <><div className={`dh-final-video ${mediaError ? "is-unavailable" : ""}`}><GlassVideo src={record.videoUrl} controls playsInline disablePictureInPicture ref={videoRef} aria-label="口播生成视频" aria-describedby="dh-oral-script" onError={() => setMediaError(true)}/>{mediaError && <div className="dh-video-unavailable" role="alert"><Video aria-hidden="true"/><b>视频暂时无法播放</b><button type="button" className="dh-text-action" onClick={() => { setMediaError(false); videoRef.current?.load(); }}><RefreshCw aria-hidden="true"/>重新加载视频</button></div>}</div>{record.videoPrompt && <PromptDisclosure title="视频提示词" value={record.videoPrompt}/>}</> : <p className="dh-media-error" role="status">此记录暂无可播放的成片。</p>)}
+        </div>
+      </div>
+      <RecordDeleteDialog open={confirmingDelete} type="digital_human_record" recordId={record.id} title={record.title} onClose={() => setConfirmingDelete(false)} onConfirm={options => deleteRecord(record, options)}/>
+    </section>
+  </>;
 }
 
 export function DigitalHumanWorkspace({ notify, openSettings, openRecordRequest }) {
@@ -392,6 +433,8 @@ export function DigitalHumanWorkspace({ notify, openSettings, openRecordRequest 
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [records, setRecords] = useState(() => [...readLegacyRecords(), sampleRecord()]);
   const [activeRecordId, setActiveRecordId] = useState(null);
+  const [inspiration, setInspiration] = useState(true);
+  const [historyFilter, setHistoryFilter] = useState("all");
   const [busy, setBusy] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(true);
   const persistenceQueue = useRef(new Map());
@@ -537,7 +580,5 @@ export function DigitalHumanWorkspace({ notify, openSettings, openRecordRequest 
       notify("口播生产记录已删除，账单与审计保留，不退还积分");
     } catch (error) { notify(error.message); throw error; } finally { setBusy(false); }
   }
-  return <div className="dh-workspace video-business-workspace">{activeRecord ? <DetailPage record={activeRecord} back={() => setActiveRecordId(null)} editInputs={editInputs} updateRules={updateRules} confirmRules={generateStoryboard} confirmStoryboard={startVideo} retry={retry} returnToRules={returnToRules} refreshVideo={refreshVideo} deleteRecord={deleteRecord} busy={busy}/> : <><div className="dh-create-column"><VideoWorkspaceHeading as="header" className="dh-intro-card" intro icon={Mic2} title="数字人口播" description="上传人物图与口播稿，审核分镜后生成视频"/><CreatePanel avatar={avatar} setAvatar={setAvatar} script={script} setScript={setScript} settings={settings} setSettings={setSettings} busy={busy} submit={analyzeAndCreateRecord} notify={notify}/></div><RecordsList records={records} openRecord={setActiveRecordId}/></>}</div>;
+  return <div className="dh-workspace video-business-workspace">{activeRecord ? <DetailPage record={activeRecord} count={records.length} back={() => { setActiveRecordId(null); setInspiration(false); }} editInputs={editInputs} updateRules={updateRules} confirmRules={generateStoryboard} confirmStoryboard={startVideo} retry={retry} returnToRules={returnToRules} refreshVideo={refreshVideo} deleteRecord={deleteRecord} busy={busy}/> : <><div className="dh-create-column"><VideoWorkspaceHeading as="header" className="dh-intro-card" intro icon={Mic2} title="数字人口播" description="确认规则 → 审核分镜 → 生成视频"/><CreatePanel avatar={avatar} setAvatar={setAvatar} script={script} setScript={setScript} settings={settings} setSettings={setSettings} busy={busy} submit={analyzeAndCreateRecord} notify={notify}/></div><RecordsList records={records} openRecord={setActiveRecordId} inspiration={inspiration} setInspiration={setInspiration} filter={historyFilter} setFilter={setHistoryFilter}/></>}</div>;
 }
-import { SquarePen } from "lucide-react";
-import { VideoAudioSetting } from "./VideoAudioSetting.jsx";
