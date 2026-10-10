@@ -12,6 +12,8 @@ import { createRecordLifecycleStore, liveRecordPredicate } from "./record-lifecy
 import { createVideoBreakdownExecution } from "./video-breakdown-execution.mjs";
 import { BREAKDOWN_REPORT_LIMITS, assertBreakdownPayloadCapacity, validateBreakdownReport } from "../shared/video-breakdown-report.mjs";
 
+import { recoverVideoBreakdownRecord, BREAKDOWN_RECOVERY_LIMITS } from "./video-breakdown-recovery.mjs";
+
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dataDirectory = process.env.YINGYAN_DATA_DIR || path.join(projectRoot, ".data");
 const assetsDirectory = path.join(dataDirectory, "assets");
@@ -2271,6 +2273,37 @@ export function getVideoBreakdownRecord(id, ownerUserId) {
     FROM video_breakdown_records
     WHERE id = ? AND (? IS NULL OR owner_user_id = ?)
   `).get(id, ownerUserId, ownerUserId));
+}
+
+// Read-only recovery: never starts a provider call, updates the archive or
+// reconciles a task. Only exchanges belonging to this current run are eligible.
+export function getVideoBreakdownRecovery(id) {
+  const record = mapBreakdownRecord(database.prepare(`
+    SELECT ${BREAKDOWN_COLUMNS} FROM video_breakdown_records
+    WHERE id = ? AND ${liveRecordPredicate("'video_breakdown_record'", "id")}
+  `).get(id));
+  if (!record) return null;
+  const startedAt = Date.parse(record.facts?.analysisStartedAt);
+  const updatedAt = Date.parse(record.updatedAt);
+  if (!Number.isFinite(startedAt) || !Number.isFinite(updatedAt)) return recoverVideoBreakdownRecord({ record });
+  const rows = database.prepare(`
+    SELECT m.id, m.created_at AS createdAt, m.request_json AS requestJson,
+      m.response_json AS responseJson, v.workflow_type AS workflowType,
+      v.parent_record_id AS parentRecordId,
+      length(CAST(COALESCE(m.request_json, '') AS BLOB)) + length(CAST(COALESCE(m.response_json, '') AS BLOB)) AS byteSize
+    FROM model_runs m INNER JOIN record_visibility v
+      ON v.record_type = 'conversation' AND v.record_id = m.conversation_id
+    WHERE v.workflow_type = 'video-breakdown' AND v.parent_record_id = ?
+      AND m.created_at >= ? AND m.created_at <= ?
+    ORDER BY m.created_at ASC, m.id ASC LIMIT ?
+  `).all(id, new Date(startedAt).toISOString(), new Date(updatedAt).toISOString(), BREAKDOWN_RECOVERY_LIMITS.maxRuns + 1);
+  if (rows.some(row => row.byteSize > BREAKDOWN_RECOVERY_LIMITS.maxExchangeBytes)
+    || rows.reduce((sum, row) => sum + row.byteSize, 0) > BREAKDOWN_RECOVERY_LIMITS.maxTotalBytes) {
+    throw Object.assign(new Error("归档交换内容超过安全恢复容量"), { code: "BREAKDOWN_RECOVERY_CAPACITY", statusCode: 422 });
+  }
+  return recoverVideoBreakdownRecord({ record, runs: rows.map(({ requestJson, responseJson, byteSize, ...run }) => ({
+    ...run, request: parseJson(requestJson, null), response: parseJson(responseJson, null),
+  })) });
 }
 
 export function getVideoBreakdownRecordByAsrRunId(asrRunId) {

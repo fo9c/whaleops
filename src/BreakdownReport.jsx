@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { AlertCircle, ArrowRight, AudioLines, Eye, ListTree, PlayCircle, Target, TrendingUp, Workflow } from "lucide-react";
+import { AlertCircle, ArrowRight, AudioLines, Eye, ListTree, PlayCircle, RefreshCw, Target, TrendingUp, Workflow } from "lucide-react";
 import "./breakdown-report.css";
 
 function clock(seconds) {
@@ -37,8 +37,8 @@ function StageChain({ stages, label }) {
   </ol>;
 }
 
-function MissingAnalysis({ partial }) {
-  return partial ? <p className="breakdown-missing-analysis">本项未解析到有效内容</p> : null;
+function MissingAnalysis({ partial, reason }) {
+  return partial ? <p className="breakdown-missing-analysis">{reason || "本项分析尚未完整返回，可补齐缺项；不代表原视频没有相关内容"}</p> : null;
 }
 
 function NumberedAdvice({ title, items, partial }) {
@@ -152,7 +152,20 @@ function NarrativeTimeline({ segments, highlightedSegmentId, onFocusSegment }) {
 }
 
 /** Display only the canonical saved report; missing history fields stay absent. */
-export function BreakdownReport({ record, segments = record?.segments || [], highlightedSegmentId, onFocusSegment, onSeekSegment, segmentCardRefs }) {
+export function BreakdownReport({ record, segments = record?.segments || [], highlightedSegmentId, onFocusSegment, onSeekSegment, segmentCardRefs, onRepair, repairing = false, repairMessage, repairDisabled = false }) {
+  const reportRef = useRef(null);
+  const repairFocusRef = useRef(false);
+  const wasRepairingRef = useRef(false);
+  useEffect(() => {
+    if (wasRepairingRef.current && !repairing && repairFocusRef.current) {
+      const focused = document.activeElement;
+      // Completion can remove the repair button. Keep keyboard users in the
+      // report, without stealing focus if they moved to another control.
+      if (focused === document.body || !focused?.isConnected) reportRef.current?.focus({ preventScroll: true });
+      repairFocusRef.current = false;
+    }
+    wasRepairingRef.current = repairing;
+  }, [repairing]);
   if (!record) return null;
   const insights = record.facts?.breakdownInsights || {};
   const overview = insights.overview || {};
@@ -168,11 +181,22 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
   const transcriptSource = record.transcriptSource || record.facts?.transcriptSource;
   const sourceLabel = transcriptSource === "asr" ? "真实语音识别结果" : transcriptSource === "local" ? "本地预览（未转写）" : transcriptSource === "unknown" ? "历史转写" : "";
   const hookEvidence = Array.isArray(overview.hookEvidence) ? overview.hookEvidence.filter((item) => text(item?.quote)) : [];
+  const missingReason = (field) => {
+    const issues = insights.completeness?.issues || [];
+    const requestFailure = issues.find(item => item.code === "batch_unavailable" && /^(?:synthesis|context)(?:\.|$)/u.test(item.path));
+    if (requestFailure) return requestFailure.httpStatus === 429 ? "模型请求被限流，尚未获得完整分析；原有结果已保留"
+      : "模型请求或补齐未完成，尚未获得完整分析；原有结果已保留";
+    const unlinked = issues.some(item => item.path?.includes(field) && /sectionIds/u.test(item.path));
+    return unlinked ? "分析未关联到可核对的视频板块，需补齐证据关联" : undefined;
+  };
 
-  return <section className="breakdown-insight-report breakdown-report-v2-display" aria-label="视频拆解报告">
+  return <section ref={reportRef} tabIndex={-1} className="breakdown-insight-report breakdown-report-v2-display" aria-label="视频拆解报告">
     {partial && <section className="breakdown-partial-notice" role="status" aria-live="polite">
       <AlertCircle aria-hidden="true"/>
-      <div><h2>部分内容未完整解析</h2><p>{planningUnavailable ? "剧情分段尚未解析，已保留原片口播与可用画面信息，未补造剧情结论。" : "已保存并展示可用结果，缺失项已单独标注，不影响其他内容查看。"}</p></div>
+      <div><h2>部分内容未完整解析</h2><p>{planningUnavailable ? "剧情分段尚未解析，已保留原片口播与可用画面信息，未补造剧情结论。" : "已保留可用结果。补齐会先恢复已有分析，再核对缺失项，不重新转写或扫描视频；模型调用按实际计费。"}</p>
+        {onRepair && !planningUnavailable && <button type="button" className="breakdown-repair-action" disabled={repairing || repairDisabled} onClick={(event) => { repairFocusRef.current = event.currentTarget === document.activeElement; onRepair(); }}><RefreshCw aria-hidden="true"/>{repairing ? "正在补齐缺项…" : "补齐缺项"}</button>}
+        {text(repairMessage) && <p role="status" aria-live="polite">{repairMessage}</p>}
+      </div>
     </section>}
     <section className="breakdown-core-card" aria-label="最小内核">
       <ReportHeading icon={Target}>最小内核</ReportHeading>
@@ -200,11 +224,11 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
         </article>
         <article><h3>情绪驱动</h3><StageChain stages={overview.emotionStages} label="情绪驱动阶段"/>
           {!overview.emotionStages?.length && text(isV2 ? overview.emotionAbsenceReason : overview.emotionalDriver) && <p>{isV2 ? overview.emotionAbsenceReason : overview.emotionalDriver}</p>}
-          {!overview.emotionStages?.length && !text(overview.emotionAbsenceReason) && <MissingAnalysis partial={partial}/>}
+          {!overview.emotionStages?.length && !text(overview.emotionAbsenceReason) && <MissingAnalysis partial={partial} reason={missingReason("emotionStages")}/>}
         </article>
         <article><h3>转化机制</h3><StageChain stages={overview.conversionStages} label="转化机制阶段"/>
           {!overview.conversionStages?.length && text(isV2 ? overview.conversionAbsenceReason : overview.conversionMechanism) && <p>{isV2 ? overview.conversionAbsenceReason : overview.conversionMechanism}</p>}
-          {!overview.conversionStages?.length && !text(overview.conversionAbsenceReason) && <MissingAnalysis partial={partial}/>}
+          {!overview.conversionStages?.length && !text(overview.conversionAbsenceReason) && <MissingAnalysis partial={partial} reason={missingReason("conversionStages")}/>}
         </article>
       </div>
       <div className="breakdown-keep-lines">

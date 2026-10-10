@@ -129,12 +129,12 @@ test("partial reports keep usable analysis and mark missing content without expo
   delete insights.sectionAnalyses[1].purpose;
   const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
   assert.match(html, /部分内容未完整解析/);
-  assert.match(html, /本项未解析到有效内容/);
+  assert.match(html, /本项分析尚未完整返回，可补齐缺项/);
   assert.match(html, /新版摘要 part-2/);
   assert.match(html, /新版目的 part-21/);
   assert.match(html, /开头用反常结果建立悬念/);
   assert.doesNotMatch(html, /subjects|MODEL_FIELD_MISSING|旧分段目的不能覆盖/);
-  assert.equal((html.match(/本项未解析到有效内容/gu) || []).length, 1);
+  assert.equal((html.match(/本项分析尚未完整返回，可补齐缺项/gu) || []).length, 1);
 });
 
 test("unavailable semantic planning still displays saved speech and lawful raw visual evidence, not an invented analysis", () => {
@@ -169,13 +169,14 @@ test("timeline range scrolls only the timeline, synchronizes native scroll and c
   };
   const root = Component({ record: record(), highlightedSegmentId: "part-21", onFocusSegment: (section) => focusCalls.push(section.id) });
   const leaf = visit(root, (node) => node.type?.name === "NarrativeTimeline")[0];
+  const timelineRefStart = refs.length;
   const tree = leaf.type(leaf.props);
   const listeners = new Map();
   const track = { scrollWidth: 3822, clientWidth: 620, scrollLeft: 0, firstElementChild: {}, addEventListener: (type, fn) => listeners.set(type, fn), removeEventListener: (type, fn) => { if (listeners.get(type) === fn) listeners.delete(type); }, getBoundingClientRect: () => ({ left: 0, right: 620 }), scrollTo(value) { scrollCalls.push(value); this.scrollLeft = Math.max(0, Math.min(3202, value.left)); listeners.get("scroll")?.(); } };
   const slider = { value: "0", style: { setProperty() {} }, attributes: {}, setAttribute(key, value) { this.attributes[key] = value; } };
   const control = { hidden: true };
-  refs[0].current = track; refs[1].current = slider; refs[2].current = control;
-  refs[3].current.set("part-21", { getBoundingClientRect: () => ({ left: 3640, right: 3816 }) });
+  refs[timelineRefStart].current = track; refs[timelineRefStart + 1].current = slider; refs[timelineRefStart + 2].current = control;
+  refs[timelineRefStart + 3].current.set("part-21", { getBoundingClientRect: () => ({ left: 3640, right: 3816 }) });
   const cleanups = effects.map((effect) => effect());
   assert.equal(control.hidden, false);
   assert.equal(observed.length, 2);

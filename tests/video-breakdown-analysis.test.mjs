@@ -6,6 +6,8 @@ import path from "node:path";
 import { analyzeVideoBreakdown } from "../src/video-breakdown-analysis.js";
 import { breakdownEvidenceBoundaries, scanBreakdownEvidence } from "../src/shot-recognition.js";
 
+const logicalStage = options => options.originalStage || options.stage;
+
 function fixture(count = 3, { silent = false, missing = [] } = {}) {
   const duration = count * 5;
   const frames = Array.from({ length: count }, (_, index) => ({ id: `shot-${index + 1}`, start: index * 5, end: (index + 1) * 5, time: index * 5 + 2.5,
@@ -24,10 +26,10 @@ function fixture(count = 3, { silent = false, missing = [] } = {}) {
   const calls = [];
   const requestModel = async options => {
     calls.push(options);
-    if (options.stage === "visual") return JSON.stringify({ frames: options.attachments.map(item => ({ id: item.id, scene: "室内演示画面", subjects: ["人物"], actions: ["人物手持物品的可见姿态"], visibleText: [], visualPurpose: "展示物品", uncertainties: ["静态画面不能证明动作完整过程"] })) });
-    if (options.stage === "planning") return JSON.stringify(plan);
-    if (options.stage === "context") return JSON.stringify({ ...(count <= 8 ? overall() : {}), sectionAnalyses: sections.slice(options.batchIndex * 8, options.batchIndex * 8 + 8).map(detail) });
-    if (options.stage === "synthesis") return JSON.stringify(overall());
+    if (logicalStage(options) === "visual") return JSON.stringify({ frames: options.attachments.map(item => ({ id: item.id, scene: "室内演示画面", subjects: ["人物"], actions: ["人物手持物品的可见姿态"], visibleText: [], visualPurpose: "展示物品", uncertainties: ["静态画面不能证明动作完整过程"] })) });
+    if (logicalStage(options) === "planning") return JSON.stringify(plan);
+    if (logicalStage(options) === "context") return JSON.stringify({ ...(count <= 8 ? overall() : {}), sectionAnalyses: sections.slice(options.batchIndex * 8, options.batchIndex * 8 + 8).map(detail) });
+    if (logicalStage(options) === "synthesis") return JSON.stringify(overall());
     throw new Error(`unexpected stage ${options.stage}`);
   };
   return { duration, frames, sentences, sections, plan, detail, overall, calls, requestModel,
@@ -101,25 +103,203 @@ test("silent videos use measured local boundaries and explicit no-speech evidenc
   assert.equal(segments[0].boundarySource, "local-visual+semantic-model");
 });
 
-test("one targeted schema repair is permitted across the whole run, and later malformed batches become partial instead of discarding results", async () => {
+test("visual and context each receive one targeted schema repair instead of sharing a single exhausted repair", async () => {
   const data = fixture(3);
   let repairs = 0;
   const requestModel = async options => {
     if (options.stage === "visual") return "{incomplete";
     if (options.stage === "repair") {
       repairs += 1;
-      return data.requestModel({ ...options, stage: options.originalStage });
+      return data.requestModel(options);
     }
     if (options.stage === "context") return "{also-incomplete";
     return data.requestModel(options);
   };
   const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel });
-  assert.equal(repairs, 1);
-  assert.equal(report.reportStatus, "partial");
+  assert.equal(repairs, 2);
+  assert.equal(report.reportStatus, "complete");
   assert.equal(segments.length, 3);
   assert.equal(report.visualEvidence.length, 3);
-  assert.equal(segments[0].summary, undefined, "failed calls must not inject default conclusions");
-  assert.ok(report.completeness.issues.some(item => item.path === "context.batch-1"));
+  assert.equal(segments[0].summary, data.detail(data.sections[0]).summary);
+  assert.equal(report.completeness?.issues?.length || 0, 0, "successful repair must not leave stale missing-field diagnostics");
+});
+
+test("targeted repairs are bounded to one per original stage and four across the complete pipeline", async () => {
+  const data = fixture(21);
+  const attempts = [];
+  const { report } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    attempts.push(options);
+    if (options.stage !== "repair" && (options.batchIndex || 0) === 0) return "{invalid-json";
+    return data.requestModel(options);
+  } });
+  const repairs = attempts.filter(item => item.stage === "repair");
+  assert.deepEqual(repairs.map(item => item.originalStage), ["visual", "planning", "context", "synthesis"]);
+  assert.equal(repairs.length, 4);
+  assert.equal(report.reportStatus, "complete");
+  assert.equal(report.completeness?.issues?.length || 0, 0);
+});
+
+test("a later defective batch cannot consume a second repair for the same stage", async () => {
+  const data = fixture(21);
+  const attempts = [];
+  const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    attempts.push(options);
+    if (options.stage === "visual" || options.stage === "context") return "{invalid-json";
+    return data.requestModel(options);
+  } });
+  assert.deepEqual(attempts.filter(item => item.stage === "repair").map(item => item.originalStage), ["visual", "context"]);
+  assert.equal(report.reportStatus, "partial");
+  assert.equal(report.visualEvidence.length, 12, "first visual batch is recovered, later invalid batch stays absent");
+  assert.equal(segments[0].summary, data.detail(data.sections[0]).summary);
+  assert.equal(segments[8].summary, undefined, "later invalid context is not replaced with a template");
+});
+
+test("missing emotion and conversion fields trigger a bounded repair and successful repair removes their old issues", async () => {
+  const data = fixture(3);
+  const { report } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    const value = JSON.parse(await data.requestModel(options));
+    if (options.stage === "context") for (const key of ["emotionStages", "emotionAbsenceReason", "conversionStages", "conversionAbsenceReason"]) delete value.overview[key];
+    return JSON.stringify(value);
+  } });
+  assert.equal(data.calls.filter(item => item.stage === "repair" && item.originalStage === "context").length, 1);
+  assert.equal(report.reportStatus, "complete");
+  assert.equal(report.overview.emotionAbsenceReason, data.overall().overview.emotionAbsenceReason);
+  assert.equal(report.overview.conversionAbsenceReason, data.overall().overview.conversionAbsenceReason);
+  assert.equal(report.completeness?.issues?.length || 0, 0, "fixed omissions must not leave stale partial metadata");
+});
+
+test("genuine absence with an explicit reason does not trigger a paid repair", async () => {
+  const data = fixture(3);
+  const { report } = await analyzeVideoBreakdown(data.options);
+  assert.deepEqual(report.overview.emotionStages, []);
+  assert.deepEqual(report.overview.conversionStages, []);
+  assert.ok(report.overview.emotionAbsenceReason && report.overview.conversionAbsenceReason);
+  assert.equal(report.reportStatus, "complete");
+  assert.equal(data.calls.some(item => item.stage === "repair"), false);
+});
+
+test("a stage's missing description can be repaired using its existing explicit section references", async () => {
+  const data = fixture(3);
+  const originalLabel = "原片开头的真实疑问";
+  const stage = { label: originalLabel, description: "原片问题引发观众的好奇，随后演示回应疑问。", sectionIds: ["section-1"] };
+  const { report } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    const value = JSON.parse(await data.requestModel(options));
+    if (logicalStage(options) === "context") {
+      value.overview.emotionStages = [structuredClone(stage)];
+      value.overview.emotionAbsenceReason = "";
+      if (options.stage === "context") delete value.overview.emotionStages[0].description;
+      else value.overview.emotionStages[0].label = "repair不应覆盖已有效阶段名称";
+    }
+    return JSON.stringify(value);
+  } });
+  assert.equal(report.reportStatus, "complete");
+  assert.deepEqual(report.overview.emotionStages, [stage]);
+  assert.equal(data.calls.filter(item => item.stage === "repair").length, 1);
+});
+
+test("repairing another field preserves verified empty mechanisms with absence reasons and valid empty advice lists", async () => {
+  const data = fixture(3);
+  const { report } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    const value = JSON.parse(await data.requestModel(options));
+    if (options.stage === "context") delete value.overview.hook;
+    else if (options.stage === "repair") {
+      value.overview.emotionStages = [{ label: "不能替换原合法空机制", description: "repair不应重写不在缺项中的内容", sectionIds: ["section-1"] }];
+      value.overview.conversionStages = [{ label: "不能替换原合法空机制", description: "repair不应重写不在缺项中的内容", sectionIds: ["section-3"] }];
+      value.replication.bonus = ["repair不应追加原已完整的空列表"];
+    }
+    return JSON.stringify(value);
+  } });
+  assert.equal(report.reportStatus, "complete");
+  assert.equal(report.overview.hook, data.overall().overview.hook);
+  assert.deepEqual(report.overview.emotionStages, []);
+  assert.deepEqual(report.overview.conversionStages, []);
+  assert.equal(report.overview.emotionAbsenceReason, data.overall().overview.emotionAbsenceReason);
+  assert.equal(report.overview.conversionAbsenceReason, data.overall().overview.conversionAbsenceReason);
+  assert.deepEqual(report.replication.bonus, []);
+});
+
+test("an ineffective repair cannot replace already validated original overview, detailed analysis or long advice", async () => {
+  const data = fixture(3);
+  const originalSummary = "原始响应中已核验的完整摘要。".repeat(30);
+  const originalAdvice = "原始响应中完整保留的复用建议。".repeat(30);
+  const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    const value = JSON.parse(await data.requestModel(options));
+    if (options.stage === "context") {
+      value.sectionAnalyses[0].summary = originalSummary;
+      value.replication.mustKeep = [originalAdvice];
+      delete value.overview.emotionStages;
+      delete value.overview.emotionAbsenceReason;
+    } else if (options.stage === "repair") {
+      value.overview.coreKernel = "修复响应试图覆盖原有效内核";
+      value.sectionAnalyses[0].summary = "修复响应试图抹去完整摘要";
+      value.replication.mustKeep = ["修复响应试图覆盖完整建议"];
+      delete value.overview.emotionStages;
+      delete value.overview.emotionAbsenceReason;
+    }
+    return JSON.stringify(value);
+  } });
+  assert.equal(report.reportStatus, "partial");
+  assert.equal(report.overview.coreKernel, data.overall().overview.coreKernel);
+  assert.equal(segments[0].summary, originalSummary);
+  assert.deepEqual(report.replication.mustKeep, [originalAdvice]);
+  assert.equal(data.calls.filter(item => item.stage === "repair").length, 1);
+});
+
+test("visual array wrappers, structured subject descriptions and evidenceRefs adapt without inventing facts or calling repair", async () => {
+  const data = fixture(3);
+  const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    const value = JSON.parse(await data.requestModel(options));
+    if (options.stage === "visual") {
+      value.frames.forEach(frame => { frame.subjects = [{ type: "人物", description: "穿灰色上衣的人物" }]; });
+      return JSON.stringify([value]);
+    }
+    if (options.stage === "context") value.sectionAnalyses.forEach(detail => {
+      detail.evidenceRefs = detail.evidence;
+      delete detail.evidence;
+    });
+    return JSON.stringify(value);
+  } });
+  assert.equal(report.reportStatus, "complete");
+  assert.deepEqual(report.visualEvidence[0].subjects, ["穿灰色上衣的人物"]);
+  assert.equal(segments[0].summary, data.detail(data.sections[0]).summary);
+  assert.deepEqual(report.sectionAnalyses[0].evidence, data.detail(data.sections[0]).evidence);
+  assert.equal(data.calls.some(item => item.stage === "repair"), false, "deterministic structure compatibility is local and free");
+});
+
+test("evidenceRefs aliases cannot legitimize foreign evidence or invent local IDs", async () => {
+  const data = fixture(3);
+  const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    const value = JSON.parse(await data.requestModel(options));
+    if (logicalStage(options) === "context") {
+      value.sectionAnalyses[0].evidenceRefs = { sentenceIds: ["sentence-1"], shotIds: ["invented-shot"] };
+      delete value.sectionAnalyses[0].evidence;
+      value.sectionAnalyses[0].summary = "外来画面不能证明本段出现火箭爆炸";
+    }
+    return JSON.stringify(value);
+  } });
+  assert.equal(report.reportStatus, "partial");
+  assert.equal(segments[0].summary, undefined);
+  assert.equal(segments[0].purpose, undefined);
+  assert.deepEqual(report.sectionAnalyses[0].evidence.shotIds, []);
+  assert.equal(segments[1].summary, data.detail(data.sections[1]).summary);
+});
+
+test("429 context transport failure is not retried and retains bounded code and HTTP status without leaking provider text", async () => {
+  const data = fixture(3);
+  const privateProviderText = "test-only-provider-message-with-secret-sentinel";
+  const attempts = [];
+  const { report } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    attempts.push(options);
+    if (options.stage === "context") throw Object.assign(new Error(privateProviderText), { code: "RATE_LIMITED", status: 429 });
+    return data.requestModel(options);
+  } });
+  assert.equal(report.reportStatus, "partial");
+  assert.equal(attempts.filter(item => item.stage === "context").length, 1);
+  assert.equal(attempts.some(item => item.stage === "repair"), false);
+  const diagnostic = report.completeness.issues.find(item => item.path === "context.batch-1" && item.code === "batch_unavailable");
+  assert.equal(diagnostic.errorCode, "RATE_LIMITED");
+  assert.equal(diagnostic.httpStatus, 429);
+  assert.equal(JSON.stringify(report).includes(privateProviderText), false);
 });
 
 test("an unsafe model plan gets one repair then preserves real evidence without accepting invented seconds or fabricated semantic conclusions", async () => {
@@ -183,7 +363,7 @@ test("frame presence or a visual-purpose placeholder alone is not usable evidenc
   const attempts = [];
   await assert.rejects(analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
     attempts.push(options);
-    if (options.stage === "visual") return JSON.stringify({ frames: options.attachments.map(item => ({ id: item.id,
+    if (logicalStage(options) === "visual") return JSON.stringify({ frames: options.attachments.map(item => ({ id: item.id,
       visualPurpose: "观察视频内容", subjects: [], actions: [], visibleText: [], uncertainties: [],
     })) });
     return data.requestModel(options);
@@ -191,11 +371,11 @@ test("frame presence or a visual-purpose placeholder alone is not usable evidenc
   assert.deepEqual(attempts.map(item => item.stage), ["visual"]);
 });
 
-test("missing subjects in one visual response preserves scene, overview and all other valid results without a paid repair", async () => {
+test("missing optional subjects preserve scene, overview and all other valid results without a paid repair", async () => {
   const data = fixture(3);
   const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
     const value = JSON.parse(await data.requestModel(options));
-    if (options.stage === "visual") delete value.frames[0].subjects;
+    if (logicalStage(options) === "visual") delete value.frames[0].subjects;
     return JSON.stringify(value);
   } });
   assert.equal(report.reportStatus, "partial");
@@ -213,7 +393,7 @@ test("wrong visual list types and individual malformed items preserve all valid 
   const data = fixture(1);
   const { report } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
     const value = JSON.parse(await data.requestModel(options));
-    if (options.stage === "visual") {
+    if (logicalStage(options) === "visual") {
       value.frames[0].subjects = { subject: "invalid object" };
       value.frames[0].actions = [null, "真实的可见姿态", 42];
     }
@@ -229,7 +409,7 @@ test("one missing context field, missing section and missing overview field cann
   const data = fixture(3);
   const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
     const value = JSON.parse(await data.requestModel(options));
-    if (options.stage === "context") {
+    if (logicalStage(options) === "context") {
       delete value.sectionAnalyses[0].purpose;
       delete value.sectionAnalyses[0].transition.pacing;
       value.sectionAnalyses.splice(1, 1);
@@ -245,7 +425,7 @@ test("one missing context field, missing section and missing overview field cann
   assert.equal(segments[0].transition.whyNow, data.detail(data.sections[0]).transition.whyNow);
   assert.equal(segments[1].summary, undefined);
   assert.equal(segments[2].purpose, data.detail(data.sections[2]).purpose);
-  assert.equal(data.calls.some(item => item.stage === "repair"), false);
+  assert.equal(data.calls.filter(item => item.stage === "repair").length, 1);
 });
 
 test("a visual batch that remains malformed after the only repair does not discard a later valid batch", async () => {
@@ -301,7 +481,7 @@ test("foreign context evidence quarantines that detail only, while harmless dupl
   const data = fixture(3);
   const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
     const value = JSON.parse(await data.requestModel(options));
-    if (options.stage === "context") {
+    if (logicalStage(options) === "context") {
       value.sectionAnalyses[0].evidence.shotIds.push("shot-1");
       value.sectionAnalyses[1].evidence.shotIds.push("invented-shot");
       value.sectionAnalyses[1].summary = "不存在的画面展示火箭爆炸。";
@@ -328,7 +508,9 @@ test("a missing optional evidence list does not quarantine detail text when anot
   assert.deepEqual(report.sectionAnalyses[0].evidence.shotIds, ["shot-1"]);
   assert.equal(segments[0].summary, data.detail(data.sections[0]).summary);
   assert.equal(segments[0].purpose, data.detail(data.sections[0]).purpose);
-  assert.equal(report.reportStatus, "partial");
+  assert.equal(report.reportStatus, "complete");
+  assert.equal(data.calls.filter(item => item.stage === "repair" && item.originalStage === "context").length, 1);
+  assert.equal(report.completeness?.issues?.length || 0, 0, "fixed optional evidence omissions do not retain old partial issues");
 });
 
 test("authentication failures remain fatal and do not lead to repair, planning or partial publication", async () => {
@@ -478,7 +660,8 @@ test("serialized complete pipeline output round-trips through the real isolated 
   assert.deepEqual(readBack.segments[20].shotIds, ["shot-21"]);
   assert.equal(readBack.facts.breakdownInsights.sectionAnalyses[20].transition.toNext, data.detail(data.sections[20]).transition.toNext);
   assert.equal(readBack.facts.breakdownInsights.visualEvidence.at(-1).id, "shot-21");
-  assert.ok(fs.existsSync(path.join(directory, "whaleops.db")), "must use explicit isolated data directory");
+  assert.equal(store.storageInfo.dataDirectory, directory, "must use explicit isolated data directory");
+  assert.ok(fs.existsSync(store.storageInfo.databasePath));
 });
 
 test("coverage-first local boundary selection retains middle/end windows when strong cuts cluster near the start", () => {

@@ -77,6 +77,7 @@ import {
   listCollectorRecords,
   listVideoBreakdownRecords,
   getVideoBreakdownRecord,
+  getVideoBreakdownRecovery,
   getVideoBreakdownRecordByAsrRunId,
   saveVideoBreakdownRecord,
   breakdownExecution,
@@ -4527,6 +4528,14 @@ export async function handleApi(request, response) {
 
     if (request.method === "GET" && url.pathname === "/api/video-breakdown/records") {
       return json(response, 200, { records: listVideoBreakdownRecords(sharedVideoHistoryOwnerUserId(), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)), deletedRecordIds: listDeletedVideoBreakdownRecordIds(null) });
+    }
+    const breakdownRecoveryRead = request.method === "GET" && url.pathname.match(/^\/api\/video-breakdown\/records\/([^/]+)\/recovery$/);
+    if (breakdownRecoveryRead) {
+      const id = decodeURIComponent(breakdownRecoveryRead[1]);
+      if (recordLifecycle.isDeleted("video_breakdown_record", id)) throw Object.assign(new Error("拆解记录已删除"), { statusCode: 410, code: "RECORD_DELETED" });
+      const recovered = getVideoBreakdownRecovery(id);
+      requireExistingRecord(recovered?.record, "拆解记录");
+      return json(response, 200, { ...recovered, record: historyRecordView(context, recovered.record) });
     }
     const breakdownExecutionMatch = request.method === "POST" && url.pathname.match(/^\/api\/video-breakdown\/records\/([^/]+)\/execution$/);
     if (breakdownExecutionMatch) {

@@ -335,11 +335,11 @@ export function normalizePartialBreakdownReport(report, context = {}) {
   const result = JSON.parse(JSON.stringify(report));
   const issues = [];
   const issueKeys = new Set();
-  const addIssue = (path, code, message) => {
+  const addIssue = (path, code, message, diagnostic = {}) => {
     const key = `${path}:${code}`;
     if (!issueKeys.has(key)) {
       issueKeys.add(key);
-      issues.push({ path, code, message });
+      issues.push({ path, code, message, ...diagnostic });
     }
   };
   if (report.completeness != null) {
@@ -347,9 +347,14 @@ export function normalizePartialBreakdownReport(report, context = {}) {
     if (!["complete", "partial"].includes(incoming.status)) invalid("report.completeness.status", "状态无效");
     list(incoming.issues, "report.completeness.issues", 5000).forEach((entry, index) => {
       object(entry, `report.completeness.issues[${index}]`);
+      const httpStatus = Number(entry.httpStatus);
+      const errorCode = typeof entry.errorCode === "string" && /^[a-z0-9_-]{1,100}$/i.test(entry.errorCode) ? entry.errorCode : undefined;
       addIssue(text(entry.path, `report.completeness.issues[${index}].path`, { max: 320 }),
         text(entry.code, `report.completeness.issues[${index}].code`, { max: 120 }),
-        text(entry.message, `report.completeness.issues[${index}].message`, { max: 2000 }));
+        text(entry.message, `report.completeness.issues[${index}].message`, { max: 2000 }), {
+          ...(Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599 ? { httpStatus } : {}),
+          ...(errorCode ? { errorCode } : {}),
+        });
     });
   }
   const isObject = value => value && typeof value === "object" && !Array.isArray(value);

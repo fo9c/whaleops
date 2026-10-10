@@ -130,7 +130,7 @@ test("partial completion UI preserves usable saved results; save retry and histo
   assert.match(completedText, /开场提出差异问题/);
   assert.match(completedText, /结尾解释发生转折/);
   assert.match(completedText, /本段比较具体方法/);
-  assert.match(completedText, /本项未解析到有效内容/);
+  assert.match(completedText, /本项分析尚未完整返回，可补齐缺项/);
   assert.doesNotMatch(completedText, /此记录尚未完成分析|subjects字段不完整|完整分析未完成/);
   assert.equal(await page.$$eval(".breakdown-replication-list li", nodes => nodes[0].textContent.length), "保留提问与具体方法对比的联系。".repeat(90).length);
   await page.click(".breakdown-history-menu summary"); await page.click(".breakdown-history-menu nav button");

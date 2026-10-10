@@ -63,7 +63,7 @@ import {
 } from "./api.js";
 import { CreditCostGroup } from "./credit-preview.jsx";
 import { normalizeTranscriptSegments } from "./video-breakdown-asr.js";
-import { analyzeVideoBreakdown } from "./video-breakdown-analysis.js";
+import { analyzeVideoBreakdown, repairSavedVideoBreakdown } from "./video-breakdown-analysis.js";
 import { saveCanonicalBreakdownReport } from "./video-breakdown-publication.js";
 import { scanBreakdownEvidence, recoverSourceFrames } from "./shot-recognition.js";
 import { BreakdownReport } from "./BreakdownReport.jsx";
@@ -1473,6 +1473,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
   const [savePending, setSavePending] = useState(false);
   const [savingReport, setSavingReport] = useState(false);
   const [historyChecking, setHistoryChecking] = useState(false);
+  const [repairingReport, setRepairingReport] = useState(false);
   const executionRef = useRef(null);
   const pendingFinalRecordRef = useRef(null);
   const scanPromiseRef = useRef(null);
@@ -1512,7 +1513,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
   const transcriptSourceRef = useRef(transcriptSource);
   const ownerKeyRef = useRef(ownerKey);
   const loadedOwnerKeyRef = useRef(null);
-  const analysisBusy = scanning || savingReport || ["uploading", "scanning", "queued", "transcribing", "summarizing", "analyzing", "saving"].includes(analysisStage) && !readOnlyHistoryRef.current;
+  const analysisBusy = repairingReport || scanning || savingReport || ["uploading", "scanning", "queued", "transcribing", "summarizing", "analyzing", "saving"].includes(analysisStage) && !readOnlyHistoryRef.current;
   useEffect(() => {
     if (!analysisBusy && !savePending) return undefined;
     const warnBeforeUnload = event => { event.preventDefault(); event.returnValue = ""; };
@@ -1557,7 +1558,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
           executionRef.current = null;
           analysisTokenRef.current += 1;
           scanAbortRef.current?.abort();
-          setScanning(false); setAsrRun(null); setSavingReport(false);
+          setScanning(false); setAsrRun(null); setSavingReport(false); setRepairingReport(false);
           setSavePending(false); pendingFinalRecordRef.current = null;
           setAnalysisStage("failed"); setAnalysisError(error.message);
         }
@@ -1877,7 +1878,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
       executionRef.current = null;
       setHistoryChecking(false);
       scanAbortRef.current?.abort();
-      setCanonicalRecord(null); setSavePending(false); setSavingReport(false); setScanning(false);
+      setCanonicalRecord(null); setSavePending(false); setSavingReport(false); setScanning(false); setRepairingReport(false);
       pendingFinalRecordRef.current = null;
       // An identity switch must not leave the previous user's selected video,
       // pending ASR poll, or local history visible for one render.
@@ -2215,7 +2216,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
           executionRef.current = null;
           analysisTokenRef.current += 1;
           scanAbortRef.current?.abort();
-          setScanning(false); setAsrRun(null); setSavingReport(false); setSavePending(false);
+          setScanning(false); setAsrRun(null); setSavingReport(false); setSavePending(false); setRepairingReport(false);
           pendingFinalRecordRef.current = null;
           setAnalysisStage("failed"); setAnalysisError(breakdownErrorMessage(error));
           return null;
@@ -2229,7 +2230,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
           scanAbortRef.current?.abort();
           executionRef.current = null;
           pendingFinalRecordRef.current = null;
-          setScanning(false); setSavingReport(false); setSavePending(false);
+          setScanning(false); setSavingReport(false); setSavePending(false); setRepairingReport(false);
           setCanonicalRecord(null); setSelectedHistoryId(null);
           activeRecordIdRef.current = "";
           setAnalysisStage("failed"); setAnalysisError("这条拆解记录已被删除，请重新上传后创建新的解析。");
@@ -2559,6 +2560,84 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     if (pending && !savingReport) void publishSavedReport(pending.record, pending.analysisToken, pending.sourceKey);
   }
 
+  async function repairCurrentReport() {
+    const previous = canonicalRecord;
+    if (!previous || analysisBusy || savePending || previous.executionState === "active") return;
+    const token = ++analysisTokenRef.current;
+    const sourceKey = fileKeyRef.current;
+    const current = () => token === analysisTokenRef.current && sourceKey === fileKeyRef.current;
+    setRepairingReport(true); setAnalysisError("");
+    setAnalysisProgress({ stage: "recovery", progress: 5, message: "正在恢复已保存的原始分析，不重新转写或扫描视频" });
+    let fallbackRecord;
+    let started = false;
+    try {
+      const recovery = await apiRequest(`/api/video-breakdown/records/${encodeURIComponent(previous.id)}/recovery`, { timeoutMs: 20000 });
+      if (!current()) return;
+      const restored = recovery.record;
+      if (!restored || restored.facts?.analysisRunId !== previous.facts?.analysisRunId) throw new Error("此报告已更新，请重新打开最新记录");
+      // Format-only recovery is free and keeps the same analysis identity.
+      if (restored.facts.breakdownInsights.reportStatus === "complete") {
+        await publishSavedReport(restored, token, sourceKey);
+        return;
+      }
+      if (!provider?.hasApiKey) {
+        await publishSavedReport(restored, token, sourceKey);
+        notify?.("已有内容已恢复；剩余缺项需要配置模型后再补齐");
+        return;
+      }
+      if (!recovery.sourceShots?.length) throw new Error("原分析证据无法核对，不能猜测补齐。请重新拆解原视频");
+      const analysisRunId = createClientId("breakdown-repair-");
+      const nextFacts = { ...restored.facts, analysisRunId, analysisStartedAt: new Date().toISOString(),
+        analysisRepairOf: previous.facts.analysisRunId, breakdownEvidenceShots: recovery.sourceShots,
+        breakdownInsights: { ...restored.facts.breakdownInsights, analysisRunId } };
+      fallbackRecord = { ...restored, facts: nextFacts, analysisStatus: "ready", analysisStage: "ready", analysisErrorCode: null, analysisErrorMessage: null };
+      executionRef.current = { analysisRunId, token: createClientId("execution-"), recordId: previous.id };
+      activeAnalysisIdRef.current = analysisRunId;
+      activeRecordIdRef.current = previous.id;
+      readOnlyHistoryRef.current = false;
+      setAsrRun(null); setAnalysisStage("analyzing");
+      const pending = await persistRecord({ ...fallbackRecord, analysisStatus: "draft", analysisStage: "analyzing" }, { quiet: true, analysisToken: token, updateHistory: false });
+      if (!current()) return;
+      if (!pending) throw new Error("补齐任务未能保存，尚未调用模型");
+      started = true;
+      let requestIndex = 0;
+      const result = await repairSavedVideoBreakdown({ record: fallbackRecord, sourceShots: recovery.sourceShots,
+        pendingOverview: recovery.pendingOverview, analysisRunId, isCurrent: current,
+        onProgress: progress => { if (current()) setAnalysisProgress(progress); },
+        requestModel: async ({ stage, systemPrompt, prompt, model, maxTokens, temperature }) => {
+          if (!current()) throw Object.assign(new Error("记录已切换"), { code: "STALE_ANALYSIS" });
+          const response = await apiRequest("/api/chat", { method: "POST", timeoutMs: 180000,
+            headers: { "X-Breakdown-Execution-Token": executionRef.current?.token || "", "X-Breakdown-Analysis-Id": analysisRunId },
+            idempotencyKey: `${analysisRunId}:${requestIndex++}:${stage}`,
+            body: JSON.stringify({ recordVisibility: "internal", workflowType: "video-breakdown", parentRecordId: previous.id,
+              conversationId: null, systemPrompt, prompt, attachments: [], model, maxTokens: String(maxTokens),
+              temperature: String(temperature ?? .1), topP: "", thinking: "off", thinkingBudget: "", presencePenalty: "", frequencyPenalty: "",
+              seed: "", responseFormat: "json_object", stop: [], history: [] }),
+          });
+          return response.conversation?.messages?.at(-1)?.content || response.response?.choices?.[0]?.message?.content || "";
+        },
+      });
+      if (!current()) return;
+      await publishSavedReport({ ...fallbackRecord, segments: result.segments, facts: { ...nextFacts, breakdownInsights: result.report } }, token, sourceKey);
+    } catch (error) {
+      if (!current() || error?.code === "STALE_ANALYSIS") return;
+      // A failed repair does not erase the previous analysis. Finalize the
+      // durable parent with its validated baseline and allow another explicit
+      // user action later; never leave it endlessly generating.
+      if (started && fallbackRecord) await publishSavedReport(fallbackRecord, token, sourceKey);
+      else {
+        executionRef.current = null;
+        activeAnalysisIdRef.current = previous.facts?.analysisRunId || "";
+        readOnlyHistoryRef.current = true;
+        setAnalysisStage(breakdownRecordStage(previous));
+      }
+      setAnalysisError("缺项补齐未完成，原有分析已保留：" + breakdownErrorMessage(error));
+      notify?.("缺项补齐未完成，原有分析已保留：" + breakdownErrorMessage(error));
+    } finally {
+      if (current()) setRepairingReport(false);
+    }
+  }
+
   async function startAiBreakdown() {
     const currentFile = fileRef.current;
     const factsSnapshot = factsRef.current;
@@ -2765,7 +2844,8 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
         </div>
       </header>
       {reportReady ? <div className="breakdown-result-scroll">
-        <BreakdownReport record={canonicalRecord} segments={segments} highlightedSegmentId={highlightedSegmentId} onFocusSegment={focusSegment} onSeekSegment={seekSegment} segmentCardRefs={segmentCardRefs}/>
+        <BreakdownReport record={canonicalRecord} segments={segments} highlightedSegmentId={highlightedSegmentId} onFocusSegment={focusSegment} onSeekSegment={seekSegment} segmentCardRefs={segmentCardRefs}
+          onRepair={repairCurrentReport} repairing={repairingReport} repairMessage={repairingReport ? analysisProgress.message : analysisError} repairDisabled={analysisBusy || savePending}/>
       </div> : showAnalysisState ? <section className="breakdown-analysis-state" aria-label="视频分析状态">
         <header>{analysisBusy ? <LoaderCircle className="data-spinner" aria-hidden="true"/> : <AlertCircle aria-hidden="true"/>}<h3>{savePending ? "解析结果等待保存" : analysisBusy ? "正在分析视频…" : canonicalRecord?.analysisErrorCode === "BREAKDOWN_ANALYSIS_INTERRUPTED" ? "拆解已中断" : canonicalRecord?.executionState === "active" ? "拆解仍在处理中" : "此记录尚未完成分析"}</h3></header>
         <p className="breakdown-analysis-stage" role="status" aria-live="polite">{analysisError || (readOnlyHistoryRef.current ? "历史回看不会自动继续分析或调用模型。" : analysisProgress.message || "正在准备分析…")}</p>

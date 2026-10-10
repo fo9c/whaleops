@@ -1,5 +1,6 @@
 import { TASK_MODELS } from "../shared/task-model-routing.mjs";
 import { assertBreakdownPayloadCapacity, BREAKDOWN_REPORT_LIMITS, normalizePartialBreakdownReport, validateBreakdownPlan } from "../shared/video-breakdown-report.mjs";
+import { fillBreakdownResponseGaps, normalizeBreakdownModelResponse } from "../shared/video-breakdown-response.mjs";
 
 const MAX_PROMPT_CHARS = 180000;
 const VISUAL_BATCH_SIZE = 12;
@@ -17,14 +18,19 @@ function fail(code, message) {
   return error;
 }
 
-function decodeModelJson(value) {
-  if (value && typeof value === "object" && !Array.isArray(value)) return value;
+function decodeModelJson(value, stage) {
+  if (value && typeof value === "object") {
+    const normalized = normalizeBreakdownModelResponse(value, stage);
+    if (normalized && !Array.isArray(normalized)) return normalized;
+    throw fail("BREAKDOWN_MODEL_FORMAT", "模型返回的 JSON 不是有效对象");
+  }
   if (typeof value !== "string" || !value.trim()) throw fail("BREAKDOWN_MODEL_FORMAT", "模型没有返回完整的分析内容");
   const text = value.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   try {
     const parsed = JSON.parse(text);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("不是 JSON 对象");
-    return parsed;
+    const normalized = normalizeBreakdownModelResponse(parsed, stage);
+    if (!normalized || typeof normalized !== "object" || Array.isArray(normalized)) throw new Error("不是 JSON 对象");
+    return normalized;
   } catch {
     throw fail("BREAKDOWN_MODEL_FORMAT", "模型返回的 JSON 不完整或格式不正确");
   }
@@ -48,8 +54,8 @@ function fatalPipelineError(error) {
     || /(?:超出|超过).*(?:容量|字符|项)|安全容量|循环引用|无法序列化|不是可归档的数据/u.test(String(error?.message || ""));
 }
 
-function boundedModelJson(response) {
-  const value = decodeModelJson(response);
+function boundedModelJson(response, stage) {
+  const value = decodeModelJson(response, stage);
   assertBreakdownPayloadCapacity(value, { maxBytes: BREAKDOWN_REPORT_LIMITS.maxReportBytes });
   const inspect = candidate => {
     if (typeof candidate === "string" && candidate.length > BREAKDOWN_REPORT_LIMITS.maxTextChars) throw fail("BREAKDOWN_INPUT_TOO_LARGE", "模型分析文本超过安全容量；没有截断内容");
@@ -176,10 +182,21 @@ export async function analyzeVideoBreakdown({
   if (new Set(shots.map(item => item.id)).size !== shots.length || shots.some(item => !Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end <= item.start || item.end > duration + .03 || !Number.isFinite(item.time) || item.time < item.start || item.time > item.end)) throw fail("BREAKDOWN_INPUT_INVALID", "本地画面证据的时间或ID无效");
   if (!speech.length && !shots.some(dataUrlOf)) throw fail("BREAKDOWN_EVIDENCE_UNAVAILABLE", "未获得可分析的语音或视频画面，请检查视频后重试");
 
-  let repairUsed = false;
+  // A malformed visual batch must not consume the only chance to repair the
+  // whole report. One attempt per phase, at most four for the entire video.
+  const repairedStages = new Set();
   const issues = [];
-  const issue = (path, code, message) => {
-    if (!issues.some(item => item.path === path && item.code === code)) issues.push({ path, code, message });
+  let issueSink = issues;
+  const issue = (path, code, message, diagnostic = {}) => {
+    if (!issueSink.some(item => item.path === path && item.code === code)) issueSink.push({ path, code, message, ...diagnostic });
+  };
+  const unavailable = (path, message, error) => {
+    const httpStatus = Number(error?.status ?? error?.statusCode);
+    const errorCode = String(error?.code || "");
+    issue(path, "batch_unavailable", message, {
+      ...(Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599 ? { httpStatus } : {}),
+      ...(/^[a-z0-9_-]{1,100}$/i.test(errorCode) ? { errorCode } : {}),
+    });
   };
   const check = () => {
     if (!isCurrent()) {
@@ -211,31 +228,78 @@ export async function analyzeVideoBreakdown({
       if (fatalPipelineError(error) || !fallback) throw error;
       return fallback(error);
     }
+    const previousKeys = new Set(issues.map(item => `${item.path}:${item.code}`));
+    const evaluate = candidate => {
+      const local = [];
+      const previousSink = issueSink;
+      issueSink = local;
+      try {
+        const value = validate(boundedModelJson(candidate, options.stage));
+        const diagnostics = [...local];
+        for (const entry of value?.completeness?.issues || []) {
+          if (!previousKeys.has(`${entry.path}:${entry.code}`) && !diagnostics.some(item => item.path === entry.path && item.code === entry.code)) diagnostics.push(entry);
+        }
+        return { value, diagnostics };
+      } finally {
+        issueSink = previousSink;
+      }
+    };
+    const publish = candidate => {
+      candidate.diagnostics.forEach(entry => issue(entry.path, entry.code, entry.message, entry));
+      return candidate.value;
+    };
+    let original;
+    let validationError;
     try {
-      return validate(boundedModelJson(response));
+      original = evaluate(response);
+    } catch (error) {
+      if (fatalPipelineError(error)) throw error;
+      validationError = error;
+    }
+    // Optional visual omissions remain explicit without another paid call.
+    // Missing narrative conclusions/links, however, must enter repair even
+    // when the tolerant validator returns a usable partial report.
+    const needsRepair = validationError || original?.diagnostics.some(entry => {
+      if (options.stage === "visual") return ["missing_frames", "missing_frame", "invalid_frame_id"].includes(entry.code);
+      // Synthesis cannot repair a failed earlier context/vision batch. Keep
+      // those issues visible, but only repair this request's own output.
+      if (options.stage === "synthesis") return /^(?:report\.)?(?:overview|narrativeStages|replication)(?:\.|\[|$)/u.test(entry.path);
+      return true;
+    });
+    if (!needsRepair) return publish(original);
+    if (repairedStages.has(options.stage) || repairedStages.size >= 4) {
+      if (original) return publish(original);
+      if (!fallback) throw validationError;
+      return fallback(validationError);
+    }
+    repairedStages.add(options.stage);
+    progress(options.stage, 0, 1, options.stage === "visual" ? 20 : options.stage === "planning" ? 44 : 84, "正在定向补齐缺项与证据关联");
+    try {
+      const repair = await request({ ...options, stage: "repair", originalStage: options.stage,
+        systemPrompt: `${GROUNDED_RULES} 你正在进行本阶段仅一次的定向格式/覆盖修复。不得改变证据，不能补造事实。`,
+        prompt: `原始任务与 JSON 结构要求：\n${options.prompt}\n\n校验失败或缺失项目：${validationError?.message || JSON.stringify(original.diagnostics)}\n请仅修复遗漏字段、格式或证据关联。必须从任务提供的真实ID选择引用，sectionIds不得留空来规避校验；确实不适用的机制返回空数组和具体absenceReason。quote必须逐字存在于关联ASR，文件名不是口播。保留有依据的原结论，不缩短原文、不使用通用模板。返回原任务要求的完整JSON对象。原始返回：\n${typeof response === "string" ? response : JSON.stringify(response)}`,
+      });
+      const repaired = evaluate(repair);
+      if (!original) return publish(repaired);
+      // Merge already-verified values, never unchecked raw fields. Revalidate
+      // the merge so resolved issues vanish and new/foreign links stay blocked.
+      const merged = fillBreakdownResponseGaps(original.value, repaired.value, { missingPaths: original.diagnostics.map(item => item.path) });
+      const payload = Array.isArray(merged) ? options.stage === "visual" ? { frames: merged } : { sectionAnalyses: merged } : merged;
+      const combined = evaluate(payload);
+      return publish(combined.diagnostics.length <= original.diagnostics.length ? combined : original);
     } catch (error) {
       check();
       if (fatalPipelineError(error)) throw error;
-      if (repairUsed) {
-        if (!fallback) throw error;
-        return fallback(error);
+      if (original) {
+        unavailable(`${options.stage}.repair`, "定向补齐未完成，已保留原有可用分析", error);
+        return publish(original);
       }
-      repairUsed = true;
-      try {
-        const repair = await request({ ...options, stage: "repair", originalStage: options.stage,
-          systemPrompt: `${GROUNDED_RULES} 你正在进行本次唯一一次定向格式/覆盖修复。不得改变证据，不能补造事实。`,
-          prompt: `原始任务与 JSON 结构要求：\n${options.prompt}\n\n校验失败原因：${error.message}\n请只修复格式、遗漏字段或错误引用，保留有依据的真实分析。不允许缩短原文或将真实结论替换为模板。原始返回：\n${typeof response === "string" ? response : JSON.stringify(response)}`,
-        });
-        return validate(boundedModelJson(repair));
-      } catch (repairError) {
-        check();
-        if (fatalPipelineError(repairError) || !fallback) throw repairError;
-        return fallback(repairError);
-      }
+      if (!fallback) throw error;
+      return fallback(error);
     }
   };
-  const batchFallback = (stage, batchIndex, value) => () => {
-    issue(`${stage}.batch-${batchIndex + 1}`, "batch_unavailable", "此批分析未获得可用结果，其他已解析内容已保留");
+  const batchFallback = (stage, batchIndex, value) => error => {
+    unavailable(`${stage}.batch-${batchIndex + 1}`, "此批分析未获得可用结果，其他已解析内容已保留", error);
     return value;
   };
 
@@ -247,7 +311,7 @@ export async function analyzeVideoBreakdown({
       const visual = await validatedRequest({ stage: "visual", batchIndex, model: TASK_MODELS.visionQuality, temperature: .1, maxTokens: 6500,
         attachments,
         systemPrompt: `你是视频画面证据提取器。${GROUNDED_RULES}`,
-        prompt: `本批附件ID与位置严格一一对应：${JSON.stringify(batch.map(metadataOf))}\n逐帧提取人物、物品、场景、可见状态和清晰文字。不是多帧连续动作时，不断言动作过程；描述模糊、不确定或画面缺失，不编造。必须用附件真实ID，不能使用序号代替ID。返回每个附件且只能一次：{"frames":[{"id":"真实附件ID","subjects":[],"scene":"可见场景","actions":[],"visibleText":[],"visualPurpose":"画面提供的信息，不提前判断营销目的","uncertainties":[]}]}`,
+        prompt: `本批附件ID与位置严格一一对应：${JSON.stringify(batch.map(metadataOf))}\n逐帧提取人物、物品、场景、可见状态和清晰文字。不是多帧连续动作时，不断言动作过程；描述模糊、不确定或画面缺失，不编造。必须用附件真实ID，不能使用序号代替ID。必须返回一个顶层对象，不能逐图返回对象数组。subjects/actions/visibleText/uncertainties内只放字符串，不放type/description对象。返回每个附件且只能一次：{"frames":[{"id":"真实附件ID","subjects":["可见主体的具体描述，无主体时为空数组"],"scene":"可见场景","actions":[],"visibleText":[],"visualPurpose":"画面提供的信息，不提前判断营销目的","uncertainties":[]}]}`,
       }, value => normalizeVisualBatch(value, attachments, issue), { fallback: batchFallback("visual", batchIndex, []) });
       visualEvidence.push(...visual);
       progress("visual", batchIndex + 1, batches.length, basePercent + (batchIndex + 1) / Math.max(1, batches.length) * range, "正在分析全片画面证据");
@@ -365,8 +429,8 @@ export async function analyzeVideoBreakdown({
     }, value => {
       const details = normalizeContextBatch(value, sections, speech, shots, issue);
       return finalReport(value, details);
-    }, { fallback: () => {
-      issue("context.batch-1", "batch_unavailable", "逐段分析与总览未获得可用结果，已保留真实剧情结构与已有证据");
+    }, { fallback: error => {
+      unavailable("context.batch-1", "逐段分析与总览未获得可用结果，已保留真实剧情结构与已有证据", error);
       return finalReport({}, normalizeContextBatch({}, sections, speech, shots, issue));
     } });
     progress("context", 1, 1, 90, report.reportStatus === "partial" ? "可用解析已整理，部分内容未返回" : "逐段分析与整片总览已完成");
@@ -377,8 +441,8 @@ export async function analyzeVideoBreakdown({
       details.push(...await validatedRequest({ stage: "context", batchIndex, model: TASK_MODELS.textQuality, maxTokens: 10000, attachments: [],
         systemPrompt: `你是视频逐段上下文分析师。${GROUNDED_RULES}`,
         prompt: `${contextPrompt(batch)}\n返回：{"sectionAnalyses":[${DETAIL_SCHEMA}]}`,
-      }, value => normalizeContextBatch(value, batch, speech, shots, issue), { fallback: () => {
-        issue(`context.batch-${batchIndex + 1}`, "batch_unavailable", "此批板块分析未获得可用结果，其他板块结果已保留");
+      }, value => normalizeContextBatch(value, batch, speech, shots, issue), { fallback: error => {
+        unavailable(`context.batch-${batchIndex + 1}`, "此批板块分析未获得可用结果，其他板块结果已保留", error);
         return normalizeContextBatch({}, batch, speech, shots, issue);
       } }));
       progress("context", batchIndex + 1, batches.length, 52 + (batchIndex + 1) / batches.length * 30, "正在分析各段的整片作用");
@@ -386,16 +450,105 @@ export async function analyzeVideoBreakdown({
     report = await validatedRequest({ stage: "synthesis", model: TASK_MODELS.textQuality, maxTokens: 10000, attachments: [],
       systemPrompt: `你是整片爆款内容综合分析师。${GROUNDED_RULES}`,
       prompt: `在不改写已核验逐段结果的前提下，综合真实整片结构，形成${OVERVIEW_SCHEMA}\n所有剧情阶段按顺序完整覆盖板块；情绪/转化阶段写“阶段名称+具体描述”，不固定套用痛点/产品/下单链。没有相应链路返回空数组和具体原因；所有阶段必须关联真实sectionIds。钩子先判断及解释作用，原文另用hookEvidence引用，quote必须逐字存在关联ASR；无可核对口播时说明原因。必须保留、可替换和加分建议要具体说明机制和边界。\n完整证据：${JSON.stringify(evidence())}\n完整结构：${JSON.stringify(sections.map(({ thumbnail, ...item }) => item))}\n已经核验的逐段结果：${JSON.stringify(details)}`,
-    }, value => finalReport(value, details), { fallback: () => {
-      issue("synthesis", "batch_unavailable", "整片总览未获得可用结果，已保留逐段分析与视频证据");
+    }, value => finalReport(value, details), { fallback: error => {
+      unavailable("synthesis", "整片总览未获得可用结果，已保留逐段分析与视频证据", error);
       return finalReport({}, details);
     } });
     progress("synthesis", 1, 1, 90, report.reportStatus === "partial" ? "可用解析已校验，等待归档" : "完整分析已校验，等待归档");
   }
   check();
+  // Publication uses only the selected attempts' diagnostics. Old issues from
+  // a now-corrected response must not keep a repaired report falsely partial.
+  report = finalReport({ ...report, completeness: { status: issues.length ? "partial" : "complete", issues } });
   const detailsById = new Map(report.sectionAnalyses.map(item => [item.sectionId, item]));
   return { segments: sections.map(section => {
     const detail = detailsById.get(section.id);
     return { ...section, ...(detail ? { summary: detail.summary, purpose: detail.purpose, transition: detail.transition, evidence: detail.evidence } : {}) };
   }), report };
+}
+
+/** Repair a saved report from its archived evidence, not another ASR/scan.
+ * At most three incomplete context batches and one overview call. Each call
+ * is a single attempt; outages preserve the original report, never a loop.
+ */
+export async function repairSavedVideoBreakdown({ record, sourceShots = [], pendingOverview,
+  analysisRunId, requestModel, isCurrent = () => true, onProgress }) {
+  if (typeof requestModel !== "function" || !analysisRunId) throw fail("BREAKDOWN_MODEL_UNAVAILABLE", "缺项补齐服务不可用");
+  const sections = record?.segments || [];
+  const speech = record?.transcriptSegments || record?.facts?.transcriptSegments || [];
+  const context = { segments: sections, transcriptSegments: speech };
+  const baseline = normalizePartialBreakdownReport(record?.facts?.breakdownInsights, context);
+  const shots = sourceShots;
+  if (!shots.length || shots.length !== baseline.coverage.shotIds.length
+    || new Set(shots.map(item => item.id)).size !== shots.length
+    || shots.some(item => !baseline.coverage.shotIds.includes(item.id) || !Number.isFinite(item.start)
+      || !Number.isFinite(item.end) || !Number.isFinite(item.time) || item.start < 0 || item.end <= item.start
+      || item.time < item.start || item.time > item.end || item.end > baseline.coverage.duration + .03)) {
+    throw fail("BREAKDOWN_RECOVERY_EVIDENCE_UNAVAILABLE", "未找到可核对的原分析证据，不能猜测补齐；请重新拆解原视频");
+  }
+  let report = { ...baseline, analysisRunId };
+  const diagnostics = (baseline.completeness?.issues || []).filter(entry => !/^(?:report\.)?(?:overview|narrativeStages|replication|sectionAnalyses)(?:\.|\[|$)/u.test(entry.path)
+    && !/^(?:context|synthesis)(?:\.|$)/u.test(entry.path));
+  const check = () => { if (!isCurrent()) throw fail("STALE_ANALYSIS", "记录已切换，补齐结果未应用"); };
+  const normalized = value => normalizePartialBreakdownReport({ ...value, analysisRunId, reportStatus: "complete",
+    completeness: { status: diagnostics.length ? "partial" : "complete", issues: diagnostics },
+  }, context);
+  const evidence = { video: { duration: record.facts.duration, width: record.facts.width, height: record.facts.height },
+    sentences: speech, shots: shots.map(metadataOf), visualEvidence: report.visualEvidence || [] };
+  const structure = sections.map(({ thumbnail, ...section }) => section);
+  const call = async (stage, prompt, apply) => {
+    check();
+    if (prompt.length > MAX_PROMPT_CHARS) throw fail("BREAKDOWN_INPUT_TOO_LARGE", "归档证据超过补齐容量，未截断内容");
+    try {
+      const response = await requestModel({ stage: "repair", originalStage: stage, model: TASK_MODELS.textQuality,
+        attachments: [], maxTokens: 10000, temperature: .1,
+        systemPrompt: `你正在核对已归档视频报告的缺项，不是重新拆解视频。${GROUNDED_RULES}`,
+        prompt,
+      });
+      check();
+      apply(boundedModelJson(response, stage));
+    } catch (error) {
+      check();
+      if (fatalPipelineError(error)) throw error;
+      const httpStatus = Number(error?.status ?? error?.statusCode);
+      const errorCode = String(error?.code || "");
+      diagnostics.push({ path: `${stage}.repair`, code: "batch_unavailable", message: "本次缺项补齐未完成，原有可用分析已保留",
+        ...(Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599 ? { httpStatus } : {}),
+        ...(/^[a-z0-9_-]{1,100}$/i.test(errorCode) ? { errorCode } : {}),
+      });
+    }
+  };
+  const incomplete = sections.filter(section => {
+    const detail = report.sectionAnalyses.find(item => item.sectionId === section.id);
+    return !detail?.summary || !detail?.purpose || ["fromPrevious", "whyNow", "pacing", "toNext"].some(key => !detail.transition?.[key]);
+  });
+  const batches = chunks(incomplete, CONTEXT_BATCH_SIZE).slice(0, 3);
+  for (const [batchIndex, batch] of batches.entries()) {
+    onProgress?.({ stage: "context", progress: 20 + batchIndex * 15, message: "正在补齐缺失的剧情说明" });
+    await call("context", `完整结构：${JSON.stringify(structure)}\n仅补齐本批：${JSON.stringify(batch.map(({ thumbnail, ...item }) => item))}\n完整证据：${JSON.stringify(evidence)}\n已有可用分析：${JSON.stringify(report.sectionAnalyses.filter(item => batch.some(section => section.id === item.sectionId)))}\n保留原有效内容。每段必须关联本段真实sentenceIds/shotIds。返回：{"sectionAnalyses":[${DETAIL_SCHEMA}]}`, value => {
+      const localIssues = [];
+      const details = normalizeContextBatch(value, batch, speech, shots, (path, code, message) => localIssues.push({ path, code, message }));
+      const candidate = normalized({ ...report, sectionAnalyses: sections.flatMap(section => {
+        const detail = details.find(item => item.sectionId === section.id) || report.sectionAnalyses.find(item => item.sectionId === section.id);
+        return detail ? [detail] : [];
+      }) });
+      report = normalized(fillBreakdownResponseGaps(report, candidate));
+    });
+  }
+  report = normalized(report);
+  const overviewMissing = report.completeness?.issues?.some(entry => /^(?:report\.)?(?:overview|narrativeStages|replication)(?:\.|\[|$)/u.test(entry.path));
+  if (overviewMissing) {
+    onProgress?.({ stage: "synthesis", progress: 76, message: "正在核对情绪、转化与整片证据关联" });
+    await call("synthesis", `仅核对并补齐这份已有报告的总览。返回${OVERVIEW_SCHEMA}\n所有阶段的sectionIds必须来自完整结构，不能空着规避校验。无法成立的机制用空数组与具体absenceReason。钩子quote必须逐字存在于关联ASR，禁止使用文件名作为口播证据。不要把原已明确不适用的机制改成营销模板。\n完整结构：${JSON.stringify(structure)}\n完整证据：${JSON.stringify(evidence)}\n已核验逐段分析：${JSON.stringify(report.sectionAnalyses)}\n已有有效总览：${JSON.stringify({ overview: report.overview, narrativeStages: report.narrativeStages, replication: report.replication })}\n之前未通过证据关联的候选（仅供核验，不能直接视为事实）：${JSON.stringify(pendingOverview || {})}`, value => {
+      const candidate = normalized({ ...report, ...value, sectionAnalyses: report.sectionAnalyses });
+      report = normalized(fillBreakdownResponseGaps(report, candidate, { missingPaths: report.completeness.issues.map(entry => entry.path) }));
+    });
+  }
+  check();
+  report = normalized(report);
+  const details = new Map(report.sectionAnalyses.map(item => [item.sectionId, item]));
+  return { report, segments: sections.map(section => {
+    const detail = details.get(section.id);
+    return { ...section, ...(detail ? { summary: detail.summary, purpose: detail.purpose, transition: detail.transition, evidence: detail.evidence } : {}) };
+  }) };
 }
