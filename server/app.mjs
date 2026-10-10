@@ -19,6 +19,7 @@ import {
   videoReplacementInspirationDirectory,
 } from './video-replacement-inspiration.mjs';
 import { TASK_MODELS, imageDecomposeModels } from "../shared/task-model-routing.mjs";
+import { assertBreakdownPayloadCapacity } from "../shared/video-breakdown-report.mjs";
 import { createRecordVisibilityStore, recordClassification } from "./record-visibility-store.mjs";
 import { recordSourceLabel, matchesSourceScope, isModelHistoryScope } from "../shared/record-source.mjs";
 
@@ -3656,6 +3657,25 @@ function assertCollectorRecordRequest(body) {
 function assertBreakdownPayload(body, kind) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new Error("爆款拆解数据格式不正确");
+  }
+  const v2 = kind === "record" && (Boolean(body.facts?.analysisRunId) || body.facts?.breakdownInsights?.schemaVersion === 2);
+  if (v2) {
+    assertBreakdownPayloadCapacity(body);
+    const inspectPrivateData = (value) => {
+      if (value == null) return;
+      if (typeof value === "string") {
+        if (/^data:/i.test(value)) throw apiError("拆解记录不能包含内联文件数据", 422, "BREAKDOWN_PAYLOAD_PRIVATE");
+        return;
+      }
+      if (Array.isArray(value)) return value.forEach(inspectPrivateData);
+      if (typeof value === "object") Object.entries(value).forEach(([key, item]) => {
+        if (/token|cookie|authorization|api.?key|secret/i.test(key)) throw apiError("拆解记录包含受限字段", 422, "BREAKDOWN_PAYLOAD_PRIVATE");
+        inspectPrivateData(item);
+      });
+    };
+    inspectPrivateData(body);
+    if (!String(body.stableKey || body.sourceName || "").trim()) throw apiError("拆解记录缺少视频标识", 422, "BREAKDOWN_REPORT_INVALID");
+    return;
   }
   const inspect = (value, depth = 0) => {
     if (depth > 8 || value == null) return;

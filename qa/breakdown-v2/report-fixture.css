@@ -1,0 +1,9 @@
+html, body, #root { min-width: 0; height: auto; min-height: 100%; overflow: auto; }
+body { margin: 0; }
+.app-shell.breakdown-fixture-shell { width: min(1080px, calc(100% - 32px)); height: auto; min-height: 0; margin: 16px auto; display: block; }
+.breakdown-fixture-caption { padding: 14px 16px; color: #526278; background: #fff; border: 1px solid #dfe4ea; border-radius: 10px; }
+.breakdown-fixture-caption h1 { margin: 0; color: #384454; font-size: 16px; font-weight: 600; }
+.breakdown-fixture-caption p, .breakdown-fixture-caption div { margin: 6px 0 0; font-size: 12px; line-height: 20px; }
+.video-breakdown-workspace.breakdown-fixture-workspace { width: 100%; height: auto; min-height: 0; margin-top: 12px; display: block; }
+.breakdown-fixture-workspace .video-breakdown-result, .breakdown-fixture-workspace .breakdown-result-scroll { height: auto; min-height: 0; overflow: visible; }
+@media (max-width: 560px) { .app-shell.breakdown-fixture-shell { width: calc(100% - 16px); margin: 8px auto; } .breakdown-fixture-workspace .breakdown-result-scroll { padding: 8px; } }

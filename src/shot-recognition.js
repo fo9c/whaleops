@@ -163,8 +163,51 @@ function signature(context, width, height) {
   return result;
 }
 
-async function scanEveryShot(video, duration, update, scope) {
-  const rate = shotScanRate(duration);
+// Breakdown evidence is coverage-first, unlike the cut-oriented remake scan.
+// Keep real measured cuts and add measured sampling boundaries so a continuous
+// shot still supplies evidence from the beginning, middle, and end of the clip.
+export function breakdownEvidenceBoundaries(boundaries, samples, duration, maxShots = 120) {
+  const limit = Math.max(1, Math.min(120, Math.floor(Number(maxShots) || 120)));
+  const positions = (Array.isArray(samples) ? samples : []).map(item => Number(item.time)).filter(Number.isFinite);
+  const cuts = (Array.isArray(boundaries) ? boundaries : []).filter(value => Number.isFinite(value) && value > 0 && value < duration);
+  if (!positions.length) return [0, ...[...new Set(cuts)].sort((left, right) => left - right).slice(0, limit - 1), duration];
+  const desired = Math.min(limit, Math.max(1, Math.ceil(duration / 5)));
+  const covered = [];
+  for (let index = 1; index < desired; index += 1) {
+    const target = duration * index / desired;
+    const measured = positions.reduce((best, value) => Math.abs(value - target) < Math.abs(best - target) ? value : best, positions[0]);
+    if (measured > 0 && measured < duration) covered.push(measured);
+  }
+  const score = new Map((Array.isArray(samples) ? samples : []).map(item => [Number(item.time), Number(item.difference) || 0]));
+  const selected = [...new Set(covered)];
+  for (const cut of cuts.sort((left, right) => (score.get(right) || 0) - (score.get(left) || 0))) {
+    if (selected.length >= limit - 1) break;
+    if (selected.every(value => Math.abs(value - cut) >= .08)) selected.push(cut);
+  }
+  return [0, ...selected.sort((left, right) => left - right), duration];
+}
+
+// A separate decoder never seeks or remounts the user's visible player. This
+// function is local-only: no ASR, model request, record creation, or billing.
+export async function scanBreakdownEvidence(file, { signal, valid, onProgress } = {}) {
+  const scope = recognitionScope({ signal, valid });
+  let decoder;
+  try {
+    decoder = await openSourceVideo(file, scope, true);
+    const scanned = await scanEveryShot(decoder.video, decoder.source.duration, (stage, progress) => {
+      scope.check();
+      onProgress?.({ stage, progress });
+    }, scope, { coverage: true, maxSamples: 1200 });
+    scope.check();
+    return { shots: scanned.frames, scanRate: scanned.rate, source: decoder.source };
+  } finally {
+    decoder?.dispose();
+    scope.dispose();
+  }
+}
+
+async function scanEveryShot(video, duration, update, scope, scanOptions = {}) {
+  const rate = scanOptions.maxSamples ? Math.min(shotScanRate(duration), (scanOptions.maxSamples - 1) / duration) : shotScanRate(duration);
   const sampleCount = Math.max(2, Math.ceil(duration * rate) + 1);
   const canvas = document.createElement("canvas");
   canvas.width = 240;
@@ -185,7 +228,9 @@ async function scanEveryShot(video, duration, update, scope) {
     update("scanning", Math.round((index + 1) / sampleCount * 100));
   }
   const detected = detectShotBoundaries(samples, duration);
-  const boundaries = limitShotBoundaries(detected, samples, 120);
+  const boundaries = scanOptions.coverage
+    ? breakdownEvidenceBoundaries(detected, samples, duration, 120)
+    : limitShotBoundaries(detected, samples, 120);
   const scale = Math.min(1, 720 / video.videoWidth, 720 / video.videoHeight);
   canvas.width = Math.max(2, Math.round(video.videoWidth * scale));
   canvas.height = Math.max(2, Math.round(video.videoHeight * scale));
@@ -198,7 +243,9 @@ async function scanEveryShot(video, duration, update, scope) {
     const time = representativeFrameTime(start, end, duration);
     await waitForSeek(video, time, scope);
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    frames.push({ id: `shot-${index + 1}`, index: index + 1, start, end, time, frame: canvas.toDataURL("image/jpeg", .78) });
+    frames.push({ id: `shot-${index + 1}`, index: index + 1, start, end, time,
+      ...(scanOptions.coverage ? { boundarySource: detected.includes(start) ? "local-visual-change" : "local-coverage-sample" } : {}),
+      frame: canvas.toDataURL("image/jpeg", .78) });
     update("keyframes", Math.round((index + 1) / (boundaries.length - 1) * 100));
   }
   return { boundaries, frames, rate };

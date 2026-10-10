@@ -1,0 +1,95 @@
+/* Saved viral-video reports: preserve the product surface, never truncate analysis. */
+.breakdown-report-v2-display.breakdown-insight-report { min-width: 0; width: 100%; margin-bottom: 12px; display: flex; flex-direction: column; gap: 12px; }
+.breakdown-report-v2-display.breakdown-insight-report > section { min-width: 0; margin-bottom: 0; border-radius: 10px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-report-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-report-heading > div { min-width: 0; display: inline-flex; align-items: center; gap: 8px; color: #3153a3; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-report-heading svg { width: 17px; height: 17px; flex: 0 0 17px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-report-heading h2 { margin: 0; color: #384454; font-size: 13px; font-weight: 650; line-height: 20px; text-wrap: balance; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-report-heading > small { color: #627087; font-size: 11px; line-height: 18px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-card .breakdown-report-heading h2 { color: #294a98; font-size: 14px; }
+.breakdown-report-v2-display.breakdown-insight-report p { overflow-wrap: anywhere; white-space: pre-wrap; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-card > p { margin-top: 9px; font-size: 14px; line-height: 24px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-chain { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; color: #52647e; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-chain > li { min-width: 0; max-width: 100%; padding: 0; border: 0; display: inline-flex; align-items: baseline; gap: 8px; color: inherit; font-size: 13px; line-height: 22px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-copy { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-copy > b { color: #385687; font-weight: 600; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-arrow { width: 15px; height: 15px; flex: 0 0 15px; align-self: center; color: #7385a2; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-card > .breakdown-stage-chain { margin-top: 13px; padding-top: 11px; border-top: 1px solid #b9cae6; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid > article { padding: 11px 12px; border-radius: 8px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid h3, .breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list > h3 { margin: 0; color: #536278; font-size: 12px; font-weight: 600; line-height: 20px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid article > p { margin: 7px 0 0; color: #536278; font-size: 13px; line-height: 22px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-hook-evidence { margin-top: 10px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-hook-evidence > span { color: #66768d; font-size: 11px; line-height: 18px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-hook-evidence > blockquote { margin: 5px 0 0; padding: 5px 0 5px 11px; border-left: 2px solid #c5d3ed; color: #53657f; font-size: 13px; line-height: 22px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid article > p.breakdown-evidence-absence { color: #66768d; font-size: 12px; line-height: 20px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-keep-lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 10px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list { min-width: 0; padding: 11px 12px; background: #fbfcfd; border: 1px solid #e8ebef; border-radius: 8px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list > ol, .breakdown-report-v2-display.breakdown-insight-report .breakdown-mechanism-card > ol { margin: 7px 0 0; padding-left: 23px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list li, .breakdown-report-v2-display.breakdown-insight-report .breakdown-mechanism-card > ol > li { min-width: 0; max-width: none; padding: 3px 0 3px 2px; border: 0; color: #536278; font-size: 13px; line-height: 22px; overflow: visible; overflow-wrap: anywhere; white-space: pre-wrap; text-overflow: clip; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list li::marker, .breakdown-report-v2-display.breakdown-insight-report .breakdown-mechanism-card > ol > li::marker { color: #5875a6; font-weight: 600; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-script-result > p { font-size: 13px; line-height: 22px; scrollbar-width: none; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-transcript-timeline { scrollbar-width: none; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-script-result > p::-webkit-scrollbar, .breakdown-report-v2-display.breakdown-insight-report .breakdown-transcript-timeline::-webkit-scrollbar { display: none; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-transcript-timeline > button { min-height: 38px; grid-template-columns: 104px minmax(0, 1fr); padding: 8px 4px; gap: 10px; border-radius: 4px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-transcript-timeline time { font-size: 11px; line-height: 22px; font-variant-numeric: tabular-nums; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-transcript-timeline span { font-size: 13px; line-height: 22px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-timeline { min-width: 0; margin-top: 12px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-bar { width: 100%; min-width: 0; min-height: 76px; margin: 0; padding: 6px; display: block; overflow-x: auto; overflow-y: hidden; background: #f3f5f8; border-radius: 8px; scrollbar-width: none; overscroll-behavior-x: contain; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-bar::-webkit-scrollbar { display: none; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-track { width: max-content; min-width: 100%; display: flex; align-items: stretch; gap: 6px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-track > button { width: 176px; min-width: 160px; min-height: 62px; padding: 10px 12px; flex: 0 0 176px; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 7px; color: #4b6390; background: #eaf0fc; border: 1px solid #dce5f5; border-radius: 6px; font: inherit; cursor: pointer; text-align: left; transform: none; transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-track > button:nth-child(2n) { color: #526659; background: #edf5ef; border-color: #dce9df; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-track > button:nth-child(3n) { color: #786257; background: #f7f0ec; border-color: #ebdfd7; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-track > button:hover { background: #f8faff; border-color: #aabde1; transform: none; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-track > button.active { color: #3153a3; background: #e8efff; border-color: #94ace0; box-shadow: inset 0 0 0 1px #94ace0; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-track > button > span { width: 100%; overflow: visible; color: inherit; font-size: 12px; font-weight: 600; line-height: 20px; white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-track > button > time { color: inherit; font-size: 11px; line-height: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-scroll-control { min-height: 36px; margin-top: 4px; display: flex; align-items: center; padding: 0 3px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-scroll-control[hidden] { display: none; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-scroll-control > input { width: 100%; height: 36px; margin: 0; padding: 0; appearance: none; background: transparent; cursor: ew-resize; touch-action: pan-y; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-scroll-control > input::-webkit-slider-runnable-track { height: 4px; background: linear-gradient(to right, #91a7d0 0 var(--timeline-scroll-ratio, 0%), #e1e6ef var(--timeline-scroll-ratio, 0%) 100%); border-radius: 2px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-scroll-control > input::-webkit-slider-thumb { width: 14px; height: 14px; margin-top: -5px; appearance: none; background: #748dc0; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #b8c5df; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-scroll-control > input::-moz-range-track { height: 4px; background: #e1e6ef; border-radius: 2px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-scroll-control > input::-moz-range-progress { height: 4px; background: #91a7d0; border-radius: 2px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-scroll-control > input::-moz-range-thumb { width: 10px; height: 10px; background: #748dc0; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #b8c5df; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-scroll-control > input:hover::-webkit-slider-thumb, .breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-scroll-control > input:active::-webkit-slider-thumb { background: #526da6; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-scroll-control > input:hover::-moz-range-thumb, .breakdown-report-v2-display.breakdown-insight-report .breakdown-timeline-scroll-control > input:active::-moz-range-thumb { background: #526da6; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-segment-card { grid-template-columns: 116px minmax(0, 1fr); align-items: stretch; gap: 13px; padding: 12px; border-radius: 8px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-segment-visual { width: 116px; min-width: 116px; min-height: 116px; height: 100%; align-self: stretch; border-radius: 6px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-segment-visual > img { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-segment-visual > small { font-size: 9px; line-height: 15px; white-space: nowrap; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-segment-visual > b { font-size: 10px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-segment-main > header { align-items: flex-start; flex-wrap: wrap; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-segment-main > header > h3 { flex: 1 1 160px; font-size: 13px; line-height: 22px; font-weight: 600; overflow-wrap: anywhere; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-segment-main > header > span { font-size: 11px; line-height: 16px; white-space: normal; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-segment-copy > span, .breakdown-report-v2-display.breakdown-insight-report .breakdown-segment-purpose > span { color: #68768a; font-size: 11px; line-height: 18px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-segment-copy > p, .breakdown-report-v2-display.breakdown-insight-report .breakdown-segment-purpose > p { font-size: 13px; line-height: 22px; overflow: visible; overflow-wrap: anywhere; white-space: pre-wrap; }
+.breakdown-report-v2-display.breakdown-insight-report button:focus-visible, .breakdown-report-v2-display.breakdown-insight-report input:focus-visible, .breakdown-report-v2-display.breakdown-insight-report [tabindex="0"]:focus-visible { outline: 2px solid #3657e7; outline-offset: 3px; }
+.breakdown-report-v2-display.breakdown-insight-report button { touch-action: manipulation; -webkit-tap-highlight-color: #d7e3ff; }
+/* Analysis stays in the same right workspace until a canonical report is saved. */
+.video-breakdown-workspace .breakdown-analysis-state { min-width: 0; margin: 14px; padding: 18px; color: #52647e; background: #fff; border: 1px solid #dfe4ea; border-radius: 10px; }
+.video-breakdown-workspace .breakdown-analysis-state > header { display: flex; align-items: center; gap: 9px; }
+.video-breakdown-workspace .breakdown-analysis-state > header > svg { width: 19px; height: 19px; color: #3153a3; flex: 0 0 19px; }
+.video-breakdown-workspace .breakdown-analysis-state > header > h3 { min-width: 0; margin: 0; flex: 1; color: #384454; font-size: 14px; font-weight: 600; line-height: 22px; overflow-wrap: anywhere; }
+.video-breakdown-workspace .breakdown-analysis-state > p { margin: 10px 0 0; color: #586a81; font-size: 13px; line-height: 22px; overflow-wrap: anywhere; }
+.video-breakdown-workspace .breakdown-analysis-state > small { display: block; margin-top: 8px; color: #60728d; font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.video-breakdown-workspace .breakdown-analysis-state .breakdown-analysis-progress { width: 100%; height: 5px; margin-top: 17px; padding: 0; overflow: hidden; background: #eaf0f7; border: 0; border-radius: 3px; }
+.video-breakdown-workspace .breakdown-analysis-state .breakdown-analysis-progress > span { width: 100%; height: 100%; display: block; background: #6a86c1; border-radius: inherit; transform-origin: left center; transition: transform .3s ease; }
+.video-breakdown-workspace .breakdown-save-retry { min-height: 38px; margin-top: 14px; padding: 7px 12px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; color: #3153a3; background: #fff; border: 1px solid #c3cfe5; border-radius: 7px; font: inherit; font-size: 13px; cursor: pointer; }
+.video-breakdown-workspace .breakdown-save-retry > svg { width: 15px; height: 15px; flex: 0 0 15px; }
+.video-breakdown-workspace .breakdown-save-retry:hover { color: #294b96; background: #eff4ff; border-color: #9bb1db; }
+.video-breakdown-workspace .breakdown-save-retry:focus-visible { outline: 2px solid #3657e7; outline-offset: 3px; }
+.video-breakdown-workspace .breakdown-save-retry:disabled { opacity: .55; cursor: wait; }
+.video-breakdown-workspace button:focus-visible, .video-breakdown-workspace summary:focus-visible, .video-breakdown-workspace input:focus-visible { outline: 2px solid #3657e7; outline-offset: 3px; }
+@media (max-width: 560px) {
+  .breakdown-report-v2-display.breakdown-insight-report .breakdown-segment-card { grid-template-columns: 116px minmax(0, 1fr); gap: 10px; padding: 10px; }
+  .breakdown-report-v2-display.breakdown-insight-report .breakdown-report-heading > small { width: 100%; }
+  .breakdown-report-v2-display.breakdown-insight-report .breakdown-transcript-timeline > button { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .video-breakdown-workspace .breakdown-analysis-state { margin: 10px; padding: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .breakdown-report-v2-display.breakdown-insight-report *, .breakdown-report-v2-display.breakdown-insight-report *::before, .breakdown-report-v2-display.breakdown-insight-report *::after { scroll-behavior: auto; transition-duration: 0s; }
+  .video-breakdown-workspace .breakdown-analysis-state .breakdown-analysis-progress > span { transition-duration: 0s; }
+  .video-breakdown-workspace .data-spinner { animation: none; }
+}

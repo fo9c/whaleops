@@ -1,0 +1,310 @@
+// The same lossless report contract is used before publication and before
+// persistence. Invalid/incomplete model output must not turn into a completed
+// report merely because a legacy sanitizer was able to shorten it.
+export const BREAKDOWN_REPORT_LIMITS = Object.freeze({
+  maxSections: 120,
+  maxShots: 120,
+  maxEvidenceShots: 240,
+  maxSentences: 2000,
+  maxTranscriptChars: 160_000,
+  maxTextChars: 64_000,
+  maxReportBytes: 2_000_000,
+  maxPayloadBytes: 4_000_000,
+});
+
+function invalid(path, message) {
+  throw Object.assign(new Error(`拆解报告不完整：${path} ${message}`), {
+    code: "BREAKDOWN_REPORT_INVALID",
+    statusCode: 422,
+    path,
+  });
+}
+
+function object(value, path) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalid(path, "必须为对象");
+  return value;
+}
+
+function text(value, path, { optional = false, max = BREAKDOWN_REPORT_LIMITS.maxTextChars } = {}) {
+  if (optional && (value == null || value === "")) return "";
+  if (typeof value !== "string" || !value.trim()) invalid(path, "缺少有效文本");
+  if (value.length > max) invalid(path, `超出 ${max} 字符容量，请分批处理`);
+  return value;
+}
+
+function list(value, path, maximum, minimum = 0) {
+  if (!Array.isArray(value) || value.length < minimum) invalid(path, "缺少有效列表");
+  if (value.length > maximum) invalid(path, `超出 ${maximum} 项容量，请分批处理`);
+  return value;
+}
+
+function stringList(value, path, maximum, minimum = 0) {
+  return list(value, path, maximum, minimum).map((item, index) => text(item, `${path}[${index}]`));
+}
+
+function sameIds(actual, expected, path, { ordered = false } = {}) {
+  const values = stringList(actual, path, 5000);
+  if (new Set(values).size !== values.length || values.length !== expected.length
+    || (ordered ? values.some((id, index) => id !== expected[index]) : values.some((id) => !expected.includes(id)))) {
+    invalid(path, "证据覆盖不完整、重复或顺序错误");
+  }
+  return values;
+}
+
+function knownIds(value, known, path, minimum = 0) {
+  const values = stringList(value, path, 5000, minimum);
+  if (new Set(values).size !== values.length || values.some((id) => !known.has(id))) invalid(path, "引用了未知或重复的证据");
+  return values;
+}
+
+function finiteTime(value, path) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) invalid(path, "不是有效的本地测量时间");
+  return value;
+}
+
+// Guard the complete payload before any privacy sanitizer. The guard accepts
+// optional undefined object properties, but rejects non-JSON values and cycles.
+// It never replaces excess content with a silently shortened success result.
+export function assertBreakdownPayloadCapacity(value, { maxBytes = BREAKDOWN_REPORT_LIMITS.maxPayloadBytes } = {}) {
+  const active = new Set();
+  const walk = (candidate, path, depth) => {
+    if (depth > 24) invalid(path, "嵌套层级超过容量");
+    if (candidate == null || typeof candidate === "boolean" || typeof candidate === "undefined") return;
+    if (typeof candidate === "number") {
+      if (!Number.isFinite(candidate)) invalid(path, "包含非有限数值");
+      return;
+    }
+    if (typeof candidate === "string") {
+      if (candidate.length > 1_000_000) invalid(path, "文本超出容量");
+      return;
+    }
+    if (typeof candidate !== "object") invalid(path, "不是可归档的数据");
+    if (active.has(candidate)) invalid(path, "包含循环引用");
+    active.add(candidate);
+    if (Array.isArray(candidate)) {
+      if (candidate.length > 5000) invalid(path, "列表超出容量");
+      candidate.forEach((item, index) => walk(item, `${path}[${index}]`, depth + 1));
+    } else {
+      const entries = Object.entries(candidate);
+      if (entries.length > 300) invalid(path, "对象字段超出容量");
+      entries.forEach(([key, item]) => walk(item, `${path}.${key}`, depth + 1));
+    }
+    active.delete(candidate);
+  };
+  walk(value, "payload", 0);
+  let serialized;
+  try { serialized = JSON.stringify(value); } catch { invalid("payload", "无法序列化"); }
+  if (typeof serialized !== "string" || new TextEncoder().encode(serialized).byteLength > maxBytes) invalid("payload", "归档内容超出容量，请减少输入或分批处理");
+  return value;
+}
+
+function sentenceEvidence(sentences) {
+  const source = list(sentences, "transcriptSegments", BREAKDOWN_REPORT_LIMITS.maxSentences);
+  const ids = new Set();
+  let charCount = 0;
+  source.forEach((sentence, index) => {
+    object(sentence, `transcriptSegments[${index}]`);
+    const id = text(sentence.id, `transcriptSegments[${index}].id`, { max: 160 });
+    if (ids.has(id)) invalid("transcriptSegments", "句子标识重复");
+    ids.add(id);
+    const content = text(sentence.text, `transcriptSegments[${index}].text`);
+    charCount += content.length;
+    const start = finiteTime(sentence.start, `transcriptSegments[${index}].start`);
+    const end = finiteTime(sentence.end, `transcriptSegments[${index}].end`);
+    if (end <= start) invalid("transcriptSegments", "句子时间范围无效");
+    if (index > 0 && start < source[index - 1].start) invalid("transcriptSegments", "句子顺序错误");
+  });
+  if (charCount > BREAKDOWN_REPORT_LIMITS.maxTranscriptChars) invalid("transcriptSegments", "完整文案超出容量，请分批处理");
+  return source;
+}
+
+/** Map a model's evidence IDs to local times; never accept model-made seconds. */
+export function validateBreakdownPlan(plan, { sentences = [], shots = [], duration } = {}) {
+  object(plan, "plan");
+  assertBreakdownPayloadCapacity(plan);
+  const speech = sentenceEvidence(sentences);
+  const videoDuration = finiteTime(duration, "duration");
+  if (videoDuration <= 0) invalid("duration", "必须大于零");
+  const shotList = list(shots, "shots", BREAKDOWN_REPORT_LIMITS.maxShots);
+  const boundaries = new Map([["video:start", 0], ["video:end", videoDuration]]);
+  const shotIds = new Set();
+  shotList.forEach((shot, index) => {
+    object(shot, `shots[${index}]`);
+    const id = text(shot.id, `shots[${index}].id`, { max: 160 });
+    if (shotIds.has(id)) invalid("shots", "画面证据标识重复");
+    shotIds.add(id);
+    const start = finiteTime(shot.start ?? shot.time, `shots[${index}].start`);
+    const end = finiteTime(shot.end ?? shot.time, `shots[${index}].end`);
+    if (end < start || end > videoDuration) invalid("shots", "画面证据越过视频范围");
+    if (shot.time != null && (finiteTime(shot.time, `shots[${index}].time`) < start || shot.time > end)) invalid("shots", "抓帧时间不在本地画面范围内");
+    boundaries.set(`${id}:start`, start);
+    boundaries.set(`${id}:end`, end);
+  });
+  const proposals = list(plan.sections, "plan.sections", BREAKDOWN_REPORT_LIMITS.maxSections, 1);
+  const sectionIds = new Set();
+  const readSide = (proposal, side, path) => {
+    if (Object.hasOwn(proposal, side) || Object.hasOwn(proposal, `${side}Seconds`)) invalid(path, "不得提供模型编写的秒数");
+    const index = proposal[`${side}SentenceIndex`];
+    const boundaryId = proposal[`${side}BoundaryId`];
+    if (index != null && boundaryId != null) invalid(path, "一句边界只可引用一种证据");
+    if (index != null) {
+      if (!Number.isInteger(index) || index < 1 || index > speech.length) invalid(path, "引用了不存在的句子索引");
+      return { time: speech[index - 1][side], sentenceIndex: index };
+    }
+    if (typeof boundaryId !== "string" || !boundaries.has(boundaryId)) invalid(path, "引用了不存在的本地边界");
+    return { time: boundaries.get(boundaryId), boundaryId };
+  };
+  const raw = proposals.map((proposal, index) => {
+    object(proposal, `plan.sections[${index}]`);
+    const id = proposal.id == null ? `section-${index + 1}` : text(proposal.id, `plan.sections[${index}].id`, { max: 160 });
+    if (sectionIds.has(id)) invalid("plan.sections", "板块标识重复");
+    sectionIds.add(id);
+    const start = readSide(proposal, "start", `plan.sections[${index}].start`);
+    const end = readSide(proposal, "end", `plan.sections[${index}].end`);
+    if (end.time <= start.time || end.time > videoDuration) invalid("plan.sections", "板块时间范围无效");
+    if (start.sentenceIndex && end.sentenceIndex && end.sentenceIndex < start.sentenceIndex) invalid("plan.sections", "句子范围倒序");
+    return { proposal, id, start, end };
+  });
+  raw.forEach((section, index) => {
+    if (index === 0) return;
+    const previous = raw[index - 1];
+    // Adjacent speakers may overlap in a real ASR response. Their evidence
+    // still belongs to distinct sentence-index ranges, while the display
+    // boundary is the next section's measured start.
+    const adjacentSpeech = previous.end.sentenceIndex && section.start.sentenceIndex
+      && previous.end.sentenceIndex < section.start.sentenceIndex;
+    if (section.start.time <= previous.start.time || (section.start.time < previous.end.time && !adjacentSpeech)) invalid("plan.sections", "板块重叠或倒序");
+  });
+  const assignments = new Map();
+  const result = raw.map((section, index) => {
+    const start = index === 0 ? 0 : section.start.time;
+    const end = index === raw.length - 1 ? videoDuration : raw[index + 1].start.time;
+    if (end <= start) invalid("plan.sections", "板块没有可展示的时长");
+    const matching = speech.filter((sentence, sentenceIndex) => {
+      const oneBased = sentenceIndex + 1;
+      const beginsInRange = section.start.sentenceIndex != null
+        ? oneBased >= section.start.sentenceIndex
+        : (sentence.start + sentence.end) / 2 >= start;
+      const endsInRange = section.end.sentenceIndex != null
+        ? oneBased <= section.end.sentenceIndex
+        : (sentence.start + sentence.end) / 2 < end || (index === raw.length - 1 && (sentence.start + sentence.end) / 2 === end);
+      return beginsInRange && endsInRange;
+    });
+    matching.forEach((sentence) => {
+      if (assignments.has(sentence.id)) invalid("plan.sections", "同一句口播被重复分配");
+      assignments.set(sentence.id, section.id);
+    });
+    const associatedShots = shotList.filter((shot) => {
+      const measuredTime = shot.time ?? ((shot.start + shot.end) / 2);
+      return measuredTime >= start && (measuredTime < end || index === raw.length - 1 && measuredTime === end);
+    }).map((shot) => shot.id);
+    return {
+      id: section.id, start, end,
+      title: text(section.proposal.title, `plan.sections[${index}].title`, { max: 320 }),
+      tag: text(section.proposal.tag, `plan.sections[${index}].tag`, { optional: true, max: 80 }) || "内容",
+      sentenceIds: matching.map((sentence) => sentence.id),
+      shotIds: associatedShots,
+      ...(section.start.sentenceIndex != null ? { startSentenceIndex: section.start.sentenceIndex } : { startBoundaryId: section.start.boundaryId }),
+      ...(section.end.sentenceIndex != null ? { endSentenceIndex: section.end.sentenceIndex } : { endBoundaryId: section.end.boundaryId }),
+      boundarySource: section.start.sentenceIndex != null || section.end.sentenceIndex != null ? "asr+semantic-model" : "local-visual+semantic-model",
+    };
+  });
+  if (assignments.size !== speech.length) invalid("plan.sections", "部分原片文案没有归属板块");
+  return result;
+}
+
+/** Validate a complete canonical v2 report, preserving all content losslessly. */
+export function validateBreakdownReport(report, { segments = [], transcriptSegments = [] } = {}) {
+  object(report, "report");
+  assertBreakdownPayloadCapacity(report, { maxBytes: BREAKDOWN_REPORT_LIMITS.maxReportBytes });
+  if (report.schemaVersion !== 2 || report.reportStatus !== "complete") invalid("report", "尚未形成完整的版本2报告");
+  text(report.analysisRunId, "report.analysisRunId", { max: 160 });
+  const sectionList = list(segments, "segments", BREAKDOWN_REPORT_LIMITS.maxSections, 1);
+  const sectionIds = sectionList.map((segment, index) => text(segment?.id, `segments[${index}].id`, { max: 160 }));
+  const sectionSet = new Set(sectionIds);
+  if (sectionSet.size !== sectionIds.length) invalid("segments", "板块标识重复");
+  const speech = sentenceEvidence(transcriptSegments);
+  const sentenceIds = speech.map((sentence) => sentence.id);
+  const sentenceSet = new Set(sentenceIds);
+  const shotIds = [...new Set(sectionList.flatMap((segment) => stringList(segment.shotIds || [], "segments.shotIds", BREAKDOWN_REPORT_LIMITS.maxEvidenceShots)))];
+  if (shotIds.length > BREAKDOWN_REPORT_LIMITS.maxEvidenceShots) invalid("segments.shotIds", "画面证据超出容量");
+  const coverage = object(report.coverage, "report.coverage");
+  const duration = finiteTime(coverage.duration, "report.coverage.duration");
+  if (!duration) invalid("report.coverage.duration", "缺少视频时长");
+  sectionList.forEach((segment, index) => {
+    const start = finiteTime(segment.start, `segments[${index}].start`);
+    const end = finiteTime(segment.end, `segments[${index}].end`);
+    if (end <= start || end > duration + 0.001 || (index === 0 && start !== 0)
+      || index > 0 && Math.abs(start - sectionList[index - 1].end) > 0.001) invalid("segments", "剧情板块未完整连续覆盖视频");
+  });
+  if (Math.abs(sectionList.at(-1).end - duration) > 0.001) invalid("segments", "缺少视频结尾覆盖");
+  sameIds(coverage.sectionIds, sectionIds, "report.coverage.sectionIds", { ordered: true });
+  sameIds(coverage.sentenceIds, sentenceIds, "report.coverage.sentenceIds", { ordered: true });
+  sameIds(coverage.shotIds, shotIds, "report.coverage.shotIds");
+  const assigned = sectionList.flatMap((segment, index) => knownIds(segment.sentenceIds || [], sentenceSet, `segments[${index}].sentenceIds`));
+  sameIds(assigned, sentenceIds, "segments.sentenceIds", { ordered: true });
+  sectionList.forEach((segment, index) => {
+    (segment.sentenceIds || []).forEach((id) => {
+      const sentence = speech.find((item) => item.id === id);
+      if (sentence.end <= segment.start || sentence.start >= segment.end) invalid(`segments[${index}].sentenceIds`, "口播证据不在对应板块的时间范围内");
+    });
+  });
+  const stages = (value, path, { minimum = 0, complete = false } = {}) => {
+    const source = list(value, path, BREAKDOWN_REPORT_LIMITS.maxSections, minimum);
+    const references = [];
+    let previousStageStart = -1;
+    source.forEach((stage, index) => {
+      object(stage, `${path}[${index}]`);
+      text(stage.label, `${path}[${index}].label`, { max: 320 });
+      text(stage.description, `${path}[${index}].description`);
+      const linked = knownIds(stage.sectionIds, sectionSet, `${path}[${index}].sectionIds`, 1);
+      if (linked.some((id, position) => position > 0 && sectionIds.indexOf(id) < sectionIds.indexOf(linked[position - 1]))) invalid(path, "阶段内部顺序错误");
+      const stageStart = sectionIds.indexOf(linked[0]);
+      if (stageStart < previousStageStart) invalid(path, "阶段推进顺序错误");
+      previousStageStart = stageStart;
+      references.push(...linked);
+    });
+    if (complete) sameIds(references, sectionIds, `${path}.sectionIds`, { ordered: true });
+    return source;
+  };
+  const overview = object(report.overview, "report.overview");
+  text(overview.coreKernel, "report.overview.coreKernel");
+  stringList(overview.contentMechanism, "report.overview.contentMechanism", 120, 1);
+  text(overview.hook, "report.overview.hook");
+  const hooks = list(overview.hookEvidence, "report.overview.hookEvidence", 120);
+  hooks.forEach((item, index) => {
+    object(item, `report.overview.hookEvidence[${index}]`);
+    const quote = text(item.quote, `report.overview.hookEvidence[${index}].quote`);
+    const evidenceIds = knownIds(item.sentenceIds, sentenceSet, `report.overview.hookEvidence[${index}].sentenceIds`, 1);
+    const original = evidenceIds.map((id) => speech.find((sentence) => sentence.id === id).text).join("").replace(/\s+/gu, "");
+    if (!original.includes(quote.replace(/\s+/gu, ""))) invalid("report.overview.hookEvidence", "引用文案与原句不一致");
+  });
+  if (!hooks.length) text(overview.hookEvidenceAbsenceReason, "report.overview.hookEvidenceAbsenceReason");
+  if (!stages(overview.emotionStages, "report.overview.emotionStages").length) text(overview.emotionAbsenceReason, "report.overview.emotionAbsenceReason");
+  if (!stages(overview.conversionStages, "report.overview.conversionStages").length) text(overview.conversionAbsenceReason, "report.overview.conversionAbsenceReason");
+  stages(report.narrativeStages, "report.narrativeStages", { minimum: 1, complete: true });
+  const replication = object(report.replication, "report.replication");
+  for (const key of ["mustKeep", "replaceable", "bonus", "avoid"]) stringList(replication[key], `report.replication.${key}`, 120, key === "mustKeep" ? 1 : 0);
+  const analyses = list(report.sectionAnalyses, "report.sectionAnalyses", BREAKDOWN_REPORT_LIMITS.maxSections, 1);
+  sameIds(analyses.map((item) => item?.sectionId), sectionIds, "report.sectionAnalyses.sectionId", { ordered: true });
+  analyses.forEach((item, index) => {
+    object(item, `report.sectionAnalyses[${index}]`);
+    text(item.summary, `report.sectionAnalyses[${index}].summary`);
+    text(item.purpose, `report.sectionAnalyses[${index}].purpose`);
+    const evidence = object(item.evidence, `report.sectionAnalyses[${index}].evidence`);
+    const linkedSentences = knownIds(evidence.sentenceIds, new Set(sectionList[index].sentenceIds || []), `report.sectionAnalyses[${index}].evidence.sentenceIds`);
+    const linkedShots = knownIds(evidence.shotIds, new Set(sectionList[index].shotIds || []), `report.sectionAnalyses[${index}].evidence.shotIds`);
+    if (!linkedSentences.length && !linkedShots.length) {
+      // Explicit absence is different from an omitted evidence field. A silent
+      // section whose frame could not be recovered may retain its measured
+      // position, but cannot pretend to have a grounded visual conclusion.
+      if (sectionList[index].sentenceIds?.length) invalid(`report.sectionAnalyses[${index}].evidence`, "未关联已有的口播证据");
+      text(sectionList[index].evidenceUnavailableReason, `segments[${index}].evidenceUnavailableReason`);
+    }
+    object(item.transition, `report.sectionAnalyses[${index}].transition`);
+    for (const key of ["fromPrevious", "whyNow", "pacing", "toNext"]) {
+      text(item.transition[key], `report.sectionAnalyses[${index}].transition.${key}`);
+    }
+  });
+  return JSON.parse(JSON.stringify(report));
+}

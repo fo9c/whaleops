@@ -1,6 +1,7 @@
 // Pure helpers for the video-breakdown ASR path.  Keeping timestamp handling
 // outside the React component makes the provider boundary explicit and lets
 // us exercise the unit conversions without a browser or an uploaded file.
+import { BREAKDOWN_REPORT_LIMITS, assertBreakdownPayloadCapacity } from "../shared/video-breakdown-report.mjs";
 
 const MILLISECOND_KEYS = new Set([
   "start_ms",
@@ -166,6 +167,15 @@ function roundTimestamp(value) {
 export function normalizeTranscriptSegments(speechSegments, durationSeconds = 0) {
   const source = Array.isArray(speechSegments) ? speechSegments : [];
   if (!source.length) return [];
+  assertBreakdownPayloadCapacity(source);
+  if (source.length > BREAKDOWN_REPORT_LIMITS.maxSentences) {
+    throw Object.assign(new Error("视频文案超过单次拆解容量，请分段后重试"), { code: "BREAKDOWN_REPORT_INVALID", statusCode: 422 });
+  }
+  const transcriptChars = source.reduce((total, item) => total + segmentText(item).length, 0);
+  if (transcriptChars > BREAKDOWN_REPORT_LIMITS.maxTranscriptChars
+    || source.some((item) => segmentText(item).length > BREAKDOWN_REPORT_LIMITS.maxTextChars)) {
+    throw Object.assign(new Error("视频文案超过单次拆解容量，请分段后重试"), { code: "BREAKDOWN_REPORT_INVALID", statusCode: 422 });
+  }
   const parsedDuration = finiteNumber(durationSeconds);
   const duration = parsedDuration != null && parsedDuration > 0 ? parsedDuration : null;
   const genericScale = inferGenericScale(source, duration);
@@ -188,9 +198,13 @@ export function normalizeTranscriptSegments(speechSegments, durationSeconds = 0)
     const start = duration == null ? roundedStart : Math.min(duration, roundedStart);
     const roundedEnd = roundTimestamp(Math.max(start, boundedEnd));
     const end = duration == null ? Math.max(start, roundedEnd) : Math.min(duration, Math.max(start, roundedEnd));
-    const text = segmentText(item).slice(0, 3000);
+    const text = segmentText(item);
+    const id = String(item?.id || `transcript-${index + 1}`);
+    if (id.length > 160) {
+      throw Object.assign(new Error("语音句子标识超过拆解容量，请重新识别"), { code: "BREAKDOWN_REPORT_INVALID", statusCode: 422 });
+    }
     return {
-      id: String(item?.id || `transcript-${index + 1}`).slice(0, 100),
+      id,
       start,
       end,
       text,
@@ -208,8 +222,7 @@ export function normalizeTranscriptSegments(speechSegments, durationSeconds = 0)
     // Providers normally return chronological sentences, but a retry or
     // multi-channel merge can reorder them. Keep the timeline monotonic by
     // start time while preserving legitimate overlapping speaker intervals.
-    .sort((left, right) => left.start - right.start || left.end - right.end || left.id.localeCompare(right.id))
-    .slice(0, 500);
+    .sort((left, right) => left.start - right.start || left.end - right.end || left.id.localeCompare(right.id));
 }
 
 const SECTION_TRANSITION_PATTERN = /^(?:接下来|下面|然后|但是|不过|所以|因此|同时|另外|另一方面|反过来|最后|总结|第[一二三四五六七八九十\d]+|现在|那么|至于)/u;
@@ -308,8 +321,8 @@ export function buildTranscriptSections(speechSegments, sectionProposals = [], d
       sentenceIds: speech.slice(range.startIndex, range.endIndex + 1).map((item) => item.id),
       title: String(proposal.title || `内容板块 ${String(index + 1).padStart(2, "0")}`).trim().slice(0, 80),
       tag: String(proposal.tag || "内容").trim().slice(0, 16),
-      summary: String(proposal.summary || summary || "待人工补充").trim().slice(0, 1600),
-      purpose: String(proposal.purpose || "待 AI 结合上下文补充板块作用").trim().slice(0, 240),
+      summary: String(proposal.summary || summary || "待人工补充").trim(),
+      purpose: String(proposal.purpose || "待 AI 结合上下文补充板块作用").trim(),
       boundarySource: proposed ? "asr+semantic-model" : "asr+semantic-fallback",
     };
   }).filter((section) => section.end > section.start);

@@ -1,0 +1,211 @@
+import { useEffect, useRef } from "react";
+import { ArrowRight, AudioLines, Eye, ListTree, PlayCircle, Target, TrendingUp, Workflow } from "lucide-react";
+import "./breakdown-report.css";
+
+function clock(seconds) {
+  const value = Math.max(0, Number(seconds) || 0);
+  return `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
+}
+
+function text(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function lines(value) {
+  const values = Array.isArray(value) ? value : text(value).split(/\n+/u);
+  return values.map(text).filter(Boolean);
+}
+
+function ReportHeading({ icon: Icon, children, metadata }) {
+  return <header className="breakdown-report-heading">
+    <div><Icon aria-hidden="true"/><h2>{children}</h2></div>
+    {metadata && <small>{metadata}</small>}
+  </header>;
+}
+
+function StageChain({ stages, label }) {
+  const savedStages = Array.isArray(stages) ? stages.filter((stage) => text(stage?.label) || text(stage?.description)) : [];
+  if (!savedStages.length) return null;
+  return <ol className="breakdown-stage-chain" aria-label={label}>
+    {savedStages.map((stage, index) => <li key={`${index}-${stage.label || ""}`}>
+      <span className="breakdown-stage-copy">
+        {text(stage.label) && <b>{stage.label}</b>}
+        {text(stage.description) && <span>（{stage.description}）</span>}
+      </span>
+      {index < savedStages.length - 1 && <ArrowRight className="breakdown-stage-arrow" aria-hidden="true"/>}
+    </li>)}
+  </ol>;
+}
+
+function NumberedAdvice({ title, items }) {
+  const savedItems = lines(items);
+  return <section className="breakdown-replication-list" aria-label={title}>
+    <h3>{title}</h3>
+    {savedItems.length > 0 && <ol>{savedItems.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ol>}
+  </section>;
+}
+
+// Keep continuous scrolling outside React state. Moving the range thumb must
+// not re-render the report or disturb the source video's playback.
+function NarrativeTimeline({ segments, highlightedSegmentId, onFocusSegment }) {
+  const trackRef = useRef(null);
+  const sliderRef = useRef(null);
+  const controlRef = useRef(null);
+  const buttonRefs = useRef(new Map());
+
+  useEffect(() => {
+    const track = trackRef.current;
+    const slider = sliderRef.current;
+    const control = controlRef.current;
+    if (!track || !slider || !control) return undefined;
+    const synchronize = () => {
+      const distance = Math.max(0, track.scrollWidth - track.clientWidth);
+      const ratio = distance > 0 ? Math.min(1, Math.max(0, track.scrollLeft / distance)) : 0;
+      control.hidden = distance <= 1;
+      slider.disabled = distance <= 1;
+      slider.value = String(Math.round(ratio * 1000));
+      slider.setAttribute("aria-valuetext", `时间轴浏览位置 ${Math.round(ratio * 100)}%`);
+      slider.style.setProperty("--timeline-scroll-ratio", `${ratio * 100}%`);
+    };
+    track.addEventListener("scroll", synchronize, { passive: true });
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(synchronize) : null;
+    observer?.observe(track);
+    if (track.firstElementChild) observer?.observe(track.firstElementChild);
+    synchronize();
+    return () => { track.removeEventListener("scroll", synchronize); observer?.disconnect(); };
+  }, [segments]);
+
+  useEffect(() => {
+    const track = trackRef.current;
+    const button = buttonRefs.current.get(highlightedSegmentId);
+    if (!track || !button) return;
+    const trackBounds = track.getBoundingClientRect();
+    const buttonBounds = button.getBoundingClientRect();
+    const padding = 8;
+    let left = track.scrollLeft;
+    if (buttonBounds.left < trackBounds.left + padding) left += buttonBounds.left - trackBounds.left - padding;
+    else if (buttonBounds.right > trackBounds.right - padding) left += buttonBounds.right - trackBounds.right + padding;
+    else return;
+    const reduceMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    track.scrollTo({ left, behavior: reduceMotion ? "auto" : "smooth" });
+  }, [highlightedSegmentId, segments]);
+
+  const scrollFromRange = (event) => {
+    const track = trackRef.current;
+    if (!track) return;
+    const distance = Math.max(0, track.scrollWidth - track.clientWidth);
+    track.scrollTo({ left: (Number(event.currentTarget.value) / 1000) * distance, behavior: "auto" });
+  };
+  const handleKeyboard = (event) => {
+    if (event.target !== event.currentTarget) return;
+    const track = trackRef.current;
+    if (!track) return;
+    const distance = Math.max(0, track.scrollWidth - track.clientWidth);
+    const movements = { ArrowLeft: -176, ArrowRight: 176, PageUp: -track.clientWidth, PageDown: track.clientWidth };
+    let left;
+    if (event.key === "Home") left = 0;
+    else if (event.key === "End") left = distance;
+    else if (Object.hasOwn(movements, event.key)) left = track.scrollLeft + movements[event.key];
+    else return;
+    event.preventDefault();
+    track.scrollTo({ left: Math.max(0, Math.min(distance, left)), behavior: "auto" });
+  };
+
+  return <div className="breakdown-narrative-timeline">
+    <nav ref={trackRef} className="breakdown-timeline-bar" aria-label="可横向浏览的剧情时间轴" tabIndex={0} onKeyDown={handleKeyboard}>
+      <div className="breakdown-timeline-track">
+        {segments.map((segment, index) => <button
+          type="button"
+          className={highlightedSegmentId === segment.id ? "active" : ""}
+          aria-current={highlightedSegmentId === segment.id ? "true" : undefined}
+          key={segment.id || index}
+          ref={(node) => { if (node) buttonRefs.current.set(segment.id, node); else buttonRefs.current.delete(segment.id); }}
+          title={`播放 ${clock(segment.start)} - ${clock(segment.end)}`}
+          onClick={() => onFocusSegment?.(segment)}
+        ><span>{text(segment.title) || `内容板块 ${index + 1}`}</span><time>{clock(segment.start)} - {clock(segment.end)}</time></button>)}
+      </div>
+    </nav>
+    <div ref={controlRef} className="breakdown-timeline-scroll-control" hidden>
+      <input ref={sliderRef} type="range" name="narrative-timeline-scroll" min="0" max="1000" step="1" defaultValue="0" aria-label="横向浏览剧情时间轴" onInput={scrollFromRange}/>
+    </div>
+  </div>;
+}
+
+/** Display only the canonical saved report; missing history fields stay absent. */
+export function BreakdownReport({ record, segments = record?.segments || [], highlightedSegmentId, onFocusSegment, onSeekSegment, segmentCardRefs }) {
+  if (!record) return null;
+  const insights = record.facts?.breakdownInsights || {};
+  const overview = insights.overview || {};
+  const replication = insights.replication || {};
+  const isV2 = Number(insights.schemaVersion) >= 2;
+  const sectionAnalyses = new Map((Array.isArray(insights.sectionAnalyses) ? insights.sectionAnalyses : []).map((section) => [section.sectionId, section]));
+  const transcript = text(record.transcript);
+  const transcriptSegments = Array.isArray(record.transcriptSegments) ? record.transcriptSegments : Array.isArray(record.facts?.transcriptSegments) ? record.facts.transcriptSegments : [];
+  const transcriptSource = record.transcriptSource || record.facts?.transcriptSource;
+  const sourceLabel = transcriptSource === "asr" ? "真实语音识别结果" : transcriptSource === "local" ? "本地预览（未转写）" : transcriptSource === "unknown" ? "历史转写" : "";
+  const hookEvidence = Array.isArray(overview.hookEvidence) ? overview.hookEvidence.filter((item) => text(item?.quote)) : [];
+
+  return <section className="breakdown-insight-report breakdown-report-v2-display" aria-label="视频拆解报告">
+    <section className="breakdown-core-card" aria-label="最小内核">
+      <ReportHeading icon={Target}>最小内核</ReportHeading>
+      {text(overview.coreKernel) && <p>{overview.coreKernel}</p>}
+      <StageChain stages={insights.narrativeStages} label="剧情推进阶段"/>
+    </section>
+
+    <section className="breakdown-overview breakdown-script-result" aria-label="完整脚本与文案">
+      <ReportHeading icon={AudioLines} metadata={transcript ? [sourceLabel, `${transcript.length} 字`].filter(Boolean).join(" · ") : ""}>完整脚本 / 文案</ReportHeading>
+      {transcript && <p tabIndex={0}>{transcript}</p>}
+      {transcriptSegments.length > 0 && <div className="breakdown-transcript-timeline" aria-label="逐句口播时间码" tabIndex={0}>
+        {transcriptSegments.map((item, index) => <button type="button" key={item.id || `${item.start}-${index}`} onClick={() => onSeekSegment?.(item)} title="定位到这句口播"><time>{clock(item.start)} - {clock(item.end)}</time><span>{item.text}</span></button>)}
+      </div>}
+    </section>
+
+    <section className="breakdown-strength-card" aria-label="强成立爆款要点总览">
+      <ReportHeading icon={TrendingUp}>强成立爆款要点总览</ReportHeading>
+      <div className="breakdown-strength-grid">
+        <article><h3>脚本钩子</h3>{text(overview.hook) && <p>{overview.hook}</p>}
+          {hookEvidence.length > 0 && <div className="breakdown-hook-evidence" aria-label="钩子原文证据"><span>原文证据</span>{hookEvidence.map((item, index) => <blockquote key={index}>{item.quote}</blockquote>)}</div>}
+          {text(overview.hookEvidenceAbsenceReason) && <p className="breakdown-evidence-absence">{overview.hookEvidenceAbsenceReason}</p>}
+        </article>
+        <article><h3>情绪驱动</h3><StageChain stages={overview.emotionStages} label="情绪驱动阶段"/>
+          {!overview.emotionStages?.length && text(isV2 ? overview.emotionAbsenceReason : overview.emotionalDriver) && <p>{isV2 ? overview.emotionAbsenceReason : overview.emotionalDriver}</p>}
+        </article>
+        <article><h3>转化机制</h3><StageChain stages={overview.conversionStages} label="转化机制阶段"/>
+          {!overview.conversionStages?.length && text(isV2 ? overview.conversionAbsenceReason : overview.conversionMechanism) && <p>{isV2 ? overview.conversionAbsenceReason : overview.conversionMechanism}</p>}
+        </article>
+      </div>
+      <div className="breakdown-keep-lines">
+        <NumberedAdvice title="必须保留" items={replication.mustKeep}/>
+        <NumberedAdvice title="可替换 / 加分" items={[...lines(replication.replaceable), ...lines(replication.bonus)]}/>
+      </div>
+    </section>
+
+    <section className="breakdown-mechanism-card" aria-label="内核成立方式">
+      <ReportHeading icon={Workflow}>内核成立方式</ReportHeading>
+      {lines(overview.contentMechanism).length > 0 && <ol>{lines(overview.contentMechanism).map((item, index) => <li key={index}>{item}</li>)}</ol>}
+    </section>
+
+    <section className="breakdown-story-analysis" aria-label="剧情结构解析">
+      <ReportHeading icon={ListTree} metadata={segments.length ? `${segments.length} 个内容板块` : ""}>剧情结构解析</ReportHeading>
+      {segments.length > 0 && <NarrativeTimeline segments={segments} highlightedSegmentId={highlightedSegmentId} onFocusSegment={onFocusSegment}/>}
+      <div className="breakdown-segment-list">{segments.map((segment, index) => {
+        const savedAnalysis = isV2 ? sectionAnalyses.get(segment.id) || {} : segment;
+        return <article
+          className={`breakdown-segment-card ${highlightedSegmentId === segment.id ? "is-highlighted" : ""}`}
+          key={segment.id || index}
+          ref={(node) => { if (node) segmentCardRefs?.current?.set(segment.id, node); else segmentCardRefs?.current?.delete(segment.id); }}
+        >
+          <button type="button" className="breakdown-segment-visual" onClick={() => onFocusSegment?.(segment)} aria-label={`播放内容板块 ${index + 1}：${text(segment.title)}`}>
+            {segment.thumbnail ? <img src={segment.thumbnail} alt={`第 ${index + 1} 段证据帧`} width="116" height="116" loading="lazy"/> : <span><Eye aria-hidden="true"/></span>}
+            <b>{String(index + 1).padStart(2, "0")}</b><small>{clock(segment.start)} - {clock(segment.end)}</small><i><PlayCircle aria-hidden="true"/></i>
+          </button>
+          <div className="breakdown-segment-main">
+            <header><h3>{text(segment.title) || `内容板块 ${index + 1}`}</h3>{text(segment.tag) && <span>{segment.tag}</span>}</header>
+            <div className="breakdown-segment-copy"><span>画面 / 口播摘要</span>{text(savedAnalysis.summary) && <p>{savedAnalysis.summary}</p>}</div>
+            <div className="breakdown-segment-purpose"><span>讲解目的</span>{text(savedAnalysis.purpose) && <p>{savedAnalysis.purpose}</p>}</div>
+          </div>
+        </article>;
+      })}</div>
+    </section>
+  </section>;
+}

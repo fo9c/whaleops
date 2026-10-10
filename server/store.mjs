@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { assertProjectIdentifier, protectProjectMedia } from "./media-security.mjs";
 import { initializeRecordVisibility } from "./record-visibility-store.mjs";
 import { createRecordLifecycleStore, liveRecordPredicate } from "./record-lifecycle-store.mjs";
+import { BREAKDOWN_REPORT_LIMITS, assertBreakdownPayloadCapacity, validateBreakdownReport } from "../shared/video-breakdown-report.mjs";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dataDirectory = process.env.YINGYAN_DATA_DIR || path.join(projectRoot, ".data");
@@ -2058,22 +2059,22 @@ const BREAKDOWN_ANALYSIS_STAGES = new Set([
   "failed",
 ]);
 
-function sanitizeBreakdownValue(value, depth = 0) {
-  if (depth > 10 || value == null) return value == null ? value : null;
+function sanitizeBreakdownValue(value, depth = 0, lossless = false) {
+  if (depth > (lossless ? 24 : 10) || value == null) return value == null ? value : null;
   if (typeof value === "string") {
     // Data URLs can contain the complete source video/frame and signed URLs
     // can leak access tokens. They are never useful in a durable breakdown
     // record, so replace them with a small explicit marker.
     if (/^data:/i.test(value)) return "<inline media omitted>";
-    return value.slice(0, 120_000);
+    return lossless ? value : value.slice(0, 120_000);
   }
   if (typeof value === "number" || typeof value === "boolean") return value;
-  if (Array.isArray(value)) return value.slice(0, 500).map((item) => sanitizeBreakdownValue(item, depth + 1));
+  if (Array.isArray(value)) return (lossless ? value : value.slice(0, 500)).map((item) => sanitizeBreakdownValue(item, depth + 1, lossless));
   if (typeof value !== "object") return null;
-  return Object.fromEntries(Object.entries(value).slice(0, 300).flatMap(([key, item]) => {
+  return Object.fromEntries((lossless ? Object.entries(value) : Object.entries(value).slice(0, 300)).flatMap(([key, item]) => {
     if (/(?:token|cookie|authorization|api.?key|password|secret|session)/i.test(key)) return [];
     if (/(?:url|uri)$/i.test(key) && typeof item === "string") return [[key, "<url omitted>"]];
-    return [[key, sanitizeBreakdownValue(item, depth + 1)]];
+    return [[key, sanitizeBreakdownValue(item, depth + 1, lossless)]];
   }));
 }
 
@@ -2085,13 +2086,21 @@ function safeJson(value, fallback) {
   }
 }
 
-function sanitizeBreakdownSegments(value, durationSeconds = null) {
+function sanitizeBreakdownSegments(value, durationSeconds = null, lossless = false) {
   if (!Array.isArray(value)) return [];
+  if (lossless && value.length > BREAKDOWN_REPORT_LIMITS.maxSections) {
+    throw Object.assign(new Error("剧情板块超过单次拆解容量，请分段后重试"), { code: "BREAKDOWN_REPORT_INVALID", statusCode: 422 });
+  }
   const parsedDuration = Number(durationSeconds);
   const duration = Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : null;
-  return value.slice(0, 200).map((item, index) => {
+  const preserveText = (candidate, legacyLimit) => lossless ? String(candidate ?? "") : String(candidate ?? "").slice(0, legacyLimit);
+  return (lossless ? value : value.slice(0, 200)).map((item, index) => {
     const rawStart = Number(item?.start);
     const rawEnd = Number(item?.end);
+    if (lossless && (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd) || rawStart < 0
+      || rawEnd <= rawStart || duration != null && rawEnd > duration)) {
+      throw Object.assign(new Error("剧情板块的测量时间无效，请重新分析"), { code: "BREAKDOWN_REPORT_INVALID", statusCode: 422 });
+    }
     const start = Number.isFinite(rawStart)
       ? Math.min(duration ?? Number.MAX_SAFE_INTEGER, Math.max(0, rawStart))
       : 0;
@@ -2099,7 +2108,7 @@ function sanitizeBreakdownSegments(value, durationSeconds = null) {
       ? Math.min(duration ?? Number.MAX_SAFE_INTEGER, Math.max(start, rawEnd))
       : start;
     const labels = item?.labels && typeof item.labels === "object" && !Array.isArray(item.labels)
-      ? Object.fromEntries(Object.entries(item.labels).slice(0, 30).map(([key, value]) => [String(key).slice(0, 60), String(value ?? "").slice(0, 400)]))
+      ? Object.fromEntries((lossless ? Object.entries(item.labels) : Object.entries(item.labels).slice(0, 30)).map(([key, value]) => [preserveText(key, 60), preserveText(value, 400)]))
       : {};
     const reviewStatus = ["review", "approved", "reconsider", "rejected"].includes(item?.reviewStatus)
       ? item.reviewStatus
@@ -2108,26 +2117,34 @@ function sanitizeBreakdownSegments(value, durationSeconds = null) {
       ? item.keepLevel
       : "待校准";
     return {
-      id: String(item?.id || `segment-${index + 1}`).slice(0, 120),
+      id: preserveText(item?.id || `segment-${index + 1}`, 120),
       start,
       end,
-      title: String(item?.title || "").slice(0, 160),
-      tag: String(item?.tag || "").slice(0, 64),
-      summary: String(item?.summary || "").slice(0, 3000),
-      purpose: String(item?.purpose || "").slice(0, 600),
+      title: preserveText(item?.title, 160),
+      tag: preserveText(item?.tag, 64),
+      summary: preserveText(item?.summary, 3000),
+      purpose: preserveText(item?.purpose, 600),
       reviewStatus,
       keepLevel,
-      ...(item?.reviewNote ? { reviewNote: String(item.reviewNote).slice(0, 1200) } : {}),
+      ...(item?.reviewNote ? { reviewNote: preserveText(item.reviewNote, 1200) } : {}),
       ...(Object.keys(labels).length ? { labels } : {}),
       ...(item?.evidence && typeof item.evidence === "object" && !Array.isArray(item.evidence)
-        ? { evidence: sanitizeBreakdownValue(item.evidence) }
+        ? { evidence: sanitizeBreakdownValue(item.evidence, 0, lossless) }
         : {}),
+      ...(lossless ? Object.fromEntries([
+        "sentenceIds", "shotIds", "startSentenceIndex", "endSentenceIndex",
+        "startBoundaryId", "endBoundaryId", "boundarySource", "transition",
+        "representativeFrameTime", "evidenceFrameTime", "evidenceUnavailableReason",
+      ].filter((key) => item?.[key] != null).map((key) => [key, sanitizeBreakdownValue(item[key], 0, true)])) : {}),
     };
   });
 }
 
-function sanitizeTranscriptSegments(value, durationSeconds = null) {
+function sanitizeTranscriptSegments(value, durationSeconds = null, lossless = false) {
   if (!Array.isArray(value)) return [];
+  if (lossless && value.length > BREAKDOWN_REPORT_LIMITS.maxSentences) {
+    throw Object.assign(new Error("视频文案超过单次拆解容量，请分段后重试"), { code: "BREAKDOWN_REPORT_INVALID", statusCode: 422 });
+  }
   const parsedDuration = Number(durationSeconds);
   const duration = Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : null;
   const normalizeUnit = (candidate) => {
@@ -2171,9 +2188,13 @@ function sanitizeTranscriptSegments(value, durationSeconds = null) {
     }
     return null;
   };
-  return value.slice(0, 500).map((item, index) => {
+  const normalized = (lossless ? value : value.slice(0, 500)).map((item, index) => {
     const rawStart = readTimestamp(item, "start");
     const rawEnd = readTimestamp(item, "end");
+    if (lossless && (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd) || rawStart < 0
+      || rawEnd <= rawStart || duration != null && rawEnd > duration)) {
+      throw Object.assign(new Error("原片文案的测量时间无效，请重新识别"), { code: "BREAKDOWN_REPORT_INVALID", statusCode: 422 });
+    }
     const start = Number.isFinite(rawStart)
       ? Math.min(duration ?? Number.MAX_SAFE_INTEGER, Math.max(0, rawStart))
       : 0;
@@ -2185,21 +2206,28 @@ function sanitizeTranscriptSegments(value, durationSeconds = null) {
         ? (candidate.text ?? candidate.content ?? candidate.sentence)
         : candidate)
       .find((candidate) => typeof candidate === "string" || typeof candidate === "number");
+    if (lossless && (!String(textValue ?? "").trim() || String(textValue).length > BREAKDOWN_REPORT_LIMITS.maxTextChars)) {
+      throw Object.assign(new Error("原片文案缺失或超出单句容量，请重新识别"), { code: "BREAKDOWN_REPORT_INVALID", statusCode: 422 });
+    }
     return {
-      id: String(item?.id || `transcript-${index + 1}`).slice(0, 120),
-      start: Math.round(start * 1000) / 1000,
-      end: Math.round(end * 1000) / 1000,
-      text: String(textValue ?? "").slice(0, 6000),
+      id: lossless ? String(item?.id || `transcript-${index + 1}`) : String(item?.id || `transcript-${index + 1}`).slice(0, 120),
+      start: lossless ? start : Math.round(start * 1000) / 1000,
+      end: lossless ? end : Math.round(end * 1000) / 1000,
+      text: lossless ? String(textValue ?? "") : String(textValue ?? "").slice(0, 6000),
       // Values are normalized before persistence; retaining an explicit unit
       // makes the storage contract unambiguous for older clients that read
       // the JSON column directly.
       timeUnit: "s",
       ...(item?.speakerId != null || item?.speaker_id != null
-        ? { speakerId: String(item.speakerId ?? item.speaker_id).slice(0, 80) }
+        ? { speakerId: lossless ? String(item.speakerId ?? item.speaker_id) : String(item.speakerId ?? item.speaker_id).slice(0, 80) }
         : {}),
       ...(item?.estimated != null ? { estimated: Boolean(item.estimated) } : {}),
     };
   }).filter((item) => item.text && item.end > item.start);
+  if (lossless && normalized.reduce((total, item) => total + item.text.length, 0) > BREAKDOWN_REPORT_LIMITS.maxTranscriptChars) {
+    throw Object.assign(new Error("视频文案超过单次拆解容量，请分段后重试"), { code: "BREAKDOWN_REPORT_INVALID", statusCode: 422 });
+  }
+  return normalized;
 }
 
 function mapBreakdownRecord(row) {
@@ -2349,6 +2377,26 @@ export function saveVideoBreakdownRecord(input = {}) {
   const factsValue = has("facts")
     ? (facts && typeof facts === "object" && !Array.isArray(facts) ? facts : {})
     : parseJson(existing?.factsJson, {});
+  const existingFacts = parseJson(existing?.factsJson, {});
+  const currentAnalysisId = existingFacts?.analysisRunId;
+  const incomingAnalysisId = factsValue?.analysisRunId;
+  const startedAt = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(value)
+    ? Date.parse(value) : NaN;
+  // The local write queue protects one tab only. An older tab can still send
+  // a draft after a newer explicit run was created elsewhere. A new run must
+  // have a newer explicit start time; missing times are not permission to
+  // replace a current task. Legacy rows without a run id remain compatible.
+  if (currentAnalysisId && currentAnalysisId !== incomingAnalysisId && safeStatus !== "ready") {
+    const incomingStart = startedAt(factsValue.analysisStartedAt);
+    const currentStart = startedAt(existingFacts.analysisStartedAt);
+    if (!incomingAnalysisId || safeStatus !== "draft" || !Number.isFinite(incomingStart)
+      || Number.isFinite(currentStart) && incomingStart <= currentStart) {
+      throw Object.assign(new Error("此分析任务已更新，旧任务结果不会覆盖最新记录"), { code: "BREAKDOWN_ANALYSIS_STALE", statusCode: 409 });
+    }
+  }
+  if (currentAnalysisId && incomingAnalysisId === currentAnalysisId && safeStatus === "draft" && existing?.existingAnalysisStatus === "ready") {
+    throw Object.assign(new Error("此分析已完成，迟到的处理状态不会覆盖完整报告"), { code: "BREAKDOWN_ANALYSIS_STALE", statusCode: 409 });
+  }
   const segmentsValue = has("segments") ? segments : parseJson(existing?.segmentsJson, []);
   const existingTranscriptSegments = parseJson(existing?.transcriptSegmentsJson, []);
   const transcriptSegmentsValue = has("transcriptSegments")
@@ -2359,10 +2407,34 @@ export function saveVideoBreakdownRecord(input = {}) {
       // timeline under facts_json. Preserve that legacy data during any
       // partial update instead of silently replacing it with an empty array.
       : Array.isArray(factsValue?.transcriptSegments) ? factsValue.transcriptSegments : [];
-  const factsJson = safeJson(sanitizeBreakdownValue(factsValue), {});
+  const v2 = factsValue?.breakdownInsights?.schemaVersion === 2 || Boolean(factsValue?.analysisRunId) || Boolean(currentAnalysisId);
   const durationForBounds = factsValue && typeof factsValue === "object" ? factsValue.duration : null;
-  const segmentsJson = safeJson(sanitizeBreakdownSegments(segmentsValue, durationForBounds), []);
-  const transcriptSegmentsJson = safeJson(sanitizeTranscriptSegments(transcriptSegmentsValue, durationForBounds), []);
+  const transcriptValue = String(has("transcript") ? (transcript || "") : (existing?.transcript || ""));
+  if (v2) {
+    assertBreakdownPayloadCapacity({ facts: factsValue, segments: segmentsValue, transcriptSegments: transcriptSegmentsValue, transcript: transcriptValue });
+    if (transcriptValue.length > BREAKDOWN_REPORT_LIMITS.maxTranscriptChars) {
+      throw Object.assign(new Error("视频文案超过单次拆解容量，请分段后重试"), { code: "BREAKDOWN_REPORT_INVALID", statusCode: 422 });
+    }
+  }
+  const sanitizedSegments = sanitizeBreakdownSegments(segmentsValue, durationForBounds, v2);
+  const sanitizedTranscriptSegments = sanitizeTranscriptSegments(transcriptSegmentsValue, durationForBounds, v2);
+  if (v2 && safeStatus === "ready") {
+    const report = validateBreakdownReport(factsValue.breakdownInsights, { segments: sanitizedSegments, transcriptSegments: sanitizedTranscriptSegments });
+    if (!Number.isFinite(Number(durationForBounds)) || Number(durationForBounds) <= 0
+      || Math.abs(report.coverage.duration - Number(durationForBounds)) > 0.001) {
+      throw Object.assign(new Error("拆解报告没有完整覆盖实际视频时长"), { code: "BREAKDOWN_REPORT_INVALID", statusCode: 422 });
+    }
+    const currentRunId = currentAnalysisId;
+    if (currentRunId && currentRunId !== report.analysisRunId) {
+      throw Object.assign(new Error("此分析任务已更新，请查看最新拆解任务"), { code: "BREAKDOWN_ANALYSIS_STALE", statusCode: 409 });
+    }
+    if (factsValue.analysisRunId && factsValue.analysisRunId !== report.analysisRunId) {
+      throw Object.assign(new Error("拆解报告与当前任务不一致"), { code: "BREAKDOWN_ANALYSIS_STALE", statusCode: 409 });
+    }
+  }
+  const factsJson = safeJson(sanitizeBreakdownValue(factsValue, 0, v2), {});
+  const segmentsJson = safeJson(sanitizedSegments, []);
+  const transcriptSegmentsJson = safeJson(sanitizedTranscriptSegments, []);
   const sourceNameValue = has("sourceName")
     ? String(sourceName || "").slice(0, 240)
     : String(existing?.existingSourceName || "").slice(0, 240);
@@ -2402,7 +2474,7 @@ export function saveVideoBreakdownRecord(input = {}) {
     sourceMimeTypeValue,
     sourceByteSizeValue,
     factsJson,
-    String(has("transcript") ? (transcript || "") : (existing?.transcript || "")).slice(0, 100_000),
+    v2 ? transcriptValue : transcriptValue.slice(0, 100_000),
     segmentsJson,
     transcriptSegmentsJson,
     safeStatus,
