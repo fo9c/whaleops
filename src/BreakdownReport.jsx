@@ -233,7 +233,7 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
             {segment.thumbnail ? <img src={segment.thumbnail} alt={`第 ${index + 1} 段证据帧`} width="116" height="116" loading="lazy"/> : <span><Eye aria-hidden="true"/></span>}
             <b>{String(index + 1).padStart(2, "0")}</b><small>{clock(segment.start)} - {clock(segment.end)}</small><i><PlayCircle aria-hidden="true"/></i>
           </button>
-          <div className="breakdown-segment-main">
+          <div className="breakdown-segment-main" tabIndex={0} role="region" aria-label={`内容板块 ${index + 1} 分析：${text(segment.title) || `内容板块 ${index + 1}`}`}>
             <header><h3>{text(segment.title) || `内容板块 ${index + 1}`}</h3>{text(segment.tag) && <span>{segment.tag}</span>}</header>
             <div className="breakdown-segment-copy"><span>画面 / 口播摘要</span>{text(savedAnalysis.summary) ? <p>{savedAnalysis.summary}</p> : <MissingAnalysis partial={partial}/>}</div>
             {partial && !text(savedAnalysis.summary) && <SavedVisualEvidence frames={visualEvidence.filter((frame) => segment.shotIds?.includes(frame.id))}/>}

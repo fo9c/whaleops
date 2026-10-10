@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import react from "@vitejs/plugin-react";
+import puppeteer from "puppeteer-core";
+import { createServer } from "vite";
+
+const browserPath = [process.env.JINGYU_TEST_BROWSER, "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/chromium"].filter(Boolean).find(fs.existsSync);
+
+test("saved report keeps one-column strengths and equal-height, fully readable story cards", { skip: !browserPath, timeout: 60000 }, async context => {
+  // This report fixture contains only simulated archived content. It has no
+  // business service, real history, account state, video playback or model API.
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "whale-breakdown-layout-"));
+  let browser, vite;
+  context.after(async () => { await browser?.close(); await vite?.close(); fs.rmSync(scratch, { recursive: true, force: true }); });
+  const apiCalls = [], errors = [];
+  vite = await createServer({ root: process.cwd(), configFile: false, cacheDir: path.join(scratch, ".vite"), logLevel: "error", plugins: [react(), { name: "no-business-api", configureServer(server) {
+    server.middlewares.use((request, response, next) => {
+      if (!new URL(request.url, "http://127.0.0.1").pathname.startsWith("/api/")) return next();
+      apiCalls.push(`${request.method} ${request.url}`);
+      response.writeHead(403, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: "Isolated layout fixture: business APIs are disabled." }));
+    });
+  } }], server: { host: "127.0.0.1", port: 0, strictPort: true, hmr: false, watch: null } });
+  await new Promise((resolve, reject) => { vite.httpServer.once("error", reject); vite.httpServer.listen(0, "127.0.0.1", resolve); });
+  const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
+  browser = await puppeteer.launch({ executablePath: browserPath, headless: true, userDataDir: path.join(scratch, "browser"), args: ["--no-sandbox", "--disable-background-networking"] });
+  const page = await browser.newPage();
+  page.on("pageerror", error => errors.push(error.message));
+  await page.setRequestInterception(true);
+  page.on("request", request => request.url().startsWith(origin) || /^(data:|blob:)/.test(request.url()) ? request.continue() : request.abort());
+  await page.setViewport({ width: 1440, height: 1000 });
+  await page.goto(origin + "/qa/breakdown-v2/report.html", { waitUntil: "networkidle0" });
+  await page.waitForSelector(".breakdown-segment-card");
+  await page.evaluate(() => document.fonts.ready);
+
+  const originalCards = await page.$$eval(".breakdown-segment-card", cards => cards.map(card => card.textContent));
+  assert.equal(originalCards.length, 21, "all archived story sections remain present");
+  assert.ok(originalCards.every(text => text.includes("画面 / 口播摘要") && text.includes("讲解目的")));
+  const longPurpose = "这一段必须结合原片全部证据解释，不能靠省略号代替完整分析。".repeat(140) + "完整长文末尾验收标记";
+  await page.evaluate(longText => {
+    const cards = [...document.querySelectorAll(".breakdown-segment-card")];
+    cards[0].querySelector(".breakdown-segment-main > header > h3").textContent = "需要自然换行而不能挤出卡片的很长剧情板块标题".repeat(5);
+    cards[0].querySelector(".breakdown-segment-purpose > p").textContent = longText;
+    cards[1].querySelector(".breakdown-segment-copy > p").textContent = "短摘要。";
+    cards[1].querySelector(".breakdown-segment-purpose > p").textContent = "短目的。";
+  }, longPurpose);
+
+  for (const width of [1440, 720, 390]) {
+    await page.setViewport({ width, height: 1000 });
+    const layout = await page.evaluate(() => {
+      const bounds = node => { const { x, y, width, height } = node.getBoundingClientRect(); return { x, y, width, height }; };
+      const strengths = [...document.querySelectorAll(".breakdown-strength-grid > article")];
+      const cards = [...document.querySelectorAll(".breakdown-segment-card")];
+      return {
+        strengths: strengths.map(node => ({ ...bounds(node), title: node.querySelector("h3")?.textContent })),
+        cards: cards.map(bounds),
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        purpose: cards[0].querySelector(".breakdown-segment-purpose > p").textContent,
+        clamped: cards.some(card => [...card.querySelectorAll("p, h3")].some(node => { const css = getComputedStyle(node); return css.webkitLineClamp !== "none" || css.textOverflow === "ellipsis"; })),
+      };
+    });
+    assert.deepEqual(layout.strengths.map(item => item.title), ["脚本钩子", "情绪驱动", "转化机制"]);
+    assert.ok(layout.strengths.every(item => Math.abs(item.x - layout.strengths[0].x) < 1 && Math.abs(item.width - layout.strengths[0].width) < 1), `strengths share one full-width column at ${width}px`);
+    assert.ok(layout.strengths.every((item, index) => !index || item.y >= layout.strengths[index - 1].y + layout.strengths[index - 1].height - 1), `strengths form three vertical sections at ${width}px`);
+    const heights = layout.cards.map(item => item.height);
+    assert.ok(Math.max(...heights) - Math.min(...heights) < 1, `all story cards remain equal height at ${width}px: ${heights.join(", ")}`);
+    assert.ok(layout.overflow <= 1, `no document horizontal overflow at ${width}px`);
+    assert.equal(layout.purpose, longPurpose, "long analysis remains fully present");
+    assert.equal(layout.clamped, false, "titles and analysis are not replaced by clamped excerpts");
+
+    const scrollable = await page.evaluate(() => {
+      const card = document.querySelector(".breakdown-segment-card");
+      const region = [...card.querySelectorAll("[tabindex='0']")].find(node => /auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight);
+      if (!region) return null;
+      region.setAttribute("data-layout-scroll", "long-story");
+      region.scrollTop = 0;
+      region.focus();
+      return { label: region.getAttribute("aria-label"), role: region.getAttribute("role"), fullText: region.textContent, focused: document.activeElement === region };
+    });
+    assert.ok(scrollable, `long story has a keyboard-focusable internal scrolling region at ${width}px`);
+    assert.equal(scrollable.focused, true);
+    assert.equal(scrollable.role, "region", "scroll region is exposed as a named reading region");
+    assert.ok(scrollable.label, "scroll region has an accessible name");
+    assert.ok(scrollable.fullText.endsWith("完整长文末尾验收标记"));
+    await page.keyboard.press("ArrowDown");
+    await page.waitForFunction(() => document.querySelector("[data-layout-scroll='long-story']")?.scrollTop > 0);
+    const end = await page.$eval("[data-layout-scroll='long-story']", node => { node.scrollTop = node.scrollHeight; return { top: node.scrollTop, maximum: node.scrollHeight - node.clientHeight }; });
+    assert.ok(Math.abs(end.top - end.maximum) < 2, "last line of the full analysis is reachable");
+  }
+  assert.equal(await page.$eval("[data-qa='focus-count']", node => node.textContent), "0", "reading and scrolling never auto-select story sections");
+  assert.equal(await page.$eval("[data-qa='seek-count']", node => node.textContent), "0", "reading never auto-seeks the source video");
+  assert.deepEqual(apiCalls, [], "layout and history display never invoke business or model APIs");
+  assert.deepEqual(errors, [], "report renders without client runtime errors");
+});

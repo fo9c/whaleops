@@ -107,6 +107,20 @@ test("visual-only hook displays its archived evidence absence reason", () => {
   assert.doesNotMatch(html, /hookAbsenceReason/);
 });
 
+test("equal-height story cards keep their full analysis in named keyboard-readable regions", () => {
+  const saved = record();
+  const longPurpose = "完整保留讲解目的，不按卡片高度删减。".repeat(200);
+  saved.facts.breakdownInsights.sectionAnalyses[0].purpose = longPurpose;
+  const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
+  assert.ok(html.includes(longPurpose));
+  assert.equal((html.match(/class="breakdown-segment-main" tabindex="0" role="region" aria-label="内容板块/gu) || []).length, saved.segments.length);
+  assert.match(css, /\.breakdown-segment-card \{[^}]*height: 236px;[^}]*grid-template-rows: minmax\(0, 1fr\)/u);
+  assert.match(css, /\.breakdown-segment-main \{[^}]*min-height: 0;[^}]*overflow-y: auto/u);
+  assert.match(css, /\.breakdown-segment-main > \* \{ flex-shrink: 0;/u);
+  assert.match(css, /\.breakdown-strength-grid \{[^}]*gap: 0;[^}]*border: 1px solid/u);
+  assert.match(css, /\.breakdown-strength-grid > article \+ article \{ border-top:/u);
+});
+
 test("partial reports keep usable analysis and mark missing content without exposing internal errors", () => {
   const saved = record();
   const insights = saved.facts.breakdownInsights;
