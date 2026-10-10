@@ -25,9 +25,8 @@
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-copy > b { color: #385687; font-weight: 600; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-arrow { width: 15px; height: 15px; flex: 0 0 15px; align-self: center; color: #7385a2; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-core-card > .breakdown-stage-chain { margin-top: 13px; padding-top: 11px; border-top: 1px solid #b9cae6; }
-.breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0 12px; background: #f8f9fb; border: 1px solid #e8ebef; border-radius: 8px; }
-.breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid > article { min-width: 0; padding: 12px 0; background: transparent; border: 0; border-radius: 0; }
-.breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid > article + article { border-top: 1px solid #e2e7ee; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0; background: transparent; border: 0; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid > article { min-width: 0; padding: 11px 12px; background: #f8f9fb; border: 1px solid #e8ebef; border-radius: 8px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid h3, .breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list > h3 { margin: 0; color: #536278; font-size: 12px; font-weight: 600; line-height: 20px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid article > p { margin: 7px 0 0; color: #536278; font-size: 13px; line-height: 22px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-hook-evidence { margin-top: 10px; }

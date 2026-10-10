@@ -117,8 +117,8 @@ test("equal-height story cards keep their full analysis in named keyboard-readab
   assert.match(css, /\.breakdown-segment-card \{[^}]*height: 236px;[^}]*grid-template-rows: minmax\(0, 1fr\)/u);
   assert.match(css, /\.breakdown-segment-main \{[^}]*min-height: 0;[^}]*overflow-y: auto/u);
   assert.match(css, /\.breakdown-segment-main > \* \{ flex-shrink: 0;/u);
-  assert.match(css, /\.breakdown-strength-grid \{[^}]*gap: 0;[^}]*border: 1px solid/u);
-  assert.match(css, /\.breakdown-strength-grid > article \+ article \{ border-top:/u);
+  assert.match(css, /\.breakdown-strength-grid \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);[^}]*gap: 8px;/u);
+  assert.match(css, /\.breakdown-strength-grid > article \{[^}]*border: 1px solid/u);
 });
 
 test("partial reports keep usable analysis and mark missing content without exposing internal errors", () => {

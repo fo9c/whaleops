@@ -9,7 +9,7 @@ import { createServer } from "vite";
 
 const browserPath = [process.env.JINGYU_TEST_BROWSER, "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/chromium"].filter(Boolean).find(fs.existsSync);
 
-test("saved report keeps one-column strengths and equal-height, fully readable story cards", { skip: !browserPath, timeout: 60000 }, async context => {
+test("saved report keeps one-row independent strength cards and equal-height, fully readable story cards", { skip: !browserPath, timeout: 60000 }, async context => {
   // This report fixture contains only simulated archived content. It has no
   // business service, real history, account state, video playback or model API.
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "whale-breakdown-layout-"));
@@ -52,10 +52,12 @@ test("saved report keeps one-column strengths and equal-height, fully readable s
     await page.setViewport({ width, height: 1000 });
     const layout = await page.evaluate(() => {
       const bounds = node => { const { x, y, width, height } = node.getBoundingClientRect(); return { x, y, width, height }; };
+      const borders = node => { const css = getComputedStyle(node); return [css.borderTopWidth, css.borderRightWidth, css.borderBottomWidth, css.borderLeftWidth].map(parseFloat); };
       const strengths = [...document.querySelectorAll(".breakdown-strength-grid > article")];
       const cards = [...document.querySelectorAll(".breakdown-segment-card")];
       return {
-        strengths: strengths.map(node => ({ ...bounds(node), title: node.querySelector("h3")?.textContent })),
+        strengths: strengths.map(node => ({ ...bounds(node), title: node.querySelector("h3")?.textContent, borders: borders(node) })),
+        strengthContainerBorders: borders(document.querySelector(".breakdown-strength-grid")),
         cards: cards.map(bounds),
         overflow: document.documentElement.scrollWidth - innerWidth,
         purpose: cards[0].querySelector(".breakdown-segment-purpose > p").textContent,
@@ -63,8 +65,10 @@ test("saved report keeps one-column strengths and equal-height, fully readable s
       };
     });
     assert.deepEqual(layout.strengths.map(item => item.title), ["脚本钩子", "情绪驱动", "转化机制"]);
-    assert.ok(layout.strengths.every(item => Math.abs(item.x - layout.strengths[0].x) < 1 && Math.abs(item.width - layout.strengths[0].width) < 1), `strengths share one full-width column at ${width}px`);
-    assert.ok(layout.strengths.every((item, index) => !index || item.y >= layout.strengths[index - 1].y + layout.strengths[index - 1].height - 1), `strengths form three vertical sections at ${width}px`);
+    assert.ok(layout.strengths.every(item => Math.abs(item.y - layout.strengths[0].y) < 1 && Math.abs(item.height - layout.strengths[0].height) < 1 && Math.abs(item.width - layout.strengths[0].width) < 1), `strengths share one row with equal widths and heights at ${width}px`);
+    assert.ok(layout.strengths.every((item, index) => !index || item.x >= layout.strengths[index - 1].x + layout.strengths[index - 1].width), `three strength cards are ordered left-to-right without overlap at ${width}px`);
+    assert.ok(layout.strengths.every(item => item.borders.every(border => border > 0)), `each strength card has an independent enclosing border at ${width}px`);
+    assert.ok(layout.strengthContainerBorders.every(border => border === 0), `strength cards do not share an outer container border at ${width}px`);
     const heights = layout.cards.map(item => item.height);
     assert.ok(Math.max(...heights) - Math.min(...heights) < 1, `all story cards remain equal height at ${width}px: ${heights.join(", ")}`);
     assert.ok(layout.overflow <= 1, `no document horizontal overflow at ${width}px`);
