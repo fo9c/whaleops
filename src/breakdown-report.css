@@ -8,6 +8,16 @@
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-report-heading > small { color: #627087; font-size: 11px; line-height: 18px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-core-card .breakdown-report-heading h2 { color: #294a98; font-size: 14px; }
 .breakdown-report-v2-display.breakdown-insight-report p { overflow-wrap: anywhere; white-space: pre-wrap; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-partial-notice { display: flex; align-items: flex-start; gap: 9px; padding: 12px 14px; border: 1px solid #dce5f2; background: #f7faff; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-partial-notice > svg { width: 18px; height: 18px; flex: 0 0 18px; margin-top: 2px; color: #3153a3; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-partial-notice > div { min-width: 0; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-partial-notice h2 { margin: 0; color: #384454; font-size: 13px; font-weight: 600; line-height: 22px; text-wrap: balance; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-partial-notice p { margin: 3px 0 0; color: #586a81; font-size: 12px; line-height: 20px; }
+.breakdown-report-v2-display.breakdown-insight-report p.breakdown-missing-analysis { margin: 7px 0 0; color: #627087; font-size: 12px; line-height: 22px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-saved-visual { margin-top: 9px; padding-top: 9px; border-top: 1px solid #e4e9f0; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-saved-visual h4 { margin: 0; color: #536278; font-size: 12px; font-weight: 600; line-height: 22px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-saved-visual > div { margin-top: 6px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-saved-visual p { margin: 3px 0 0; color: #536278; font-size: 13px; line-height: 22px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-core-card > p { margin-top: 9px; font-size: 14px; line-height: 24px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-chain { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; color: #52647e; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-chain > li { min-width: 0; max-width: 100%; padding: 0; border: 0; display: inline-flex; align-items: baseline; gap: 8px; color: inherit; font-size: 13px; line-height: 22px; }

@@ -37,6 +37,16 @@ const savedRecord = {
   } },
 };
 
+// Opt-in isolated partial state: never reads or updates a real history record.
+if (new URLSearchParams(window.location.search).get("partial") === "1") {
+  savedRecord.facts.breakdownInsights.reportStatus = "partial";
+  savedRecord.facts.breakdownInsights.completeness = { status: "partial", issues: [
+    { path: "report.visualEvidence.shot-1.subjects", code: "MISSING_FIELD", message: "部分画面信息未完整解析" },
+    { path: "report.sectionAnalyses[1].purpose", code: "MISSING_FIELD", message: "本段讲解目的未完整解析" },
+  ] };
+  delete savedRecord.facts.breakdownInsights.sectionAnalyses[1].purpose;
+}
+
 function Fixture() {
   const [selected, setSelected] = useState("");
   const [focusCount, setFocusCount] = useState(0);

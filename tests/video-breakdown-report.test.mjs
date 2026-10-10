@@ -6,6 +6,7 @@ import test from "node:test";
 import {
   BREAKDOWN_REPORT_LIMITS,
   assertBreakdownPayloadCapacity,
+  normalizePartialBreakdownReport,
   validateBreakdownPlan,
   validateBreakdownReport,
 } from "../shared/video-breakdown-report.mjs";
@@ -56,6 +57,202 @@ test("v2 报告逐段上下文与长建议完整保留，不套用默认文案",
   assert.notEqual(result, data.report);
   assert.equal(result.sectionAnalyses[1].purpose.length, longText.length);
   assert.equal(result.replication.mustKeep[0], longText);
+});
+
+test("部分分析缺项不再丢弃真实总览、其余板块或长文本", () => {
+  const data = fixture();
+  const purpose = "完整上下文不因其他字段缺失被删除。".repeat(200);
+  data.report.sectionAnalyses[0].purpose = purpose;
+  delete data.report.overview.hook;
+  delete data.report.sectionAnalyses[1].purpose;
+  delete data.report.sectionAnalyses[1].transition.pacing;
+  delete data.report.replication.replaceable;
+  assert.throws(() => validateBreakdownReport(data.report, data), isInvalid);
+  const result = normalizePartialBreakdownReport(data.report, data);
+  assert.equal(result.reportStatus, "partial");
+  assert.equal(result.completeness.status, "partial");
+  assert.equal(result.overview.coreKernel, data.report.overview.coreKernel);
+  assert.equal(Object.hasOwn(result.overview, "hook"), false);
+  assert.equal(result.sectionAnalyses[0].purpose, purpose);
+  assert.equal(Object.hasOwn(result.sectionAnalyses[1], "purpose"), false);
+  assert.equal(Object.hasOwn(result.sectionAnalyses[1].transition, "pacing"), false);
+  assert.deepEqual(result.replication.replaceable, []);
+  assert.ok(result.completeness.issues.some(item => item.path === "report.overview.hook"));
+  assert.ok(result.completeness.issues.some(item => item.path === "report.sectionAnalyses[1].purpose"));
+  assert.ok(result.completeness.issues.some(item => item.path === "report.replication.replaceable"));
+  assert.deepEqual(normalizePartialBreakdownReport(result, data), result);
+  assert.deepEqual(validateBreakdownReport(result, data), result);
+  assert.notEqual(result, data.report);
+});
+
+test("只隔离错误证据引用，不移除有效原文、其余证据和板块分析", () => {
+  const data = fixture();
+  data.report.overview.hookEvidence.push({ quote: "这是没有出现的口播", sentenceIds: ["t2"] });
+  data.report.overview.hookEvidence.push({ quote: "未知证据", sentenceIds: ["unknown"] });
+  data.report.sectionAnalyses[0].evidence.shotIds.push("unknown-frame");
+  data.report.sectionAnalyses.push({ ...data.report.sectionAnalyses[0], sectionId: "unknown-section" });
+  data.report.visualEvidence = [
+    { id: "f1", time: 1, scene: "人物讲解", visualPurpose: "提出问题", actions: [], visibleText: [], uncertainties: [] },
+    { id: "unknown-frame", scene: "不能关联的画面" },
+  ];
+  const result = normalizePartialBreakdownReport(data.report, data);
+  assert.equal(result.reportStatus, "partial");
+  assert.deepEqual(result.overview.hookEvidence, [data.report.overview.hookEvidence[0]]);
+  assert.deepEqual(result.sectionAnalyses[0].evidence.shotIds, ["f1"]);
+  assert.equal(result.sectionAnalyses.length, 2);
+  assert.equal(result.sectionAnalyses[1].purpose, data.report.sectionAnalyses[1].purpose);
+  assert.equal(result.visualEvidence.length, 1);
+  assert.equal(result.visualEvidence[0].scene, "人物讲解");
+  assert.deepEqual(result.visualEvidence[0].subjects, []);
+  assert.ok(result.completeness.issues.some(item => item.path === "report.visualEvidence.f1.subjects"));
+  assert.ok(result.completeness.issues.some(item => item.code === "INVALID_REFERENCE"));
+  assert.deepEqual(normalizePartialBreakdownReport(result, data), result);
+  assert.deepEqual(validateBreakdownReport(result, data), result);
+});
+
+test("本段证据全部失效时隔离未支持的结论，不牵连其他板块", () => {
+  const data = fixture();
+  data.report.sectionAnalyses[0].evidence = { sentenceIds: ["unknown-sentence"], shotIds: ["unknown-frame"] };
+  const result = normalizePartialBreakdownReport(data.report, data);
+  assert.equal(result.reportStatus, "partial");
+  assert.equal(Object.hasOwn(result.sectionAnalyses[0], "summary"), false);
+  assert.equal(Object.hasOwn(result.sectionAnalyses[0], "purpose"), false);
+  assert.deepEqual(result.sectionAnalyses[0].transition, {});
+  assert.deepEqual(result.sectionAnalyses[0].evidence, { sentenceIds: [], shotIds: [] });
+  assert.equal(result.sectionAnalyses[1].summary, data.report.sectionAnalyses[1].summary);
+  assert.equal(result.sectionAnalyses[1].purpose, data.report.sectionAnalyses[1].purpose);
+  assert.equal(result.overview.coreKernel, data.report.overview.coreKernel);
+  assert.deepEqual(normalizePartialBreakdownReport(result, data), result);
+  assert.deepEqual(validateBreakdownReport(result, data), result);
+  const missing = fixture();
+  delete missing.report.sectionAnalyses[0].evidence;
+  const normalized = normalizePartialBreakdownReport(missing.report, missing);
+  assert.equal(Object.hasOwn(normalized.sectionAnalyses[0], "summary"), false);
+  assert.deepEqual(normalizePartialBreakdownReport(normalized, missing), normalized);
+});
+
+test("混入外来证据时隔离对应结论，重复有效引用或单类缺项不牵连正文", () => {
+  const data = fixture();
+  data.report.sectionAnalyses[0].evidence = { sentenceIds: ["t1"], shotIds: ["unknown-frame"] };
+  data.report.sectionAnalyses[0].summary = "不存在的帧展示火箭爆炸。";
+  const result = normalizePartialBreakdownReport(data.report, data);
+  assert.equal(Object.hasOwn(result.sectionAnalyses[0], "summary"), false);
+  assert.equal(Object.hasOwn(result.sectionAnalyses[0], "purpose"), false);
+  assert.deepEqual(result.sectionAnalyses[0].transition, {});
+  assert.deepEqual(result.sectionAnalyses[0].evidence, { sentenceIds: ["t1"], shotIds: [] });
+  assert.equal(result.sectionAnalyses[1].purpose, data.report.sectionAnalyses[1].purpose);
+  assert.deepEqual(normalizePartialBreakdownReport(result, data), result);
+  assert.deepEqual(validateBreakdownReport(result, data), result);
+  const nonlocal = fixture();
+  nonlocal.report.sectionAnalyses[0].evidence.shotIds.push("f2");
+  assert.equal(Object.hasOwn(normalizePartialBreakdownReport(nonlocal.report, nonlocal).sectionAnalyses[0], "summary"), false);
+  const duplicate = fixture();
+  duplicate.report.sectionAnalyses[0].evidence.sentenceIds.push("t1");
+  const duplicateResult = normalizePartialBreakdownReport(duplicate.report, duplicate);
+  assert.equal(duplicateResult.sectionAnalyses[0].summary, duplicate.report.sectionAnalyses[0].summary);
+  assert.deepEqual(duplicateResult.sectionAnalyses[0].evidence.sentenceIds, ["t1"]);
+  const missingClass = fixture();
+  delete missingClass.report.sectionAnalyses[0].evidence.shotIds;
+  const missingResult = normalizePartialBreakdownReport(missingClass.report, missingClass);
+  assert.equal(missingResult.sectionAnalyses[0].summary, missingClass.report.sectionAnalyses[0].summary);
+  assert.deepEqual(missingResult.sectionAnalyses[0].evidence.sentenceIds, ["t1"]);
+});
+
+test("保留独立视觉缺项和批次错误，不伪装完整，也不为回看补造文本", () => {
+  const data = fixture();
+  const complete = normalizePartialBreakdownReport(data.report, data);
+  assert.deepEqual(complete, data.report);
+  data.report.completeness = { status: "partial", issues: [{ path: "visual.batch[0]", code: "MODEL_FAILURE", message: "部分画面分析未返回，其余内容已保留。" }] };
+  assert.throws(() => validateBreakdownReport(data.report, data), isInvalid);
+  const partial = normalizePartialBreakdownReport(data.report, data);
+  assert.equal(partial.reportStatus, "partial");
+  assert.deepEqual(partial.overview, complete.overview);
+  assert.deepEqual(validateBreakdownReport(partial, data), partial);
+  const forged = structuredClone(partial);
+  forged.reportStatus = "complete";
+  assert.throws(() => validateBreakdownReport(forged, data), isInvalid);
+  const noMetadata = structuredClone(partial);
+  delete noMetadata.completeness;
+  assert.throws(() => validateBreakdownReport(noMetadata, data), isInvalid);
+  const malformedPartial = structuredClone(partial);
+  malformedPartial.sectionAnalyses[0].evidence.shotIds.push("unverified");
+  assert.throws(() => validateBreakdownReport(malformedPartial, data), isInvalid);
+});
+
+test("缺少整段分析保留语义时间轴与其他板块，不生成占位分析对象", () => {
+  const data = fixture();
+  data.report.sectionAnalyses = [data.report.sectionAnalyses[1]];
+  delete data.report.overview;
+  delete data.report.replication;
+  delete data.report.narrativeStages;
+  const result = normalizePartialBreakdownReport(data.report, data);
+  assert.equal(result.reportStatus, "partial");
+  assert.equal(result.sectionAnalyses.length, 1);
+  assert.equal(result.sectionAnalyses[0].sectionId, "s2");
+  assert.deepEqual(result.overview.contentMechanism, []);
+  assert.equal(Object.hasOwn(result.overview, "coreKernel"), false);
+  assert.ok(result.completeness.issues.some(item => item.path === "report.sectionAnalyses[0]" && item.code === "MISSING_SECTION"));
+  assert.deepEqual(normalizePartialBreakdownReport(result, data), result);
+  assert.deepEqual(validateBreakdownReport(result, data), result);
+  const semanticOnly = normalizePartialBreakdownReport({
+    schemaVersion: 2, reportStatus: "complete", analysisRunId: "analysis-1", coverage: data.report.coverage,
+  }, data);
+  assert.equal(semanticOnly.reportStatus, "partial");
+  assert.deepEqual(semanticOnly.sectionAnalyses, []);
+});
+
+test("部分报告仍拒绝任务身份、容量、测量时间轴与覆盖结构错误", () => {
+  for (const change of [
+    data => { data.report.schemaVersion = 1; },
+    data => { delete data.report.analysisRunId; },
+    data => { data.report.coverage.sectionIds = ["s1"]; },
+    data => { data.report.coverage.sentenceIds = ["t1"]; },
+    data => { data.report.coverage.shotIds = ["f1"]; },
+    data => { data.segments[1].start = 6; },
+    data => { data.segments[1].end = 9; },
+    data => { data.segments[1].id = "s1"; },
+    data => { data.segments[1].sentenceIds = ["unknown-sentence"]; },
+    data => { data.report.overview.coreKernel = "x".repeat(BREAKDOWN_REPORT_LIMITS.maxTextChars + 1); },
+  ]) {
+    const data = fixture();
+    delete data.report.overview.hook;
+    change(data);
+    assert.throws(() => normalizePartialBreakdownReport(data.report, data), isInvalid);
+  }
+  const data = fixture();
+  const structuralOnly = { schemaVersion: 2, reportStatus: "complete", analysisRunId: "analysis-1", coverage: data.report.coverage };
+  data.segments.forEach(item => { delete item.title; delete item.boundarySource; });
+  assert.throws(() => normalizePartialBreakdownReport(structuralOnly, data), isInvalid);
+});
+
+test("阶段重排、缺失描述与孤立阶段归一化保持幂等", () => {
+  const data = fixture();
+  data.report.narrativeStages = [
+    { label: "未知板块", description: "不能确认。", sectionIds: ["unknown"] },
+    { label: "整片推进", sectionIds: ["s2", "s1"] },
+  ];
+  const result = normalizePartialBreakdownReport(data.report, data);
+  assert.deepEqual(result.narrativeStages.map(item => item.sectionIds), [["s1", "s2"]]);
+  assert.deepEqual(normalizePartialBreakdownReport(result, data), result);
+  assert.deepEqual(validateBreakdownReport(result, data), result);
+});
+
+test("安全证据包络可保存真实转写，但不能伪造剧情解析", () => {
+  const data = fixture();
+  const segments = [{ id: "evidence-1", start: 0, end: 10, sentenceIds: ["t1", "t2"], shotIds: [], boundarySource: "local-evidence-envelope" }];
+  const report = {
+    schemaVersion: 2, reportStatus: "complete", analysisRunId: "analysis-1",
+    coverage: { duration: 10, sectionIds: ["evidence-1"], sentenceIds: ["t1", "t2"], shotIds: [] },
+    completeness: { status: "partial", issues: [{ path: "report.planning", code: "PLANNING_UNAVAILABLE", message: "剧情划分暂未完成，已保留原片转写。" }] },
+  };
+  const result = normalizePartialBreakdownReport(report, { segments, transcriptSegments: data.transcriptSegments });
+  assert.equal(result.reportStatus, "partial");
+  assert.deepEqual(result.sectionAnalyses, []);
+  assert.deepEqual(result.narrativeStages, []);
+  assert.equal(Object.hasOwn(result.overview, "coreKernel"), false);
+  assert.deepEqual(validateBreakdownReport(result, { segments, transcriptSegments: data.transcriptSegments }), result);
+  delete report.completeness;
+  assert.throws(() => normalizePartialBreakdownReport(report, { segments, transcriptSegments: data.transcriptSegments }), isInvalid);
 });
 
 test("缺失解析字段、错误覆盖与默认成功标记不能通过完整报告校验", () => {
@@ -228,6 +425,18 @@ test("v2 档案在隔离库中完整保存、保留标注、拒绝迟到任务�
   delete invalidReport.sectionAnalyses[1].purpose;
   assert.throws(() => store.saveVideoBreakdownRecord({ ...input, facts: { ...input.facts, breakdownInsights: invalidReport } }), isInvalid);
   assert.deepEqual(store.getVideoBreakdownRecord(saved.id, owner.id).facts.breakdownInsights, data.report);
+  const partialReport = normalizePartialBreakdownReport(invalidReport, data);
+  const partialInput = { ...input, stableKey: "v2-partial", facts: { ...input.facts, breakdownInsights: partialReport } };
+  const partialSaved = store.saveVideoBreakdownRecord(partialInput);
+  assert.equal(partialSaved.analysisStatus, "ready");
+  assert.equal(partialSaved.analysisStage, "ready");
+  assert.deepEqual(partialSaved.facts.breakdownInsights, partialReport);
+  const partialLoaded = store.getVideoBreakdownRecord(partialSaved.id, owner.id);
+  assert.deepEqual(partialLoaded.facts.breakdownInsights, partialReport);
+  assert.deepEqual(validateBreakdownReport(partialLoaded.facts.breakdownInsights, partialLoaded), partialReport);
+  const forgedPartial = { ...partialReport, reportStatus: "complete" };
+  assert.throws(() => store.saveVideoBreakdownRecord({ ...partialInput, facts: { ...input.facts, breakdownInsights: forgedPartial } }), isInvalid);
+  assert.deepEqual(store.getVideoBreakdownRecord(partialSaved.id, owner.id).facts.breakdownInsights, partialReport);
   assert.throws(() => store.saveVideoBreakdownRecord({ ...input, analysisStatus: "draft", analysisStage: "analyzing" }), (error) => error.code === "BREAKDOWN_ANALYSIS_STALE");
   store.saveVideoBreakdownRecord({ ...input, facts: { duration: 10, analysisRunId: "analysis-2", analysisStartedAt: "2026-10-09T02:00:00.000Z", breakdownInsights: null }, analysisStatus: "draft", analysisStage: "analyzing" });
   assert.throws(() => store.saveVideoBreakdownRecord(input), (error) => error.code === "BREAKDOWN_ANALYSIS_STALE" && error.statusCode === 409);

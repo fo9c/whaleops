@@ -213,11 +213,12 @@ export function validateBreakdownPlan(plan, { sentences = [], shots = [], durati
   return result;
 }
 
-/** Validate a complete canonical v2 report, preserving all content losslessly. */
-export function validateBreakdownReport(report, { segments = [], transcriptSegments = [] } = {}) {
+// Local timeline, task identity and evidence coverage remain mandatory even
+// when optional model analysis is only partly available.
+function validateReportStructure(report, { segments = [], transcriptSegments = [] } = {}) {
   object(report, "report");
   assertBreakdownPayloadCapacity(report, { maxBytes: BREAKDOWN_REPORT_LIMITS.maxReportBytes });
-  if (report.schemaVersion !== 2 || report.reportStatus !== "complete") invalid("report", "尚未形成完整的版本2报告");
+  if (report.schemaVersion !== 2 || !["complete", "partial"].includes(report.reportStatus)) invalid("report", "尚未形成可归档的版本2报告");
   text(report.analysisRunId, "report.analysisRunId", { max: 160 });
   const sectionList = list(segments, "segments", BREAKDOWN_REPORT_LIMITS.maxSections, 1);
   const sectionIds = sectionList.map((segment, index) => text(segment?.id, `segments[${index}].id`, { max: 160 }));
@@ -249,6 +250,20 @@ export function validateBreakdownReport(report, { segments = [], transcriptSegme
       if (sentence.end <= segment.start || sentence.start >= segment.end) invalid(`segments[${index}].sentenceIds`, "口播证据不在对应板块的时间范围内");
     });
   });
+  return { sectionList, sectionIds, sectionSet, speech, sentenceSet, shotIds, duration };
+}
+
+/** Validate a canonical report; partial reports must be explicitly normalized. */
+export function validateBreakdownReport(report, context = {}) {
+  const { sectionList, sectionIds, sectionSet, speech, sentenceSet } = validateReportStructure(report, context);
+  if (report.reportStatus === "partial") {
+    const completeness = object(report.completeness, "report.completeness");
+    if (completeness.status !== "partial" || !Array.isArray(completeness.issues) || !completeness.issues.length) invalid("report.completeness", "部分结果必须注明未完成的内容");
+    const normalized = normalizePartialBreakdownReport(report, context);
+    if (JSON.stringify(normalized) !== JSON.stringify(report)) invalid("report", "部分结果尚未完成安全归一化");
+    return normalized;
+  }
+  if (report.completeness?.issues?.length || report.completeness?.status === "partial") invalid("report.completeness", "不能将存在缺项的报告标记为完整");
   const stages = (value, path, { minimum = 0, complete = false } = {}) => {
     const source = list(value, path, BREAKDOWN_REPORT_LIMITS.maxSections, minimum);
     const references = [];
@@ -307,4 +322,219 @@ export function validateBreakdownReport(report, { segments = [], transcriptSegme
     }
   });
   return JSON.parse(JSON.stringify(report));
+}
+
+/**
+ * Keep the usable model response without turning omissions into conclusions.
+ * Only analysis fields are recoverable: measured coverage, IDs, capacity and
+ * task identity are still fatal. The result is idempotent and can be archived
+ * by validateBreakdownReport; incompleteness is never labelled complete.
+ */
+export function normalizePartialBreakdownReport(report, context = {}) {
+  const { sectionList, sectionIds, sectionSet, speech, sentenceSet, shotIds, duration } = validateReportStructure(report, context);
+  const result = JSON.parse(JSON.stringify(report));
+  const issues = [];
+  const issueKeys = new Set();
+  const addIssue = (path, code, message) => {
+    const key = `${path}:${code}`;
+    if (!issueKeys.has(key)) {
+      issueKeys.add(key);
+      issues.push({ path, code, message });
+    }
+  };
+  if (report.completeness != null) {
+    const incoming = object(report.completeness, "report.completeness");
+    if (!["complete", "partial"].includes(incoming.status)) invalid("report.completeness.status", "状态无效");
+    list(incoming.issues, "report.completeness.issues", 5000).forEach((entry, index) => {
+      object(entry, `report.completeness.issues[${index}]`);
+      addIssue(text(entry.path, `report.completeness.issues[${index}].path`, { max: 320 }),
+        text(entry.code, `report.completeness.issues[${index}].code`, { max: 120 }),
+        text(entry.message, `report.completeness.issues[${index}].message`, { max: 2000 }));
+    });
+  }
+  const isObject = value => value && typeof value === "object" && !Array.isArray(value);
+  const readObject = (value, path) => {
+    if (!isObject(value)) {
+      addIssue(path, "MISSING_FIELD", "本项分析未返回有效内容，其他已解析内容已保留。");
+      return {};
+    }
+    return value;
+  };
+  const readText = (value, path, { required = true, max = BREAKDOWN_REPORT_LIMITS.maxTextChars } = {}) => {
+    if (typeof value === "string" && value.trim()) return text(value, path, { max });
+    if (required || value != null && value !== "") addIssue(path, "MISSING_FIELD", "本项分析未返回有效内容，其他已解析内容已保留。");
+    return undefined;
+  };
+  const readArray = (value, path, maximum = 120) => {
+    if (!Array.isArray(value)) {
+      addIssue(path, "MISSING_FIELD", "本项分析列表未完整返回，其他已解析内容已保留。");
+      return [];
+    }
+    return list(value, path, maximum);
+  };
+  const readStrings = (value, path, maximum = 120, minimum = 0) => {
+    const clean = readArray(value, path, maximum).flatMap((item, index) => {
+      const content = readText(item, `${path}[${index}]`);
+      return content === undefined ? [] : [content];
+    });
+    if (clean.length < minimum) addIssue(path, "MISSING_FIELD", "本项分析未返回有效内容，其他已解析内容已保留。");
+    return clean;
+  };
+  const readIds = (value, known, path, minimum = 0) => {
+    const used = new Set();
+    const clean = readArray(value, path, 5000).filter((id, index) => {
+      if (typeof id !== "string" || !known.has(id) || used.has(id)) {
+        addIssue(`${path}[${index}]`, "INVALID_REFERENCE", "部分证据关联未能核对，已移除无法确认的关联。");
+        return false;
+      }
+      used.add(id);
+      return true;
+    });
+    if (clean.length < minimum) addIssue(path, "MISSING_FIELD", "本项未获得可核对的证据关联。");
+    return clean;
+  };
+  const assignText = (target, source, key, path, options) => {
+    const content = readText(source[key], `${path}.${key}`, options);
+    if (content === undefined) delete target[key];
+    else target[key] = content;
+  };
+  const readStages = (value, path, { complete = false } = {}) => {
+    const clean = readArray(value, path, BREAKDOWN_REPORT_LIMITS.maxSections).flatMap((entry, index) => {
+      const firstLinkedId = Array.isArray(entry?.sectionIds) && sectionIds.find(id => entry.sectionIds.includes(id));
+      const itemPath = firstLinkedId ? `${path}.${firstLinkedId}` : `${path}[${index}]`;
+      const source = readObject(entry, itemPath);
+      const label = readText(source.label, `${itemPath}.label`, { max: 320 });
+      const description = readText(source.description, `${itemPath}.description`);
+      const linked = readIds(source.sectionIds, sectionSet, `${itemPath}.sectionIds`, 1);
+      if (!linked.length || label === undefined && description === undefined) return [];
+      const sorted = [...linked].sort((a, b) => sectionIds.indexOf(a) - sectionIds.indexOf(b));
+      if (sorted.some((id, position) => linked[position] !== id)) addIssue(`${itemPath}.sectionIds`, "INVALID_REFERENCE", "部分阶段关联顺序已按视频内容重新排列。");
+      const output = { ...source, sectionIds: sorted };
+      if (label === undefined) delete output.label; else output.label = label;
+      if (description === undefined) delete output.description; else output.description = description;
+      return [output];
+    });
+    const sorted = [...clean].sort((a, b) => sectionIds.indexOf(a.sectionIds[0]) - sectionIds.indexOf(b.sectionIds[0]));
+    if (sorted.some((stage, index) => stage !== clean[index])) addIssue(path, "INVALID_REFERENCE", "部分阶段顺序已按视频内容重新排列。");
+    const references = sorted.flatMap(item => item.sectionIds);
+    if (complete && (references.length !== sectionIds.length || references.some((id, index) => id !== sectionIds[index]))) {
+      addIssue(`${path}.sectionIds`, "INCOMPLETE_COVERAGE", "剧情阶段链尚未覆盖全部板块，已保留能够确认的阶段。");
+    }
+    return sorted;
+  };
+
+  const overview = readObject(report.overview, "report.overview");
+  result.overview = { ...overview };
+  for (const key of ["coreKernel", "hook"]) assignText(result.overview, overview, key, "report.overview");
+  result.overview.contentMechanism = readStrings(overview.contentMechanism, "report.overview.contentMechanism", 120, 1);
+  result.overview.hookEvidence = readArray(overview.hookEvidence, "report.overview.hookEvidence").flatMap((entry, index) => {
+    const path = `report.overview.hookEvidence[${index}]`;
+    const source = readObject(entry, path);
+    const quote = readText(source.quote, `${path}.quote`);
+    const evidenceIds = readIds(source.sentenceIds, sentenceSet, `${path}.sentenceIds`, 1);
+    if (!quote || !evidenceIds.length) return [];
+    const original = evidenceIds.map(id => speech.find(sentence => sentence.id === id).text).join("").replace(/\s+/gu, "");
+    if (!original.includes(quote.replace(/\s+/gu, ""))) {
+      addIssue(path, "INVALID_REFERENCE", "部分引用文案无法与原片转写核对，已隐藏无法确认的原文。");
+      return [];
+    }
+    return [{ ...source, quote, sentenceIds: evidenceIds }];
+  });
+  assignText(result.overview, overview, "hookEvidenceAbsenceReason", "report.overview", { required: !result.overview.hookEvidence.length });
+  for (const [key, absenceKey] of [["emotionStages", "emotionAbsenceReason"], ["conversionStages", "conversionAbsenceReason"]]) {
+    result.overview[key] = readStages(overview[key], `report.overview.${key}`);
+    assignText(result.overview, overview, absenceKey, "report.overview", { required: !result.overview[key].length });
+  }
+  result.narrativeStages = readStages(report.narrativeStages, "report.narrativeStages", { complete: true });
+  const replication = readObject(report.replication, "report.replication");
+  result.replication = { ...replication };
+  for (const key of ["mustKeep", "replaceable", "bonus", "avoid"]) result.replication[key] = readStrings(replication[key], `report.replication.${key}`, 120, key === "mustKeep" ? 1 : 0);
+
+  const detailsById = new Map();
+  readArray(report.sectionAnalyses, "report.sectionAnalyses", BREAKDOWN_REPORT_LIMITS.maxSections).forEach((entry, index) => {
+    const canonicalIndex = sectionIds.indexOf(entry?.sectionId);
+    const path = `report.sectionAnalyses[${canonicalIndex < 0 ? index : canonicalIndex}]`;
+    const source = readObject(entry, path);
+    if (!sectionSet.has(source.sectionId) || detailsById.has(source.sectionId)) {
+      addIssue(`${path}.sectionId`, "INVALID_REFERENCE", "部分板块分析关联无效，已保留其他板块的真实解析。");
+      return;
+    }
+    const output = { ...source };
+    for (const key of ["summary", "purpose"]) assignText(output, source, key, path);
+    const section = sectionList.find(item => item.id === source.sectionId);
+    const evidence = readObject(source.evidence, `${path}.evidence`);
+    const hasForeignEvidence = ["sentenceIds", "shotIds"].some(key => Array.isArray(evidence[key])
+      && evidence[key].some(id => !(section[key] || []).includes(id)));
+    output.evidence = { ...evidence,
+      sentenceIds: readIds(evidence.sentenceIds, new Set(section.sentenceIds || []), `${path}.evidence.sentenceIds`),
+      shotIds: readIds(evidence.shotIds, new Set(section.shotIds || []), `${path}.evidence.shotIds`),
+    };
+    if (!output.evidence.sentenceIds.length && !output.evidence.shotIds.length) {
+      if (section.sentenceIds?.length || !section.evidenceUnavailableReason) addIssue(`${path}.evidence`, "MISSING_FIELD", "本段分析尚未关联可核对的原片证据。");
+    }
+    const transition = readObject(source.transition, `${path}.transition`);
+    output.transition = { ...transition };
+    for (const key of ["fromPrevious", "whyNow", "pacing", "toNext"]) assignText(output.transition, transition, key, `${path}.transition`);
+    if (hasForeignEvidence || !output.evidence.sentenceIds.length && !output.evidence.shotIds.length
+      && (section.sentenceIds?.length || section.shotIds?.length)) {
+      // Foreign references may support claims unrelated to the valid IDs;
+      // zero links likewise cannot ground a local section. Retain the section
+      // position and verified links, not the unsupported conclusions.
+      for (const key of ["summary", "purpose"]) {
+        delete output[key];
+        addIssue(`${path}.${key}`, "MISSING_FIELD", "本段结论未能关联原片证据，已隐藏无法确认的分析。");
+      }
+      output.transition = {};
+      for (const key of ["fromPrevious", "whyNow", "pacing", "toNext"]) addIssue(`${path}.transition.${key}`, "MISSING_FIELD", "本段上下文未能关联原片证据，已隐藏无法确认的分析。");
+    }
+    detailsById.set(source.sectionId, output);
+  });
+  result.sectionAnalyses = sectionIds.flatMap(id => {
+    if (detailsById.has(id)) return [detailsById.get(id)];
+    addIssue(`report.sectionAnalyses[${sectionIds.indexOf(id)}]`, "MISSING_SECTION", "部分剧情板块未返回详细分析，时间轴和其他板块已保留。");
+    return [];
+  });
+
+  if (report.visualEvidence != null) {
+    const permitted = new Set(shotIds);
+    const used = new Set();
+    result.visualEvidence = readArray(report.visualEvidence, "report.visualEvidence", BREAKDOWN_REPORT_LIMITS.maxEvidenceShots).flatMap((entry, index) => {
+      const path = permitted.has(entry?.id) ? `report.visualEvidence.${entry.id}` : `report.visualEvidence[${index}]`;
+      const source = readObject(entry, path);
+      if (!permitted.has(source.id) || used.has(source.id)) {
+        addIssue(`${path}.id`, "INVALID_REFERENCE", "部分画面证据关联无效，已保留其他能够确认的画面。");
+        return [];
+      }
+      used.add(source.id);
+      const output = { ...source };
+      for (const key of ["scene", "visualPurpose"]) assignText(output, source, key, path);
+      for (const key of ["subjects", "actions", "visibleText", "uncertainties"]) output[key] = readStrings(source[key], `${path}.${key}`);
+      if (source.time != null && (typeof source.time !== "number" || !Number.isFinite(source.time) || source.time < 0 || source.time > duration)) {
+        delete output.time;
+        addIssue(`${path}.time`, "INVALID_REFERENCE", "部分画面时间无法核对，已移除该时间标记。");
+      }
+      return [output];
+    });
+  }
+
+  const hasUsableContent = result.overview.coreKernel || result.overview.hook || result.overview.contentMechanism.length
+    || result.narrativeStages.length || ["mustKeep", "replaceable", "bonus", "avoid"].some(key => result.replication[key].length)
+    || result.sectionAnalyses.some(item => item.summary || item.purpose || ["fromPrevious", "whyNow", "pacing", "toNext"].some(key => item.transition[key]))
+    || result.visualEvidence?.some(item => item.scene || item.visualPurpose || item.subjects?.length || item.actions?.length || item.visibleText?.length)
+    || sectionList.some(item => typeof item.title === "string" && item.title.trim() && /semantic-model/.test(item.boundarySource || ""))
+    || speech.length > 0 && sectionList.some(item => item.boundarySource === "local-evidence-envelope")
+      && issues.some(item => item.code.toUpperCase() === "PLANNING_UNAVAILABLE");
+  if (!hasUsableContent) invalid("report", "没有可展示的真实分析内容");
+  if (issues.length) {
+    result.reportStatus = "partial";
+    result.completeness = { status: "partial", issues };
+  } else {
+    result.reportStatus = "complete";
+    // Preserve the established complete-report shape (including no metadata).
+    if (report.completeness == null) delete result.completeness;
+    else result.completeness = { status: "complete", issues: [] };
+    validateBreakdownReport(result, context);
+  }
+  assertBreakdownPayloadCapacity(result, { maxBytes: BREAKDOWN_REPORT_LIMITS.maxReportBytes });
+  return JSON.parse(JSON.stringify(result));
 }

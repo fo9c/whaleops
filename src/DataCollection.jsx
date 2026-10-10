@@ -2434,7 +2434,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     pendingFinalRecordRef.current = { record, analysisToken, sourceKey };
     setSavingReport(true);
     setAnalysisStage("saving");
-    setAnalysisProgress({ stage: "saving", progress: 97, message: "正在保存完整解析" });
+    setAnalysisProgress({ stage: "saving", progress: 97, message: "正在保存解析结果" });
     try {
       const saved = await saveCanonicalBreakdownReport({
         record, isCurrent: current,
@@ -2447,7 +2447,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
       setSavePending(false);
       applyCanonicalRecord(withFrames, analysisToken);
       setAnalysisProgress({ stage: "ready", progress: 100, message: "解析已完成" });
-      notify?.("视频完整解析已保存");
+      notify?.(saved.facts?.breakdownInsights?.reportStatus === "partial" ? "可用解析结果已保存，部分内容未完整解析" : "视频完整解析已保存");
     } catch (error) {
       if (!current() || error?.code === "STALE_ANALYSIS") return;
       if (error?.savedRecordId) pendingFinalRecordRef.current = { record: { ...record, id: error.savedRecordId }, analysisToken, sourceKey };
@@ -2630,6 +2630,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
   const estimatedAsrModel = asrModels.find((item) => (!item.maxBytes || item.maxBytes >= (file?.size || 0)) && (!item.maxDurationSeconds || item.maxDurationSeconds >= (facts?.duration || 0))) || { id: "qwen3-asr-flash" };
   const selectedHistoryRecord = history.find((record) => record.id === selectedHistoryId) || null;
   const reportReady = Boolean(canonicalRecord && breakdownRecordStage(canonicalRecord) === "ready");
+  const partialReport = reportReady && canonicalRecord.facts?.breakdownInsights?.reportStatus === "partial";
   const progressValue = Math.max(0, Math.min(99, Number(analysisProgress.progress) || 0));
   const showAnalysisState = analysisBusy || savePending || analysisStage === "failed" || Boolean(canonicalRecord && !reportReady);
 
@@ -2658,7 +2659,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     </aside>
     <main className="video-breakdown-result">
       <header className="breakdown-result-head video-workspace-result-header">
-        <VideoWorkspaceHeading icon={FileImage} title="解析结果" description={reportReady ? `${segments.length} 个内容板块 · 完整归档报告` : analysisBusy ? "完整分析中，请稍候" : file ? "视频已上传，点击开始拆解" : "等待上传视频"}/>
+        <VideoWorkspaceHeading icon={FileImage} title="解析结果" description={reportReady ? `${segments.length} 个内容板块 · ${partialReport ? "部分解析已归档" : "完整归档报告"}` : analysisBusy ? "正在分析视频，请稍候" : analysisStage === "failed" ? "分析未完成，可重新拆解" : file ? "视频已上传，点击开始拆解" : "等待上传视频"}/>
         <div className="breakdown-result-head-meta">
           {history.length > 0 && <details className="breakdown-history-menu">
             <summary className="shot-history-toggle"><History aria-hidden="true"/><span>历史生成记录</span><small>{history.length > 99 ? "99+" : history.length}</small><ChevronDown aria-hidden="true"/></summary>
@@ -2670,7 +2671,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
       {reportReady ? <div className="breakdown-result-scroll">
         <BreakdownReport record={canonicalRecord} segments={segments} highlightedSegmentId={highlightedSegmentId} onFocusSegment={focusSegment} onSeekSegment={seekSegment} segmentCardRefs={segmentCardRefs}/>
       </div> : showAnalysisState ? <section className="breakdown-analysis-state" aria-label="视频分析状态">
-        <header>{analysisBusy ? <LoaderCircle className="data-spinner" aria-hidden="true"/> : <AlertCircle aria-hidden="true"/>}<h3>{savePending ? "完整解析等待保存" : analysisBusy ? "正在分析视频…" : "此记录尚未完成分析"}</h3></header>
+        <header>{analysisBusy ? <LoaderCircle className="data-spinner" aria-hidden="true"/> : <AlertCircle aria-hidden="true"/>}<h3>{savePending ? "解析结果等待保存" : analysisBusy ? "正在分析视频…" : "此记录尚未完成分析"}</h3></header>
         <p className="breakdown-analysis-stage" role="status" aria-live="polite">{analysisError || (readOnlyHistoryRef.current ? "历史回看不会自动继续分析或调用模型。" : analysisProgress.message || "正在准备分析…")}</p>
         {analysisBusy && <>
           <div className="breakdown-analysis-progress" role="progressbar" aria-label="预计分析进度" aria-valuenow={Math.round(progressValue)} aria-valuemin={0} aria-valuemax={100}><span style={{ transform: `scaleX(${progressValue / 100})` }} aria-hidden="true"/></div>

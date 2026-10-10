@@ -101,7 +101,7 @@ test("silent videos use measured local boundaries and explicit no-speech evidenc
   assert.equal(segments[0].boundarySource, "local-visual+semantic-model");
 });
 
-test("one targeted schema repair is permitted across the whole run, and no second repair follows", async () => {
+test("one targeted schema repair is permitted across the whole run, and later malformed batches become partial instead of discarding results", async () => {
   const data = fixture(3);
   let repairs = 0;
   const requestModel = async options => {
@@ -110,31 +110,247 @@ test("one targeted schema repair is permitted across the whole run, and no secon
       repairs += 1;
       return data.requestModel({ ...options, stage: options.originalStage });
     }
-    if (options.stage === "context") return JSON.stringify({ ...data.overall(), sectionAnalyses: [] });
+    if (options.stage === "context") return "{also-incomplete";
     return data.requestModel(options);
   };
-  await assert.rejects(analyzeVideoBreakdown({ ...data.options, requestModel }), /没有完整覆盖/);
+  const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel });
   assert.equal(repairs, 1);
+  assert.equal(report.reportStatus, "partial");
+  assert.equal(segments.length, 3);
+  assert.equal(report.visualEvidence.length, 3);
+  assert.equal(segments[0].summary, undefined, "failed calls must not inject default conclusions");
+  assert.ok(report.completeness.issues.some(item => item.path === "context.batch-1"));
 });
 
-test("a malformed model plan gets one repair and never succeeds with local/template fallback", async () => {
+test("an unsafe model plan gets one repair then preserves real evidence without accepting invented seconds or fabricated semantic conclusions", async () => {
   const data = fixture(3);
   let repairs = 0;
-  await assert.rejects(analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+  const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
     if (options.stage === "planning" || options.stage === "repair") {
       if (options.stage === "repair") repairs += 1;
       return JSON.stringify({ sections: [{ id: "invented", title: "不实时间", tag: "内容", start: 0, end: 15 }] });
     }
     return data.requestModel(options);
-  } }), /不得提供模型编写的秒数/);
+  } });
   assert.equal(repairs, 1);
+  assert.equal(report.reportStatus, "partial");
+  assert.equal(segments.length, 1);
+  assert.equal(segments[0].title, "原片证据");
+  assert.equal(segments[0].boundarySource, "local-evidence-envelope");
+  assert.deepEqual([segments[0].start, segments[0].end], [0, data.duration]);
+  assert.equal(report.visualEvidence.length, 3);
+  assert.equal(report.overview?.coreKernel, undefined);
+  assert.ok(report.completeness.issues.some(item => item.code === "planning_unavailable"));
+  assert.equal(data.calls.some(item => item.stage === "context" || item.stage === "synthesis"), false);
 });
 
-test("network failures are not automatically retried or converted into successful reports", async () => {
+test("ASR-only evidence survives unsafe planning when no visual analysis returned, without inventing overview or stage details", async () => {
+  const data = fixture(3);
+  const attempts = [];
+  const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    attempts.push(options);
+    if (options.stage === "visual") throw new Error("visual timeout");
+    return JSON.stringify({ sections: [{ id: "invented", title: "invalid", start: 3, end: 15 }] });
+  } });
+  assert.equal(report.reportStatus, "partial");
+  assert.deepEqual(segments[0].sentenceIds, data.sentences.map(item => item.id));
+  assert.equal(report.visualEvidence.length, 0);
+  assert.equal(report.overview?.hook, undefined);
+  assert.deepEqual(attempts.map(item => item.stage), ["visual", "planning", "repair"]);
+});
+
+test("total model outage cannot be converted into a successful report and failed requests are not retried", async () => {
   const data = fixture(3);
   let calls = 0;
   await assert.rejects(analyzeVideoBreakdown({ ...data.options, requestModel: async () => { calls += 1; throw new Error("network unavailable"); } }), /network unavailable/);
+  assert.equal(calls, 2, "visual failure is isolated, but failed semantic planning still blocks; neither stage is retried");
+});
+
+test("a silent video whose entire visual analysis failed stops before a planner can invent semantic titles from metadata", async () => {
+  const data = fixture(21, { silent: true });
+  const attempts = [];
+  await assert.rejects(analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    attempts.push(options);
+    if (options.stage === "visual" || options.stage === "repair") return "{incomplete";
+    return data.requestModel(options);
+  } }), error => error.code === "BREAKDOWN_EVIDENCE_UNAVAILABLE");
+  assert.deepEqual(attempts.map(item => item.stage), ["visual", "repair", "visual"]);
+  assert.equal(attempts.some(item => item.stage === "planning"), false);
+});
+
+test("frame presence or a visual-purpose placeholder alone is not usable evidence for a silent video's planner", async () => {
+  const data = fixture(3, { silent: true });
+  const attempts = [];
+  await assert.rejects(analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    attempts.push(options);
+    if (options.stage === "visual") return JSON.stringify({ frames: options.attachments.map(item => ({ id: item.id,
+      visualPurpose: "观察视频内容", subjects: [], actions: [], visibleText: [], uncertainties: [],
+    })) });
+    return data.requestModel(options);
+  } }), error => error.code === "BREAKDOWN_EVIDENCE_UNAVAILABLE");
+  assert.deepEqual(attempts.map(item => item.stage), ["visual"]);
+});
+
+test("missing subjects in one visual response preserves scene, overview and all other valid results without a paid repair", async () => {
+  const data = fixture(3);
+  const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    const value = JSON.parse(await data.requestModel(options));
+    if (options.stage === "visual") delete value.frames[0].subjects;
+    return JSON.stringify(value);
+  } });
+  assert.equal(report.reportStatus, "partial");
+  assert.equal(report.completeness.status, "partial");
+  assert.equal(report.visualEvidence[0].scene, "室内演示画面");
+  assert.deepEqual(report.visualEvidence[0].subjects, []);
+  assert.deepEqual(report.visualEvidence[1].subjects, ["人物"]);
+  assert.equal(report.overview.coreKernel, data.overall().overview.coreKernel);
+  assert.equal(segments[0].summary, data.detail(data.sections[0]).summary);
+  assert.ok(report.completeness.issues.some(item => item.path === "visualEvidence.shot-1.subjects"));
+  assert.equal(data.calls.some(item => item.stage === "repair"), false);
+});
+
+test("wrong visual list types and individual malformed items preserve all valid scalar text and list items", async () => {
+  const data = fixture(1);
+  const { report } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    const value = JSON.parse(await data.requestModel(options));
+    if (options.stage === "visual") {
+      value.frames[0].subjects = { subject: "invalid object" };
+      value.frames[0].actions = [null, "真实的可见姿态", 42];
+    }
+    return JSON.stringify(value);
+  } });
+  assert.deepEqual(report.visualEvidence[0].subjects, []);
+  assert.deepEqual(report.visualEvidence[0].actions, ["真实的可见姿态"]);
+  assert.equal(report.visualEvidence[0].visualPurpose, "展示物品");
+  assert.equal(report.reportStatus, "partial");
+});
+
+test("one missing context field, missing section and missing overview field cannot hide the remaining real analysis", async () => {
+  const data = fixture(3);
+  const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    const value = JSON.parse(await data.requestModel(options));
+    if (options.stage === "context") {
+      delete value.sectionAnalyses[0].purpose;
+      delete value.sectionAnalyses[0].transition.pacing;
+      value.sectionAnalyses.splice(1, 1);
+      delete value.overview.hook;
+    }
+    return JSON.stringify(value);
+  } });
+  assert.equal(report.reportStatus, "partial");
+  assert.equal(report.overview.coreKernel, data.overall().overview.coreKernel);
+  assert.equal(report.overview.hook, undefined);
+  assert.equal(segments[0].summary, data.detail(data.sections[0]).summary);
+  assert.equal(segments[0].purpose, undefined);
+  assert.equal(segments[0].transition.whyNow, data.detail(data.sections[0]).transition.whyNow);
+  assert.equal(segments[1].summary, undefined);
+  assert.equal(segments[2].purpose, data.detail(data.sections[2]).purpose);
+  assert.equal(data.calls.some(item => item.stage === "repair"), false);
+});
+
+test("a visual batch that remains malformed after the only repair does not discard a later valid batch", async () => {
+  const data = fixture(21);
+  const attempts = [];
+  const { report } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    attempts.push(options);
+    if (options.stage === "repair" || options.stage === "visual" && options.batchIndex === 0) return "{invalid-json";
+    return data.requestModel(options);
+  } });
+  assert.equal(report.reportStatus, "partial");
+  assert.deepEqual(report.visualEvidence.map(item => item.id), data.frames.slice(12).map(item => item.id));
+  assert.equal(report.sectionAnalyses.length, 21);
+  assert.equal(report.overview.coreKernel, data.overall().overview.coreKernel);
+  assert.equal(attempts.filter(item => item.stage === "repair").length, 1);
+  assert.ok(report.completeness.issues.some(item => item.path === "visual.batch-1"));
+});
+
+test("one context network failure preserves later context batches and synthesis without retrying the failed batch", async () => {
+  const data = fixture(21);
+  const attempts = [];
+  const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    attempts.push(options);
+    if (options.stage === "context" && options.batchIndex === 0) throw new Error("provider timeout");
+    return data.requestModel(options);
+  } });
+  assert.equal(report.reportStatus, "partial");
+  assert.equal(segments[0].summary, undefined);
+  assert.equal(segments[8].summary, data.detail(data.sections[8]).summary);
+  assert.equal(segments[20].purpose, data.detail(data.sections[20]).purpose);
+  assert.equal(report.overview.coreKernel, data.overall().overview.coreKernel);
+  assert.deepEqual(attempts.filter(item => item.stage === "context").map(item => item.batchIndex), [0, 1, 2]);
+  assert.equal(attempts.some(item => item.stage === "repair"), false, "transport failure is not a schema repair");
+});
+
+test("failed synthesis retains completed context details, valid frame evidence and semantic timeline", async () => {
+  const data = fixture(21);
+  const attempts = [];
+  const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    attempts.push(options);
+    if (options.stage === "synthesis" || options.stage === "repair") return "{truncated";
+    return data.requestModel(options);
+  } });
+  assert.equal(report.reportStatus, "partial");
+  assert.equal(report.overview?.coreKernel, undefined);
+  assert.equal(report.visualEvidence.length, 21);
+  assert.equal(segments[20].summary, data.detail(data.sections[20]).summary);
+  assert.equal(attempts.filter(item => item.stage === "repair").length, 1);
+  assert.ok(report.completeness.issues.some(item => item.path === "synthesis"));
+});
+
+test("foreign context evidence quarantines that detail only, while harmless duplicates and other sections remain", async () => {
+  const data = fixture(3);
+  const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    const value = JSON.parse(await data.requestModel(options));
+    if (options.stage === "context") {
+      value.sectionAnalyses[0].evidence.shotIds.push("shot-1");
+      value.sectionAnalyses[1].evidence.shotIds.push("invented-shot");
+      value.sectionAnalyses[1].summary = "不存在的画面展示火箭爆炸。";
+    }
+    return JSON.stringify(value);
+  } });
+  assert.deepEqual(report.sectionAnalyses[0].evidence.shotIds, ["shot-1"]);
+  assert.equal(segments[0].summary, data.detail(data.sections[0]).summary);
+  assert.equal(segments[1].summary, undefined, "a remaining valid reference must not legitimize a claim attributed to an invented frame");
+  assert.equal(segments[1].purpose, undefined);
+  assert.deepEqual(segments[1].transition, {}, "quarantined transition has no retained assertions");
+  assert.equal(segments[2].purpose, data.detail(data.sections[2]).purpose);
+  assert.equal(report.reportStatus, "partial");
+  assert.ok(report.completeness.issues.some(item => item.code === "unsupported_detail"));
+});
+
+test("a missing optional evidence list does not quarantine detail text when another valid local reference is available", async () => {
+  const data = fixture(3);
+  const { report, segments } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    const value = JSON.parse(await data.requestModel(options));
+    if (options.stage === "context") delete value.sectionAnalyses[0].evidence.sentenceIds;
+    return JSON.stringify(value);
+  } });
+  assert.deepEqual(report.sectionAnalyses[0].evidence.shotIds, ["shot-1"]);
+  assert.equal(segments[0].summary, data.detail(data.sections[0]).summary);
+  assert.equal(segments[0].purpose, data.detail(data.sections[0]).purpose);
+  assert.equal(report.reportStatus, "partial");
+});
+
+test("authentication failures remain fatal and do not lead to repair, planning or partial publication", async () => {
+  const data = fixture(3);
+  let calls = 0;
+  await assert.rejects(analyzeVideoBreakdown({ ...data.options, requestModel: async () => {
+    calls += 1;
+    throw Object.assign(new Error("unauthorized"), { status: 401 });
+  } }), error => error.status === 401);
   assert.equal(calls, 1);
+});
+
+test("over-capacity model text remains fatal even when other usable evidence could form a partial report", async () => {
+  const data = fixture(3);
+  const attempts = [];
+  await assert.rejects(analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+    attempts.push(options);
+    const value = JSON.parse(await data.requestModel(options));
+    if (options.stage === "context") value.sectionAnalyses[0].purpose = "长".repeat(64001);
+    return JSON.stringify(value);
+  } }), error => error.code === "BREAKDOWN_INPUT_TOO_LARGE");
+  assert.equal(attempts.some(item => item.stage === "repair"), false);
 });
 
 test("late model responses are discarded before another model request or report publication", async () => {
@@ -192,6 +408,20 @@ test("local recapture codec failure remains explicit and never substitutes a nei
   const { segments } = await analyzeVideoBreakdown({ ...data.options, captureFrames: async () => { throw new Error("seek/codec unavailable"); } });
   assert.equal(segments[1].thumbnail, "");
   assert.match(segments[1].evidenceUnavailableReason, /不能确认具体画面动作/);
+});
+
+test("one malformed local recovery row cannot discard another correctly restored frame or existing analysis", async () => {
+  const data = fixture(3, { missing: [1, 2] });
+  const { segments, report } = await analyzeVideoBreakdown({ ...data.options, captureFrames: async () => [
+    { id: "wrong-frame-id", frame: "data:image/jpeg;base64,unsupported" },
+    { id: "shot-2", frame: "data:image/jpeg;base64,recovered" },
+  ] });
+  assert.equal(report.reportStatus, "partial");
+  assert.equal(segments[1].thumbnail, "data:image/jpeg;base64,recovered");
+  assert.equal(segments[2].thumbnail, "");
+  assert.equal(segments[2].purpose, data.detail(data.sections[2]).purpose);
+  assert.ok(report.completeness.issues.some(item => item.path === "visualRecovery.shot-3"));
+  assert.equal(report.visualEvidence.some(item => item.id === "wrong-frame-id"), false);
 });
 
 test("long summaries, purposes, and reusable advice survive report validation losslessly", async () => {

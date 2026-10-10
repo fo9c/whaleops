@@ -107,6 +107,35 @@ test("visual-only hook displays its archived evidence absence reason", () => {
   assert.doesNotMatch(html, /hookAbsenceReason/);
 });
 
+test("partial reports keep usable analysis and mark missing content without exposing internal errors", () => {
+  const saved = record();
+  const insights = saved.facts.breakdownInsights;
+  insights.reportStatus = "partial";
+  insights.completeness = { status: "partial", issues: [{ path: "report.visualEvidence[0].subjects", code: "MODEL_FIELD_MISSING", message: "画面主体信息未完整解析" }, { path: "report.sectionAnalyses[1].purpose", code: "MODEL_FIELD_MISSING", message: "讲解目的未完整解析" }] };
+  delete insights.sectionAnalyses[1].purpose;
+  const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
+  assert.match(html, /部分内容未完整解析/);
+  assert.match(html, /本项未解析到有效内容/);
+  assert.match(html, /新版摘要 part-2/);
+  assert.match(html, /新版目的 part-21/);
+  assert.match(html, /开头用反常结果建立悬念/);
+  assert.doesNotMatch(html, /subjects|MODEL_FIELD_MISSING|旧分段目的不能覆盖/);
+  assert.equal((html.match(/本项未解析到有效内容/gu) || []).length, 1);
+});
+
+test("unavailable semantic planning still displays saved speech and lawful raw visual evidence, not an invented analysis", () => {
+  const saved = record();
+  saved.segments = [{ id: "source-evidence", title: "原片证据", start: 0, end: 12, shotIds: ["shot-1"] }];
+  saved.facts.breakdownInsights = { schemaVersion: 2, reportStatus: "partial", completeness: { status: "partial", issues: [{ path: "planning", code: "planning_unavailable", message: "剧情结构未获得可核对的时间划分" }] }, sectionAnalyses: [], visualEvidence: [{ id: "shot-1", scene: "真实关键帧中的室内场景", subjects: ["桌面物品"], visibleText: ["原片可见文字"], actions: [], visualPurpose: "展示物品外观" }] };
+  const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
+  assert.match(html, /剧情分段尚未解析/);
+  assert.match(html, /这是原视频中的真实转写文案/);
+  assert.match(html, /真实关键帧中的室内场景/);
+  assert.match(html, /桌面物品/);
+  assert.match(html, /原片可见文字/);
+  assert.doesNotMatch(html, /先制造痛点|推动下单|旧分段摘要|新版摘要/);
+});
+
 test("timeline range scrolls only the timeline, synchronizes native scroll and cleans up", () => {
   const refs = [], effects = [], scrollCalls = [], focusCalls = [], observed = [];
   let disconnected = false;

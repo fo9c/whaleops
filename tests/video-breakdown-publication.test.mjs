@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { saveCanonicalBreakdownReport } from "../src/video-breakdown-publication.js";
+import { normalizePartialBreakdownReport } from "../shared/video-breakdown-report.mjs";
 
 function fixture() {
   const report = {
@@ -28,6 +29,23 @@ test("completion returns exactly the canonical archive snapshot, without mixing 
   assert.deepEqual(calls.map(item => item[0]), ["save", "read"]);
   assert.equal(result.sourceUrl, "/api/archive/original-video");
   assert.deepEqual(result.facts.breakdownInsights, record.facts.breakdownInsights);
+});
+
+test("a validated partial report crosses the same save/read barrier without discarding valid fields", async () => {
+  const record = fixture();
+  delete record.facts.breakdownInsights.sectionAnalyses[0].purpose;
+  record.facts.breakdownInsights = normalizePartialBreakdownReport(record.facts.breakdownInsights, record);
+  assert.equal(record.facts.breakdownInsights.reportStatus, "partial");
+  const canonical = structuredClone(record);
+  const calls = [];
+  const saved = await saveCanonicalBreakdownReport({ record,
+    saveRecord: async value => { calls.push("save"); assert.equal(value.facts.breakdownInsights.reportStatus, "partial"); return { id: value.id }; },
+    readRecord: async () => { calls.push("read"); return canonical; },
+  });
+  assert.equal(saved, canonical);
+  assert.deepEqual(calls, ["save", "read"]);
+  assert.equal(saved.facts.breakdownInsights.overview.hook, fixture().facts.breakdownInsights.overview.hook);
+  assert.equal(saved.facts.breakdownInsights.sectionAnalyses[0].purpose, undefined);
 });
 
 test("an incomplete analysis cannot be saved or published", async () => {

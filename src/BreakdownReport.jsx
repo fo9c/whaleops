@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { ArrowRight, AudioLines, Eye, ListTree, PlayCircle, Target, TrendingUp, Workflow } from "lucide-react";
+import { AlertCircle, ArrowRight, AudioLines, Eye, ListTree, PlayCircle, Target, TrendingUp, Workflow } from "lucide-react";
 import "./breakdown-report.css";
 
 function clock(seconds) {
@@ -37,11 +37,31 @@ function StageChain({ stages, label }) {
   </ol>;
 }
 
-function NumberedAdvice({ title, items }) {
+function MissingAnalysis({ partial }) {
+  return partial ? <p className="breakdown-missing-analysis">本项未解析到有效内容</p> : null;
+}
+
+function NumberedAdvice({ title, items, partial }) {
   const savedItems = lines(items);
   return <section className="breakdown-replication-list" aria-label={title}>
     <h3>{title}</h3>
     {savedItems.length > 0 && <ol>{savedItems.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ol>}
+    {!savedItems.length && <MissingAnalysis partial={partial}/>}
+  </section>;
+}
+
+function SavedVisualEvidence({ frames }) {
+  const usable = frames.filter((frame) => text(frame.scene) || text(frame.visualPurpose) || [frame.subjects, frame.actions, frame.visibleText].some((value) => lines(value).length));
+  if (!usable.length) return null;
+  return <section className="breakdown-saved-visual" aria-label="已解析的关键帧信息">
+    <h4>已解析的关键帧信息</h4>
+    {usable.map((frame) => <div key={frame.id}>
+      {text(frame.scene) && <p>{frame.scene}</p>}
+      {lines(frame.subjects).length > 0 && <p>画面主体：{lines(frame.subjects).join("、")}</p>}
+      {lines(frame.actions).length > 0 && <p>可见状态：{lines(frame.actions).join("；")}</p>}
+      {lines(frame.visibleText).length > 0 && <p>画面文字：{lines(frame.visibleText).join("；")}</p>}
+      {text(frame.visualPurpose) && <p>{frame.visualPurpose}</p>}
+    </div>)}
   </section>;
 }
 
@@ -138,6 +158,10 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
   const overview = insights.overview || {};
   const replication = insights.replication || {};
   const isV2 = Number(insights.schemaVersion) >= 2;
+  const partial = isV2 && insights.reportStatus === "partial";
+  const hasMissingPath = (...paths) => partial && (insights.completeness?.issues || []).some((issue) => paths.some((path) => issue.path === path || issue.path?.startsWith(`${path}.`) || issue.path?.startsWith(`${path}[`)));
+  const planningUnavailable = partial && insights.completeness?.issues?.some((issue) => issue.code?.toLowerCase() === "planning_unavailable");
+  const visualEvidence = Array.isArray(insights.visualEvidence) ? insights.visualEvidence : [];
   const sectionAnalyses = new Map((Array.isArray(insights.sectionAnalyses) ? insights.sectionAnalyses : []).map((section) => [section.sectionId, section]));
   const transcript = text(record.transcript);
   const transcriptSegments = Array.isArray(record.transcriptSegments) ? record.transcriptSegments : Array.isArray(record.facts?.transcriptSegments) ? record.facts.transcriptSegments : [];
@@ -146,10 +170,16 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
   const hookEvidence = Array.isArray(overview.hookEvidence) ? overview.hookEvidence.filter((item) => text(item?.quote)) : [];
 
   return <section className="breakdown-insight-report breakdown-report-v2-display" aria-label="视频拆解报告">
+    {partial && <section className="breakdown-partial-notice" role="status" aria-live="polite">
+      <AlertCircle aria-hidden="true"/>
+      <div><h2>部分内容未完整解析</h2><p>{planningUnavailable ? "剧情分段尚未解析，已保留原片口播与可用画面信息，未补造剧情结论。" : "已保存并展示可用结果，缺失项已单独标注，不影响其他内容查看。"}</p></div>
+    </section>}
     <section className="breakdown-core-card" aria-label="最小内核">
       <ReportHeading icon={Target}>最小内核</ReportHeading>
       {text(overview.coreKernel) && <p>{overview.coreKernel}</p>}
+      {!text(overview.coreKernel) && <MissingAnalysis partial={partial}/>}
       <StageChain stages={insights.narrativeStages} label="剧情推进阶段"/>
+      {!insights.narrativeStages?.length && <MissingAnalysis partial={partial}/>}
     </section>
 
     <section className="breakdown-overview breakdown-script-result" aria-label="完整脚本与文案">
@@ -164,25 +194,29 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
       <ReportHeading icon={TrendingUp}>强成立爆款要点总览</ReportHeading>
       <div className="breakdown-strength-grid">
         <article><h3>脚本钩子</h3>{text(overview.hook) && <p>{overview.hook}</p>}
+          {!text(overview.hook) && <MissingAnalysis partial={partial}/>}
           {hookEvidence.length > 0 && <div className="breakdown-hook-evidence" aria-label="钩子原文证据"><span>原文证据</span>{hookEvidence.map((item, index) => <blockquote key={index}>{item.quote}</blockquote>)}</div>}
           {text(overview.hookEvidenceAbsenceReason) && <p className="breakdown-evidence-absence">{overview.hookEvidenceAbsenceReason}</p>}
         </article>
         <article><h3>情绪驱动</h3><StageChain stages={overview.emotionStages} label="情绪驱动阶段"/>
           {!overview.emotionStages?.length && text(isV2 ? overview.emotionAbsenceReason : overview.emotionalDriver) && <p>{isV2 ? overview.emotionAbsenceReason : overview.emotionalDriver}</p>}
+          {!overview.emotionStages?.length && !text(overview.emotionAbsenceReason) && <MissingAnalysis partial={partial}/>}
         </article>
         <article><h3>转化机制</h3><StageChain stages={overview.conversionStages} label="转化机制阶段"/>
           {!overview.conversionStages?.length && text(isV2 ? overview.conversionAbsenceReason : overview.conversionMechanism) && <p>{isV2 ? overview.conversionAbsenceReason : overview.conversionMechanism}</p>}
+          {!overview.conversionStages?.length && !text(overview.conversionAbsenceReason) && <MissingAnalysis partial={partial}/>}
         </article>
       </div>
       <div className="breakdown-keep-lines">
-        <NumberedAdvice title="必须保留" items={replication.mustKeep}/>
-        <NumberedAdvice title="可替换 / 加分" items={[...lines(replication.replaceable), ...lines(replication.bonus)]}/>
+        <NumberedAdvice title="必须保留" items={replication.mustKeep} partial={partial}/>
+        <NumberedAdvice title="可替换 / 加分" items={[...lines(replication.replaceable), ...lines(replication.bonus)]} partial={hasMissingPath("report.replication.replaceable", "report.replication.bonus") || partial && insights.completeness?.issues?.some((issue) => issue.path === "report.replication")}/>
       </div>
     </section>
 
     <section className="breakdown-mechanism-card" aria-label="内核成立方式">
       <ReportHeading icon={Workflow}>内核成立方式</ReportHeading>
       {lines(overview.contentMechanism).length > 0 && <ol>{lines(overview.contentMechanism).map((item, index) => <li key={index}>{item}</li>)}</ol>}
+      {!lines(overview.contentMechanism).length && <MissingAnalysis partial={partial}/>}
     </section>
 
     <section className="breakdown-story-analysis" aria-label="剧情结构解析">
@@ -201,8 +235,9 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
           </button>
           <div className="breakdown-segment-main">
             <header><h3>{text(segment.title) || `内容板块 ${index + 1}`}</h3>{text(segment.tag) && <span>{segment.tag}</span>}</header>
-            <div className="breakdown-segment-copy"><span>画面 / 口播摘要</span>{text(savedAnalysis.summary) && <p>{savedAnalysis.summary}</p>}</div>
-            <div className="breakdown-segment-purpose"><span>讲解目的</span>{text(savedAnalysis.purpose) && <p>{savedAnalysis.purpose}</p>}</div>
+            <div className="breakdown-segment-copy"><span>画面 / 口播摘要</span>{text(savedAnalysis.summary) ? <p>{savedAnalysis.summary}</p> : <MissingAnalysis partial={partial}/>}</div>
+            {partial && !text(savedAnalysis.summary) && <SavedVisualEvidence frames={visualEvidence.filter((frame) => segment.shotIds?.includes(frame.id))}/>}
+            <div className="breakdown-segment-purpose"><span>讲解目的</span>{text(savedAnalysis.purpose) ? <p>{savedAnalysis.purpose}</p> : <MissingAnalysis partial={partial}/>}</div>
           </div>
         </article>;
       })}</div>

@@ -10,7 +10,7 @@ import { createServer } from "vite";
 
 const browserPath = [process.env.JINGYU_TEST_BROWSER, "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/chromium"].filter(Boolean).find(fs.existsSync);
 
-test("completion UI publishes only saved canonical report; save retry and history never recall models", { skip: !browserPath, timeout: 60000 }, async context => {
+test("partial completion UI preserves usable saved results; save retry and history never recall models", { skip: !browserPath, timeout: 60000 }, async context => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "whale-breakdown-completion-"));
   const videoPath = path.join(scratch, "isolated.mp4");
   execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=2", "-t", "12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "1", videoPath]);
@@ -18,7 +18,7 @@ test("completion UI publishes only saved canonical report; save retry and histor
   let browser, vite;
   context.after(async () => { await browser?.close(); await vite?.close(); fs.rmSync(scratch, { recursive: true, force: true }); });
   const records = new Map(), calls = [], errors = [], unexpected = [];
-  let failSave = true, holdRead = false, deleteDuringSave = false, releaseRead, readEntered;
+  let failSave = true, holdRead = false, deleteDuringSave = false, releaseRead, readEntered, lastModelResult;
   const reply = (response, value, status = 200) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(value)); };
   const evidenceOf = prompt => JSON.parse(prompt.split("完整证据：")[1].split("\n")[0]);
   const overall = sections => ({ overview: {
@@ -55,12 +55,22 @@ test("completion UI publishes only saved canonical report; save retry and histor
         const stage = String(request.headers["idempotency-key"]).match(/:(visual|planning|context|synthesis|repair):\d+$/)?.[1];
         calls.push({ stage, key: request.headers["idempotency-key"], model: body.model });
         let result;
-        if (stage === "visual") result = { frames: body.attachments.map(item => ({ id: item.name.slice(0, -4), scene: "隔离生成的测试图案", subjects: [], actions: [], visibleText: [], visualPurpose: "观察颜色变化", uncertainties: ["静态帧不能证明动作过程"] })) };
+        if (stage === "visual") {
+          result = { frames: body.attachments.map(item => ({ id: item.name.slice(0, -4), scene: "隔离生成的测试图案", subjects: [], actions: [], visibleText: [], visualPurpose: "观察颜色变化", uncertainties: ["静态帧不能证明动作过程"] })) };
+          // Reproduce the user's failure: a single omitted visual field must
+          // not discard all remaining video and transcript analysis.
+          delete result.frames[0].subjects;
+        }
         else if (stage === "planning") result = { sections: sentences.map((item, index) => ({ id: `section-${index + 1}`, title: ["提出差异问题", "比较具体方法", "结尾解释发生转折"][index], tag: "内容", startSentenceIndex: index + 1, endSentenceIndex: index + 1 })) };
         else if (stage === "context") {
           const sections = JSON.parse(body.prompt.split("本批板块：")[1].split("\n")[0]);
           result = { ...overall(sections), sectionAnalyses: sections.map(section => ({ sectionId: section.id, summary: `本段${section.title}，口播与画面证据分别记录，不能把静态帧当完整动作。`, purpose: "结合整片结构：承接前段的问题，在此提供比较信息，叙事转向原因解释，并为下一段建立前提。".repeat(30), transition: { fromPrevious: "承接差异问题", whyNow: "先比较再解释", pacing: "说明叙事转向，画面连续动作无法判断", toNext: "为原因说明提供前提" }, evidence: { sentenceIds: section.sentenceIds, shotIds: section.shotIds } })) };
-        } else { unexpected.push(`model ${stage}`); return reply(response, { error: "unsupported mock stage" }, 500); }
+          // Keep valid summaries, the full overview and other purposes. The
+          // failed individual field stays absent even after bounded repair.
+          delete result.sectionAnalyses[1].purpose;
+        } else if (stage === "repair") result = structuredClone(lastModelResult);
+        else { unexpected.push(`model ${stage}`); return reply(response, { error: "unsupported mock stage" }, 500); }
+        lastModelResult = result;
         return reply(response, { response: { choices: [{ message: { content: JSON.stringify(result) } }] } });
       }
       unexpected.push(`${request.method} ${route}`); return reply(response, { error: "No real API permitted" }, 501);
@@ -89,13 +99,25 @@ test("completion UI publishes only saved canonical report; save retry and histor
   await page.waitForSelector(".breakdown-report-v2-display");
   assert.equal(calls.length, paidCallCount, "save-only retry makes no model calls");
   assert.equal(await page.evaluate(() => window.originalBreakdownPlayer === document.querySelector(".breakdown-source-video")), true, "completion keeps player mounted");
+  const archived = [...records.values()].find(record => record.analysisStatus === "ready");
+  assert.ok(archived, "usable partial analysis reaches a terminal archive rather than failed state");
+  assert.equal(archived.facts.breakdownInsights.reportStatus, "partial");
+  assert.equal(archived.facts.breakdownInsights.completeness.status, "partial");
+  assert.ok(archived.facts.breakdownInsights.completeness.issues.length > 0, "missing fields remain explicitly recorded");
+  assert.ok(!archived.facts.breakdownInsights.sectionAnalyses[1].purpose, "missing purpose is not filled from a default template");
+  assert.match(await page.$eval(".breakdown-partial-notice", node => node.textContent), /部分内容未完整解析/);
+  assert.ok(await page.$(".breakdown-missing-analysis"), "missing individual content gets a local placeholder");
   const completedText = await page.$eval(".breakdown-report-v2-display", node => node.textContent);
   assert.match(completedText, /开场提出差异问题/);
   assert.match(completedText, /结尾解释发生转折/);
+  assert.match(completedText, /本段比较具体方法/);
+  assert.match(completedText, /本项未解析到有效内容/);
+  assert.doesNotMatch(completedText, /此记录尚未完成分析|subjects字段不完整|完整分析未完成/);
   assert.equal(await page.$$eval(".breakdown-replication-list li", nodes => nodes[0].textContent.length), "保留提问与具体方法对比的联系。".repeat(90).length);
   await page.click(".breakdown-history-menu summary"); await page.click(".breakdown-history-menu nav button");
   assert.equal(await page.$eval(".breakdown-report-v2-display", node => node.textContent), completedText, "history and fresh completion are identical");
   assert.equal(calls.length, paidCallCount, "history never calls models");
+  await page.screenshot({ path: "/private/tmp/breakdown-partial-desktop.png", fullPage: true });
   // A delayed archive response must not overwrite a newly selected video.
   holdRead = true; const entered = new Promise(resolve => { readEntered = resolve; });
   await page.click(".breakdown-submit button"); await entered;
