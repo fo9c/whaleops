@@ -13,15 +13,14 @@ export function scopedBreakdownMediaKey(stableKey, ownerId) {
 export function breakdownMediaKeyCandidates(stableKey, ownerId) {
   const sourceKey = String(stableKey || "").slice(0, 700);
   if (!sourceKey) return [];
-  return [...new Set([
-    scopedBreakdownMediaKey(sourceKey, ownerId),
-    sourceKey,
-    scopedBreakdownMediaKey(sourceKey, "unbound"),
-  ])];
+  const originalKey = sourceKey.replace(/:revision:[^:]+$/u, "");
+  return [...new Set([sourceKey, originalKey].flatMap(key => [
+    scopedBreakdownMediaKey(key, ownerId), key, scopedBreakdownMediaKey(key, "unbound"),
+  ]))];
 }
 
 export function breakdownMediaLastModified(stableKey, fallback = Date.now()) {
-  const match = String(stableKey || "").match(/:(\d+)$/u);
+  const match = String(stableKey || "").match(/:(\d+)(?::revision:[^:]+)?$/u);
   const value = Number(match?.[1]);
   return Number.isFinite(value) && value >= 0 ? value : Number(fallback) || Date.now();
 }

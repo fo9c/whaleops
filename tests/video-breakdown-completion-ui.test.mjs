@@ -18,6 +18,12 @@ test("partial completion UI preserves usable saved results; save retry and histo
   let browser, vite;
   context.after(async () => { await browser?.close(); await vite?.close(); fs.rmSync(scratch, { recursive: true, force: true }); });
   const records = new Map(), calls = [], errors = [], unexpected = [];
+  records.set("interrupted-history", {
+    id: "interrupted-history", ownerUserId: "isolated", stableKey: "missing.mp4:1:123", sourceName: "遗留未完成视频.mp4",
+    facts: { duration: 12 }, transcript: "这是中断前保存的真实口播，不能丢失。", segments: [], transcriptSegments: [],
+    analysisStatus: "failed", analysisStage: "failed", analysisErrorCode: "BREAKDOWN_ANALYSIS_INTERRUPTED",
+    analysisErrorMessage: "分析执行已中断，已保存内容仍保留。", executionState: "interrupted", updatedAt: new Date().toISOString(),
+  });
   let failSave = true, holdRead = false, deleteDuringSave = false, releaseRead, readEntered, lastModelResult;
   const reply = (response, value, status = 200) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(value)); };
   const evidenceOf = prompt => JSON.parse(prompt.split("完整证据：")[1].split("\n")[0]);
@@ -39,12 +45,15 @@ test("partial completion UI preserves usable saved results; save retry and histo
       if (route === "/api/collector/records") return reply(response, { records: [] });
       if (route === "/api/audio/transcriptions") { request.resume(); return reply(response, { run: { id: "asr-isolated", taskStatus: "completed", transcriptText: sentences.map(item => item.text).join(""), segments: sentences } }); }
       if (route === "/api/video-breakdown/records" && request.method === "GET") return reply(response, { records: [...records.values()], deletedRecordIds: [] });
+      if (route === "/api/record-deletion-preview") return reply(response, { files: [], deletableCount: 0, retainedCount: 0, reclaimableBytes: 0, billingRetained: true });
+      if (route === "/api/video-breakdown/records/interrupted-history" && request.method === "DELETE") { request.resume(); records.delete("interrupted-history"); return reply(response, { deleted: true }); }
       let body = null;
       if (request.method === "POST") { const parts = []; for await (const part of request) parts.push(part); body = JSON.parse(Buffer.concat(parts).toString()); }
+      if (route.endsWith("/execution")) return reply(response, { state: "active" });
       if (route === "/api/video-breakdown/records" && request.method === "POST") {
         if (body.analysisStatus === "ready" && deleteDuringSave) return reply(response, { error: "隔离测试：记录已删除", code: "BREAKDOWN_RECORD_DELETED" }, 410);
         if (body.analysisStatus === "ready" && failSave) { failSave = false; return reply(response, { error: "隔离测试：保存失败" }, 503); }
-        const record = { ...body, createdAt: records.get(body.id)?.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString(), ownerUserId: "isolated" };
+        const record = { ...body, createdAt: records.get(body.id)?.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString(), ownerUserId: "isolated", executionState: body.analysisStatus === "draft" ? "active" : "inactive" };
         records.set(record.id, record); return reply(response, { record });
       }
       if (route.startsWith("/api/video-breakdown/records/") && request.method === "GET") {
@@ -85,6 +94,16 @@ test("partial completion UI preserves usable saved results; save retry and histo
   page.on("request", request => request.url().startsWith(origin) || /^(data:|blob:)/.test(request.url()) ? request.continue() : request.abort());
   await page.goto(origin + "/qa-completion", { waitUntil: "networkidle0" });
   assert.deepEqual(errors, [], "fixture must mount without runtime errors");
+  await page.click(".breakdown-history-menu summary"); await page.click(".breakdown-history-menu nav button");
+  await page.waitForFunction(() => document.querySelector(".breakdown-recovered-transcript")?.textContent.includes("不能丢失"));
+  assert.match(await page.$eval(".breakdown-analysis-state", node => node.textContent), /拆解已中断/);
+  await page.waitForFunction(() => !document.querySelector(".shot-delete-record")?.disabled);
+  await page.click(".shot-delete-record");
+  await page.waitForFunction(() => document.querySelector(".record-delete-preview")?.textContent.includes("没有可清理"));
+  await page.click(".record-delete-confirm");
+  await page.waitForFunction(() => !document.querySelector(".record-delete-dialog"));
+  assert.equal(records.has("interrupted-history"), false, "explicit deletion of interrupted history works");
+  assert.equal(calls.length, 0, "view, status refresh and deletion never invoke a model");
   await page.waitForSelector('.video-breakdown-workspace input[type="file"]');
   await (await page.$('.video-breakdown-workspace input[type="file"]')).uploadFile(videoPath);
   await page.waitForFunction(() => !document.querySelector(".breakdown-submit button")?.disabled);
@@ -118,11 +137,18 @@ test("partial completion UI preserves usable saved results; save retry and histo
   assert.equal(await page.$eval(".breakdown-report-v2-display", node => node.textContent), completedText, "history and fresh completion are identical");
   assert.equal(calls.length, paidCallCount, "history never calls models");
   await page.screenshot({ path: "/private/tmp/breakdown-partial-desktop.png", fullPage: true });
-  // A delayed archive response must not overwrite a newly selected video.
+  // An executing archive read cannot be silently abandoned by changing video.
   holdRead = true; const entered = new Promise(resolve => { readEntered = resolve; });
   await page.click(".breakdown-submit button"); await entered;
+  assert.equal(await page.$eval(".shot-delete-record", node => node.disabled), true);
+  await page.click(".breakdown-history-menu summary");
+  assert.ok(await page.$$eval(".breakdown-history-menu nav button", nodes => nodes.every(node => node.disabled)));
+  await page.click(".breakdown-history-menu summary");
   await (await page.$('.video-breakdown-workspace input[type="file"]')).uploadFile(videoPath);
   releaseRead();
+  await page.waitForSelector(".breakdown-report-v2-display");
+  assert.ok(await page.$(".breakdown-source-video"), "busy upload attempt leaves the original video attached");
+  await (await page.$('.video-breakdown-workspace input[type="file"]')).uploadFile(videoPath);
   await page.waitForFunction(() => document.querySelector(".breakdown-empty")?.textContent.includes("视频已准备"));
   assert.equal(await page.$(".breakdown-report-v2-display"), null, "late read cannot publish after source selection");
   // A deletion during final save invalidates the run but must release the
@@ -134,5 +160,7 @@ test("partial completion UI preserves usable saved results; save retry and histo
   assert.equal(await page.$(".breakdown-report-v2-display"), null);
   assert.equal(await page.$(".breakdown-save-retry"), null);
   assert.equal(await page.$eval(".breakdown-submit button", node => node.disabled), false, "deleted save must not keep the new-task button stuck in saving state");
+  await page.setViewport({ width: 720, height: 900 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, "recovery controls fit narrow windows");
   assert.deepEqual(errors, []); assert.deepEqual(unexpected, []);
 });

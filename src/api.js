@@ -417,9 +417,10 @@ export function getVideoBreakdownRecords(limit = 50) {
   return apiRequest(`/api/video-breakdown/records?limit=${encodeURIComponent(limit)}`);
 }
 
-export function saveVideoBreakdownRecord(record) {
+export function saveVideoBreakdownRecord(record, headers = {}) {
   return apiRequest("/api/video-breakdown/records", {
     method: "POST",
+    headers,
     body: JSON.stringify(record),
   });
 }

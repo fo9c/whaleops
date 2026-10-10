@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { assertProjectIdentifier, protectProjectMedia } from "./media-security.mjs";
 import { initializeRecordVisibility } from "./record-visibility-store.mjs";
 import { createRecordLifecycleStore, liveRecordPredicate } from "./record-lifecycle-store.mjs";
+import { createVideoBreakdownExecution } from "./video-breakdown-execution.mjs";
 import { BREAKDOWN_REPORT_LIMITS, assertBreakdownPayloadCapacity, validateBreakdownReport } from "../shared/video-breakdown-report.mjs";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -477,7 +478,13 @@ database.exec(`
 `);
 
 initializeRecordVisibility(database);
-export const recordLifecycle = createRecordLifecycleStore({ database, dataDirectory });
+export const recordLifecycle = createRecordLifecycleStore({ database, dataDirectory, beforePreview(type, id) {
+  if (type !== "video_breakdown_record") return;
+  const record = breakdownExecution.reconcile(id);
+  if (breakdownExecution.runtimeState(record) === "active") {
+    throw Object.assign(new Error("任务处理中，暂不能删除记录"), { code: "RECORD_BUSY", statusCode: 409 });
+  }
+} });
 
 const modelRunColumns = database.prepare("PRAGMA table_info(model_runs)").all();
 if (!modelRunColumns.some((column) => column.name === "request_json")) {
@@ -512,6 +519,7 @@ ensureColumn("video_breakdown_records", "analysis_stage", "TEXT NOT NULL DEFAULT
 ensureColumn("video_breakdown_records", "analysis_error_code", "TEXT");
 ensureColumn("video_breakdown_records", "analysis_error_message", "TEXT");
 ensureColumn("video_breakdown_records", "asr_run_id", "TEXT");
+export const breakdownExecution = createVideoBreakdownExecution({ database });
 // Knowledge review metadata was added after the first persistent schema. Keep
 // opening older local databases safe before the status/update paths reference
 // these columns.
@@ -2238,6 +2246,7 @@ function mapBreakdownRecord(row) {
     facts: parseJson(factsJson, {}),
     segments: parseJson(segmentsJson, []),
     transcriptSegments: parseJson(transcriptSegmentsJson, []),
+    executionState: breakdownExecution.runtimeState(row),
   };
 }
 
@@ -2250,10 +2259,13 @@ export function listVideoBreakdownRecords(ownerUserId, limit = 50) {
       AND ${liveRecordPredicate("'video_breakdown_record'", "id")}
     ORDER BY updated_at DESC
     LIMIT ?
-  `).all(ownerUserId, ownerUserId, safeLimit).map(mapBreakdownRecord);
+  `).all(ownerUserId, ownerUserId, safeLimit).map(row => getVideoBreakdownRecord(row.id, ownerUserId));
 }
 
 export function getVideoBreakdownRecord(id, ownerUserId) {
+  const visible = database.prepare("SELECT id FROM video_breakdown_records WHERE id=? AND (? IS NULL OR owner_user_id=?)").get(id, ownerUserId, ownerUserId);
+  if (!visible) return null;
+  breakdownExecution.reconcile(id);
   return mapBreakdownRecord(database.prepare(`
     SELECT ${BREAKDOWN_COLUMNS}
     FROM video_breakdown_records
@@ -2278,7 +2290,10 @@ export function listDeletedVideoBreakdownRecordIds(ownerUserId = null) {
     .all(ownerUserId, ownerUserId).map(row => row.id);
 }
 
-export function saveVideoBreakdownRecord(input = {}) {
+export function saveVideoBreakdownRecord(input = {}, { executionToken } = {}) {
+  if (executionToken != null && (typeof executionToken !== "string" || executionToken.length < 16 || executionToken.length > 512)) {
+    throw Object.assign(new Error("分析执行凭据无效"), { code: "BREAKDOWN_EXECUTION_REQUIRED", statusCode: 400 });
+  }
   // Keep a distinction between an omitted field and an explicit null.  The
   // renderer sends null when a completed/clean run should clear an old ASR
   // error or run id; destructuring defaults would otherwise make null look
@@ -2327,6 +2342,10 @@ export function saveVideoBreakdownRecord(input = {}) {
     FROM video_breakdown_records
     WHERE owner_user_id = ? AND stable_key = ?
   `).get(ownerUserId, normalizedKey);
+  // The durable id is authoritative. A revision key issued after deletion
+  // must survive every phase, even if an older client resends the source key.
+  const byId = has("id") && id ? database.prepare("SELECT stable_key AS existingStableKey FROM video_breakdown_records WHERE id=? AND owner_user_id=?").get(id, ownerUserId) : null;
+  if (byId) normalizedKey = byId.existingStableKey;
   let existing = selectExisting();
   if (existing && recordLifecycle.isDeleted("video_breakdown_record", existing.id)) {
     normalizedKey = `${normalizedKey.slice(0, 420)}:revision:${id}`;
@@ -2345,6 +2364,10 @@ export function saveVideoBreakdownRecord(input = {}) {
       normalizedKey = String(byId.existingStableKey).slice(0, 512);
       existing = selectExisting();
     }
+  }
+  if (existing) {
+    breakdownExecution.reconcile(existing.id);
+    existing = selectExisting();
   }
   const requestedStatus = has("analysisStatus")
     ? analysisStatus
@@ -2365,10 +2388,10 @@ export function saveVideoBreakdownRecord(input = {}) {
   const safeStage = requestedStage && BREAKDOWN_ANALYSIS_STAGES.has(requestedStage)
     ? requestedStage
     : fallbackStage;
-  const safeErrorCode = has("analysisErrorCode")
+  let safeErrorCode = has("analysisErrorCode")
     ? (analysisErrorCode == null ? null : String(analysisErrorCode).slice(0, 160))
     : (existing?.existingAnalysisErrorCode || null);
-  const safeErrorMessage = has("analysisErrorMessage")
+  let safeErrorMessage = has("analysisErrorMessage")
     ? (analysisErrorMessage == null ? null : String(analysisErrorMessage).slice(0, 2000))
     : (existing?.existingAnalysisErrorMessage || null);
   const safeAsrRunId = has("asrRunId")
@@ -2380,6 +2403,9 @@ export function saveVideoBreakdownRecord(input = {}) {
   const existingFacts = parseJson(existing?.factsJson, {});
   const currentAnalysisId = existingFacts?.analysisRunId;
   const incomingAnalysisId = factsValue?.analysisRunId;
+  if (executionToken && (typeof incomingAnalysisId !== "string" || !incomingAnalysisId.trim() || incomingAnalysisId.length > 160)) {
+    throw Object.assign(new Error("分析任务 ID 无效"), { code: "BREAKDOWN_ANALYSIS_STALE", statusCode: 400 });
+  }
   const startedAt = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(value)
     ? Date.parse(value) : NaN;
   // The local write queue protects one tab only. An older tab can still send
@@ -2396,6 +2422,10 @@ export function saveVideoBreakdownRecord(input = {}) {
   }
   if (currentAnalysisId && incomingAnalysisId === currentAnalysisId && safeStatus === "draft" && existing?.existingAnalysisStatus === "ready") {
     throw Object.assign(new Error("此分析已完成，迟到的处理状态不会覆盖完整报告"), { code: "BREAKDOWN_ANALYSIS_STALE", statusCode: 409 });
+  }
+  if (incomingAnalysisId && incomingAnalysisId !== currentAnalysisId && safeStatus === "draft") {
+    if (!has("analysisErrorCode")) safeErrorCode = null;
+    if (!has("analysisErrorMessage")) safeErrorMessage = null;
   }
   const segmentsValue = has("segments") ? segments : parseJson(existing?.segmentsJson, []);
   const existingTranscriptSegments = parseJson(existing?.transcriptSegmentsJson, []);
@@ -2432,6 +2462,7 @@ export function saveVideoBreakdownRecord(input = {}) {
       throw Object.assign(new Error("拆解报告与当前任务不一致"), { code: "BREAKDOWN_ANALYSIS_STALE", statusCode: 409 });
     }
   }
+  if (existing) breakdownExecution.assertWritable(existing.id, incomingAnalysisId, executionToken);
   const factsJson = safeJson(sanitizeBreakdownValue(factsValue, 0, v2), {});
   const segmentsJson = safeJson(sanitizedSegments, []);
   const transcriptSegmentsJson = safeJson(sanitizedTranscriptSegments, []);
@@ -2485,6 +2516,9 @@ export function saveVideoBreakdownRecord(input = {}) {
     existing?.createdAt || now,
     now,
   );
+  // Register before the first read reconciles lifecycle. Execution secrets
+  // are passed out-of-band and never enter facts, responses or audit data.
+  breakdownExecution.register({ id: recordId, facts: factsValue }, executionToken);
   return getVideoBreakdownRecord(recordId, ownerUserId);
 }
 

@@ -79,6 +79,7 @@ import {
   getVideoBreakdownRecord,
   getVideoBreakdownRecordByAsrRunId,
   saveVideoBreakdownRecord,
+  breakdownExecution,
   listKnowledgeEntries,
   getKnowledgeEntry,
   saveKnowledgeEntry,
@@ -175,7 +176,7 @@ const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 const DEVICE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 const AUTH_PASSWORD = process.env.YINGYAN_AUTH_PASSWORD || "jingyu123";
 const BASE_CORS_HEADERS = {
-  "access-control-allow-headers": "content-type,authorization,range,idempotency-key,x-idempotency-key,x-session-token,x-auth-transport,x-device-id,x-desktop-bootstrap,x-upload-model,x-upload-region,x-upload-media-type,x-long-video-role,x-long-video-media-id,x-upload-name,x-upload-size,x-audio-model,x-audio-mode,x-audio-name,x-audio-size,x-audio-duration-ms,x-audio-parameters,x-record-id,x-video-name,x-video-duration,x-video-width,x-video-height,x-remake-project-id,x-record-visibility,x-workflow-type,x-parent-record-id",
+  "access-control-allow-headers": "content-type,authorization,range,idempotency-key,x-idempotency-key,x-session-token,x-auth-transport,x-device-id,x-desktop-origin-token,x-upload-model,x-upload-region,x-upload-media-type,x-long-video-role,x-long-video-media-id,x-upload-name,x-upload-size,x-audio-model,x-audio-mode,x-audio-name,x-audio-size,x-audio-duration-ms,x-audio-parameters,x-record-id,x-video-name,x-video-duration,x-video-width,x-video-height,x-remake-project-id,x-record-visibility,x-workflow-type,x-parent-record-id,x-breakdown-analysis-id,x-breakdown-execution-token",
   "access-control-allow-methods": "GET,PUT,POST,DELETE,OPTIONS",
   "access-control-expose-headers": "content-length,content-range,accept-ranges",
   "access-control-allow-credentials": "true",
@@ -923,6 +924,17 @@ function requireActiveWorkflow(input = {}) {
   const { workflowType, parentRecordId } = recordClassification(input);
   const type = ({ "digital-human": "digital_human_record", "one-click-remake": "long_video_project", "one-click-remake-turbo": "long_video_project", "video-replacement": "video_run", "shot-timeline": "video_prompt_record", "image-decompose": "image_prompt_record", "video-breakdown": "video_breakdown_record" })[workflowType];
   if (type && parentRecordId && recordLifecycle.isDeleted(type, parentRecordId)) throw apiError("所属作品已删除，请新建作品后生成", 410, "RECORD_DELETED");
+  if (type === "video_breakdown_record" && parentRecordId) {
+    const record = getVideoBreakdownRecord(parentRecordId, null);
+    if (record?.analysisErrorCode === "BREAKDOWN_ANALYSIS_INTERRUPTED") throw apiError(record.analysisErrorMessage, 409, record.analysisErrorCode);
+  }
+}
+
+function trackBreakdownRequest(request, input, operation) {
+  const { workflowType, parentRecordId } = recordClassification(input);
+  if (workflowType !== "video-breakdown" || !parentRecordId) return operation();
+  return breakdownExecution.track(parentRecordId, String(request.headers["x-breakdown-analysis-id"] || ""),
+    request.headers["x-breakdown-execution-token"], operation);
 }
 
 function sanitizeDigitalHumanRecord(input, id) {
@@ -4516,6 +4528,18 @@ export async function handleApi(request, response) {
     if (request.method === "GET" && url.pathname === "/api/video-breakdown/records") {
       return json(response, 200, { records: listVideoBreakdownRecords(sharedVideoHistoryOwnerUserId(), url.searchParams.get("limit") || 50).map(record => historyRecordView(context, record)), deletedRecordIds: listDeletedVideoBreakdownRecordIds(null) });
     }
+    const breakdownExecutionMatch = request.method === "POST" && url.pathname.match(/^\/api\/video-breakdown\/records\/([^/]+)\/execution$/);
+    if (breakdownExecutionMatch) {
+      const body = await readBody(request);
+      const id = decodeURIComponent(breakdownExecutionMatch[1]);
+      const record = requireExistingRecord(getVideoBreakdownRecord(id, null), "拆解记录");
+      if (record.executionState === "inactive") return json(response, 200, { state: "inactive" });
+      const token = request.headers["x-breakdown-execution-token"];
+      const state = body.release === true
+        ? breakdownExecution.release(id, body.analysisRunId, token)
+        : breakdownExecution.heartbeat(id, body.analysisRunId, token);
+      return json(response, 200, state);
+    }
     const archiveRead = request.method === "GET" && url.pathname.match(/^\/api\/(collector|video-breakdown)\/records\/([^/]+)$/);
     if (archiveRead) {
       const id = decodeURIComponent(archiveRead[2]);
@@ -4635,7 +4659,7 @@ export async function handleApi(request, response) {
         body = await readBody(request);
         assertBreakdownPayload(body, "record");
         const existing = body.id ? getVideoBreakdownRecord(String(body.id), null) : null;
-        return saveVideoBreakdownRecord({ ...body, ownerUserId: existing?.ownerUserId || context.session.user.id });
+        return saveVideoBreakdownRecord({ ...body, ownerUserId: existing?.ownerUserId || context.session.user.id }, { executionToken: request.headers["x-breakdown-execution-token"] });
       });
       return json(response, 201, { record });
     }
@@ -4653,7 +4677,7 @@ export async function handleApi(request, response) {
         assertBreakdownPayload(body, "record");
         const current = getVideoBreakdownRecord(breakdownRecordMatch[1], null);
         if (!current) { const error = new Error("拆解记录不存在"); error.statusCode = 404; throw error; }
-        return saveVideoBreakdownRecord({ ...current, ...body, id: current.id, ownerUserId: current.ownerUserId, stableKey: body.stableKey || current.stableKey });
+        return saveVideoBreakdownRecord({ ...current, ...body, id: current.id, ownerUserId: current.ownerUserId, stableKey: body.stableKey || current.stableKey }, { executionToken: request.headers["x-breakdown-execution-token"] });
       });
       return json(response, 200, { record });
     }
@@ -5306,6 +5330,8 @@ export async function handleApi(request, response) {
           latencyMs: created?.latencyMs || null,
           requestId: created?.requestId || null,
         }),
+      }, () => trackBreakdownRequest(request, {
+        workflowType: request.headers["x-workflow-type"], parentRecordId: request.headers["x-parent-record-id"],
       }, () => transcribeAudioUpload(request, context.session.user.id, {
         onCallStart: (metadata) => {
           callMetadata = metadata;
@@ -5318,7 +5344,7 @@ export async function handleApi(request, response) {
           providerCallAttempted = true;
           return charge;
         },
-      }));
+      })));
       let creditRefunded = false;
       if (run?.taskStatus === "failed" && run.request?.billingReference) {
         const refund = refundCreditCharge(context.session.user.id, run.request.billingReference, {
@@ -5332,7 +5358,11 @@ export async function handleApi(request, response) {
     if (request.method === "POST" && /^\/api\/audio-transcription-runs\/[^/]+\/refresh$/.test(url.pathname)) {
       const id = decodeURIComponent(url.pathname.split("/")[3]);
       requireOwnedRecord(context, getAudioTranscriptionRun(id), "音频转写记录");
-      const run = await refreshAudioTranscriptionTask(id);
+      const parent = getVideoBreakdownRecordByAsrRunId(id);
+      const operation = () => refreshAudioTranscriptionTask(id);
+      const run = parent && request.headers["x-breakdown-execution-token"]
+        ? await trackBreakdownRequest(request, { workflowType: "video-breakdown", parentRecordId: parent.id }, operation)
+        : await operation();
       let creditRefunded = false;
       if (run?.taskStatus === "failed" && run.request?.billingReference) {
         const refund = refundCreditCharge(context.session.user.id, run.request.billingReference, {
@@ -5969,12 +5999,12 @@ export async function handleApi(request, response) {
       }, async () => {
         body = await readBody(request);
         requireConversationWriteAccess(context, body.conversationId);
-        return completeChat(body, context.session.user.id, {
+        return trackBreakdownRequest(request, body, () => completeChat(body, context.session.user.id, {
           onCallStart: () => {
             recordModelCallStart(context, "model.text.generate", operationId, "conversation", textAuditDetails(body));
             providerCallAttempted = true;
           },
-        });
+        }));
       });
       return json(response, 200, result);
     }

@@ -17,6 +17,7 @@ import {
   ExternalLink,
   Eye,
   FileImage,
+  FileText,
   FileVideo2,
   Heart,
   History,
@@ -69,6 +70,7 @@ import { BreakdownReport } from "./BreakdownReport.jsx";
 import { validateBreakdownReport } from "../shared/video-breakdown-report.mjs";
 import { audioResultStatus } from "../shared/audio-result-status.mjs";
 import { breakdownMediaKeyCandidates, breakdownMediaLastModified, scopedBreakdownMediaKey } from "./video-breakdown-media.js";
+import { breakdownRecordForSource, breakdownHistoryStatus } from "./video-breakdown-record-state.js";
 import { TASK_MODELS } from "../shared/task-model-routing.mjs";
 import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
 import { requireNavigableRecord, useRecordNavigation } from "./useRecordNavigation.js";
@@ -1470,6 +1472,8 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
   const [analysisProgress, setAnalysisProgress] = useState({ stage: "idle", progress: 0, message: "" });
   const [savePending, setSavePending] = useState(false);
   const [savingReport, setSavingReport] = useState(false);
+  const [historyChecking, setHistoryChecking] = useState(false);
+  const executionRef = useRef(null);
   const pendingFinalRecordRef = useRef(null);
   const scanPromiseRef = useRef(null);
   const scanAbortRef = useRef(null);
@@ -1508,6 +1512,13 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
   const transcriptSourceRef = useRef(transcriptSource);
   const ownerKeyRef = useRef(ownerKey);
   const loadedOwnerKeyRef = useRef(null);
+  const analysisBusy = scanning || savingReport || ["uploading", "scanning", "queued", "transcribing", "summarizing", "analyzing", "saving"].includes(analysisStage) && !readOnlyHistoryRef.current;
+  useEffect(() => {
+    if (!analysisBusy && !savePending) return undefined;
+    const warnBeforeUnload = event => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [analysisBusy, savePending]);
   useEffect(() => { historyRef.current = history; }, [history]);
   useEffect(() => { factsRef.current = facts; }, [facts]);
   useEffect(() => { segmentsRef.current = segments; }, [segments]);
@@ -1521,6 +1532,43 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
   }, []);
   ownerKeyRef.current = ownerKey;
+
+  // A record stage alone is not proof that the browser orchestrator is alive.
+  // Renew its capability while executing, including scan/upload waiting time.
+  // No capability is persisted into history or sent by read-only viewers.
+  useEffect(() => {
+    const execution = executionRef.current;
+    if (!execution?.recordId || (!analysisBusy && !savePending)) return undefined;
+    let active = true;
+    let pending = false;
+    const heartbeat = async () => {
+      if (pending || !active || execution !== executionRef.current) return;
+      pending = true;
+      try {
+        await apiRequest(`/api/video-breakdown/records/${encodeURIComponent(execution.recordId)}/execution`, {
+          method: "POST", timeoutMs: 12000,
+          headers: { "X-Breakdown-Execution-Token": execution.token },
+          body: JSON.stringify({ analysisRunId: execution.analysisRunId }),
+        });
+      } catch (error) {
+        if (!active || execution !== executionRef.current) return;
+        const code = error?.payload?.code;
+        if (["BREAKDOWN_ANALYSIS_INTERRUPTED", "BREAKDOWN_ANALYSIS_STALE", "BREAKDOWN_RECORD_DELETED", "BREAKDOWN_EXECUTION_RELEASED", "BREAKDOWN_EXECUTION_REQUIRED"].includes(code)) {
+          executionRef.current = null;
+          analysisTokenRef.current += 1;
+          scanAbortRef.current?.abort();
+          setScanning(false); setAsrRun(null); setSavingReport(false);
+          setSavePending(false); pendingFinalRecordRef.current = null;
+          setAnalysisStage("failed"); setAnalysisError(error.message);
+        }
+        // A transient connection failure is not a completed/failed task.
+        // The lease and in-flight server work keep it protected until verified.
+      } finally { pending = false; }
+    };
+    void heartbeat();
+    const timer = window.setInterval(heartbeat, 20000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [analysisBusy, savePending, analysisStage, selectedHistoryId]);
 
   // Both a newly completed analysis and history read use this same snapshot.
   // Updating report data never changes the selected media URL or player node.
@@ -1796,6 +1844,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     readOnlyHistoryRef.current = false;
     scanAbortRef.current?.abort();
     setCanonicalRecord(null); setSavePending(false); setSavingReport(false);
+    setHistoryChecking(false);
     pendingFinalRecordRef.current = null;
     analysisTokenRef.current += 1;
     restoreTokenRef.current += 1;
@@ -1825,6 +1874,8 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     const ownerChanged = loadedOwnerKeyRef.current != null && loadedOwnerKeyRef.current !== ownerKey;
     loadedOwnerKeyRef.current = ownerKey;
     if (ownerChanged) {
+      executionRef.current = null;
+      setHistoryChecking(false);
       scanAbortRef.current?.abort();
       setCanonicalRecord(null); setSavePending(false); setSavingReport(false); setScanning(false);
       pendingFinalRecordRef.current = null;
@@ -1952,7 +2003,10 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
           );
           return;
         }
-        const result = await apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(asrRun.id)}/refresh`, { method: "POST", timeoutMs: 20_000 });
+        const result = await apiRequest(`/api/audio-transcription-runs/${encodeURIComponent(asrRun.id)}/refresh`, {
+          method: "POST", timeoutMs: 20_000,
+          headers: executionRef.current ? { "X-Breakdown-Execution-Token": executionRef.current.token, "X-Breakdown-Analysis-Id": executionRef.current.analysisRunId } : {},
+        });
         if (!active || analysisToken !== analysisTokenRef.current || sourceKey !== fileKeyRef.current) return;
         pollState.failures = 0;
         const normalizedRunSegments = Array.isArray(result.run?.segments)
@@ -2027,10 +2081,13 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
   }, [asrRun?.id, asrRun?.taskStatus]);
 
   function chooseFile(nextFile) {
+    if (analysisBusy || savePending) { notify?.("当前拆解尚未结束，请完成后再更换视频。"); return; }
     if (!nextFile) return;
     if (!nextFile.type.startsWith("video/")) { notify?.("请上传 MP4、MOV 或其他视频文件"); return; }
     if (nextFile.size > 500 * 1024 * 1024) { notify?.("拆解视频不能超过 500MB"); return; }
     readOnlyHistoryRef.current = false;
+    setHistoryChecking(false);
+    executionRef.current = null;
     scanAbortRef.current?.abort();
     setScanning(false);
     analysisTokenRef.current += 1;
@@ -2079,18 +2136,19 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     const video = videoRef.current;
     const currentFile = fileRef.current;
     if (!video || !currentFile || !Number.isFinite(video.duration)) return;
-    const stableKey = `${currentFile.name}:${currentFile.size}:${currentFile.lastModified}`;
+    const stableKey = fileKeyRef.current || breakdownStableKey(currentFile);
     if (metadataKeyRef.current === stableKey) {
       void restoreSegmentFrames();
       return;
     }
     metadataKeyRef.current = stableKey;
     const duration = finiteVideoDuration(video.duration);
-    const nextFacts = { duration, width: video.videoWidth, height: video.videoHeight, size: currentFile.size, analysis: "等待拆解" };
+    const previousFacts = factsRef.current;
+    const nextFacts = { ...previousFacts, duration, width: video.videoWidth, height: video.videoHeight, size: currentFile.size, analysis: previousFacts?.analysis || "等待拆解" };
     factsRef.current = nextFacts;
     setFacts(nextFacts);
     setScanProgress(0);
-    notify?.("视频已上传，点击“开始拆解”后分析口播、画面与剧情结构");
+    if (!readOnlyHistoryRef.current && !previousFacts?.analysisRunId) notify?.("视频已上传，点击“开始拆解”后分析口播、画面与剧情结构");
     void restoreSegmentFrames();
   }
 
@@ -2104,7 +2162,9 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
       const localRecord = { ...record, updatedAt: record.updatedAt || new Date().toISOString() };
       const payload = breakdownRecordPayload(localRecord);
       try {
-        const response = await saveVideoBreakdownRecord(payload);
+        const execution = executionRef.current;
+        const response = await saveVideoBreakdownRecord(payload,
+          execution?.analysisRunId === payload.facts?.analysisRunId ? { "X-Breakdown-Execution-Token": execution.token } : {});
         // A model completion write can be in flight while the employee edits
         // a segment.  Prefer the newest local snapshot for editable fields;
         // otherwise the older network response would briefly (or permanently
@@ -2149,13 +2209,25 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
         return persisted;
       } catch (error) {
         if (ownerKeyRef.current !== recordOwnerKey) return null;
-        if (error?.code === "BREAKDOWN_RECORD_DELETED" || Number(error?.status) === 410) {
+        const executionCode = error?.payload?.code || error?.code;
+        if (["BREAKDOWN_ANALYSIS_INTERRUPTED", "BREAKDOWN_ANALYSIS_STALE", "BREAKDOWN_EXECUTION_REQUIRED", "BREAKDOWN_EXECUTION_RELEASED", "RECORD_BUSY"].includes(executionCode)) {
+          if (capturedToken !== analysisTokenRef.current) return null;
+          executionRef.current = null;
+          analysisTokenRef.current += 1;
+          scanAbortRef.current?.abort();
+          setScanning(false); setAsrRun(null); setSavingReport(false); setSavePending(false);
+          pendingFinalRecordRef.current = null;
+          setAnalysisStage("failed"); setAnalysisError(breakdownErrorMessage(error));
+          return null;
+        }
+        if (error?.payload?.code === "BREAKDOWN_RECORD_DELETED" || error?.code === "BREAKDOWN_RECORD_DELETED" || Number(error?.status) === 410) {
           const next = historyRef.current.filter(item => item.id !== localRecord.id);
           historyRef.current = next; setHistory(next);
           writeBreakdownStorage(BREAKDOWN_RECORDS_STORAGE_KEY, next);
           if (capturedToken !== analysisTokenRef.current) return null;
           analysisTokenRef.current += 1; scanTokenRef.current += 1; restoreTokenRef.current += 1;
           scanAbortRef.current?.abort();
+          executionRef.current = null;
           pendingFinalRecordRef.current = null;
           setScanning(false); setSavingReport(false); setSavePending(false);
           setCanonicalRecord(null); setSelectedHistoryId(null);
@@ -2203,8 +2275,11 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     const currentFile = fileRef.current;
     if (!currentFile || !recordFacts) return;
     if (analysisToken !== analysisTokenRef.current) return null;
-    const stableKey = breakdownStableKey(currentFile);
-    const existing = historyRef.current.find((item) => item.id === selectedHistoryId && item.stableKey === stableKey) || historyRef.current.find((item) => item.ownerUserId === currentUser?.id && item.stableKey === stableKey);
+    const existing = breakdownRecordForSource(historyRef.current, {
+      activeRecordId: activeRecordIdRef.current, selectedHistoryId,
+      sourceKey: fileKeyRef.current, analysisRunId: recordFacts.analysisRunId,
+    }) || historyRef.current.find((item) => item.ownerUserId === currentUser?.id && item.stableKey === fileKeyRef.current);
+    const stableKey = existing?.stableKey || fileKeyRef.current || breakdownStableKey(currentFile);
     const normalizedTranscriptSegments = normalizeTranscriptSegments(
       Array.isArray(transcriptSegmentsOverride)
         ? transcriptSegmentsOverride
@@ -2258,11 +2333,14 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     if (analysisToken === analysisTokenRef.current) setSelectedHistoryId(record.id);
     const persisted = await persistRecord(record, { quiet: true, analysisToken });
     if (persisted && analysisToken === analysisTokenRef.current) activeRecordIdRef.current = persisted.id;
+    if (persisted && executionRef.current?.analysisRunId === recordFacts.analysisRunId) executionRef.current.recordId = persisted.id;
     return persisted;
   }
 
   function openHistory(record, { resumePending = false } = {}) {
     if (!record) return;
+    if (analysisBusy || savePending) { notify?.("当前拆解尚未结束，请完成后再查看其他记录。"); return; }
+    executionRef.current = null;
     scanAbortRef.current?.abort();
     readOnlyHistoryRef.current = !resumePending;
     const nextAnalysisToken = analysisTokenRef.current + 1;
@@ -2309,6 +2387,20 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
       void restoreCachedVideo(record);
     }
     notify?.("已打开历史拆解结果，正在恢复原视频");
+    void refreshHistoryState(record.id, nextAnalysisToken);
+  }
+
+  async function refreshHistoryState(id, token = analysisTokenRef.current) {
+    setHistoryChecking(true);
+    try {
+      const payload = await apiRequest(`/api/video-breakdown/records/${encodeURIComponent(id)}`, { timeoutMs: 12000 });
+      if (token !== analysisTokenRef.current || !payload.record) return;
+      applyCanonicalRecord(payload.record, token);
+    } catch (error) {
+      if (token === analysisTokenRef.current) setAnalysisError(`无法核对任务状态：${breakdownErrorMessage(error)}。可重试查询，不会重新分析。`);
+    } finally {
+      if (token === analysisTokenRef.current) setHistoryChecking(false);
+    }
   }
   useRecordNavigation(openRecordRequest, async (id, { signal }) => {
     const payload = await apiRequest(`/api/video-breakdown/records/${encodeURIComponent(id)}`, { signal });
@@ -2320,20 +2412,13 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     historyRef.current = next;
     setHistory(next);
     openHistory(record, { resumePending: false });
-  }, { busy: scanning || deletingRecord || savingReport || (!readOnlyHistoryRef.current && ["uploading", "scanning", "queued", "transcribing", "summarizing", "analyzing", "saving"].includes(analysisStage)), ready: persistenceState !== "loading", notify });
+  }, { busy: analysisBusy || deletingRecord || savePending, ready: persistenceState !== "loading", notify });
 
   async function deleteCurrentRecord({ deleteLocalFiles = false } = {}) {
     const record = historyRef.current.find((item) => item.id === deleteTarget?.id);
-    if (!record || deletingRecord) return;
+    if (!record || deletingRecord || analysisBusy || savePending) return;
     const foreignRecord = Boolean(record.ownerUserId && record.ownerUserId !== currentUser?.id);
     setDeletingRecord(true);
-    scanAbortRef.current?.abort();
-    setScanning(false);
-    pendingFinalRecordRef.current = null;
-    setSavePending(false); setSavingReport(false);
-    analysisTokenRef.current += 1;
-    scanTokenRef.current += 1;
-    restoreTokenRef.current += 1;
     try {
       await persistQueueRef.current.catch(() => null);
       try {
@@ -2342,6 +2427,15 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
         const status = Number(error?.status || error?.payload?.status || 0);
         if (status !== 404) throw error;
       }
+      // Do not destroy the orchestrator before the server accepts deletion.
+      scanAbortRef.current?.abort();
+      setScanning(false);
+      pendingFinalRecordRef.current = null;
+      setSavePending(false); setSavingReport(false);
+      executionRef.current = null;
+      analysisTokenRef.current += 1;
+      scanTokenRef.current += 1;
+      restoreTokenRef.current += 1;
       const next = historyRef.current.filter((item) => item.id !== record.id);
       historyRef.current = next;
       setHistory(next);
@@ -2408,6 +2502,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
         if (!isCurrent()) throw Object.assign(new Error("分析来源已切换"), { code: "STALE_ANALYSIS" });
         const result = await apiRequest("/api/chat", {
           method: "POST", timeoutMs: 180_000,
+          headers: { "X-Breakdown-Execution-Token": executionRef.current?.token || "", "X-Breakdown-Analysis-Id": analysisRunId },
           // Supplemental visual batches may also start at index 0; each
           // distinct paid call needs its own key, never an earlier batch's.
           idempotencyKey: analysisRunId + ":" + modelRequestIndex++ + ":" + stage + ":" + batchIndex,
@@ -2467,7 +2562,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
   async function startAiBreakdown() {
     const currentFile = fileRef.current;
     const factsSnapshot = factsRef.current;
-    if (!currentFile || !factsSnapshot || scanning || savingReport || savePending || (!readOnlyHistoryRef.current && ["uploading", "scanning", "queued", "transcribing", "summarizing", "analyzing", "saving"].includes(analysisStage))) return;
+    if (!currentFile || !factsSnapshot || historyChecking || canonicalRecord?.executionState === "active" || scanning || savingReport || savePending || (!readOnlyHistoryRef.current && ["uploading", "scanning", "queued", "transcribing", "summarizing", "analyzing", "saving"].includes(analysisStage))) return;
     if (!provider?.hasApiKey) {
       const message = "请先在设置中配置可用模型，才能开始拆解。";
       setAnalysisError(message); notify?.(message); return;
@@ -2478,6 +2573,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     const sourceKey = fileKeyRef.current;
     const scanToken = ++scanTokenRef.current;
     const analysisRunId = createClientId("breakdown-analysis-");
+    executionRef.current = { analysisRunId, token: createClientId("execution-"), recordId: null };
     // Keep human annotations even when a new semantic plan changes boundaries.
     // Only an exact saved section match will reattach them to a new section.
     const previousRecord = historyRef.current.find((item) => item.id === selectedHistoryId);
@@ -2534,6 +2630,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     try {
       const result = await uploadBinary("/api/audio/transcriptions", currentFile, {
         "X-Record-Visibility": "internal", "X-Workflow-Type": "video-breakdown", "X-Parent-Record-Id": pendingRecord.id,
+        "X-Breakdown-Execution-Token": executionRef.current.token, "X-Breakdown-Analysis-Id": analysisRunId,
         "Content-Type": currentFile.type || "application/octet-stream",
         "X-Audio-Model": encodeURIComponent(model.id), "X-Audio-Mode": encodeURIComponent("media"),
         "X-Audio-Name": encodeURIComponent(currentFile.name), "X-Audio-Size": String(currentFile.size),
@@ -2623,7 +2720,6 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     // Task tokens, not a transient render cleanup, own this workflow.
   }, [asrRun?.id, asrRun?.taskStatus]);
 
-  const analysisBusy = scanning || savingReport || ["uploading", "scanning", "queued", "transcribing", "summarizing", "analyzing", "saving"].includes(analysisStage) && !readOnlyHistoryRef.current;
   const analysisButtonLabel = analysisStage === "uploading" ? "正在创建任务…"
     : analysisStage === "transcribing" ? "正在识别口播…"
       : analysisStage === "saving" ? "正在保存完整解析…" : "正在拆解内容…";
@@ -2653,7 +2749,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
         {analysisError && <p className="breakdown-analysis-error" role="status"><AlertCircle aria-hidden="true"/>{analysisError}</p>}
       </section>
       <footer className="breakdown-submit video-generation-submit">
-        <button type="button" className="video-generation-primary" disabled={!file || !facts || analysisBusy || savePending} onClick={startAiBreakdown}>{analysisBusy ? <LoaderCircle className="data-spinner" aria-hidden="true"/> : <Zap aria-hidden="true"/>}<span>{analysisBusy ? analysisButtonLabel : reportReady ? "重新拆解" : "开始拆解"}</span></button>
+        <button type="button" className="video-generation-primary" disabled={!file || !facts || analysisBusy || savePending || historyChecking || canonicalRecord?.executionState === "active"} onClick={startAiBreakdown}>{analysisBusy ? <LoaderCircle className="data-spinner" aria-hidden="true"/> : <Zap aria-hidden="true"/>}<span>{analysisBusy ? analysisButtonLabel : reportReady ? "重新拆解" : "开始拆解"}</span></button>
         <div className="video-generation-caption"><i aria-hidden="true"/>鲸鱼AI{!canonicalRecord && !savePending && file && facts && provider?.hasApiKey && <> · 基础<CreditCostGroup minimum items={[{ action: "model.audio.transcribe", details: { model: estimatedAsrModel.id, durationMs: facts.duration * 1000 } }, { action: "model.text.generate", details: { model: TASK_MODELS.visionQuality } }, { action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }, { action: "model.text.generate", details: { model: TASK_MODELS.textQuality } }]}/></>}</div>
       </footer>
     </aside>
@@ -2663,16 +2759,18 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
         <div className="breakdown-result-head-meta">
           {history.length > 0 && <details className="breakdown-history-menu">
             <summary className="shot-history-toggle"><History aria-hidden="true"/><span>历史生成记录</span><small>{history.length > 99 ? "99+" : history.length}</small><ChevronDown aria-hidden="true"/></summary>
-            <nav aria-label="爆款视频拆解记录">{history.map((record) => <button type="button" className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={(event) => { openHistory(record); event.currentTarget.closest("details")?.removeAttribute("open"); }}><b title={record.sourceName}>{record.sourceName}</b><small>{record.ownerDisplayName ? `${record.ownerDisplayName} · ` : ""}{record.segments?.length || 0} 段 · {formatDate(record.updatedAt, true)}</small></button>)}</nav>
+            <nav aria-label="爆款视频拆解记录">{history.map((record) => <button type="button" disabled={analysisBusy || savePending || deletingRecord} className={selectedHistoryId === record.id ? "active" : ""} key={record.id} onClick={(event) => { openHistory(record); event.currentTarget.closest("details")?.removeAttribute("open"); }}><b title={record.sourceName}>{record.sourceName}</b><small>{breakdownHistoryStatus(record)} · {record.segments?.length || 0} 段</small><small>{formatDate(record.updatedAt, true)}</small></button>)}</nav>
           </details>}
-          {selectedHistoryRecord && <button type="button" className="shot-delete-record" disabled={deletingRecord} onClick={() => setDeleteTarget(selectedHistoryRecord)}><Trash2 aria-hidden="true"/>{deletingRecord ? "删除中…" : "删除记录"}</button>}
+          {selectedHistoryRecord && <button type="button" className="shot-delete-record" disabled={deletingRecord || analysisBusy || savePending || historyChecking || selectedHistoryRecord.executionState === "active"} onClick={() => setDeleteTarget(selectedHistoryRecord)}><Trash2 aria-hidden="true"/>{deletingRecord ? "删除中…" : "删除记录"}</button>}
         </div>
       </header>
       {reportReady ? <div className="breakdown-result-scroll">
         <BreakdownReport record={canonicalRecord} segments={segments} highlightedSegmentId={highlightedSegmentId} onFocusSegment={focusSegment} onSeekSegment={seekSegment} segmentCardRefs={segmentCardRefs}/>
       </div> : showAnalysisState ? <section className="breakdown-analysis-state" aria-label="视频分析状态">
-        <header>{analysisBusy ? <LoaderCircle className="data-spinner" aria-hidden="true"/> : <AlertCircle aria-hidden="true"/>}<h3>{savePending ? "解析结果等待保存" : analysisBusy ? "正在分析视频…" : "此记录尚未完成分析"}</h3></header>
+        <header>{analysisBusy ? <LoaderCircle className="data-spinner" aria-hidden="true"/> : <AlertCircle aria-hidden="true"/>}<h3>{savePending ? "解析结果等待保存" : analysisBusy ? "正在分析视频…" : canonicalRecord?.analysisErrorCode === "BREAKDOWN_ANALYSIS_INTERRUPTED" ? "拆解已中断" : canonicalRecord?.executionState === "active" ? "拆解仍在处理中" : "此记录尚未完成分析"}</h3></header>
         <p className="breakdown-analysis-stage" role="status" aria-live="polite">{analysisError || (readOnlyHistoryRef.current ? "历史回看不会自动继续分析或调用模型。" : analysisProgress.message || "正在准备分析…")}</p>
+        {readOnlyHistoryRef.current && <button type="button" className="breakdown-save-retry" disabled={historyChecking} onClick={() => refreshHistoryState(selectedHistoryId)}><RefreshCw aria-hidden="true"/>{historyChecking ? "正在核对状态…" : "刷新任务状态"}</button>}
+        {!analysisBusy && transcript && <section className="breakdown-recovered-transcript" aria-label="已保存的口播文案"><InputCardHeading icon={FileText} title="已保存的口播文案"/><p tabIndex={0}>{transcript}</p></section>}
         {analysisBusy && <>
           <div className="breakdown-analysis-progress" role="progressbar" aria-label="预计分析进度" aria-valuenow={Math.round(progressValue)} aria-valuemin={0} aria-valuemax={100}><span style={{ transform: `scaleX(${progressValue / 100})` }} aria-hidden="true"/></div>
           <small>预计进度 {Math.round(progressValue)}%</small>

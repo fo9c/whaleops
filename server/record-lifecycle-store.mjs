@@ -47,7 +47,7 @@ export function liveRecordPredicate(typeSql, idSql) {
 
 /** Index existing media in place. Records are immutable deletion snapshots; the
  * separate tombstone removes a history entry without breaking parent ID links. */
-export function createRecordLifecycleStore({ database, dataDirectory }) {
+export function createRecordLifecycleStore({ database, dataDirectory, beforePreview }) {
   initializeRecordLifecycle(database);
   const root = path.resolve(dataDirectory);
   const directories = new Set(Object.values(TYPES).map(item => item[1]));
@@ -237,6 +237,7 @@ export function createRecordLifecycleStore({ database, dataDirectory }) {
 
   function preview(type, id) {
     type = normalizeType(type);
+    beforePreview?.(type, id);
     const graph = index();
     const node = requireNode(type, id, graph);
     const files = [...graph.reachable(node.key)].map(mediaId => publicFile(database.prepare("SELECT * FROM managed_media WHERE id=?").get(mediaId), graph, node.key));
