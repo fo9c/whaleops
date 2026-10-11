@@ -66,6 +66,46 @@ test("short clips combine detailed analysis and final report without an extra sy
 });
 
 for (const count of [3, 21]) {
+  test(`${count <= 8 ? "short" : "long"} new analysis sends concrete detail and four independent advice requirements without changing calls or models`, async () => {
+    const data = fixture(count);
+    data.sentences[0].text = "原片明确说：这款产品容量为128GB，适合需要离线存储的用户。";
+    data.options.transcript = data.sentences.map(item => item.text).join("");
+    const { report, segments } = await analyzeVideoBreakdown(data.options);
+    const contexts = data.calls.filter(item => item.stage === "context");
+    const synthesis = data.calls.filter(item => item.stage === "synthesis");
+    assert.deepEqual(data.calls.map(item => [item.stage, item.model]), count <= 8
+      ? [["visual", "qwen3-vl-plus"], ["planning", "qwen3.8-flash"], ["context", "qwen3.8-flash"]]
+      : [["visual", "qwen3-vl-plus"], ["visual", "qwen3-vl-plus"], ["planning", "qwen3.8-flash"],
+        ["context", "qwen3.8-flash"], ["context", "qwen3.8-flash"], ["context", "qwen3.8-flash"], ["synthesis", "qwen3.8-flash"]]);
+    assert.equal(contexts.length, count <= 8 ? 1 : 3);
+    assert.equal(synthesis.length, count <= 8 ? 0 : 1);
+    for (const { prompt } of contexts) {
+      assert.match(prompt, /summary必须保留具体文案与产品信息/u);
+      assert.match(prompt, /关键原句或信息点/u);
+      assert.match(prompt, /产品、参数、数字、对比对象与适用条件/u);
+      assert.match(prompt, /非产品视频围绕真实人物、话题或事件分析，不强套带货/u);
+      assert.match(prompt, /purpose说明这段具体改变了观众的哪种认识、疑问或观看动机/u);
+      assert.match(prompt, /如何服务全片内核/u);
+      assert.match(prompt, /不重复summary/u);
+      assert.ok(prompt.includes(data.sentences[0].text), "concrete ASR evidence must stay in every context batch");
+    }
+    const overallPrompt = count <= 8 ? contexts[0].prompt : synthesis[0].prompt;
+    assert.match(overallPrompt, /四类建议必须各自成组/u);
+    assert.match(overallPrompt, /mustKeep写.*为什么删掉会破坏内容成立/u);
+    assert.match(overallPrompt, /replaceable写.*仍须保持的信息或证据关系/u);
+    assert.match(overallPrompt, /bonus写.*明确这是改编建议，不冒充原片已有素材/u);
+    assert.match(overallPrompt, /avoid写.*为什么会破坏内核或形成不受证据支持的承诺/u);
+    assert.match(overallPrompt, /没有有依据的建议时保留空数组/u);
+    assert.match(overallPrompt, /不保证复刻会爆款/u);
+    assert.ok(overallPrompt.includes(data.sentences[0].text));
+    assert.equal(report.reportStatus, "complete");
+    assert.deepEqual(report.sectionAnalyses, data.sections.map(data.detail), "quality instructions must not rewrite validated response text");
+    assert.deepEqual(report.replication, data.overall().replication);
+    assert.equal(segments[0].purpose, data.detail(data.sections[0]).purpose);
+  });
+}
+
+for (const count of [3, 21]) {
   test(`${count <= 8 ? "short" : "long"} clip lawful out-of-order detail responses normalize by section ID without repairs or lost content`, async () => {
     const data = fixture(count);
     const originalDetails = new Map();

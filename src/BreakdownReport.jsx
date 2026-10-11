@@ -46,8 +46,18 @@ function NumberedAdvice({ title, items, partial }) {
   return <section className="breakdown-replication-list" aria-label={title}>
     <h3>{title}</h3>
     {savedItems.length > 0 && <ol>{savedItems.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ol>}
-    {!savedItems.length && <MissingAnalysis partial={partial}/>}
+    {!savedItems.length && (partial ? <MissingAnalysis partial/> : <p className="breakdown-advice-empty">此记录未保存本项建议</p>)}
   </section>;
+}
+
+function SectionContext({ transition }) {
+  const entries = [["fromPrevious", "承接前文"], ["whyNow", "此处作用"], ["pacing", "节奏变化"], ["toNext", "引出后文"]]
+    .filter(([key]) => text(transition?.[key]));
+  if (!entries.length) return null;
+  return <details className="breakdown-section-context" open>
+    <summary>前后承接与节奏</summary>
+    <dl>{entries.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{transition[key]}</dd></div>)}</dl>
+  </details>;
 }
 
 function SavedVisualEvidence({ frames }) {
@@ -173,6 +183,7 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
   const isV2 = Number(insights.schemaVersion) >= 2;
   const partial = isV2 && insights.reportStatus === "partial";
   const hasMissingPath = (...paths) => partial && (insights.completeness?.issues || []).some((issue) => paths.some((path) => issue.path === path || issue.path?.startsWith(`${path}.`) || issue.path?.startsWith(`${path}[`)));
+  const adviceMissing = (key) => hasMissingPath(`report.replication.${key}`) || (partial && (insights.completeness?.issues || []).some((issue) => issue.path === "report.replication"));
   const planningUnavailable = partial && insights.completeness?.issues?.some((issue) => issue.code?.toLowerCase() === "planning_unavailable");
   const visualEvidence = Array.isArray(insights.visualEvidence) ? insights.visualEvidence : [];
   const sectionAnalyses = new Map((Array.isArray(insights.sectionAnalyses) ? insights.sectionAnalyses : []).map((section) => [section.sectionId, section]));
@@ -232,8 +243,10 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
         </article>
       </div>
       <div className="breakdown-keep-lines">
-        <NumberedAdvice title="必须保留" items={replication.mustKeep} partial={partial}/>
-        <NumberedAdvice title="可替换 / 加分" items={[...lines(replication.replaceable), ...lines(replication.bonus)]} partial={hasMissingPath("report.replication.replaceable", "report.replication.bonus") || partial && insights.completeness?.issues?.some((issue) => issue.path === "report.replication")}/>
+        <NumberedAdvice title="必须保留" items={replication.mustKeep} partial={adviceMissing("mustKeep")}/>
+        <NumberedAdvice title="可替换" items={replication.replaceable} partial={adviceMissing("replaceable")}/>
+        <NumberedAdvice title="加分建议" items={replication.bonus} partial={adviceMissing("bonus")}/>
+        <NumberedAdvice title="不适合项" items={replication.avoid} partial={adviceMissing("avoid")}/>
       </div>
     </section>
 
@@ -262,6 +275,7 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
             <div className="breakdown-segment-copy"><span>画面 / 口播摘要</span>{text(savedAnalysis.summary) ? <p>{savedAnalysis.summary}</p> : <MissingAnalysis partial={partial}/>}</div>
             {partial && !text(savedAnalysis.summary) && <SavedVisualEvidence frames={visualEvidence.filter((frame) => segment.shotIds?.includes(frame.id))}/>}
             <div className="breakdown-segment-purpose"><span>讲解目的</span>{text(savedAnalysis.purpose) ? <p>{savedAnalysis.purpose}</p> : <MissingAnalysis partial={partial}/>}</div>
+            <SectionContext transition={savedAnalysis.transition}/>
           </div>
         </article>;
       })}</div>

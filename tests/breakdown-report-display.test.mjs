@@ -98,6 +98,56 @@ test("legacy report retains only archived content and leaves new fields absent",
   assert.equal(renderToStaticMarkup(createElement(BreakdownReport, { record: null })), "");
 });
 
+test("saved replication advice is displayed in four independent categories without rewriting the report", () => {
+  const saved = record();
+  const advice = saved.facts.breakdownInsights.replication;
+  advice.avoid = ["不适合把原片的条件性结论改写成保证销量的承诺。"];
+  const before = JSON.stringify(saved);
+  const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
+  for (const [title, key] of [["必须保留", "mustKeep"], ["可替换", "replaceable"], ["加分建议", "bonus"], ["不适合项", "avoid"]]) {
+    const panel = html.match(new RegExp(`<section class="breakdown-replication-list" aria-label="${title}">([\\s\\S]*?)</section>`, "u"))?.[1];
+    assert.ok(panel, `${title} has its own reading panel`);
+    for (const text of advice[key]) assert.ok(panel.includes(text));
+    for (const [otherKey, items] of Object.entries(advice)) if (otherKey !== key) for (const text of items) assert.ok(!panel.includes(text), `${title} does not merge ${otherKey}`);
+  }
+  assert.equal(JSON.stringify(saved), before, "display cannot rewrite or enrich archived content");
+});
+
+test("story analysis shows saved contextual reasoning, and does not invent absent transitions", () => {
+  const saved = record();
+  saved.facts.breakdownInsights.sectionAnalyses[0].transition = {
+    fromPrevious: "用开头真实的价格对比承接观众疑问。",
+    whyNow: "先说明比较条件，后面的参数才不会被误解。",
+    pacing: "原口播在这里从短问题转入较长解释。",
+    toNext: "为下一段验证过程明确可比较的前提。",
+  };
+  saved.facts.breakdownInsights.sectionAnalyses[1].transition = { whyNow: "这一段仅保存了此处作用。" };
+  const before = JSON.stringify(saved);
+  const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
+  assert.equal((html.match(/class="breakdown-section-context"/gu) || []).length, 2);
+  for (const label of ["承接前文", "此处作用", "节奏变化", "引出后文"]) assert.ok(html.includes(`<dt>${label}</dt>`));
+  for (const text of Object.values(saved.facts.breakdownInsights.sectionAnalyses[0].transition)) assert.ok(html.includes(text));
+  assert.equal((html.match(/<dt>承接前文<\/dt>/gu) || []).length, 1);
+  assert.equal((html.match(/<dt>此处作用<\/dt>/gu) || []).length, 2);
+  assert.match(html, /<summary>前后承接与节奏<\/summary>/u);
+  assert.doesNotMatch(html, /旧分段摘要不能覆盖|旧分段目的不能覆盖/u);
+  assert.equal(JSON.stringify(saved), before);
+});
+
+test("empty saved advice stays honest and a missing category does not mark its siblings as incomplete", () => {
+  const saved = record();
+  const insights = saved.facts.breakdownInsights;
+  insights.replication = { mustKeep: ["保留原片真实的对比关系。"], replaceable: [], bonus: [], avoid: [] };
+  let html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
+  assert.equal((html.match(/此记录未保存本项建议/gu) || []).length, 3);
+  insights.reportStatus = "partial";
+  insights.completeness = { status: "partial", issues: [{ path: "report.replication.bonus[0]", code: "missing", message: "加分建议未返回" }] };
+  html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
+  assert.equal((html.match(/此记录未保存本项建议/gu) || []).length, 2);
+  assert.equal((html.match(/本项分析尚未完整返回，可补齐缺项/gu) || []).length, 1);
+  assert.doesNotMatch(html, /没有可替换|无不适合项|一定能爆款|加快节奏并强化CTA/u);
+});
+
 test("visual-only hook displays its archived evidence absence reason", () => {
   const saved = record();
   saved.facts.breakdownInsights.overview.hookEvidence = [];

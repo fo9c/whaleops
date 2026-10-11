@@ -37,6 +37,18 @@ const savedRecord = {
   } },
 };
 
+// Explicitly opt in to saved context/advice display coverage. Still simulated,
+// with no video, history mutation, model requests or production data access.
+if (new URLSearchParams(window.location.search).get("context") === "1") {
+  savedRecord.facts.breakdownInsights.replication.avoid = ["不适合把一次条件实验的结果改成面向所有场景的保证，改编也须保留原片的适用边界。"];
+  savedRecord.facts.breakdownInsights.sectionAnalyses[0].transition = {
+    fromPrevious: "开场直接提出问题，没有上一段。",
+    whyNow: "先交代反常结果，让后面的条件对比有明确的解释目标。",
+    pacing: "这里的节奏依据是短问题转入解释，不能从静态图猜测语速。",
+    toNext: "下一段交代实验条件，以回答开头疑问。",
+  };
+}
+
 // Opt-in isolated partial state: never reads or updates a real history record.
 if (new URLSearchParams(window.location.search).get("partial") === "1") {
   savedRecord.facts.breakdownInsights.reportStatus = "partial";

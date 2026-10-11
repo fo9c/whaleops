@@ -96,6 +96,39 @@ test("saved report keeps one-row independent strength cards and equal-height, fu
   }
   assert.equal(await page.$eval("[data-qa='focus-count']", node => node.textContent), "0", "reading and scrolling never auto-select story sections");
   assert.equal(await page.$eval("[data-qa='seek-count']", node => node.textContent), "0", "reading never auto-seeks the source video");
+
+  await page.goto(origin + "/qa/breakdown-v2/report.html?context=1", { waitUntil: "networkidle0" });
+  await page.waitForSelector(".breakdown-section-context");
+  for (const width of [1440, 720, 390]) {
+    await page.setViewport({ width, height: 1000 });
+    const restored = await page.evaluate(() => {
+      const details = document.querySelector(".breakdown-section-context");
+      const region = details.closest(".breakdown-segment-main");
+      region.scrollTop = region.scrollHeight;
+      const rect = details.getBoundingClientRect(), parent = region.getBoundingClientRect();
+      return {
+        height: details.closest(".breakdown-segment-card").getBoundingClientRect().height,
+        labels: [...details.querySelectorAll("dt")].map(node => node.textContent),
+        advice: [...document.querySelectorAll(".breakdown-replication-list")].map(node => ({ title: node.querySelector("h3").textContent, text: node.textContent })),
+        endVisible: rect.bottom <= parent.bottom + 1,
+        overflow: document.documentElement.scrollWidth - innerWidth,
+      };
+    });
+    assert.equal(restored.height, width <= 560 ? 260 : 236, "context does not stretch fixed-height story cards");
+    assert.deepEqual(restored.labels, ["承接前文", "此处作用", "节奏变化", "引出后文"]);
+    assert.deepEqual(restored.advice.map(item => item.title), ["必须保留", "可替换", "加分建议", "不适合项"]);
+    assert.ok(restored.advice[3].text.includes("面向所有场景的保证"));
+    assert.ok(restored.endVisible, "last contextual statement is reachable inside the card");
+    assert.ok(restored.overflow <= 1, "restored context has no document overflow");
+  }
+  const summary = await page.$(".breakdown-section-context > summary");
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.$eval(".breakdown-section-context", node => node.open), false, "native disclosure closes from the keyboard");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.$eval(".breakdown-section-context", node => node.open), true, "native disclosure reopens from the keyboard");
+  assert.equal(await page.$eval("[data-qa='focus-count']", node => node.textContent), "0", "context disclosure does not select or play the video");
+  assert.equal(await page.$eval("[data-qa='seek-count']", node => node.textContent), "0");
   assert.deepEqual(apiCalls, [], "layout and history display never invoke business or model APIs");
   assert.deepEqual(errors, [], "report renders without client runtime errors");
 });
