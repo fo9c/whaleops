@@ -113,10 +113,46 @@ test("full narrative analysis directly reuses saved progression, not old mechani
   assert.doesNotMatch(html, /内核成立方式|对比证据回应开头疑问/u);
   const core = html.match(/<section class="breakdown-core-card" aria-label="最小内核">([\s\S]*?)<\/section>/u)?.[1];
   assert.ok(core.includes(insights.overview.coreKernel));
-  assert.match(core, /class="breakdown-stage-chain" aria-label="剧情推进阶段"/u);
+  assert.match(core, /class="breakdown-core-title-chain" aria-label="剧情推进阶段"/u);
+  assert.ok(saved.segments.every(section => core.includes(section.title)), "core outline reuses all timeline titles");
+  assert.ok(insights.narrativeStages.every(stage => !core.includes(stage.description)), "detailed whole-video stages remain in full narrative analysis only");
   assert.equal((html.match(/aria-label="可横向浏览的剧情时间轴"/gu) || []).length, 1);
   assert.ok(html.indexOf('aria-label="可横向浏览的剧情时间轴"') > html.indexOf('aria-label="剧情结构解析"'));
   assert.equal(JSON.stringify(saved), before, "display never mutates or regenerates an archive");
+});
+
+test("core lower outline exactly shares timeline titles and order without mutating archived data or using narrative summaries", () => {
+  const saved = record();
+  saved.segments[0].title = "第一段完整的具体标题".repeat(80);
+  const before = JSON.stringify(saved);
+  const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
+  const core = html.match(/<section class="breakdown-core-card" aria-label="最小内核">([\s\S]*?)<\/section>/u)?.[1];
+  const titles = [...core.matchAll(/<span class="breakdown-core-title">([^<]*)<\/span>/gu)].map(match => match[1]);
+  assert.deepEqual(titles, saved.segments.map(section => section.title));
+  assert.equal((core.match(/breakdown-stage-arrow/gu) || []).length, saved.segments.length - 1, "arrows only separate adjacent titles");
+  assert.match(core, /class="breakdown-core-timeline-outline" tabindex="0" role="region" aria-label="剧情推进标题链"/u);
+  assert.doesNotMatch(core, /<br|breakdown-stage-copy|提出问题|回答问题|建立全片待回答的疑问|结尾回扣并给出解释/u);
+  assert.match(css, /\.breakdown-core-title-chain \{[^}]*flex-wrap: nowrap;[^}]*width: max-content;/u);
+  assert.match(css, /\.breakdown-core-title \{[^}]*white-space: nowrap;/u);
+  assert.match(css, /\.breakdown-core-timeline-outline \{[^}]*overflow-x: auto;/u);
+  assert.match(css, /\.breakdown-core-timeline-outline:focus-visible \{[^}]*outline: 2px solid/u);
+  assert.equal(JSON.stringify(saved), before);
+});
+
+test("core outline reads its supplied displayed segments, handles absent titles like the lower timeline and never invents semantic planning", () => {
+  const saved = record();
+  const segments = [{ id: "visible-1", title: "当前展示的第一标题", start: 0, end: 4 }, { id: "visible-2", start: 4, end: 8 }];
+  const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved, segments }));
+  const core = html.match(/<section class="breakdown-core-card" aria-label="最小内核">([\s\S]*?)<\/section>/u)?.[1];
+  assert.match(core, /当前展示的第一标题/u);
+  assert.match(core, /内容板块 2/u);
+  assert.equal((core.match(/breakdown-stage-arrow/gu) || []).length, 1);
+  assert.ok(saved.segments.every(section => !core.includes(section.title)));
+  saved.facts.breakdownInsights.reportStatus = "partial";
+  saved.facts.breakdownInsights.completeness = { status: "partial", issues: [{ path: "planning", code: "planning_unavailable", message: "没有可验证的剧情结构" }] };
+  const unavailable = renderToStaticMarkup(createElement(BreakdownReport, { record: saved, segments }));
+  assert.doesNotMatch(unavailable, /breakdown-core-title-chain/u);
+  assert.match(unavailable, /剧情结构尚未完整返回，已保留其他解析内容/u);
 });
 
 test("absent saved progression does not fall back to the retired mechanism", () => {

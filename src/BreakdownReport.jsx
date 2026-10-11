@@ -37,6 +37,29 @@ function StageChain({ stages, label }) {
   </ol>;
 }
 
+function CoreTimelineOutline({ segments, unavailable }) {
+  if (unavailable || !segments.length) return null;
+  const scrollWithKeyboard = (event) => {
+    if (event.target !== event.currentTarget || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    const region = event.currentTarget;
+    const maximum = Math.max(0, region.scrollWidth - region.clientWidth);
+    if (!maximum) return;
+    const page = Math.max(80, region.clientWidth * 0.75);
+    const positions = { ArrowLeft: region.scrollLeft - 80, ArrowRight: region.scrollLeft + 80, PageUp: region.scrollLeft - page, PageDown: region.scrollLeft + page, Home: 0, End: maximum };
+    if (!(event.key in positions)) return;
+    event.preventDefault();
+    region.scrollTo({ left: Math.max(0, Math.min(maximum, positions[event.key])), behavior: "auto" });
+  };
+  return <div className="breakdown-core-timeline-outline" tabIndex={0} role="region" aria-label="剧情推进标题链" onKeyDown={scrollWithKeyboard}>
+    <ol className="breakdown-core-title-chain" aria-label="剧情推进阶段">
+      {segments.map((segment, index) => <li key={segment.id || index}>
+        <span className="breakdown-core-title">{text(segment.title) || `内容板块 ${index + 1}`}</span>
+        {index < segments.length - 1 && <ArrowRight className="breakdown-stage-arrow" aria-hidden="true"/>}
+      </li>)}
+    </ol>
+  </div>;
+}
+
 function FullNarrativeAnalysis({ stages, partial }) {
   const savedStages = Array.isArray(stages) ? stages.filter((stage) => text(stage?.label) || text(stage?.description)) : [];
   if (!savedStages.length) return partial ? <MissingAnalysis partial reason="剧情推进阶段尚未完整返回，可补齐缺项；原有结果已保留"/> : <p className="breakdown-full-analysis-empty">此记录未保存剧情推进阶段</p>;
@@ -224,8 +247,8 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
       <ReportHeading icon={Target}>最小内核</ReportHeading>
       {text(overview.coreKernel) && <p>{overview.coreKernel}</p>}
       {!text(overview.coreKernel) && <MissingAnalysis partial={partial}/>}
-      <StageChain stages={insights.narrativeStages} label="剧情推进阶段"/>
-      {!insights.narrativeStages?.length && <MissingAnalysis partial={partial}/>}
+      <CoreTimelineOutline segments={segments} unavailable={planningUnavailable}/>
+      {(planningUnavailable || !segments.length) && <MissingAnalysis partial={partial} reason="剧情结构尚未完整返回，已保留其他解析内容"/>}
     </section>
 
     <section className="breakdown-overview breakdown-script-result" aria-label="完整脚本与文案">

@@ -9,7 +9,7 @@ import { createServer } from "vite";
 
 const browserPath = [process.env.JINGYU_TEST_BROWSER, "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/chromium"].filter(Boolean).find(fs.existsSync);
 
-test("saved report keeps one-row independent strength cards and equal-height, fully readable story cards", { skip: !browserPath, timeout: 60000 }, async context => {
+test("saved report keeps a single-line timeline-title core, full narrative prose and equally readable story cards", { skip: !browserPath, timeout: 60000 }, async context => {
   // This report fixture contains only simulated archived content. It has no
   // business service, real history, account state, video playback or model API.
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "whale-breakdown-layout-"));
@@ -56,7 +56,28 @@ test("saved report keeps one-row independent strength cards and equal-height, fu
   ], "reuse four archived progression stages, not 21 lower timeline sections");
   assert.equal(fullNarrative.arrows, 0);
   assert.equal(fullNarrative.timelineCount, 0);
-  assert.equal(await page.$eval(".breakdown-core-card > .breakdown-stage-chain", node => node.children.length), 4, "top core keeps the original stage chain");
+  const coreOutline = await page.$eval(".breakdown-core-timeline-outline", node => ({
+    tabIndex: node.tabIndex, role: node.getAttribute("role"), label: node.getAttribute("aria-label"),
+    listType: node.querySelector(".breakdown-core-title-chain").tagName,
+    listLabel: node.querySelector(".breakdown-core-title-chain").getAttribute("aria-label"),
+    titles: [...node.querySelectorAll(".breakdown-core-title")].map(title => title.textContent),
+    timelineTitles: [...document.querySelectorAll(".breakdown-story-analysis .breakdown-timeline-track > button > span")].map(title => title.textContent),
+    arrows: node.querySelectorAll(".breakdown-stage-arrow").length,
+    lastArrows: node.querySelector(".breakdown-core-title-chain > li:last-child").querySelectorAll(".breakdown-stage-arrow").length,
+    descriptions: node.querySelectorAll(".breakdown-stage-copy, p, h3").length,
+    interactiveChildren: node.querySelectorAll("button, a, input, [tabindex]").length,
+  }));
+  assert.equal(coreOutline.titles.length, 21, "top core uses all 21 archived timeline titles, not the four narrative stages");
+  assert.deepEqual(coreOutline.titles, coreOutline.timelineTitles, "top outline repeats the lower timeline titles verbatim and in the same order");
+  assert.equal(coreOutline.arrows, 20, "adjacent timeline titles are connected by exactly one arrow");
+  assert.equal(coreOutline.lastArrows, 0, "the final title does not have a trailing arrow");
+  assert.equal(coreOutline.descriptions, 0, "the outline contains titles only, without narrative descriptions");
+  assert.equal(coreOutline.interactiveChildren, 0, "the title outline is read-only and cannot select or play a segment");
+  assert.equal(coreOutline.tabIndex, 0);
+  assert.equal(coreOutline.role, "region");
+  assert.equal(coreOutline.label, "剧情推进标题链");
+  assert.equal(coreOutline.listType, "OL");
+  assert.equal(coreOutline.listLabel, "剧情推进阶段");
   assert.equal(await page.$$eval(".breakdown-story-analysis .breakdown-narrative-timeline", nodes => nodes.length), 1, "lower story timeline stays in place");
   assert.equal(await page.$eval(".breakdown-insight-report", node => node.textContent.includes("开场问题在中段由对比证据逐步回答，而非单独用口头结论填补。")), false, "retired mechanism is not displayed");
   const longNarrative = "开场的具体疑问承接到条件比较，再由真实证据逐步解释各项差异，并以结尾的边界说明收束，不截断剧情说明。".repeat(70) + "完整剧情说明末尾验收标记";
@@ -84,10 +105,13 @@ test("saved report keeps one-row independent strength cards and equal-height, fu
       const cards = [...document.querySelectorAll(".breakdown-segment-card")];
       const fullStage = document.querySelector(".breakdown-full-analysis-stages > li");
       const stageText = [...fullStage.querySelectorAll("h3,p")];
+      const outline = document.querySelector(".breakdown-core-timeline-outline");
+      const outlineTitles = [...outline.querySelectorAll(".breakdown-core-title")];
       return {
         strengths: strengths.map(node => ({ ...bounds(node), title: node.querySelector("h3")?.textContent, borders: borders(node) })),
         strengthContainerBorders: borders(document.querySelector(".breakdown-strength-grid")),
         cards: cards.map(bounds),
+        visualWidths: cards.map(card => bounds(card.querySelector(".breakdown-segment-visual")).width),
         overflow: document.documentElement.scrollWidth - innerWidth,
         purpose: cards[0].querySelector(".breakdown-segment-purpose > p").textContent,
         clamped: cards.some(card => [...card.querySelectorAll("p, h3")].some(node => { const css = getComputedStyle(node); return css.webkitLineClamp !== "none" || css.textOverflow === "ellipsis"; })),
@@ -95,6 +119,14 @@ test("saved report keeps one-row independent strength cards and equal-height, fu
           listStyle: getComputedStyle(fullStage.parentElement).listStyleType,
           readable: stageText.every(node => { const css = getComputedStyle(node); return css.webkitLineClamp === "none" && css.textOverflow !== "ellipsis" && node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1; }),
           titleHeight: stageText[0].getBoundingClientRect().height },
+        core: {
+          titles: outlineTitles.map(node => node.textContent),
+          rows: outlineTitles.map(node => bounds(node).y),
+          titlesUnwrapped: outlineTitles.every(node => { const css = getComputedStyle(node); return css.whiteSpace === "nowrap" && bounds(node).height <= parseFloat(css.lineHeight) + 1; }),
+          titlesUnclipped: outlineTitles.every(node => { const css = getComputedStyle(node); return css.webkitLineClamp === "none" && css.textOverflow !== "ellipsis" && !/hidden|clip/.test(css.overflowX); }),
+          scrollable: /auto|scroll/.test(getComputedStyle(outline).overflowX) && outline.scrollWidth > outline.clientWidth,
+          lineBreaks: outline.querySelectorAll("br").length,
+        },
       };
     });
     assert.deepEqual(layout.strengths.map(item => item.title), ["脚本钩子", "情绪驱动", "转化机制"]);
@@ -104,6 +136,8 @@ test("saved report keeps one-row independent strength cards and equal-height, fu
     assert.ok(layout.strengthContainerBorders.every(border => border === 0), `strength cards do not share an outer container border at ${width}px`);
     const heights = layout.cards.map(item => item.height);
     assert.ok(Math.max(...heights) - Math.min(...heights) < 1, `all story cards remain equal height at ${width}px: ${heights.join(", ")}`);
+    assert.ok(heights.every(height => height === (width <= 560 ? 260 : 236)), `story cards retain the agreed fixed heights at ${width}px`);
+    assert.ok(layout.visualWidths.every(visualWidth => visualWidth === (width <= 560 ? 88 : 116)), `evidence frames retain their agreed widths at ${width}px`);
     assert.ok(layout.overflow <= 1, `no document horizontal overflow at ${width}px`);
     assert.equal(layout.purpose, longPurpose, "long analysis remains fully present");
     assert.equal(layout.clamped, false, "titles and analysis are not replaced by clamped excerpts");
@@ -112,6 +146,48 @@ test("saved report keeps one-row independent strength cards and equal-height, fu
     assert.equal(layout.narrative.listStyle, "decimal", "all narrative stages have sequential numbered markers");
     assert.ok(layout.narrative.titleHeight > 22, "long stage title naturally wraps");
     assert.equal(layout.narrative.readable, true, `full narrative prose is not clipped at ${width}px`);
+    assert.deepEqual(layout.core.titles, coreOutline.timelineTitles, "changing full narrative text does not change the archived timeline title outline");
+    assert.ok(layout.core.rows.every(y => Math.abs(y - layout.core.rows[0]) < 1), `all 21 core titles remain on a single line at ${width}px`);
+    assert.equal(layout.core.titlesUnwrapped, true, `core titles never wrap at ${width}px`);
+    assert.equal(layout.core.titlesUnclipped, true, `core titles are neither clamped nor truncated at ${width}px`);
+    assert.equal(layout.core.lineBreaks, 0);
+    assert.equal(layout.core.scrollable, true, `overflow stays in a local horizontal reading region at ${width}px`);
+
+    const focusedOutline = await page.$eval(".breakdown-core-timeline-outline", node => {
+      node.scrollIntoView({ block: "center", behavior: "instant" });
+      node.scrollLeft = 0;
+      node.focus({ preventScroll: true });
+      return { focused: document.activeElement === node, label: node.getAttribute("aria-label"), role: node.getAttribute("role") };
+    });
+    assert.equal(focusedOutline.focused, true, `core title chain can be focused for keyboard reading at ${width}px`);
+    assert.equal(focusedOutline.role, "region");
+    assert.equal(focusedOutline.label, "剧情推进标题链");
+    await page.keyboard.press("ArrowRight");
+    await page.waitForFunction(() => document.querySelector(".breakdown-core-timeline-outline")?.scrollLeft > 0, { timeout: 3000 });
+    await page.keyboard.press("Home");
+    assert.equal(await page.$eval(".breakdown-core-timeline-outline", node => node.scrollLeft), 0, "Home returns keyboard readers to the first archived title");
+    const pageStep = await page.$eval(".breakdown-core-timeline-outline", node => Math.min(node.scrollWidth - node.clientWidth, Math.max(80, node.clientWidth * .75)));
+    await page.keyboard.press("PageDown");
+    const pagedLeft = await page.$eval(".breakdown-core-timeline-outline", node => node.scrollLeft);
+    assert.ok(Math.abs(pagedLeft - pageStep) < 2, `PageDown browses a local page of titles at ${width}px`);
+    await page.keyboard.press("PageUp");
+    assert.equal(await page.$eval(".breakdown-core-timeline-outline", node => node.scrollLeft), 0, "PageUp restores the local title-chain start");
+    await page.keyboard.press("End");
+    const outlineEnd = await page.$eval(".breakdown-core-timeline-outline", node => {
+      const last = node.querySelector(".breakdown-core-title-chain > li:last-child .breakdown-core-title");
+      return { left: node.scrollLeft, maximum: node.scrollWidth - node.clientWidth, lastText: last.textContent,
+        lastRight: last.getBoundingClientRect().right, regionRight: node.getBoundingClientRect().right,
+        documentLeft: document.scrollingElement.scrollLeft, documentOverflow: document.documentElement.scrollWidth - innerWidth };
+    });
+    assert.ok(Math.abs(outlineEnd.left - outlineEnd.maximum) < 2, "End reaches the full title-chain end from the keyboard without truncation");
+    assert.equal(outlineEnd.lastText, coreOutline.timelineTitles.at(-1));
+    assert.ok(outlineEnd.lastRight <= outlineEnd.regionRight + 1, "the final title is visible at the local scroll end");
+    assert.equal(outlineEnd.documentLeft, 0, "reading the title chain does not scroll the whole page horizontally");
+    assert.ok(outlineEnd.documentOverflow <= 1, `local title-chain scrolling does not create page overflow at ${width}px`);
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForFunction(() => { const node = document.querySelector(".breakdown-core-timeline-outline"); return node?.scrollLeft < node.scrollWidth - node.clientWidth - 1; }, { timeout: 3000 });
+    await page.keyboard.press("Home");
+    assert.equal(await page.$eval(".breakdown-core-timeline-outline", node => node.scrollLeft), 0, "Home also returns from the end without selecting a timeline segment");
 
     const scrollable = await page.evaluate(() => {
       const card = document.querySelector(".breakdown-segment-card");
