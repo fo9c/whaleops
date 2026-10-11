@@ -59,6 +59,99 @@ test("v2 报告逐段上下文与长建议完整保留，不套用默认文案",
   assert.equal(result.replication.mustKeep[0], longText);
 });
 
+test("新报告缺省废弃contentMechanism不产生缺项，也不改变其他归档字段", () => {
+  const data = fixture();
+  delete data.report.overview.contentMechanism;
+  const before = structuredClone(data.report);
+  const validated = validateBreakdownReport(data.report, data);
+  const normalized = normalizePartialBreakdownReport(data.report, data);
+  assert.deepEqual(validated, before);
+  assert.deepEqual(normalized, before);
+  assert.equal(normalized.schemaVersion, 2);
+  assert.equal(normalized.reportStatus, "complete");
+  assert.equal(Object.hasOwn(normalized.overview, "contentMechanism"), false, "retired field is not replaced with a placeholder list");
+  assert.equal(normalized.completeness, undefined, "no missing-field diagnostic can request a repair");
+  assert.deepEqual(normalizePartialBreakdownReport(normalized, data), normalized);
+  assert.deepEqual(validateBreakdownReport(normalized, data), normalized);
+  assert.deepEqual(data.report, before, "validation does not modify the incoming report");
+});
+
+test("旧报告合法contentMechanism长文与空数组保持原值，不再要求至少一条", () => {
+  for (const original of [[], ["  已归档成立逻辑应完整保留。".repeat(500), "旧版第二条成立原因。"]]) {
+    const data = fixture();
+    data.report.overview.contentMechanism = original;
+    const before = structuredClone(data.report);
+    const validated = validateBreakdownReport(data.report, data);
+    const normalized = normalizePartialBreakdownReport(data.report, data);
+    assert.deepEqual(validated, before);
+    assert.deepEqual(normalized, before);
+    assert.deepEqual(normalized.overview.contentMechanism, original);
+    assert.equal(normalized.reportStatus, "complete");
+    assert.deepEqual(data.report, before);
+  }
+});
+
+test("只退休废弃字段的旧必填诊断，不移除其他真实缺项或批次错误", () => {
+  for (const emptyLegacyValue of [undefined, []]) {
+    const data = fixture();
+    if (emptyLegacyValue === undefined) delete data.report.overview.contentMechanism;
+    else data.report.overview.contentMechanism = emptyLegacyValue;
+    data.report.reportStatus = "partial";
+    data.report.completeness = { status: "partial", issues: [{ path: "report.overview.contentMechanism", code: "MISSING_FIELD", message: "旧版要求至少一条成立逻辑。" }] };
+    const normalized = normalizePartialBreakdownReport(data.report, data);
+    assert.equal(normalized.reportStatus, "complete");
+    assert.deepEqual(normalized.completeness, { status: "complete", issues: [] });
+    assert.deepEqual(validateBreakdownReport(normalized, data), normalized);
+    assert.deepEqual(normalizePartialBreakdownReport(normalized, data), normalized);
+    delete data.report.sectionAnalyses[1].purpose;
+    data.report.completeness.issues.push({ path: "context.batch-1", code: "batch_unavailable", message: "真实请求失败，需保留。", httpStatus: 429 });
+    const partial = normalizePartialBreakdownReport(data.report, data);
+    assert.equal(partial.reportStatus, "partial");
+    assert.ok(partial.completeness.issues.some(issue => issue.path === "report.sectionAnalyses[1].purpose"));
+    assert.ok(partial.completeness.issues.some(issue => issue.path === "context.batch-1" && issue.httpStatus === 429));
+    assert.equal(partial.completeness.issues.some(issue => issue.path === "report.overview.contentMechanism"), false);
+  }
+});
+
+test("废弃字段可缺省但不能放宽全文阶段的完整关联与旧字段非法值校验", () => {
+  for (const change of [
+    report => { delete report.narrativeStages; },
+    report => { report.narrativeStages = []; },
+    report => { report.narrativeStages[1].sectionIds = ["unknown"]; },
+    report => { report.narrativeStages[1].sectionIds = ["s1"]; },
+    report => { delete report.narrativeStages[0].description; },
+  ]) {
+    const data = fixture();
+    delete data.report.overview.contentMechanism;
+    change(data.report);
+    assert.throws(() => validateBreakdownReport(data.report, data), isInvalid);
+    const partial = normalizePartialBreakdownReport(data.report, data);
+    assert.equal(partial.reportStatus, "partial");
+    assert.ok(partial.completeness.issues.some(issue => issue.path.startsWith("report.narrativeStages")));
+    assert.equal(partial.completeness.issues.some(issue => issue.path.includes("contentMechanism")), false);
+    assert.deepEqual(validateBreakdownReport(partial, data), partial);
+  }
+  for (const invalidLegacyValue of [null, "旧字段不能伪装为字符串", [""]]) {
+    const data = fixture();
+    data.report.overview.contentMechanism = invalidLegacyValue;
+    assert.throws(() => validateBreakdownReport(data.report, data), isInvalid);
+    const partial = normalizePartialBreakdownReport(data.report, data);
+    assert.equal(partial.reportStatus, "partial");
+    assert.ok(partial.completeness.issues.some(issue => issue.path.startsWith("report.overview.contentMechanism")));
+    assert.deepEqual(normalizePartialBreakdownReport(partial, data), partial, "invalid legacy data must not become complete on a second pass");
+    assert.deepEqual(validateBreakdownReport(partial, data), partial);
+    if (!Array.isArray(invalidLegacyValue)) {
+      data.report.reportStatus = "partial";
+      data.report.completeness = { status: "partial", issues: [{ path: "report.overview.contentMechanism", code: "MISSING_FIELD", message: "旧字段未返回有效列表。" }] };
+      const historicalPartial = normalizePartialBreakdownReport(data.report, data);
+      assert.equal(historicalPartial.reportStatus, "partial");
+      assert.ok(historicalPartial.completeness.issues.some(issue => issue.code === "INVALID_LEGACY_FIELD"));
+      assert.deepEqual(normalizePartialBreakdownReport(historicalPartial, data), historicalPartial);
+      assert.deepEqual(validateBreakdownReport(historicalPartial, data), historicalPartial);
+    }
+  }
+});
+
 test("部分分析缺项不再丢弃真实总览、其余板块或长文本", () => {
   const data = fixture();
   const purpose = "完整上下文不因其他字段缺失被删除。".repeat(200);
@@ -189,7 +282,7 @@ test("缺少整段分析保留语义时间轴与其他板块，不生成占位�
   assert.equal(result.reportStatus, "partial");
   assert.equal(result.sectionAnalyses.length, 1);
   assert.equal(result.sectionAnalyses[0].sectionId, "s2");
-  assert.deepEqual(result.overview.contentMechanism, []);
+  assert.equal(Object.hasOwn(result.overview, "contentMechanism"), false);
   assert.equal(Object.hasOwn(result.overview, "coreKernel"), false);
   assert.ok(result.completeness.issues.some(item => item.path === "report.sectionAnalyses[0]" && item.code === "MISSING_SECTION"));
   assert.deepEqual(normalizePartialBreakdownReport(result, data), result);
@@ -411,6 +504,13 @@ test("v2 档案在隔离库中完整保存、保留标注、拒绝迟到任务�
   const input = { ownerUserId: owner.id, stableKey: "v2-fixture", facts: { duration: 10, analysisRunId: "analysis-1", analysisStartedAt: "2026-10-09T01:00:00.000Z", breakdownInsights: data.report }, transcript: data.transcriptSegments.map((sentence) => sentence.text).join(""), segments: data.segments, transcriptSegments: data.transcriptSegments, analysisStatus: "ready", analysisStage: "ready" };
   const saved = store.saveVideoBreakdownRecord(input);
   assert.deepEqual(saved.facts.breakdownInsights, data.report);
+  const newReport = structuredClone(data.report);
+  delete newReport.overview.contentMechanism;
+  const newSaved = store.saveVideoBreakdownRecord({ ...input, stableKey: "v2-no-retired-mechanism", facts: { ...input.facts, breakdownInsights: newReport } });
+  assert.equal(newSaved.analysisStatus, "ready");
+  assert.deepEqual(newSaved.facts.breakdownInsights, newReport);
+  assert.deepEqual(store.getVideoBreakdownRecord(newSaved.id, owner.id).facts.breakdownInsights, newReport);
+  assert.equal(Object.hasOwn(newSaved.facts.breakdownInsights.overview, "contentMechanism"), false);
   assert.equal(saved.segments[0].purpose, longText);
   assert.equal(saved.segments[0].summary, longText);
   assert.equal(saved.segments[0].labels.人工标注, "已人工校准");

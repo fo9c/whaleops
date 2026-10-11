@@ -284,7 +284,9 @@ export function validateBreakdownReport(report, context = {}) {
   };
   const overview = object(report.overview, "report.overview");
   text(overview.coreKernel, "report.overview.coreKernel");
-  stringList(overview.contentMechanism, "report.overview.contentMechanism", 120, 1);
+  // Retained for old archives only. New full analysis uses narrativeStages;
+  // omitting this retired field must not require a paid completion request.
+  if (overview.contentMechanism !== undefined) stringList(overview.contentMechanism, "report.overview.contentMechanism", 120);
   text(overview.hook, "report.overview.hook");
   const hooks = list(overview.hookEvidence, "report.overview.hookEvidence", 120);
   hooks.forEach((item, index) => {
@@ -349,9 +351,21 @@ export function normalizePartialBreakdownReport(report, context = {}) {
       object(entry, `report.completeness.issues[${index}]`);
       const httpStatus = Number(entry.httpStatus);
       const errorCode = typeof entry.errorCode === "string" && /^[a-z0-9_-]{1,100}$/i.test(entry.errorCode) ? entry.errorCode : undefined;
-      addIssue(text(entry.path, `report.completeness.issues[${index}].path`, { max: 320 }),
-        text(entry.code, `report.completeness.issues[${index}].code`, { max: 120 }),
-        text(entry.message, `report.completeness.issues[${index}].message`, { max: 2000 }), {
+      const issuePath = text(entry.path, `report.completeness.issues[${index}].path`, { max: 320 });
+      const issueCode = text(entry.code, `report.completeness.issues[${index}].code`, { max: 120 });
+      const issueMessage = text(entry.message, `report.completeness.issues[${index}].message`, { max: 2000 });
+      // An old normalizer materialized absent contentMechanism as [] and left
+      // a required-field issue. Retire that requirement, not invalid legacy
+      // values or unrelated evidence/provider failures.
+      let retainedIssueCode = issueCode;
+      if (issuePath === "report.overview.contentMechanism" && issueCode.toUpperCase() === "MISSING_FIELD") {
+        const legacyValue = report.overview?.contentMechanism;
+        if (legacyValue === undefined || Array.isArray(legacyValue) && !legacyValue.length) return;
+        // Invalid supplied values remain incomplete after normalization to [];
+        // distinguish them from the obsolete minimum-length requirement.
+        if (!Array.isArray(legacyValue)) retainedIssueCode = "INVALID_LEGACY_FIELD";
+      }
+      addIssue(issuePath, retainedIssueCode, issueMessage, {
           ...(Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599 ? { httpStatus } : {}),
           ...(errorCode ? { errorCode } : {}),
         });
@@ -431,7 +445,12 @@ export function normalizePartialBreakdownReport(report, context = {}) {
   const overview = readObject(report.overview, "report.overview");
   result.overview = { ...overview };
   for (const key of ["coreKernel", "hook"]) assignText(result.overview, overview, key, "report.overview");
-  result.overview.contentMechanism = readStrings(overview.contentMechanism, "report.overview.contentMechanism", 120, 1);
+  if (overview.contentMechanism === undefined) delete result.overview.contentMechanism;
+  else if (Array.isArray(overview.contentMechanism)) result.overview.contentMechanism = readStrings(overview.contentMechanism, "report.overview.contentMechanism", 120);
+  else {
+    result.overview.contentMechanism = [];
+    addIssue("report.overview.contentMechanism", "INVALID_LEGACY_FIELD", "旧版分析字段类型无效，其他已解析内容已保留。");
+  }
   result.overview.hookEvidence = readArray(overview.hookEvidence, "report.overview.hookEvidence").flatMap((entry, index) => {
     const path = `report.overview.hookEvidence[${index}]`;
     const source = readObject(entry, path);
@@ -522,7 +541,7 @@ export function normalizePartialBreakdownReport(report, context = {}) {
     });
   }
 
-  const hasUsableContent = result.overview.coreKernel || result.overview.hook || result.overview.contentMechanism.length
+  const hasUsableContent = result.overview.coreKernel || result.overview.hook || result.overview.contentMechanism?.length
     || result.narrativeStages.length || ["mustKeep", "replaceable", "bonus", "avoid"].some(key => result.replication[key].length)
     || result.sectionAnalyses.some(item => item.summary || item.purpose || ["fromPrevious", "whyNow", "pacing", "toNext"].some(key => item.transition[key]))
     || result.visualEvidence?.some(item => item.scene || item.visualPurpose || item.subjects?.length || item.actions?.length || item.visibleText?.length)

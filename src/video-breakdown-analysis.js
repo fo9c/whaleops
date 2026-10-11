@@ -14,8 +14,17 @@ const DETAIL_QUALITY_RULES = "内容质量要求：summary必须保留具体文�
 const REPLICATION_QUALITY_RULES = "复用建议质量要求：四类建议必须各自成组，使用与原片具体内容对应的完整句子，不互相混写。mustKeep写‘保留什么机制、原片如何体现、为什么删掉会破坏内容成立’；replaceable写‘可替换的具体人群/人物/产品/场景/话题或表达、可怎样替换、仍须保持的信息或证据关系’，不能只列‘人物/商品/场景’；bonus写‘在原机制上可以增加的具体呈现、适合加在哪里、帮助观众理解什么’，明确这是改编建议，不冒充原片已有素材；avoid写‘不适合怎样改、适用限制、为什么会破坏内核或形成不受证据支持的承诺’，不能用通用合规警告代替本片边界。没有有依据的建议时保留空数组，不为填满栏目编造要点，不保证复刻会爆款。";
 
 const STAGE_SCHEMA = '[{"label":"来自视频的阶段名称","description":"这一阶段的具体内容和作用，不能只用一个概念","sectionIds":["section-id"]}]';
+const NARRATIVE_SCHEMA = '[{"label":"概括本阶段真实剧情内容的标题","description":"按视频前后顺序完整解释本阶段讲了什么、关键具体信息、怎样承接前文并推进后文","sectionIds":["本阶段关联的真实section-id"]}]';
+const NARRATIVE_QUALITY_RULES = "全文完整解析要求：直接使用narrativeStages作为整片剧情推进解析的唯一数据，不另生成内核成立原因。按实际视频从开场、主体推进到结尾顺序组织阶段，完整覆盖所有板块；阶段数由真实内容决定，可以合并同一叙事目的的连续板块，不逐镜头、逐句或按固定秒数分点，不强套痛点/产品/下单模板。每阶段label概括具体内容，description用完整自然段讲清本阶段讲了什么，保留实际论点、人物/产品/话题、数字、条件和对比，再解释怎样承接前文、推进观众认知或剧情、引出后文；首尾如实说明开始和收束，不制造不存在的转折。不能只写抽象作用标签，不能只复制时间轴标题或机械重复逐句文案，也不为凑字数扩写。说明依据应来自关联的真实sectionIds、已核验逐段分析与原片证据；缺证据不补造结论。";
 const DETAIL_SCHEMA = '{"sectionId":"section-id","summary":"具体描述本段画面和文案，区分可见事实、口播主张和证据不足","purpose":"结合整片结构，详细说明本段承接什么、为何在此出现、节奏/叙事方向是否转变、如何推进后文","transition":{"fromPrevious":"承接前段的具体信息","whyNow":"此时安排的作用","pacing":"有证据的节奏变化，无法判断时明确说明","toNext":"如何铺垫下一段"},"evidence":{"sentenceIds":["真实句子ID"],"shotIds":["真实画面ID"]}}';
-const OVERVIEW_SCHEMA = `{"overview":{"coreKernel":"最小内核的具体概括","contentMechanism":["有证据的内核成立原因"],"hook":"对开场钩子及其作用的判断，而不是直接复制一句原文","hookEvidence":[{"quote":"转写中可以逐字核对的原文","sentenceIds":["真实句子ID"]}],"hookEvidenceAbsenceReason":"无可核对口播证据时填写具体原因，有证据时留空","emotionStages":${STAGE_SCHEMA},"emotionAbsenceReason":"无法成立情绪链路时说明具体原因","conversionStages":${STAGE_SCHEMA},"conversionAbsenceReason":"非转化内容或证据不足时说明具体原因"},"narrativeStages":${STAGE_SCHEMA},"replication":{"mustKeep":["必须保留的机制及具体原因"],"replaceable":["可替换内容及替换边界"],"bonus":["在不改变内核的前提下可加分的做法"],"avoid":["有依据的不适合项"]}}`;
+const OVERVIEW_SCHEMA = `{"overview":{"coreKernel":"最小内核的具体概括","hook":"对开场钩子及其作用的判断，而不是直接复制一句原文","hookEvidence":[{"quote":"转写中可以逐字核对的原文","sentenceIds":["真实句子ID"]}],"hookEvidenceAbsenceReason":"无可核对口播证据时填写具体原因，有证据时留空","emotionStages":${STAGE_SCHEMA},"emotionAbsenceReason":"无法成立情绪链路时说明具体原因","conversionStages":${STAGE_SCHEMA},"conversionAbsenceReason":"非转化内容或证据不足时说明具体原因"},"narrativeStages":${NARRATIVE_SCHEMA},"replication":{"mustKeep":["必须保留的机制及具体原因"],"replaceable":["可替换内容及替换边界"],"bonus":["在不改变内核的前提下可加分的做法"],"avoid":["有依据的不适合项"]}}`;
+const OVERVIEW_INSTRUCTIONS = `${OVERVIEW_SCHEMA}\n${NARRATIVE_QUALITY_RULES}`;
+
+// Old archived mechanism diagnostics remain visible, but this retired output
+// is never a target for a new paid completion request.
+function isRetiredMechanismPath(path) {
+  return /^(?:report\.)?overview\.contentMechanism(?:\.|\[|$)/u.test(path);
+}
 
 function fail(code, message) {
   const error = new Error(message);
@@ -265,6 +274,7 @@ export async function analyzeVideoBreakdown({
     // Missing narrative conclusions/links, however, must enter repair even
     // when the tolerant validator returns a usable partial report.
     const needsRepair = validationError || original?.diagnostics.some(entry => {
+      if (isRetiredMechanismPath(entry.path)) return false;
       if (options.stage === "visual") return ["missing_frames", "missing_frame", "invalid_frame_id"].includes(entry.code);
       // Synthesis cannot repair a failed earlier context/vision batch. Keep
       // those issues visible, but only repair this request's own output.
@@ -282,15 +292,20 @@ export async function analyzeVideoBreakdown({
     try {
       const repair = await request({ ...options, stage: "repair", originalStage: options.stage,
         systemPrompt: `${GROUNDED_RULES} 你正在进行本阶段仅一次的定向格式/覆盖修复。不得改变证据，不能补造事实。`,
-        prompt: `原始任务与 JSON 结构要求：\n${options.prompt}\n\n校验失败或缺失项目：${validationError?.message || JSON.stringify(original.diagnostics)}\n请仅修复遗漏字段、格式或证据关联。必须从任务提供的真实ID选择引用，sectionIds不得留空来规避校验；确实不适用的机制返回空数组和具体absenceReason。quote必须逐字存在于关联ASR，文件名不是口播。保留有依据的原结论，不缩短原文、不使用通用模板。返回原任务要求的完整JSON对象。原始返回：\n${typeof response === "string" ? response : JSON.stringify(response)}`,
+        prompt: `原始任务与 JSON 结构要求：\n${options.prompt}\n\n校验失败或缺失项目：${validationError?.message || JSON.stringify(original.diagnostics.filter(entry => !isRetiredMechanismPath(entry.path)))}\n请仅修复遗漏字段、格式或证据关联。必须从任务提供的真实ID选择引用，sectionIds不得留空来规避校验；确实不适用的机制返回空数组和具体absenceReason。quote必须逐字存在于关联ASR，文件名不是口播。保留有依据的原结论，不缩短原文、不使用通用模板。返回原任务要求的完整JSON对象。原始返回：\n${typeof response === "string" ? response : JSON.stringify(response)}`,
       });
       const repaired = evaluate(repair);
       if (!original) return publish(repaired);
       // Merge already-verified values, never unchecked raw fields. Revalidate
       // the merge so resolved issues vanish and new/foreign links stay blocked.
-      const merged = fillBreakdownResponseGaps(original.value, repaired.value, { missingPaths: original.diagnostics.map(item => item.path) });
+      const merged = fillBreakdownResponseGaps(original.value, repaired.value, { missingPaths: original.diagnostics.filter(item => !isRetiredMechanismPath(item.path)).map(item => item.path) });
       const payload = Array.isArray(merged) ? options.stage === "visual" ? { frames: merged } : { sectionAnalyses: merged } : merged;
       const combined = evaluate(payload);
+      // Gap filling removes stale completeness metadata. Do not also erase
+      // invalid legacy-field diagnostics that are intentionally not repaired.
+      for (const entry of original.diagnostics.filter(item => isRetiredMechanismPath(item.path))) {
+        if (!combined.diagnostics.some(item => item.path === entry.path && item.code === entry.code)) combined.diagnostics.push(entry);
+      }
       return publish(combined.diagnostics.length <= original.diagnostics.length ? combined : original);
     } catch (error) {
       check();
@@ -430,7 +445,7 @@ export async function analyzeVideoBreakdown({
   if (sections.length <= CONTEXT_BATCH_SIZE) {
     report = await validatedRequest({ stage: "context", batchIndex: 0, model: TASK_MODELS.textQuality, maxTokens: 10000, attachments: [],
       systemPrompt: `你是整片爆款内容分析师。${GROUNDED_RULES}`,
-      prompt: `${contextPrompt(sections)}\n同一次输出整片总览：${OVERVIEW_SCHEMA}\n最终JSON合并上述结构并包含sectionAnalyses。剧情阶段需按顺序完整覆盖所有板块，阶段数由真实内容决定。情绪/转化链每阶段必须有具体解释与有效sectionIds；没有相应机制请返回空数组与具体原因。钩子先判断作用，引用另外列hookEvidence且quote必须逐字存在于关联ASR；纯画面钩子不可编造原文。${REPLICATION_QUALITY_RULES}`,
+      prompt: `${contextPrompt(sections)}\n同一次输出整片总览：${OVERVIEW_INSTRUCTIONS}\n最终JSON合并上述结构并包含sectionAnalyses。剧情阶段需按顺序完整覆盖所有板块，阶段数由真实内容决定。情绪/转化链每阶段必须有具体解释与有效sectionIds；没有相应机制请返回空数组与具体原因。钩子先判断作用，引用另外列hookEvidence且quote必须逐字存在于关联ASR；纯画面钩子不可编造原文。${REPLICATION_QUALITY_RULES}`,
     }, value => {
       const details = normalizeContextBatch(value, sections, speech, shots, issue);
       return finalReport(value, details);
@@ -454,7 +469,7 @@ export async function analyzeVideoBreakdown({
     }
     report = await validatedRequest({ stage: "synthesis", model: TASK_MODELS.textQuality, maxTokens: 10000, attachments: [],
       systemPrompt: `你是整片爆款内容综合分析师。${GROUNDED_RULES}`,
-      prompt: `在不改写已核验逐段结果的前提下，综合真实整片结构，形成${OVERVIEW_SCHEMA}\n所有剧情阶段按顺序完整覆盖板块；情绪/转化阶段写“阶段名称+具体描述”，不固定套用痛点/产品/下单链。没有相应链路返回空数组和具体原因；所有阶段必须关联真实sectionIds。钩子先判断及解释作用，原文另用hookEvidence引用，quote必须逐字存在关联ASR；无可核对口播时说明原因。${REPLICATION_QUALITY_RULES}\n完整证据：${JSON.stringify(evidence())}\n完整结构：${JSON.stringify(sections.map(({ thumbnail, ...item }) => item))}\n已经核验的逐段结果：${JSON.stringify(details)}`,
+      prompt: `在不改写已核验逐段结果的前提下，综合真实整片结构，形成${OVERVIEW_INSTRUCTIONS}\n所有剧情阶段按顺序完整覆盖板块；情绪/转化阶段写“阶段名称+具体描述”，不固定套用痛点/产品/下单链。没有相应链路返回空数组和具体原因；所有阶段必须关联真实sectionIds。钩子先判断及解释作用，原文另用hookEvidence引用，quote必须逐字存在关联ASR；无可核对口播时说明原因。${REPLICATION_QUALITY_RULES}\n完整证据：${JSON.stringify(evidence())}\n完整结构：${JSON.stringify(sections.map(({ thumbnail, ...item }) => item))}\n已经核验的逐段结果：${JSON.stringify(details)}`,
     }, value => finalReport(value, details), { fallback: error => {
       unavailable("synthesis", "整片总览未获得可用结果，已保留逐段分析与视频证据", error);
       return finalReport({}, details);
@@ -492,8 +507,8 @@ export async function repairSavedVideoBreakdown({ record, sourceShots = [], pend
     throw fail("BREAKDOWN_RECOVERY_EVIDENCE_UNAVAILABLE", "未找到可核对的原分析证据，不能猜测补齐；请重新拆解原视频");
   }
   let report = { ...baseline, analysisRunId };
-  const diagnostics = (baseline.completeness?.issues || []).filter(entry => !/^(?:report\.)?(?:overview|narrativeStages|replication|sectionAnalyses)(?:\.|\[|$)/u.test(entry.path)
-    && !/^(?:context|synthesis)(?:\.|$)/u.test(entry.path));
+  const diagnostics = (baseline.completeness?.issues || []).filter(entry => isRetiredMechanismPath(entry.path) || (!/^(?:report\.)?(?:overview|narrativeStages|replication|sectionAnalyses)(?:\.|\[|$)/u.test(entry.path)
+    && !/^(?:context|synthesis)(?:\.|$)/u.test(entry.path)));
   const check = () => { if (!isCurrent()) throw fail("STALE_ANALYSIS", "记录已切换，补齐结果未应用"); };
   const normalized = value => normalizePartialBreakdownReport({ ...value, analysisRunId, reportStatus: "complete",
     completeness: { status: diagnostics.length ? "partial" : "complete", issues: diagnostics },
@@ -541,12 +556,12 @@ export async function repairSavedVideoBreakdown({ record, sourceShots = [], pend
     });
   }
   report = normalized(report);
-  const overviewMissing = report.completeness?.issues?.some(entry => /^(?:report\.)?(?:overview|narrativeStages|replication)(?:\.|\[|$)/u.test(entry.path));
+  const overviewMissing = report.completeness?.issues?.some(entry => !isRetiredMechanismPath(entry.path) && /^(?:report\.)?(?:overview|narrativeStages|replication)(?:\.|\[|$)/u.test(entry.path));
   if (overviewMissing) {
     onProgress?.({ stage: "synthesis", progress: 76, message: "正在核对情绪、转化与整片证据关联" });
-    await call("synthesis", `仅核对并补齐这份已有报告的总览。返回${OVERVIEW_SCHEMA}\n所有阶段的sectionIds必须来自完整结构，不能空着规避校验。无法成立的机制用空数组与具体absenceReason。钩子quote必须逐字存在于关联ASR，禁止使用文件名作为口播证据。不要把原已明确不适用的机制改成营销模板。${REPLICATION_QUALITY_RULES}\n完整结构：${JSON.stringify(structure)}\n完整证据：${JSON.stringify(evidence)}\n已核验逐段分析：${JSON.stringify(report.sectionAnalyses)}\n已有有效总览：${JSON.stringify({ overview: report.overview, narrativeStages: report.narrativeStages, replication: report.replication })}\n之前未通过证据关联的候选（仅供核验，不能直接视为事实）：${JSON.stringify(pendingOverview || {})}`, value => {
+    await call("synthesis", `仅核对并补齐这份已有报告的总览。返回${OVERVIEW_INSTRUCTIONS}\n所有阶段的sectionIds必须来自完整结构，不能空着规避校验。无法成立的机制用空数组与具体absenceReason。钩子quote必须逐字存在于关联ASR，禁止使用文件名作为口播证据。不要把原已明确不适用的机制改成营销模板。${REPLICATION_QUALITY_RULES}\n完整结构：${JSON.stringify(structure)}\n完整证据：${JSON.stringify(evidence)}\n已核验逐段分析：${JSON.stringify(report.sectionAnalyses)}\n已有有效总览：${JSON.stringify({ overview: report.overview, narrativeStages: report.narrativeStages, replication: report.replication })}\n之前未通过证据关联的候选（仅供核验，不能直接视为事实）：${JSON.stringify(pendingOverview || {})}`, value => {
       const candidate = normalized({ ...report, ...value, sectionAnalyses: report.sectionAnalyses });
-      report = normalized(fillBreakdownResponseGaps(report, candidate, { missingPaths: report.completeness.issues.map(entry => entry.path) }));
+      report = normalized(fillBreakdownResponseGaps(report, candidate, { missingPaths: report.completeness.issues.filter(entry => !isRetiredMechanismPath(entry.path)).map(entry => entry.path) }));
     });
   }
   check();

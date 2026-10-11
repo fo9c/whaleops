@@ -39,6 +39,33 @@ test("saved report keeps one-row independent strength cards and equal-height, fu
   const originalCards = await page.$$eval(".breakdown-segment-card", cards => cards.map(card => card.textContent));
   assert.equal(originalCards.length, 21, "all archived story sections remain present");
   assert.ok(originalCards.every(text => text.includes("画面 / 口播摘要") && text.includes("讲解目的")));
+  const fullNarrative = await page.$eval(".breakdown-full-analysis-card", node => ({
+    title: node.querySelector("h2").textContent,
+    listType: node.querySelector(".breakdown-full-analysis-stages").tagName,
+    stages: [...node.querySelectorAll(".breakdown-full-analysis-stages > li")].map(stage => ({ label: stage.querySelector("h3").textContent, description: stage.querySelector("p").textContent })),
+    arrows: node.querySelectorAll(".breakdown-stage-arrow").length,
+    timelineCount: node.querySelectorAll(".breakdown-narrative-timeline").length,
+  }));
+  assert.equal(fullNarrative.title, "全文完整解析");
+  assert.equal(fullNarrative.listType, "OL");
+  assert.deepEqual(fullNarrative.stages, [
+    { label: "提出疑问", description: "反常结果建立全片要回答的问题。" },
+    { label: "实验解释", description: "通过两组对比引出条件差异。" },
+    { label: "修正期待", description: "场景切换使原判断需要补充边界。" },
+    { label: "回扣问题", description: "结尾从实际证据归纳成立条件。" },
+  ], "reuse four archived progression stages, not 21 lower timeline sections");
+  assert.equal(fullNarrative.arrows, 0);
+  assert.equal(fullNarrative.timelineCount, 0);
+  assert.equal(await page.$eval(".breakdown-core-card > .breakdown-stage-chain", node => node.children.length), 4, "top core keeps the original stage chain");
+  assert.equal(await page.$$eval(".breakdown-story-analysis .breakdown-narrative-timeline", nodes => nodes.length), 1, "lower story timeline stays in place");
+  assert.equal(await page.$eval(".breakdown-insight-report", node => node.textContent.includes("开场问题在中段由对比证据逐步回答，而非单独用口头结论填补。")), false, "retired mechanism is not displayed");
+  const longNarrative = "开场的具体疑问承接到条件比较，再由真实证据逐步解释各项差异，并以结尾的边界说明收束，不截断剧情说明。".repeat(70) + "完整剧情说明末尾验收标记";
+  const longNarrativeTitle = "需要完整自然换行的剧情推进阶段标题".repeat(6);
+  await page.evaluate(({ description, label }) => {
+    const stage = document.querySelector(".breakdown-full-analysis-stages > li");
+    stage.querySelector("h3").textContent = label;
+    stage.querySelector("p").textContent = description;
+  }, { description: longNarrative, label: longNarrativeTitle });
   const longPurpose = "这一段必须结合原片全部证据解释，不能靠省略号代替完整分析。".repeat(140) + "完整长文末尾验收标记";
   await page.evaluate(longText => {
     const cards = [...document.querySelectorAll(".breakdown-segment-card")];
@@ -55,6 +82,8 @@ test("saved report keeps one-row independent strength cards and equal-height, fu
       const borders = node => { const css = getComputedStyle(node); return [css.borderTopWidth, css.borderRightWidth, css.borderBottomWidth, css.borderLeftWidth].map(parseFloat); };
       const strengths = [...document.querySelectorAll(".breakdown-strength-grid > article")];
       const cards = [...document.querySelectorAll(".breakdown-segment-card")];
+      const fullStage = document.querySelector(".breakdown-full-analysis-stages > li");
+      const stageText = [...fullStage.querySelectorAll("h3,p")];
       return {
         strengths: strengths.map(node => ({ ...bounds(node), title: node.querySelector("h3")?.textContent, borders: borders(node) })),
         strengthContainerBorders: borders(document.querySelector(".breakdown-strength-grid")),
@@ -62,6 +91,10 @@ test("saved report keeps one-row independent strength cards and equal-height, fu
         overflow: document.documentElement.scrollWidth - innerWidth,
         purpose: cards[0].querySelector(".breakdown-segment-purpose > p").textContent,
         clamped: cards.some(card => [...card.querySelectorAll("p, h3")].some(node => { const css = getComputedStyle(node); return css.webkitLineClamp !== "none" || css.textOverflow === "ellipsis"; })),
+        narrative: { label: stageText[0].textContent, description: stageText[1].textContent,
+          listStyle: getComputedStyle(fullStage.parentElement).listStyleType,
+          readable: stageText.every(node => { const css = getComputedStyle(node); return css.webkitLineClamp === "none" && css.textOverflow !== "ellipsis" && node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1; }),
+          titleHeight: stageText[0].getBoundingClientRect().height },
       };
     });
     assert.deepEqual(layout.strengths.map(item => item.title), ["脚本钩子", "情绪驱动", "转化机制"]);
@@ -74,14 +107,20 @@ test("saved report keeps one-row independent strength cards and equal-height, fu
     assert.ok(layout.overflow <= 1, `no document horizontal overflow at ${width}px`);
     assert.equal(layout.purpose, longPurpose, "long analysis remains fully present");
     assert.equal(layout.clamped, false, "titles and analysis are not replaced by clamped excerpts");
+    assert.equal(layout.narrative.label, longNarrativeTitle);
+    assert.equal(layout.narrative.description, longNarrative);
+    assert.equal(layout.narrative.listStyle, "decimal", "all narrative stages have sequential numbered markers");
+    assert.ok(layout.narrative.titleHeight > 22, "long stage title naturally wraps");
+    assert.equal(layout.narrative.readable, true, `full narrative prose is not clipped at ${width}px`);
 
     const scrollable = await page.evaluate(() => {
       const card = document.querySelector(".breakdown-segment-card");
       const region = [...card.querySelectorAll("[tabindex='0']")].find(node => /auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight);
       if (!region) return null;
       region.setAttribute("data-layout-scroll", "long-story");
+      region.scrollIntoView({ block: "center", behavior: "instant" });
       region.scrollTop = 0;
-      region.focus();
+      region.focus({ preventScroll: true });
       return { label: region.getAttribute("aria-label"), role: region.getAttribute("role"), fullText: region.textContent, focused: document.activeElement === region };
     });
     assert.ok(scrollable, `long story has a keyboard-focusable internal scrolling region at ${width}px`);

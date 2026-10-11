@@ -37,6 +37,17 @@ function StageChain({ stages, label }) {
   </ol>;
 }
 
+function FullNarrativeAnalysis({ stages, partial }) {
+  const savedStages = Array.isArray(stages) ? stages.filter((stage) => text(stage?.label) || text(stage?.description)) : [];
+  if (!savedStages.length) return partial ? <MissingAnalysis partial reason="剧情推进阶段尚未完整返回，可补齐缺项；原有结果已保留"/> : <p className="breakdown-full-analysis-empty">此记录未保存剧情推进阶段</p>;
+  return <ol className="breakdown-full-analysis-stages" aria-label="全文剧情推进阶段">
+    {savedStages.map((stage, index) => <li key={`${index}-${stage.label || ""}`}>
+      {text(stage.label) && <h3>{stage.label}</h3>}
+      {text(stage.description) && <p>{stage.description}</p>}
+    </li>)}
+  </ol>;
+}
+
 function MissingAnalysis({ partial, reason }) {
   return partial ? <p className="breakdown-missing-analysis">{reason || "本项分析尚未完整返回，可补齐缺项；不代表原视频没有相关内容"}</p> : null;
 }
@@ -250,10 +261,9 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
       </div>
     </section>
 
-    <section className="breakdown-mechanism-card" aria-label="内核成立方式">
-      <ReportHeading icon={Workflow}>内核成立方式</ReportHeading>
-      {lines(overview.contentMechanism).length > 0 && <ol>{lines(overview.contentMechanism).map((item, index) => <li key={index}>{item}</li>)}</ol>}
-      {!lines(overview.contentMechanism).length && <MissingAnalysis partial={partial}/>}
+    <section className="breakdown-mechanism-card breakdown-full-analysis-card" aria-label="全文完整解析">
+      <ReportHeading icon={Workflow}>全文完整解析</ReportHeading>
+      <FullNarrativeAnalysis stages={insights.narrativeStages} partial={partial}/>
     </section>
 
     <section className="breakdown-story-analysis" aria-label="剧情结构解析">

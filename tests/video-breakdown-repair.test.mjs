@@ -71,6 +71,11 @@ test("saved repair receives concrete detail and four advice quality rules while 
   assert.match(detailPrompt, /不重复summary/u);
   assert.ok(detailPrompt.includes(f.speech[0].text));
   const synthesisPrompt = calls[1].prompt;
+  assert.match(synthesisPrompt, /全文完整解析要求：直接使用narrativeStages作为整片剧情推进解析的唯一数据/u);
+  assert.match(synthesisPrompt, /description用完整自然段讲清本阶段讲了什么/u);
+  assert.match(synthesisPrompt, /真实sectionIds、已核验逐段分析与原片证据/u);
+  const requestedSchema = synthesisPrompt.split("返回")[1].split("\n")[0];
+  assert.doesNotMatch(requestedSchema, /contentMechanism/u, "historical context may retain the field, but the requested output must not generate it");
   assert.match(synthesisPrompt, /四类建议必须各自成组/u);
   assert.match(synthesisPrompt, /mustKeep写.*为什么删掉会破坏内容成立/u);
   assert.match(synthesisPrompt, /replaceable写.*仍须保持的信息或证据关系/u);
@@ -82,6 +87,7 @@ test("saved repair receives concrete detail and four advice quality rules while 
   assert.equal(result.report.overview.coreKernel, originalReport.overview.coreKernel);
   assert.equal(result.report.overview.hook, originalReport.overview.hook);
   assert.deepEqual(result.report.replication, originalAdvice);
+  assert.deepEqual(result.report.narrativeStages, originalReport.narrativeStages);
   for (const section of originalReport.sectionAnalyses) {
     const repaired = result.report.sectionAnalyses.find(item => item.sectionId === section.sectionId);
     assert.equal(repaired.summary, section.summary);
@@ -89,6 +95,52 @@ test("saved repair receives concrete detail and four advice quality rules while 
     assert.deepEqual(repaired.evidence, section.evidence);
   }
   assert.deepEqual(f.record.facts.breakdownInsights, originalReport, "repair must not mutate the saved original in place");
+});
+
+test("a retired missing or empty mechanism alone never triggers a saved-report model repair", async () => {
+  for (const legacy of [undefined, []]) {
+    const f = fixture();
+    const saved = f.record.facts.breakdownInsights;
+    saved.overview.emotionAbsenceReason = "原片没有足够证据成立情绪递进。";
+    saved.overview.conversionAbsenceReason = "原片没有明确的行动引导。";
+    saved.sectionAnalyses = f.sections.map(f.detail);
+    if (legacy === undefined) delete saved.overview.contentMechanism;
+    else saved.overview.contentMechanism = legacy;
+    saved.completeness = { status: "partial", issues: [{ path: "report.overview.contentMechanism", code: "MISSING_FIELD", message: "旧字段必填诊断" }] };
+    const before = structuredClone(saved);
+    const calls = [];
+    const result = await repairSavedVideoBreakdown({ ...f, analysisRunId: "no-paid-repair", requestModel: async options => { calls.push(options); throw new Error("no model request is allowed"); } });
+    assert.deepEqual(calls, []);
+    assert.equal(result.report.reportStatus, "complete");
+    assert.deepEqual(result.report.narrativeStages, before.narrativeStages);
+    assert.deepEqual(result.report.sectionAnalyses, before.sectionAnalyses);
+    assert.deepEqual(result.report.replication, before.replication);
+    assert.deepEqual(saved, before, "the saved archive is unchanged");
+  }
+});
+
+test("saved invalid retired-field diagnostics remain without becoming a model repair target", async () => {
+  for (const missingEmotion of [false, true]) {
+    const f = fixture();
+    const saved = f.record.facts.breakdownInsights;
+    saved.overview.emotionAbsenceReason = missingEmotion ? "" : "原片没有足够证据成立情绪递进。";
+    saved.overview.conversionAbsenceReason = "原片没有明确的行动引导。";
+    saved.sectionAnalyses = f.sections.map(f.detail);
+    saved.overview.contentMechanism = "非法旧字段";
+    const before = structuredClone(saved);
+    const calls = [];
+    const result = await repairSavedVideoBreakdown({ ...f, analysisRunId: "diagnostic-only", requestModel: async options => {
+      calls.push(options);
+      return JSON.stringify({ overview: { ...saved.overview, contentMechanism: ["不应新生成的旧机制"], emotionAbsenceReason: "无足够证据成立情绪递进。" }, narrativeStages: saved.narrativeStages, replication: saved.replication });
+    } });
+    assert.deepEqual(calls.map(item => item.originalStage), missingEmotion ? ["synthesis"] : []);
+    assert.equal(result.report.reportStatus, "partial");
+    assert.ok(result.report.completeness.issues.some(item => item.path === "report.overview.contentMechanism" && item.code === "INVALID_LEGACY_FIELD"));
+    assert.deepEqual(result.report.overview.contentMechanism, [], "a new response must not regenerate the retired field");
+    assert.deepEqual(result.report.narrativeStages, before.narrativeStages);
+    if (missingEmotion) assert.equal(result.report.overview.emotionAbsenceReason, "无足够证据成立情绪递进。");
+    assert.deepEqual(saved, before);
+  }
 });
 
 test("saved-report repair rejects missing or foreign measured evidence before a paid request", async () => {

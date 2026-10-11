@@ -66,6 +66,66 @@ test("short clips combine detailed analysis and final report without an extra sy
 });
 
 for (const count of [3, 21]) {
+  test(`${count <= 8 ? "short" : "long"} true overview gaps are repaired without regenerating or hiding invalid retired fields`, async () => {
+    const data = fixture(count);
+    const { report } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+      const value = JSON.parse(await data.requestModel(options));
+      if (value.overview) {
+        value.overview.contentMechanism = options.stage === "repair" ? ["不应新增的旧机制"] : "非法旧字段";
+        if (options.stage !== "repair") delete value.overview.emotionAbsenceReason;
+      }
+      return JSON.stringify(value);
+    } });
+    assert.equal(data.calls.filter(item => item.stage === "repair").length, 1);
+    assert.equal(report.reportStatus, "partial");
+    assert.ok(report.completeness.issues.some(item => item.path === "report.overview.contentMechanism" && item.code === "INVALID_LEGACY_FIELD"));
+    assert.deepEqual(report.overview.contentMechanism, []);
+    assert.equal(report.overview.emotionAbsenceReason, data.overall().overview.emotionAbsenceReason);
+  });
+
+  test(`${count <= 8 ? "short" : "long"} malformed retired mechanism is diagnosed but never independently repaired`, async () => {
+    const data = fixture(count);
+    const { report } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+      const value = JSON.parse(await data.requestModel(options));
+      if (value.overview) value.overview.contentMechanism = "非法旧字段";
+      return JSON.stringify(value);
+    } });
+    assert.equal(data.calls.some(item => item.stage === "repair"), false);
+    assert.equal(report.reportStatus, "partial", "invalid archived data is not hidden as complete");
+    assert.ok(report.completeness.issues.some(item => item.path === "report.overview.contentMechanism" && item.code === "INVALID_LEGACY_FIELD"));
+    assert.deepEqual(report.narrativeStages, data.overall().narrativeStages);
+  });
+
+  test(`${count <= 8 ? "short" : "long"} full narrative analysis uses the existing synthesis without the retired mechanism or extra calls`, async () => {
+    const data = fixture(count);
+    const narrative = [{ label: "提出具体问题并逐步验证", description: "开场提出问题，随后在明确比较条件下逐一核对实际演示，结尾回扣问题并说明适用边界。".repeat(60), sectionIds: data.sections.map(item => item.id) }];
+    const { report } = await analyzeVideoBreakdown({ ...data.options, requestModel: async options => {
+      const value = JSON.parse(await data.requestModel(options));
+      if (value.overview) {
+        delete value.overview.contentMechanism;
+        value.narrativeStages = structuredClone(narrative);
+      }
+      return JSON.stringify(value);
+    } });
+    assert.deepEqual(data.calls.map(item => [item.stage, item.model, item.maxTokens]), count <= 8
+      ? [["visual", "qwen3-vl-plus", 6500], ["planning", "qwen3.8-flash", 7000], ["context", "qwen3.8-flash", 10000]]
+      : [["visual", "qwen3-vl-plus", 6500], ["visual", "qwen3-vl-plus", 6500], ["planning", "qwen3.8-flash", 7000],
+        ["context", "qwen3.8-flash", 10000], ["context", "qwen3.8-flash", 10000], ["context", "qwen3.8-flash", 10000], ["synthesis", "qwen3.8-flash", 10000]]);
+    const prompt = data.calls.at(-1).prompt;
+    assert.match(prompt, /全文完整解析要求：直接使用narrativeStages作为整片剧情推进解析的唯一数据/u);
+    assert.match(prompt, /按实际视频从开场、主体推进到结尾顺序组织阶段/u);
+    assert.match(prompt, /阶段数由真实内容决定/u);
+    assert.match(prompt, /description用完整自然段讲清本阶段讲了什么/u);
+    assert.match(prompt, /保留实际论点、人物\/产品\/话题、数字、条件和对比/u);
+    assert.match(prompt, /不能只复制时间轴标题/u);
+    assert.match(prompt, /真实sectionIds、已核验逐段分析与原片证据/u);
+    assert.doesNotMatch(prompt, /contentMechanism/u);
+    assert.equal(report.reportStatus, "complete");
+    assert.equal(Object.hasOwn(report.overview, "contentMechanism"), false);
+    assert.deepEqual(report.narrativeStages, narrative, "the stronger instructions must not shorten validated narrative");
+    assert.equal(data.calls.some(item => item.stage === "repair"), false);
+  });
+
   test(`${count <= 8 ? "short" : "long"} new analysis sends concrete detail and four independent advice requirements without changing calls or models`, async () => {
     const data = fixture(count);
     data.sentences[0].text = "原片明确说：这款产品容量为128GB，适合需要离线存储的用户。";

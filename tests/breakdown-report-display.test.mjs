@@ -79,13 +79,63 @@ test("canonical v2 report displays complete stages, advice and 21 uncompressed t
   assert.match(html, /新版目的 part-21/);
   assert.doesNotMatch(html, /旧分段摘要不能覆盖|旧分段目的不能覆盖|连续镜头|关键帧已捕获|置信度/);
   for (const section of saved.segments) assert.ok(html.includes(section.title));
-  const order = ["最小内核", "完整脚本与文案", "强成立爆款要点总览", "内核成立方式", "剧情结构解析"].map((label) => html.indexOf(`aria-label="${label}"`));
+  const order = ["最小内核", "完整脚本与文案", "强成立爆款要点总览", "全文完整解析", "剧情结构解析"].map((label) => html.indexOf(`aria-label="${label}"`));
+  assert.ok(order.every(index => index >= 0), "every report module remains present");
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   assert.match(html, /aria-label="横向浏览剧情时间轴"/);
   assert.match(css, /min-width: 160px/);
   assert.match(css, /flex: 0 0 176px/);
   assert.match(css, /line-height: 22px/);
   assert.doesNotMatch(css, /text-overflow:\s*ellipsis|-webkit-line-clamp|translateY/);
+});
+
+test("full narrative analysis directly reuses saved progression, not old mechanism or timeline titles", () => {
+  const saved = record();
+  const insights = saved.facts.breakdownInsights;
+  insights.narrativeStages[1].description = "这一阶段的完整具体说明，须保留前后承接及条件。".repeat(300);
+  const before = JSON.stringify(saved);
+  const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
+  const panel = html.match(/<section class="breakdown-mechanism-card breakdown-full-analysis-card" aria-label="全文完整解析">([\s\S]*?)<\/section>/u)?.[1];
+  assert.ok(panel);
+  assert.match(panel, /<ol class="breakdown-full-analysis-stages" aria-label="全文剧情推进阶段">/u);
+  assert.equal((panel.match(/<li /gu) || []).length + (panel.match(/<li>/gu) || []).length, insights.narrativeStages.length);
+  assert.ok(insights.narrativeStages.length !== saved.segments.length, "whole-video stages need not match shot/section count");
+  let last = -1;
+  for (const stage of insights.narrativeStages) {
+    const position = panel.indexOf(`<h3>${stage.label}</h3>`);
+    assert.ok(position > last, "stage order is the archived chronological order");
+    last = position;
+    assert.ok(panel.includes(`<p>${stage.description}</p>`), "full archived prose is preserved");
+  }
+  assert.doesNotMatch(panel, /breakdown-stage-arrow|breakdown-timeline|对比证据回应开头疑问/u);
+  assert.ok(!panel.includes(insights.overview.coreKernel), "the original core is not moved to this module");
+  assert.ok(saved.segments.every(section => !panel.includes(section.title)), "not derived from lower timeline titles");
+  assert.doesNotMatch(html, /内核成立方式|对比证据回应开头疑问/u);
+  const core = html.match(/<section class="breakdown-core-card" aria-label="最小内核">([\s\S]*?)<\/section>/u)?.[1];
+  assert.ok(core.includes(insights.overview.coreKernel));
+  assert.match(core, /class="breakdown-stage-chain" aria-label="剧情推进阶段"/u);
+  assert.equal((html.match(/aria-label="可横向浏览的剧情时间轴"/gu) || []).length, 1);
+  assert.ok(html.indexOf('aria-label="可横向浏览的剧情时间轴"') > html.indexOf('aria-label="剧情结构解析"'));
+  assert.equal(JSON.stringify(saved), before, "display never mutates or regenerates an archive");
+});
+
+test("absent saved progression does not fall back to the retired mechanism", () => {
+  for (const schemaVersion of [1, 2]) {
+    const saved = record();
+    saved.facts.breakdownInsights.schemaVersion = schemaVersion;
+    delete saved.facts.breakdownInsights.narrativeStages;
+    const before = JSON.stringify(saved);
+    let html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
+    assert.match(html, /此记录未保存剧情推进阶段/u);
+    assert.doesNotMatch(html, /对比证据回应开头疑问|全文剧情推进阶段/u);
+    assert.equal(JSON.stringify(saved), before);
+    if (schemaVersion === 2) {
+      saved.facts.breakdownInsights.reportStatus = "partial";
+      html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
+      assert.match(html, /剧情推进阶段尚未完整返回，可补齐缺项；原有结果已保留/u);
+      assert.doesNotMatch(html, /对比证据回应开头疑问/u);
+    }
+  }
 });
 
 test("legacy report retains only archived content and leaves new fields absent", () => {
