@@ -37,27 +37,6 @@ function StageChain({ stages, label }) {
   </ol>;
 }
 
-function NarrativeOutline({ segments }) {
-  return <section className="breakdown-narrative-outline" aria-label="剧情推进阶段">
-    <h3>剧情推进阶段</h3>
-    <ol>{segments.map((segment, index) => <li key={segment.id || index}>
-      <div><span>{text(segment.title) || `内容板块 ${index + 1}`}</span><time>{clock(segment.start)} - {clock(segment.end)}</time></div>
-    </li>)}</ol>
-  </section>;
-}
-
-function NarrativeAnalysis({ stages, partial }) {
-  const savedStages = Array.isArray(stages) ? stages.filter((stage) => text(stage?.label) || text(stage?.description)) : [];
-  if (!savedStages.length) return <MissingAnalysis partial={partial}/>;
-  return <section className="breakdown-narrative-analysis" aria-label="剧情推进完整解析">
-    <h3>剧情推进分析</h3>
-    <ol>{savedStages.map((stage, index) => <li key={`${index}-${stage.label || ""}`}>
-      {text(stage.label) && <strong>{stage.label}</strong>}
-      {text(stage.description) && <p>{stage.description}</p>}
-    </li>)}</ol>
-  </section>;
-}
-
 function MissingAnalysis({ partial, reason }) {
   return partial ? <p className="breakdown-missing-analysis">{reason || "本项分析尚未完整返回，可补齐缺项；不代表原视频没有相关内容"}</p> : null;
 }
@@ -232,10 +211,10 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
     </section>}
     <section className="breakdown-core-card" aria-label="最小内核">
       <ReportHeading icon={Target}>最小内核</ReportHeading>
-      {!planningUnavailable && segments.length > 0 ? <>
-        <NarrativeOutline segments={segments}/>
-        <NarrativeTimeline segments={segments} highlightedSegmentId={highlightedSegmentId} onFocusSegment={onFocusSegment}/>
-      </> : <p className="breakdown-missing-analysis">{planningUnavailable ? "剧情分段尚未解析，已保留下方口播与画面证据；暂不展示推进阶段与时间轴" : "此记录未保存剧情分段"}</p>}
+      {text(overview.coreKernel) && <p>{overview.coreKernel}</p>}
+      {!text(overview.coreKernel) && <MissingAnalysis partial={partial}/>}
+      <StageChain stages={insights.narrativeStages} label="剧情推进阶段"/>
+      {!insights.narrativeStages?.length && <MissingAnalysis partial={partial}/>}
     </section>
 
     <section className="breakdown-overview breakdown-script-result" aria-label="完整脚本与文案">
@@ -271,20 +250,15 @@ export function BreakdownReport({ record, segments = record?.segments || [], hig
       </div>
     </section>
 
-    <section className="breakdown-mechanism-card" aria-label="全文完整解析">
-      <ReportHeading icon={Workflow}>全文完整解析</ReportHeading>
-      {text(overview.coreKernel) && <p className="breakdown-full-analysis-core">{overview.coreKernel}</p>}
-      {!text(overview.coreKernel) && <MissingAnalysis partial={partial}/>}
-      <NarrativeAnalysis stages={insights.narrativeStages} partial={partial}/>
-      {lines(overview.contentMechanism).length > 0 && <section className="breakdown-content-mechanism" aria-label="内核成立逻辑">
-        <h3>内核成立逻辑</h3>
-        <ol>{lines(overview.contentMechanism).map((item, index) => <li key={index}>{item}</li>)}</ol>
-      </section>}
+    <section className="breakdown-mechanism-card" aria-label="内核成立方式">
+      <ReportHeading icon={Workflow}>内核成立方式</ReportHeading>
+      {lines(overview.contentMechanism).length > 0 && <ol>{lines(overview.contentMechanism).map((item, index) => <li key={index}>{item}</li>)}</ol>}
       {!lines(overview.contentMechanism).length && <MissingAnalysis partial={partial}/>}
     </section>
 
     <section className="breakdown-story-analysis" aria-label="剧情结构解析">
       <ReportHeading icon={ListTree} metadata={segments.length ? `${segments.length} 个内容板块` : ""}>剧情结构解析</ReportHeading>
+      {segments.length > 0 && <NarrativeTimeline segments={segments} highlightedSegmentId={highlightedSegmentId} onFocusSegment={onFocusSegment}/>}
       <div className="breakdown-segment-list">{segments.map((segment, index) => {
         const savedAnalysis = isV2 ? sectionAnalyses.get(segment.id) || {} : segment;
         return <article
