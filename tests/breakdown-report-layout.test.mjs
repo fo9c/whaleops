@@ -36,13 +36,45 @@ test("saved report keeps one-row independent strength cards and equal-height, fu
   await page.waitForSelector(".breakdown-segment-card");
   await page.evaluate(() => document.fonts.ready);
 
+  const structure = await page.evaluate(() => {
+    const core = document.querySelector(".breakdown-core-card");
+    const full = document.querySelector(".breakdown-mechanism-card");
+    return {
+      timelineCount: document.querySelectorAll(".breakdown-narrative-timeline").length,
+      topTimeline: !!core.querySelector(".breakdown-narrative-timeline"),
+      lowerTimeline: !!document.querySelector(".breakdown-story-analysis .breakdown-narrative-timeline"),
+      outlineTitles: [...core.querySelectorAll(".breakdown-narrative-outline li span")].map(node => node.textContent),
+      timelineTitles: [...core.querySelectorAll(".breakdown-timeline-track > button > span")].map(node => node.textContent),
+      cardTitles: [...document.querySelectorAll(".breakdown-segment-main > header > h3")].map(node => node.textContent),
+      outlineTimes: [...core.querySelectorAll(".breakdown-narrative-outline time")].map(node => node.textContent),
+      timelineTimes: [...core.querySelectorAll(".breakdown-timeline-track > button > time")].map(node => node.textContent),
+      outlineListStyle: getComputedStyle(core.querySelector(".breakdown-narrative-outline > ol")).listStyleType,
+      title: full.getAttribute("aria-label"),
+      fullCore: full.querySelector(".breakdown-full-analysis-core")?.textContent,
+      topCore: !!core.querySelector(".breakdown-full-analysis-core"),
+    };
+  });
+  assert.equal(structure.timelineCount, 1, "timeline is moved, not duplicated");
+  assert.equal(structure.topTimeline, true);
+  assert.equal(structure.lowerTimeline, false);
+  assert.deepEqual(structure.outlineTitles, structure.timelineTitles, "numbered outline and timeline use the same saved sections");
+  assert.deepEqual(structure.outlineTitles, structure.cardTitles, "top outline maps one-to-one to lower story cards");
+  assert.deepEqual(structure.outlineTimes, structure.timelineTimes, "saved timecodes remain consistent");
+  assert.equal(structure.outlineListStyle, "decimal", "progression uses native numbered points");
+  assert.equal(structure.title, "全文完整解析");
+  assert.ok(structure.fullCore, "original core text is retained in full analysis");
+  assert.equal(structure.topCore, false);
+
   const originalCards = await page.$$eval(".breakdown-segment-card", cards => cards.map(card => card.textContent));
   assert.equal(originalCards.length, 21, "all archived story sections remain present");
   assert.ok(originalCards.every(text => text.includes("画面 / 口播摘要") && text.includes("讲解目的")));
   const longPurpose = "这一段必须结合原片全部证据解释，不能靠省略号代替完整分析。".repeat(140) + "完整长文末尾验收标记";
   await page.evaluate(longText => {
     const cards = [...document.querySelectorAll(".breakdown-segment-card")];
-    cards[0].querySelector(".breakdown-segment-main > header > h3").textContent = "需要自然换行而不能挤出卡片的很长剧情板块标题".repeat(5);
+    const longTitle = "需要自然换行而不能挤出卡片的很长剧情板块标题".repeat(5);
+    cards[0].querySelector(".breakdown-segment-main > header > h3").textContent = longTitle;
+    document.querySelector(".breakdown-narrative-outline li span").textContent = longTitle;
+    document.querySelector(".breakdown-timeline-track > button > span").textContent = longTitle;
     cards[0].querySelector(".breakdown-segment-purpose > p").textContent = longText;
     cards[1].querySelector(".breakdown-segment-copy > p").textContent = "短摘要。";
     cards[1].querySelector(".breakdown-segment-purpose > p").textContent = "短目的。";
@@ -59,6 +91,8 @@ test("saved report keeps one-row independent strength cards and equal-height, fu
         strengths: strengths.map(node => ({ ...bounds(node), title: node.querySelector("h3")?.textContent, borders: borders(node) })),
         strengthContainerBorders: borders(document.querySelector(".breakdown-strength-grid")),
         cards: cards.map(bounds),
+        outlineOverflow: [...document.querySelectorAll(".breakdown-narrative-outline li")].some(node => node.scrollWidth > node.clientWidth + 1),
+        fullAnalysisClamped: [...document.querySelectorAll(".breakdown-mechanism-card p, .breakdown-mechanism-card li")].some(node => { const css = getComputedStyle(node); return css.webkitLineClamp !== "none" || css.textOverflow === "ellipsis" || /hidden|clip/.test(css.overflowY); }),
         overflow: document.documentElement.scrollWidth - innerWidth,
         purpose: cards[0].querySelector(".breakdown-segment-purpose > p").textContent,
         clamped: cards.some(card => [...card.querySelectorAll("p, h3")].some(node => { const css = getComputedStyle(node); return css.webkitLineClamp !== "none" || css.textOverflow === "ellipsis"; })),
@@ -72,6 +106,8 @@ test("saved report keeps one-row independent strength cards and equal-height, fu
     const heights = layout.cards.map(item => item.height);
     assert.ok(Math.max(...heights) - Math.min(...heights) < 1, `all story cards remain equal height at ${width}px: ${heights.join(", ")}`);
     assert.ok(layout.overflow <= 1, `no document horizontal overflow at ${width}px`);
+    assert.equal(layout.outlineOverflow, false, `top numbered titles and timecodes fit at ${width}px`);
+    assert.equal(layout.fullAnalysisClamped, false, `moved full analysis is not clamped at ${width}px`);
     assert.equal(layout.purpose, longPurpose, "long analysis remains fully present");
     assert.equal(layout.clamped, false, "titles and analysis are not replaced by clamped excerpts");
 

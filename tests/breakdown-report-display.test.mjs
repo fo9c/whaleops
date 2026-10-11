@@ -79,7 +79,8 @@ test("canonical v2 report displays complete stages, advice and 21 uncompressed t
   assert.match(html, /新版目的 part-21/);
   assert.doesNotMatch(html, /旧分段摘要不能覆盖|旧分段目的不能覆盖|连续镜头|关键帧已捕获|置信度/);
   for (const section of saved.segments) assert.ok(html.includes(section.title));
-  const order = ["最小内核", "完整脚本与文案", "强成立爆款要点总览", "内核成立方式", "剧情结构解析"].map((label) => html.indexOf(`aria-label="${label}"`));
+  const order = ["最小内核", "完整脚本与文案", "强成立爆款要点总览", "全文完整解析", "剧情结构解析"].map((label) => html.indexOf(`aria-label="${label}"`));
+  assert.ok(order.every(index => index >= 0), "every requested report section is present");
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   assert.match(html, /aria-label="横向浏览剧情时间轴"/);
   assert.match(css, /min-width: 160px/);
@@ -88,13 +89,90 @@ test("canonical v2 report displays complete stages, advice and 21 uncompressed t
   assert.doesNotMatch(css, /text-overflow:\s*ellipsis|-webkit-line-clamp|translateY/);
 });
 
+test("the numbered top outline, single top timeline and bottom detail cards use the same saved segments in order", () => {
+  const saved = record();
+  const before = JSON.stringify(saved);
+  const clock = value => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
+  for (const segments of [saved.segments, saved.segments.slice(3, 7)]) {
+    const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved, segments }));
+    const core = html.slice(html.indexOf('aria-label="最小内核"'), html.indexOf('aria-label="完整脚本与文案"'));
+    const story = html.slice(html.indexOf('aria-label="剧情结构解析"'));
+    const outline = core.match(/<section class="breakdown-narrative-outline" aria-label="剧情推进阶段">([\s\S]*?)<\/section>/u)?.[1];
+    assert.ok(outline, "the numbered outline belongs to the top core card");
+    assert.match(outline, /<ol>/u, "native ordered-list semantics provide the numbering");
+    const rows = [...outline.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gu)].map(match => match[1]);
+    const timeline = core.slice(core.indexOf('class="breakdown-narrative-timeline"'));
+    const timelineEntries = [...timeline.matchAll(/<span>([^<]+)<\/span><time>([^<]+)<\/time>/gu)];
+    const cards = [...story.matchAll(/<article class="breakdown-segment-card[^"]*"[^>]*>([\s\S]*?)<\/article>/gu)].map(match => match[1]);
+    assert.equal(rows.length, segments.length);
+    assert.equal(timelineEntries.length, segments.length);
+    assert.equal(cards.length, segments.length);
+    for (const [index, segment] of segments.entries()) {
+      const range = `${clock(segment.start)} - ${clock(segment.end)}`;
+      assert.ok(rows[index].includes(`<span>${segment.title}</span>`));
+      assert.ok(rows[index].includes(`<time>${range}</time>`));
+      assert.equal(timelineEntries[index][1], segment.title);
+      assert.equal(timelineEntries[index][2], range);
+      assert.ok(cards[index].includes(`<h3>${segment.title}</h3>`));
+      assert.ok(cards[index].includes(`<small>${range}</small>`));
+    }
+    assert.equal((html.match(/class="breakdown-narrative-timeline"/gu) || []).length, 1);
+    assert.equal((html.match(/aria-label="可横向浏览的剧情时间轴"/gu) || []).length, 1);
+    assert.ok(core.indexOf('class="breakdown-narrative-outline"') < core.indexOf('class="breakdown-narrative-timeline"'));
+    assert.doesNotMatch(core, /breakdown-stage-chain|提出问题|回答问题|建立全片待回答的疑问/u);
+    assert.doesNotMatch(story, /breakdown-narrative-timeline|breakdown-narrative-outline/u);
+  }
+  assert.equal(JSON.stringify(saved), before, "display must not regroup or alter the saved report data");
+});
+
+test("full core prose, detailed narrative stages and content mechanisms move intact into full analysis while emotion and conversion chains remain", () => {
+  const saved = record();
+  const insights = saved.facts.breakdownInsights;
+  insights.overview.coreKernel = "完整内核解释必须保留原片的具体条件与论点。".repeat(180);
+  insights.narrativeStages[0].description = "这一阶段的完整解释说明原片提出的问题与可核对证据。".repeat(130);
+  insights.narrativeStages[1].description = "结尾阶段完整解释如何回答前文而不作无依据的承诺。".repeat(140);
+  insights.overview.contentMechanism = ["第一条成立逻辑围绕真实对比证据。".repeat(100), "第二条成立逻辑围绕前后问题的对应关系。".repeat(110)];
+  insights.overview.conversionStages = [{ label: "核对条件", description: "先解释可比较的适用范围。", sectionIds: ["part-1"] }, { label: "给出下一步", description: "结尾提供原片保存的行动方向。", sectionIds: ["part-21"] }];
+  const before = JSON.stringify(saved);
+  const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
+  const core = html.slice(html.indexOf('aria-label="最小内核"'), html.indexOf('aria-label="完整脚本与文案"'));
+  const full = html.slice(html.indexOf('aria-label="全文完整解析"'), html.indexOf('aria-label="剧情结构解析"'));
+  assert.match(full, /<h2>全文完整解析<\/h2>/u);
+  assert.match(full, /class="breakdown-full-analysis-core"/u);
+  assert.match(full, /class="breakdown-narrative-analysis" aria-label="剧情推进完整解析"/u);
+  assert.match(full, /class="breakdown-content-mechanism" aria-label="内核成立逻辑"/u);
+  for (const content of [insights.overview.coreKernel, ...insights.narrativeStages.flatMap(stage => [stage.label, stage.description]), ...insights.overview.contentMechanism]) {
+    assert.ok(full.includes(content), "saved full-analysis prose is not shortened or replaced");
+    assert.ok(!core.includes(content), "full-analysis prose is no longer in the compact top outline");
+    assert.equal(html.split(content).length - 1, 1, "full prose is not duplicated elsewhere");
+  }
+  assert.doesNotMatch(full, /breakdown-stage-chain|breakdown-stage-arrow/u);
+  assert.doesNotMatch(html, /class="breakdown-stage-chain" aria-label="剧情推进阶段"|aria-label="内核成立方式"/u);
+  assert.match(html, /class="breakdown-stage-chain" aria-label="情绪驱动阶段"/u);
+  assert.match(html, /class="breakdown-stage-chain" aria-label="转化机制阶段"/u);
+  assert.equal((html.match(/class="breakdown-stage-chain"/gu) || []).length, 2);
+  assert.equal(JSON.stringify(saved), before, "moving display sections cannot change the archived data");
+});
+
 test("legacy report retains only archived content and leaves new fields absent", () => {
   const saved = { transcript: "旧版真实文案", segments: [{ id: "old", title: "旧版板块", start: 0, end: 5, summary: "旧版摘要", purpose: "旧版讲解目的" }], facts: { breakdownInsights: { schemaVersion: 1, overview: { coreKernel: "旧内核", hook: "旧钩子", emotionalDriver: "旧情绪原文", conversionMechanism: "旧转化原文" }, replication: { mustKeep: ["旧保留建议"] } } } };
+  const before = JSON.stringify(saved);
   const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
   for (const item of ["旧内核", "旧钩子", "旧情绪原文", "旧转化原文", "旧版摘要", "旧版讲解目的", "旧保留建议"]) assert.ok(html.includes(item));
   assert.doesNotMatch(html, /等待 AI|未提取到|未识别到|连续镜头|置信度|提出问题|回答问题/);
+  assert.match(html, /class="breakdown-narrative-outline" aria-label="剧情推进阶段"/u);
+  assert.equal((html.match(/class="breakdown-narrative-timeline"/gu) || []).length, 1);
+  const core = html.slice(html.indexOf('aria-label="最小内核"'), html.indexOf('aria-label="完整脚本与文案"'));
+  const full = html.slice(html.indexOf('aria-label="全文完整解析"'), html.indexOf('aria-label="剧情结构解析"'));
+  assert.ok(core.includes("旧版板块"));
+  assert.ok(!core.includes("旧内核"));
+  assert.ok(full.includes("旧内核"));
+  assert.doesNotMatch(full, /breakdown-narrative-analysis/u, "missing legacy stage descriptions are not invented");
+  assert.equal(JSON.stringify(saved), before);
   const empty = renderToStaticMarkup(createElement(BreakdownReport, { record: { segments: [], facts: {} } }));
   assert.doesNotMatch(empty, /等待 AI|未提取到|未识别到|阶段一|转化引导/);
+  assert.match(empty, /此记录未保存剧情分段/u);
+  assert.doesNotMatch(empty, /breakdown-narrative-outline|breakdown-narrative-timeline|breakdown-narrative-analysis/u);
   assert.equal(renderToStaticMarkup(createElement(BreakdownReport, { record: null })), "");
 });
 
@@ -191,6 +269,7 @@ test("unavailable semantic planning still displays saved speech and lawful raw v
   const saved = record();
   saved.segments = [{ id: "source-evidence", title: "原片证据", start: 0, end: 12, shotIds: ["shot-1"] }];
   saved.facts.breakdownInsights = { schemaVersion: 2, reportStatus: "partial", completeness: { status: "partial", issues: [{ path: "planning", code: "planning_unavailable", message: "剧情结构未获得可核对的时间划分" }] }, sectionAnalyses: [], visualEvidence: [{ id: "shot-1", scene: "真实关键帧中的室内场景", subjects: ["桌面物品"], visibleText: ["原片可见文字"], actions: [], visualPurpose: "展示物品外观" }] };
+  const before = JSON.stringify(saved);
   const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
   assert.match(html, /剧情分段尚未解析/);
   assert.match(html, /这是原视频中的真实转写文案/);
@@ -198,6 +277,10 @@ test("unavailable semantic planning still displays saved speech and lawful raw v
   assert.match(html, /桌面物品/);
   assert.match(html, /原片可见文字/);
   assert.doesNotMatch(html, /先制造痛点|推动下单|旧分段摘要|新版摘要/);
+  assert.match(html, /暂不展示推进阶段与时间轴/u);
+  assert.doesNotMatch(html, /breakdown-narrative-outline|breakdown-narrative-timeline/u, "raw evidence is not promoted to a semantic outline");
+  assert.equal((html.match(/class="breakdown-segment-card/gu) || []).length, 1, "the raw source-evidence card stays available below");
+  assert.equal(JSON.stringify(saved), before);
 });
 
 test("timeline range scrolls only the timeline, synchronizes native scroll and cleans up", () => {

@@ -22,13 +22,20 @@
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-saved-visual h4 { margin: 0; color: #536278; font-size: 12px; font-weight: 600; line-height: 22px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-saved-visual > div { margin-top: 6px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-saved-visual p { margin: 3px 0 0; color: #536278; font-size: 13px; line-height: 22px; }
-.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-card > p { margin-top: 9px; font-size: 14px; line-height: 24px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-outline { margin-top: 11px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-outline > h3 { margin: 0; color: #385687; font-size: 12px; font-weight: 600; line-height: 20px; text-wrap: balance; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-outline > ol { margin: 6px 0 0; padding-left: 23px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-outline li { padding: 3px 0 3px 2px; color: #385687; font-size: 13px; line-height: 22px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-outline li::marker { color: #385687; font-weight: 600; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-outline li > div { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-outline li span { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-outline time { flex-shrink: 0; color: #52647e; font-size: 11px; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-card > .breakdown-narrative-timeline { padding-top: 11px; border-top: 1px solid #b9cae6; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-chain { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; color: #52647e; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-chain > li { min-width: 0; max-width: 100%; padding: 0; border: 0; display: inline-flex; align-items: baseline; gap: 8px; color: inherit; font-size: 13px; line-height: 22px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-copy { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-copy > b { color: #385687; font-weight: 600; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-arrow { width: 15px; height: 15px; flex: 0 0 15px; align-self: center; color: #7385a2; }
-.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-card > .breakdown-stage-chain { margin-top: 13px; padding-top: 11px; border-top: 1px solid #b9cae6; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0; background: transparent; border: 0; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid > article { min-width: 0; padding: 11px 12px; background: #f8f9fb; border: 1px solid #e8ebef; border-radius: 8px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid h3, .breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list > h3 { margin: 0; color: #536278; font-size: 12px; font-weight: 600; line-height: 20px; }
@@ -39,9 +46,15 @@
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid article > p.breakdown-evidence-absence { color: #66768d; font-size: 12px; line-height: 20px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-keep-lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 10px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list { min-width: 0; padding: 11px 12px; background: #fbfcfd; border: 1px solid #e8ebef; border-radius: 8px; }
-.breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list > ol, .breakdown-report-v2-display.breakdown-insight-report .breakdown-mechanism-card > ol { margin: 7px 0 0; padding-left: 23px; }
-.breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list li, .breakdown-report-v2-display.breakdown-insight-report .breakdown-mechanism-card > ol > li { min-width: 0; max-width: none; padding: 3px 0 3px 2px; border: 0; color: #536278; font-size: 13px; line-height: 22px; overflow: visible; overflow-wrap: anywhere; white-space: pre-wrap; text-overflow: clip; }
-.breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list li::marker, .breakdown-report-v2-display.breakdown-insight-report .breakdown-mechanism-card > ol > li::marker { color: #5875a6; font-weight: 600; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list > ol, .breakdown-report-v2-display.breakdown-insight-report .breakdown-mechanism-card ol { margin: 7px 0 0; padding-left: 23px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list li, .breakdown-report-v2-display.breakdown-insight-report .breakdown-mechanism-card li { min-width: 0; max-width: none; padding: 3px 0 3px 2px; border: 0; color: #536278; font-size: 13px; line-height: 22px; overflow: visible; overflow-wrap: anywhere; white-space: pre-wrap; text-overflow: clip; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list li::marker, .breakdown-report-v2-display.breakdown-insight-report .breakdown-mechanism-card li::marker { color: #5875a6; font-weight: 600; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-full-analysis-core { margin: 10px 0 0; color: #536278; font-size: 13px; font-weight: 400; line-height: 22px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-analysis, .breakdown-report-v2-display.breakdown-insight-report .breakdown-content-mechanism { margin-top: 14px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-analysis > h3, .breakdown-report-v2-display.breakdown-insight-report .breakdown-content-mechanism > h3 { margin: 0; color: #536278; font-size: 12px; font-weight: 600; line-height: 20px; text-wrap: balance; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-analysis li + li { margin-top: 6px; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-analysis strong { font-weight: 600; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-narrative-analysis li > p { margin: 3px 0 0; color: inherit; font-size: inherit; line-height: inherit; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-advice-empty { margin: 7px 0 0; color: #627087; font-size: 12px; line-height: 22px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-script-result > p { font-size: 13px; line-height: 22px; scrollbar-width: none; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-transcript-timeline { scrollbar-width: none; }
