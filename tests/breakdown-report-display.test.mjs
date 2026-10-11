@@ -130,12 +130,14 @@ test("core lower outline exactly shares timeline titles and order without mutati
   const titles = [...core.matchAll(/<span class="breakdown-core-title">([^<]*)<\/span>/gu)].map(match => match[1]);
   assert.deepEqual(titles, saved.segments.map(section => section.title));
   assert.equal((core.match(/breakdown-stage-arrow/gu) || []).length, saved.segments.length - 1, "arrows only separate adjacent titles");
-  assert.match(core, /class="breakdown-core-timeline-outline" tabindex="0" role="region" aria-label="剧情推进标题链"/u);
+  assert.match(core, /class="breakdown-core-timeline-outline" role="region" aria-label="剧情推进标题链"/u);
   assert.doesNotMatch(core, /<br|breakdown-stage-copy|提出问题|回答问题|建立全片待回答的疑问|结尾回扣并给出解释/u);
-  assert.match(css, /\.breakdown-core-title-chain \{[^}]*flex-wrap: nowrap;[^}]*width: max-content;/u);
-  assert.match(css, /\.breakdown-core-title \{[^}]*white-space: nowrap;/u);
-  assert.match(css, /\.breakdown-core-timeline-outline \{[^}]*overflow-x: auto;/u);
-  assert.match(css, /\.breakdown-core-timeline-outline:focus-visible \{[^}]*outline: 2px solid/u);
+  assert.match(css, /\.breakdown-core-title-chain \{[^}]*display: block;[^}]*overflow-wrap: anywhere;[^}]*white-space: normal;/u);
+  assert.match(css, /\.breakdown-core-title-chain > li \{[^}]*display: inline;/u);
+  assert.match(css, /\.breakdown-core-title \{[^}]*overflow-wrap: anywhere;[^}]*white-space: normal;/u);
+  const outlineCss = css.match(/\.breakdown-core-timeline-outline \{([^}]*)\}/u)?.[1];
+  assert.doesNotMatch(outlineCss, /overflow|max-height|height:/u, "the core outline grows naturally instead of scrolling or clipping");
+  assert.doesNotMatch(core, /tabindex=|onkeydown=/u, "static wrapped titles do not add a redundant keyboard stop");
   assert.equal(JSON.stringify(saved), before);
 });
 

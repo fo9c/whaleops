@@ -39,18 +39,7 @@ function StageChain({ stages, label }) {
 
 function CoreTimelineOutline({ segments, unavailable }) {
   if (unavailable || !segments.length) return null;
-  const scrollWithKeyboard = (event) => {
-    if (event.target !== event.currentTarget || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
-    const region = event.currentTarget;
-    const maximum = Math.max(0, region.scrollWidth - region.clientWidth);
-    if (!maximum) return;
-    const page = Math.max(80, region.clientWidth * 0.75);
-    const positions = { ArrowLeft: region.scrollLeft - 80, ArrowRight: region.scrollLeft + 80, PageUp: region.scrollLeft - page, PageDown: region.scrollLeft + page, Home: 0, End: maximum };
-    if (!(event.key in positions)) return;
-    event.preventDefault();
-    region.scrollTo({ left: Math.max(0, Math.min(maximum, positions[event.key])), behavior: "auto" });
-  };
-  return <div className="breakdown-core-timeline-outline" tabIndex={0} role="region" aria-label="剧情推进标题链" onKeyDown={scrollWithKeyboard}>
+  return <div className="breakdown-core-timeline-outline" role="region" aria-label="剧情推进标题链">
     <ol className="breakdown-core-title-chain" aria-label="剧情推进阶段">
       {segments.map((segment, index) => <li key={segment.id || index}>
         <span className="breakdown-core-title">{text(segment.title) || `内容板块 ${index + 1}`}</span>

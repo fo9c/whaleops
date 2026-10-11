@@ -28,11 +28,11 @@
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-copy { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-copy > b { color: #385687; font-weight: 600; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-stage-arrow { width: 15px; height: 15px; flex: 0 0 15px; align-self: center; color: #7385a2; }
-.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-timeline-outline { min-width: 0; max-width: 100%; margin-top: 13px; padding: 11px 0 7px; border-top: 1px solid #b9cae6; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: #b9cae6 transparent; }
-.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-timeline-outline:focus-visible { outline: 2px solid #3153a3; outline-offset: 3px; border-radius: 3px; }
-.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-title-chain { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; width: max-content; min-width: 100%; margin: 0; padding: 0; list-style: none; }
-.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-title-chain > li { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; margin: 0; padding: 0; border: 0; font-size: 13px; line-height: 22px; white-space: nowrap; }
-.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-title { color: #385687; font-weight: 600; white-space: nowrap; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-timeline-outline { min-width: 0; max-width: 100%; margin-top: 13px; padding-top: 11px; border-top: 1px solid #b9cae6; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-title-chain { display: block; margin: 0; padding: 0; list-style: none; font-size: 13px; line-height: 22px; overflow-wrap: anywhere; white-space: normal; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-title-chain > li { display: inline; margin: 0; padding: 0; border: 0; font-size: inherit; line-height: inherit; white-space: normal; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-title { color: #385687; font-weight: 600; overflow-wrap: anywhere; white-space: normal; }
+.breakdown-report-v2-display.breakdown-insight-report .breakdown-core-title-chain .breakdown-stage-arrow { display: inline-block; margin: 0 8px; vertical-align: middle; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0; background: transparent; border: 0; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid > article { min-width: 0; padding: 11px 12px; background: #f8f9fb; border: 1px solid #e8ebef; border-radius: 8px; }
 .breakdown-report-v2-display.breakdown-insight-report .breakdown-strength-grid h3, .breakdown-report-v2-display.breakdown-insight-report .breakdown-replication-list > h3 { margin: 0; color: #536278; font-size: 12px; font-weight: 600; line-height: 20px; }
