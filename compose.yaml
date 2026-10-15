@@ -11,19 +11,18 @@ services:
       YINGYAN_DATA_DIR: /data
       YINGYAN_TRUST_PROXY: "1"
       YINGYAN_TRUST_PRIVATE_PROXY: "1"
-      YINGYAN_ALLOWED_ORIGINS: "${YINGYAN_ALLOWED_ORIGINS:-}"
+      YINGYAN_ALLOWED_ORIGINS: "${YINGYAN_ALLOWED_ORIGINS:-http://localhost:${YINGYAN_PORT:-8234},http://127.0.0.1:${YINGYAN_PORT:-8234},http://[::1]:${YINGYAN_PORT:-8234}}"
       YINGYAN_BROWSER_EXECUTABLE: /usr/bin/chromium
       YINGYAN_BROWSER_NO_SANDBOX: "1"
     volumes:
       - type: bind
-        source: ${YINGYAN_DATA_PATH:-./.data}
+        source: ${YINGYAN_DATA_PATH:?Set YINGYAN_DATA_PATH to the absolute persistent whaleops directory}
         target: /data
     ports:
       - "${YINGYAN_PORT:-8234}:8234"
     healthcheck:
-      # The single container serves both the UI and API through Nginx on 8234.
-      # Keep the Compose override aligned with Dockerfile's API health probe.
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8234/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      # Probe the actual API listener rather than the public proxy authority.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8235/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       start_period: 20s

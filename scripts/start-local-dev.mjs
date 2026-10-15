@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { localPreviewApiPort } from "./local-preview-api.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const nodeExecutable = process.execPath;
@@ -16,7 +17,11 @@ const apiArgs = process.env.YINGYAN_API_WATCH === "1"
   ? ["--watch", path.join(root, "server", "index.mjs")]
   : [path.join(root, "server", "index.mjs")];
 
-const api = spawn(nodeExecutable, apiArgs, {
+const apiPort = localPreviewApiPort();
+const reuseApi = await fetch(`http://127.0.0.1:${apiPort}/api/health`, { signal: AbortSignal.timeout(2000) })
+  .then(response => response.ok).catch(() => false);
+if (reuseApi) console.log(`复用本机 ${apiPort} 后端；仅启动前端预览，不另开数据库服务。`);
+const api = reuseApi ? null : spawn(nodeExecutable, apiArgs, {
   cwd: root,
   env: {
     ...process.env,
@@ -31,11 +36,11 @@ const vite = spawn(nodeExecutable, [viteExecutable, "--host", uiHost, "--port", 
 });
 
 function stop(code = 0) {
-  api.kill();
+  api?.kill();
   vite.kill();
   process.exit(code);
 }
 
-api.on("exit", (code) => code && stop(code));
+api?.on("exit", (code) => code && stop(code));
 vite.on("exit", (code) => stop(code ?? 0));
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => stop(0));

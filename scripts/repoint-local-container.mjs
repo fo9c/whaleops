@@ -1,0 +1,10 @@
+import {execFileSync} from 'node:child_process';
+const name='whaleops-latest-preview';
+const config=JSON.parse(execFileSync('docker',['inspect',name],{encoding:'utf8'}))[0];
+if(config.State.Running)throw new Error('Stop the old service before switching');
+if(config.Mounts.length!==1||config.Mounts[0].Source!=='/private/tmp/whaleops-latest-preview-data')throw new Error('Unexpected old mounts');
+execFileSync('docker',['rm',name]);
+const args=['run','-d','--name',name,'--init','--restart','unless-stopped','-p','127.0.0.1:8234:8234','--mount','type=bind,source=/Users/fo9c/Library/Application Support/whaleops,target=/data'];
+for(const env of config.Config.Env||[])args.push('-e',env);
+args.push('whaleops:latest',...config.Config.Cmd);
+console.log(execFileSync('docker',args,{encoding:'utf8'}).trim());

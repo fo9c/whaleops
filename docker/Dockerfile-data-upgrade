@@ -1,0 +1,5 @@
+# Reuse the already-installed runtime; update only the local API sources.
+# No user data is in the Docker build context for this layer.
+FROM whaleops:latest
+COPY server /app/server
+COPY shared /app/shared
