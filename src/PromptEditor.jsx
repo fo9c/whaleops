@@ -4,7 +4,7 @@ import { Maximize2, X } from 'lucide-react';
 
 // One controlled value backs both views. Opening or closing the large editor
 // never saves a record or dispatches a model request.
-export function PromptEditor({ label, value, onChange, placeholder, onPaste, onKeyDown, maxLength, countLimit, minHeight = 150, disabled = false, readOnly = false }) {
+export function PromptEditor({ label, value, onChange, placeholder, onPaste, maxLength, countLimit, minHeight = 150, disabled = false, readOnly = false }) {
   const inline = useRef(null);
   const dialog = useRef(null);
   const expandedInput = useRef(null);
@@ -64,7 +64,7 @@ export function PromptEditor({ label, value, onChange, placeholder, onPaste, onK
 
   return <div className="prompt-editor">
     <textarea ref={inline} className="prompt-editor-inline" aria-label={label} value={value} onChange={onChange}
-      onPaste={onPaste} onKeyDown={onKeyDown} maxLength={maxLength} placeholder={placeholder}
+      onPaste={onPaste} maxLength={maxLength} placeholder={placeholder}
       style={{ minHeight }} disabled={disabled} readOnly={readOnly}/>
     <div className="prompt-editor-footer">
       <b className="prompt-editor-count">{count}</b>
@@ -74,8 +74,7 @@ export function PromptEditor({ label, value, onChange, placeholder, onPaste, onK
       onClose={finishClosing} onClick={event => { if (event.target === event.currentTarget) closeEditor(); }}>
       <header><div><h2 id={titleId}>{label}展开编辑</h2><p>修改实时同步到原输入框</p></div><button type="button" className="prompt-editor-close" aria-label="关闭提示词编辑" onClick={closeEditor}><X/></button></header>
       <div className="prompt-editor-dialog-body"><textarea ref={expandedInput} className="prompt-editor-expanded-input" aria-label={`${label}大窗口编辑`}
-        value={value} onChange={onChange} onPaste={onPaste} maxLength={maxLength} placeholder={placeholder} disabled={disabled} readOnly={readOnly}
-        onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); } }}/></div>
+        value={value} onChange={onChange} onPaste={onPaste} maxLength={maxLength} placeholder={placeholder} disabled={disabled} readOnly={readOnly}/></div>
       <footer><b>{count}</b><button type="button" className="prompt-editor-done" onClick={closeEditor}>完成编辑</button></footer>
     </dialog>, document.body)}
   </div>;

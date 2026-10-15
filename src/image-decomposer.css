@@ -27,6 +27,7 @@
 @keyframes decompose-spin { to { transform:rotate(360deg); } }
 .decompose-submit .shot-recognize { width:100%; }
 .decompose-submit .shot-generation-caption .submit-credit-cost { display:inline; margin:0; color:inherit; font:inherit; }
+.decompose-pending-note { margin:6px 0 0; color:var(--muted); font-size:11px; line-height:1.6; overflow-wrap:anywhere; }
 .decompose-result-panel { display:flex; flex-direction:column; }
 .decompose-result-panel > .video-workspace-result-header { min-height:var(--video-heading-height); padding:13px var(--video-panel-padding); gap:10px 12px; }
 .decompose-result-title { min-width:190px; flex:1 1 260px; }

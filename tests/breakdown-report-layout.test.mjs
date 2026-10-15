@@ -244,26 +244,30 @@ test("saved report naturally wraps the timeline-title core, full narrative prose
       const rect = details.getBoundingClientRect(), parent = region.getBoundingClientRect();
       return {
         height: details.closest(".breakdown-segment-card").getBoundingClientRect().height,
-        labels: [...details.querySelectorAll("dt")].map(node => node.textContent),
+        title: details.querySelector("span").textContent,
+        paragraphCount: details.querySelectorAll("p").length,
+        nestedSections: details.querySelectorAll("summary, dl, dt, dd").length,
+        labelStyle: [details, region.querySelector(".breakdown-segment-purpose")].map(node => {
+          const css = getComputedStyle(node.querySelector("span"));
+          return [css.fontSize, css.lineHeight, css.fontWeight, css.color];
+        }),
         advice: [...document.querySelectorAll(".breakdown-replication-list")].map(node => ({ title: node.querySelector("h3").textContent, text: node.textContent })),
         endVisible: rect.bottom <= parent.bottom + 1,
         overflow: document.documentElement.scrollWidth - innerWidth,
       };
     });
     assert.equal(restored.height, width <= 560 ? 260 : 236, "context does not stretch fixed-height story cards");
-    assert.deepEqual(restored.labels, ["承接前文", "此处作用", "节奏变化", "引出后文"]);
+    assert.equal(restored.title, "前后承接与节奏");
+    assert.equal(restored.paragraphCount, 1);
+    assert.equal(restored.nestedSections, 0);
+    assert.deepEqual(restored.labelStyle[0], restored.labelStyle[1], "context uses the same heading style as purpose");
     assert.deepEqual(restored.advice.map(item => item.title), ["必须保留", "可替换", "加分建议", "不适合项"]);
     assert.ok(restored.advice[3].text.includes("面向所有场景的保证"));
     assert.ok(restored.endVisible, "last contextual statement is reachable inside the card");
     assert.ok(restored.overflow <= 1, "restored context has no document overflow");
   }
-  const summary = await page.$(".breakdown-section-context > summary");
-  await summary.focus();
-  await page.keyboard.press("Enter");
-  assert.equal(await page.$eval(".breakdown-section-context", node => node.open), false, "native disclosure closes from the keyboard");
-  await page.keyboard.press("Enter");
-  assert.equal(await page.$eval(".breakdown-section-context", node => node.open), true, "native disclosure reopens from the keyboard");
-  assert.equal(await page.$eval("[data-qa='focus-count']", node => node.textContent), "0", "context disclosure does not select or play the video");
+  assert.equal(await page.$eval(".breakdown-section-context", node => node.tagName), "DIV", "context is ordinary report text, not a disclosure");
+  assert.equal(await page.$eval("[data-qa='focus-count']", node => node.textContent), "0", "context display does not select or play the video");
   assert.equal(await page.$eval("[data-qa='seek-count']", node => node.textContent), "0");
   assert.deepEqual(apiCalls, [], "layout and history display never invoke business or model APIs");
   assert.deepEqual(errors, [], "report renders without client runtime errors");

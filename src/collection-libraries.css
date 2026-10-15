@@ -13,7 +13,7 @@
   box-shadow: var(--shadow);
 }
 @media (min-width: 901px) {
-  .main-shell:has(.collection-library-shell) { overflow-y: hidden; }
+  .main-shell:has(> .workspace-route[aria-hidden="false"] .collection-library-shell) { overflow-y: hidden; }
 }
 
 .collection-library-toolbar {

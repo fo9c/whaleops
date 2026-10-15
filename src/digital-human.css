@@ -139,7 +139,7 @@
 @keyframes dh-stage-enter { from { opacity: .65; } to { opacity: 1; } }
 
 @media (min-width: 981px) {
-  .main-shell:has(.dh-workspace) { overflow-y: hidden; }
+  .main-shell:has(> .workspace-route[aria-hidden="false"] .dh-workspace) { overflow-y: hidden; }
 }
 @media (min-width: 981px) and (max-width: 1220px) {
   .dh-storyboard-layout { grid-template-columns: 1fr; }

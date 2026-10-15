@@ -46,6 +46,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
   overflow: hidden;
   background: radial-gradient(circle at 75% -10%, rgba(79,117,244,.045), transparent 34%), var(--bg);
 }
+.workspace-skip { position: fixed; left: 8px; top: 8px; z-index: 93; transform: translateY(-200%); padding: 10px 14px; color: var(--brand-700); background: var(--surface); border: 1px solid var(--brand-200); border-radius: 8px; box-shadow: var(--shadow); font-size: 14px; }
+.workspace-skip:focus { transform: none; outline: 2px solid var(--brand-600); outline-offset: 2px; }
 
 /* Stable global shell */
 .sidebar {
@@ -144,6 +146,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 }
 
 .main-shell { height: 100%; flex: 1; min-width: 0; padding: 20px 26px 28px; overflow-y: auto; overflow-x: hidden; }
+.main-shell:focus-visible { outline: 2px solid #416fe3; outline-offset: -3px; }
 .page-header { max-width: 1480px; margin: 0 auto 16px; display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
 .page-header h1 { margin: 4px 0 5px; font-size: 25px; line-height: 1.2; font-weight: 760; letter-spacing: -.035em; }
 .page-header p { margin: 0; color: var(--text-2); font-size: 13px; }
