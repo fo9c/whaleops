@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -18,7 +19,7 @@ function close(server) {
 
 async function createIdentity(baseUrl, name, deviceId) {
   const deviceHeaders = {
-    origin: "null",
+    ...DESKTOP_ORIGIN_HEADERS,
     "user-agent": "Mozilla/5.0 Electron/44.0.0",
     "x-auth-transport": "header",
     "x-device-id": deviceId,
@@ -53,6 +54,7 @@ test("digital-human production records and avatar survive backend reload queries
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-digital-human-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  enableDesktopOriginFixture(context);
   const { handleApi } = await import(`../server/app.mjs?digital-human-test=${Date.now()}`);
   const api = http.createServer(handleApi);
   const baseUrl = `http://127.0.0.1:${await listen(api)}`;

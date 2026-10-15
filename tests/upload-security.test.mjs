@@ -37,7 +37,7 @@ test("upload and archived-media trust boundaries preserve ordinary project edits
   const upload = (id, role, bytes, type = "application/octet-stream", mediaId = role === "source" ? "source" : "target-product") => request(`/api/long-video/projects/${encodeURIComponent(id)}/upload`, {
     method: "POST", headers: { "content-type": type, "x-long-video-role": role, "x-long-video-media-id": encodeURIComponent(mediaId), "x-upload-name": "client-label.bin" }, body: bytes,
   });
-  const db = new DatabaseSync(store.storageInfo.databasePath || path.join(directory, "yingyan.db"));
+  const db = new DatabaseSync(store.storageInfo.databasePath || path.join(directory, "whaleops.db"));
   t.after(async () => {
     globalThis.fetch = fetchOriginal;
     server.closeAllConnections();

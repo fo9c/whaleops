@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -27,6 +28,7 @@ test("shot history shares workflow operations, survives restart, and reads archi
   const previousDirectory = process.env.YINGYAN_DATA_DIR;
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-shot-history-api-"));
   process.env.YINGYAN_DATA_DIR = directory;
+  enableDesktopOriginFixture(context);
   const originalFetch = globalThis.fetch;
   const calls = [];
   let failNext = false;
@@ -62,7 +64,7 @@ test("shot history shares workflow operations, survives restart, and reads archi
     fs.rmSync(directory, { recursive: true, force: true });
   });
   const login = async admin => {
-    const device = { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": `shot-history-${admin ? "admin" : "user"}` };
+    const device = { ...DESKTOP_ORIGIN_HEADERS, "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": `shot-history-${admin ? "admin" : "user"}` };
     const response = await originalFetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { ...device, "content-type": "application/json" }, body: JSON.stringify({ admin, password: "jingyu123" }) });
     assert.equal(response.status, 200);
     return { ...device, "x-session-token": (await response.json()).sessionToken };
@@ -205,7 +207,7 @@ test("shot history shares workflow operations, survives restart, and reads archi
   await context.test("completed paid analysis survives a real SQLite save failure and retries saving for free", async () => {
     const archiveId = crypto.randomUUID();
     await upload(archiveId);
-    const database = new DatabaseSync(path.join(directory, "yingyan.db"));
+    const database = new DatabaseSync(path.join(directory, "whaleops.db"));
     database.exec("CREATE TRIGGER fail_shot_completion BEFORE UPDATE OF status ON shot_timeline_records WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'isolated full-disk simulation'); END");
     const before = calls.length;
     try {

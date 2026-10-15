@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -16,7 +17,7 @@ function close(server) { return new Promise((resolve) => server.close(resolve));
 
 function authHeaders(identity) {
   return {
-    origin: "null",
+    ...DESKTOP_ORIGIN_HEADERS,
     "user-agent": "Mozilla/5.0 Electron/44.0.0",
     "x-auth-transport": "header",
     "x-device-id": identity.deviceId,
@@ -40,7 +41,7 @@ async function login(baseUrl, { admin = false, deviceId }) {
   const response = await fetch(`${baseUrl}/api/auth/login`, {
     method: "POST",
     headers: {
-      origin: "null",
+      ...DESKTOP_ORIGIN_HEADERS,
       "user-agent": "Mozilla/5.0 Electron/44.0.0",
       "x-auth-transport": "header",
       "x-device-id": deviceId,
@@ -57,6 +58,7 @@ test("text conversations allow both fixed accounts to continue or delete while r
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-text-delete-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  enableDesktopOriginFixture(context);
 
   const { handleApi, closeApiResources } = await import(`../server/app.mjs?text-delete=${Date.now()}`);
   const store = await import("../server/store.mjs");

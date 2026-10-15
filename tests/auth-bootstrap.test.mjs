@@ -21,9 +21,13 @@ test("fixed accounts reject local and remote registration while password login w
   const previousTrustProxy = process.env.YINGYAN_TRUST_PROXY;
   const previousAuthPassword = process.env.YINGYAN_AUTH_PASSWORD;
   const previousAdminPassword = process.env.YINGYAN_ADMIN_PASSWORD;
+  const previousFileOrigin = process.env.YINGYAN_ALLOW_FILE_ORIGIN;
+  const previousFileToken = process.env.YINGYAN_FILE_ORIGIN_TOKEN;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-auth-bootstrap-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
   process.env.YINGYAN_TRUST_PROXY = "1";
+  process.env.YINGYAN_ALLOW_FILE_ORIGIN = "1";
+  process.env.YINGYAN_FILE_ORIGIN_TOKEN = "a".repeat(64);
   delete process.env.YINGYAN_AUTH_PASSWORD;
   delete process.env.YINGYAN_ADMIN_PASSWORD;
   const { handleApi, closeApiResources } = await import("../server/app.mjs?auth-bootstrap=" + Date.now());
@@ -41,11 +45,16 @@ test("fixed accounts reject local and remote registration while password login w
     else process.env.YINGYAN_AUTH_PASSWORD = previousAuthPassword;
     if (previousAdminPassword === undefined) delete process.env.YINGYAN_ADMIN_PASSWORD;
     else process.env.YINGYAN_ADMIN_PASSWORD = previousAdminPassword;
+    if (previousFileOrigin === undefined) delete process.env.YINGYAN_ALLOW_FILE_ORIGIN;
+    else process.env.YINGYAN_ALLOW_FILE_ORIGIN = previousFileOrigin;
+    if (previousFileToken === undefined) delete process.env.YINGYAN_FILE_ORIGIN_TOKEN;
+    else process.env.YINGYAN_FILE_ORIGIN_TOKEN = previousFileToken;
     fs.rmSync(dataDirectory, { recursive: true, force: true });
   });
   const deviceHeaders = (id, ip) => ({
     "content-type": "application/json", "x-device-id": id, "x-forwarded-for": ip,
     origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header",
+    "x-desktop-origin-token": process.env.YINGYAN_FILE_ORIGIN_TOKEN,
   });
   const bootstrapPreflight = await fetch(baseUrl + "/api/bootstrap/provider", {
     method: "OPTIONS",
@@ -53,17 +62,17 @@ test("fixed accounts reject local and remote registration while password login w
       origin: "null",
       "user-agent": "Mozilla/5.0 Electron/44.0.0",
       "access-control-request-method": "GET",
-      "access-control-request-headers": "x-desktop-bootstrap,x-device-id,x-auth-transport",
+      "access-control-request-headers": "x-device-id,x-auth-transport",
     },
   });
   assert.equal(bootstrapPreflight.status, 204);
   assert.equal(bootstrapPreflight.headers.get("access-control-allow-origin"), "null");
-  assert.match(bootstrapPreflight.headers.get("access-control-allow-headers") || "", /x-desktop-bootstrap/i);
+  assert.doesNotMatch(bootstrapPreflight.headers.get("access-control-allow-headers") || "", /x-desktop-bootstrap/i);
   const bootstrap = await fetch(baseUrl + "/api/bootstrap/provider", {
     headers: { ...deviceHeaders("bootstrap", "127.0.0.1"), "x-desktop-bootstrap": "1" },
   });
-  assert.equal(bootstrap.status, 200);
-  assert.equal((await bootstrap.json()).hasApiKey, false);
+  assert.equal(bootstrap.status, 401);
+  assert.equal((await bootstrap.json()).code, "AUTH_REQUIRED");
 
   for (const [id, ip] of [["remote-first", "203.0.113.24"], ["local", "127.0.0.1"], ["remote-later", "198.51.100.42"]]) {
     for (const route of ["/api/auth/users", "/api/auth/register"]) {

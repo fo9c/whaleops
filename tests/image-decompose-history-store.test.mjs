@@ -17,11 +17,12 @@ test("image decomposition history supports shared listing while retaining creato
       ownerUserId: "owner-a",
       source: { name: "detail.png", type: "image/png", size: 8, width: 900, height: 3200 },
       previewDataUrl: `data:image/png;base64,${PNG_HEADER}`,
-      input: { analysisType: "ecommerce-long", depth: "precise", sliceCount: 4 },
+      input: { clientTaskId: "image-decompose-fixture-A", analysisType: "ecommerce-long", depth: "precise", sliceCount: 4 },
       result: { summary: "详情长图", prompt: "商品长图提示词", meta: { isLong: true } },
     });
 
     assert.equal(saved.status, "completed");
+    assert.equal(saved.input.clientTaskId, "image-decompose-fixture-A");
     assert.equal(store.list("owner-a").length, 1);
     assert.equal(store.list("owner-b").length, 0);
     assert.equal(store.list(null).length, 1);

@@ -74,6 +74,28 @@ test('breakdown HTTP lifecycle reconciles abandoned workers and protects live ex
     transcript: '', transcriptSegments: [], segments: [], analysisStatus: 'draft', analysisStage: stage,
     analysisErrorCode: null, analysisErrorMessage: null, asrRunId: null,
   });
+  const readyPayloadFor = body => {
+    const section = { id: 'section-one', title: '完整说明', start: 0, end: 12, sentenceIds: [], shotIds: [],
+      boundarySource: 'semantic-model', startBoundaryId: 'video:start', endBoundaryId: 'video:end',
+      evidenceUnavailableReason: '当前隔离样本没有口播或可归档画面证据。' };
+    const report = {
+      schemaVersion: 2, reportStatus: 'complete', analysisRunId: body.facts.analysisRunId,
+      overview: {
+        coreKernel: '以完整说明呈现当前样本。', hook: '开场直接说明主题。', hookEvidence: [],
+        hookEvidenceAbsenceReason: '当前隔离样本没有可转写的人声。', emotionStages: [],
+        emotionAbsenceReason: '当前隔离样本没有可核验的情绪递进。', conversionStages: [],
+        conversionAbsenceReason: '当前隔离样本没有可核验的转化引导。',
+      },
+      narrativeStages: [{ label: '完整说明', description: '从开头到结尾完成同一主题说明。', sectionIds: [section.id] }],
+      replication: { mustKeep: ['保留完整主题说明。'], replaceable: [], bonus: [], avoid: [] },
+      sectionAnalyses: [{ sectionId: section.id, summary: '当前样本完成主题说明。', purpose: '覆盖完整视频并明确其结构作用。',
+        evidence: { sentenceIds: [], shotIds: [] }, transition: { fromPrevious: '视频开场。', whyNow: '直接进入主题。', pacing: '保持连续说明。', toNext: '视频结束。' } }],
+      coverage: { duration: 12, sectionIds: [section.id], sentenceIds: [], shotIds: [] },
+    };
+    assert.equal(Object.hasOwn(report.overview, 'contentMechanism'), false);
+    return { ...body, facts: { ...body.facts, breakdownInsights: report }, segments: [section], transcript: '', transcriptSegments: [],
+      analysisStatus: 'ready', analysisStage: 'ready', analysisErrorCode: null, analysisErrorMessage: null };
+  };
   const expired = id => database.prepare('UPDATE video_breakdown_records SET updated_at=? WHERE id=?').run(oldTime, id);
   // A persisted accounting fixture is not a provider call. Verify neither
   // reconciliation nor deletion changes even a pre-existing charge.
@@ -177,6 +199,9 @@ test('breakdown HTTP lifecycle reconciles abandoned workers and protects live ex
     });
     assert.equal(released.status, 200);
     assert.equal(released.payload.state, 'interrupted');
+    const releasedFinal = await request('/api/video-breakdown/records', { method: 'POST', body: readyPayloadFor(body), token: TOKEN });
+    assert.equal(releasedFinal.status, 409);
+    assert.ok(['BREAKDOWN_EXECUTION_REQUIRED', 'BREAKDOWN_EXECUTION_RELEASED'].includes(releasedFinal.payload.code));
     const late = await request('/api/video-breakdown/records', { method: 'POST', body, token: TOKEN });
     assert.equal(late.status, 409);
     assert.equal(late.payload.code, INTERRUPTED);
@@ -259,6 +284,35 @@ test('breakdown HTTP lifecycle reconciles abandoned workers and protects live ex
     assert.equal(heartbeat.payload.code, INTERRUPTED);
     assert.equal((await preview(body.id)).status, 200);
     assert.equal((await request(`/api/video-breakdown/records/${body.id}`, { method: 'DELETE' })).status, 200);
+  });
+
+  await context.test('an expired same-run capability archives only a validated ready report and is then consumed', async () => {
+    const body = payloadFor('expired-final-archive', { stage: 'analyzing' });
+    assert.equal((await request('/api/video-breakdown/records', { method: 'POST', body, token: TOKEN })).status, 201);
+    database.prepare('UPDATE video_breakdown_execution_leases SET expires_at=1 WHERE record_id=?').run(body.id);
+    const reconciled = await details(body.id);
+    assert.equal(reconciled.status, 200);
+    assert.equal(reconciled.payload.record.analysisErrorCode, INTERRUPTED);
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM video_breakdown_execution_leases WHERE record_id=? AND expires_at>0').get(body.id).count, 1,
+      'history reconciliation preserves the expired hashed finalization proof');
+
+    const ready = readyPayloadFor(body);
+    const wrongToken = await request('/api/video-breakdown/records', { method: 'POST', body: ready, token: OTHER_TOKEN });
+    assert.equal(wrongToken.status, 409);
+    assert.equal(wrongToken.payload.code, 'BREAKDOWN_EXECUTION_REQUIRED');
+    const stale = readyPayloadFor({ ...body, facts: { ...body.facts, analysisRunId: 'expired-final-archive-new-run' } });
+    const staleRun = await request('/api/video-breakdown/records', { method: 'POST', body: stale, token: TOKEN });
+    assert.equal(staleRun.status, 409);
+    assert.equal(staleRun.payload.code, 'BREAKDOWN_ANALYSIS_STALE');
+
+    const archived = await request('/api/video-breakdown/records', { method: 'POST', body: ready, token: TOKEN });
+    assert.equal(archived.status, 201, JSON.stringify(archived.payload));
+    assert.equal(archived.payload.record.analysisStatus, 'ready');
+    assert.equal(archived.payload.record.analysisStage, 'ready');
+    assert.equal(archived.payload.record.analysisErrorCode, null);
+    assert.equal(archived.payload.record.analysisErrorMessage, null);
+    assert.equal(Object.hasOwn(archived.payload.record.facts.breakdownInsights.overview, 'contentMechanism'), false);
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM video_breakdown_execution_leases WHERE record_id=?').get(body.id).count, 0);
   });
 
   assert.deepEqual(upstreamAttempts, [], 'no external provider or platform was contacted');

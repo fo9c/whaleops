@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -18,7 +19,7 @@ function close(server) {
 
 async function loginIdentity(baseUrl, admin, deviceId) {
   const deviceHeaders = {
-    origin: "null",
+    ...DESKTOP_ORIGIN_HEADERS,
     "user-agent": "Mozilla/5.0 Electron/44.0.0",
     "x-auth-transport": "header",
     "x-device-id": deviceId,
@@ -51,6 +52,7 @@ test("asset filters and shared material and character libraries preserve indepen
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-library-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  enableDesktopOriginFixture(context);
   const originalConsoleError = console.error;
   const errorLogs = [];
   console.error = (...parts) => errorLogs.push(parts.map(String).join(" "));

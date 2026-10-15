@@ -48,7 +48,7 @@ function decodeFrame(value) {
   return { bytes, extension: format === "jpeg" ? "jpg" : format, mimeType: `image/${format}` };
 }
 
-export function createShotHistoryStore({ dataDirectory, databasePath = path.join(dataDirectory, "yingyan.db") }) {
+export function createShotHistoryStore({ dataDirectory, databasePath = path.join(dataDirectory, "whaleops.db") }) {
   // Reserve bounded slots before paid work so a failed final database write
   // never forces eviction of an already-paid result to admit another request.
   const activeAnalyses = new Map();

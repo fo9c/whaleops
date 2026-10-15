@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -6,16 +7,17 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 
-test('member deletes visible foreign video records but cannot edit them', async () => {
+test('member deletes visible foreign video records but cannot edit them', async context => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'shared-video-delete-'));
   process.env.YINGYAN_DATA_DIR = directory;
+  enableDesktopOriginFixture(context);
   const app = await import('../server/app.mjs');
   const store = await import('../server/store.mjs');
   const server = http.createServer(app.handleApi);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
   try {
-    const device = { origin: 'null', 'user-agent': 'Mozilla/5.0 Electron/44.0.0', 'x-auth-transport': 'header', 'x-device-id': 'shared-delete-test' };
+    const device = { ...DESKTOP_ORIGIN_HEADERS, 'user-agent': 'Mozilla/5.0 Electron/44.0.0', 'x-auth-transport': 'header', 'x-device-id': 'shared-delete-test' };
     const login = await fetch(base + '/api/auth/login', { method: 'POST', headers: { ...device, 'content-type': 'application/json' }, body: JSON.stringify({ password: 'jingyu123' }) });
     assert.equal(login.status, 200);
     const headers = { ...device, 'x-session-token': (await login.json()).sessionToken, 'content-type': 'application/json' };

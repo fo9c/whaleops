@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { saveCanonicalBreakdownReport } from "../src/video-breakdown-publication.js";
+import { restoreCanonicalBreakdownArchive, saveCanonicalBreakdownReport } from "../src/video-breakdown-publication.js";
 import { normalizePartialBreakdownReport } from "../shared/video-breakdown-report.mjs";
 
 function fixture() {
@@ -125,4 +125,72 @@ test("an already stale or deleted task performs no writes and no reads", async (
   let touched = false;
   await assert.rejects(saveCanonicalBreakdownReport({ record: fixture(), isCurrent: () => false, saveRecord: async () => { touched = true; }, readRecord: async () => { touched = true; } }), error => error.code === "STALE_ANALYSIS");
   assert.equal(touched, false);
+});
+
+test("interrupted archive restoration sends identities only and publishes the verified same-run read-back", async () => {
+  const archive = fixture();
+  const calls = [];
+  const restored = await restoreCanonicalBreakdownArchive({ recordId: archive.id, analysisRunId: "run-1",
+    restoreArchive: async value => { calls.push(["restore", value]); return { record: archive }; },
+    readRecord: async id => { calls.push(["read", id]); return { record: archive }; },
+  });
+  assert.equal(restored, archive);
+  assert.deepEqual(calls, [["restore", { recordId: archive.id, analysisRunId: "run-1" }], ["read", archive.id]]);
+});
+
+test("an unsuccessful restore preserves the real API error and never publishes or reads a proposal", async () => {
+  let read = false;
+  const cause = Object.assign(new Error("原始画面证据不完整，不能恢复归档"), { code: "BREAKDOWN_ARCHIVE_RESTORE_EVIDENCE_UNAVAILABLE" });
+  await assert.rejects(restoreCanonicalBreakdownArchive({ recordId: "archive-1", analysisRunId: "run-1",
+    restoreArchive: async () => { throw cause; }, readRecord: async () => { read = true; },
+  }), error => error === cause && error.publicationStage === "restore");
+  assert.equal(read, false);
+});
+
+test("wrong, incomplete and partial restored reports cannot be published", async () => {
+  for (const mutate of [
+    record => { record.id = "other-record"; },
+    record => { record.facts.analysisRunId = "other-run"; },
+    record => { record.analysisStatus = "failed"; },
+    record => { record.facts.duration = 6; },
+    record => { record.facts.breakdownInsights.overview.hook = ""; },
+    record => {
+      delete record.facts.breakdownInsights.sectionAnalyses[0].purpose;
+      record.facts.breakdownInsights = normalizePartialBreakdownReport(record.facts.breakdownInsights, record);
+    },
+  ]) {
+    const archive = fixture();
+    mutate(archive);
+    let read = false;
+    await assert.rejects(restoreCanonicalBreakdownArchive({ recordId: "archive-1", analysisRunId: "run-1",
+      restoreArchive: async () => ({ record: archive }), readRecord: async () => { read = true; },
+    }), error => ["BREAKDOWN_ARCHIVE_INCOMPLETE", "BREAKDOWN_ANALYSIS_STALE", "BREAKDOWN_REPORT_INVALID"].includes(error.code));
+    assert.equal(read, false);
+  }
+});
+
+test("failed restore read-back can be retried without restarting analysis", async () => {
+  const archive = fixture();
+  let writes = 0, reads = 0;
+  const options = { recordId: archive.id, analysisRunId: "run-1",
+    restoreArchive: async () => { writes += 1; return { record: archive }; },
+    readRecord: async () => { reads += 1; if (reads === 1) throw new Error("读取暂时失败"); return { record: archive }; },
+  };
+  await assert.rejects(restoreCanonicalBreakdownArchive(options), error => error.publicationStage === "read" && error.savedRecordId === archive.id);
+  assert.equal(await restoreCanonicalBreakdownArchive(options), archive);
+  assert.equal(writes, 2);
+  assert.equal(reads, 2);
+});
+
+test("source switches before, during restore or during read-back never publish a stale restored report", async () => {
+  for (const staleAt of ["before", "restore", "read"]) {
+    const archive = fixture();
+    let active = staleAt !== "before", writes = 0, reads = 0;
+    await assert.rejects(restoreCanonicalBreakdownArchive({ recordId: archive.id, analysisRunId: "run-1", isCurrent: () => active,
+      restoreArchive: async () => { writes += 1; if (staleAt === "restore") active = false; return { record: archive }; },
+      readRecord: async () => { reads += 1; if (staleAt === "read") active = false; return { record: archive }; },
+    }), error => error.code === "STALE_ANALYSIS");
+    assert.equal(writes, staleAt === "before" ? 0 : 1);
+    assert.equal(reads, staleAt === "read" ? 1 : 0);
+  }
 });

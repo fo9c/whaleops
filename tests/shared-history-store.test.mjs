@@ -15,7 +15,7 @@ test('history excludes internal records before pagination and global tombstones 
     const store = await import('./server/store.mjs');
     const {createRecordVisibilityStore} = await import('./server/record-visibility-store.mjs');
     const visibility = createRecordVisibilityStore({dataDirectory:process.env.YINGYAN_DATA_DIR});
-    const db = new DatabaseSync(path.join(process.env.YINGYAN_DATA_DIR,'yingyan.db'));
+    const db = new DatabaseSync(path.join(process.env.YINGYAN_DATA_DIR,'whaleops.db'));
     for (let i = 0; i < 53; i++) {
       const suffix = i === 0 ? 'shared' : 'internal-'+i;
       const ownerUserId = i % 2 ? 'workspace-user' : 'admin';

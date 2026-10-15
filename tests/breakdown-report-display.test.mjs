@@ -212,12 +212,12 @@ test("story analysis shows saved contextual reasoning, and does not invent absen
   saved.facts.breakdownInsights.sectionAnalyses[1].transition = { whyNow: "这一段仅保存了此处作用。" };
   const before = JSON.stringify(saved);
   const html = renderToStaticMarkup(createElement(BreakdownReport, { record: saved }));
-  assert.equal((html.match(/class="breakdown-section-context"/gu) || []).length, 2);
-  for (const label of ["承接前文", "此处作用", "节奏变化", "引出后文"]) assert.ok(html.includes(`<dt>${label}</dt>`));
+  assert.equal((html.match(/class="breakdown-segment-purpose breakdown-section-context"/gu) || []).length, 2);
+  for (const label of ["承接前文", "此处作用", "节奏变化", "引出后文"]) assert.ok(!html.includes(`<dt>${label}</dt>`));
   for (const text of Object.values(saved.facts.breakdownInsights.sectionAnalyses[0].transition)) assert.ok(html.includes(text));
-  assert.equal((html.match(/<dt>承接前文<\/dt>/gu) || []).length, 1);
-  assert.equal((html.match(/<dt>此处作用<\/dt>/gu) || []).length, 2);
-  assert.match(html, /<summary>前后承接与节奏<\/summary>/u);
+  assert.ok(html.includes(`<span>前后承接与节奏</span><p>${Object.values(saved.facts.breakdownInsights.sectionAnalyses[0].transition).join(" ")}</p>`));
+  assert.ok(html.includes("<span>前后承接与节奏</span><p>这一段仅保存了此处作用。</p>"));
+  assert.doesNotMatch(html, /<summary>前后承接与节奏<\/summary>/u);
   assert.doesNotMatch(html, /旧分段摘要不能覆盖|旧分段目的不能覆盖/u);
   assert.equal(JSON.stringify(saved), before);
 });

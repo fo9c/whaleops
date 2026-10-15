@@ -170,6 +170,7 @@ test('deleted records are never reconciled or revived, and missing storage fails
     assert.equal(f.execution.reconcile(record.id).analysisStage, 'analyzing');
     assert.throws(() => f.execution.register(record, TOKEN), { code: 'BREAKDOWN_RECORD_DELETED' });
     assert.throws(() => f.execution.heartbeat(record.id, record.facts.analysisRunId, TOKEN), { code: 'BREAKDOWN_RECORD_DELETED' });
+    assert.throws(() => f.execution.assertWritable(record.id, record.facts.analysisRunId, TOKEN, { finalizing: true }), { code: 'BREAKDOWN_RECORD_DELETED' });
   }
   assert.throws(() => f.execution.reconcile('missing'), { code: 'NOT_FOUND' });
   f.database.exec('DROP TABLE video_breakdown_records');
@@ -199,6 +200,8 @@ test('release revokes a recent pending capability without falling back to the le
   assert.throws(() => f.execution.heartbeat(record.id, record.facts.analysisRunId, TOKEN), { code: 'BREAKDOWN_EXECUTION_RELEASED' });
   assert.throws(() => f.execution.register(record, TOKEN), { code: 'BREAKDOWN_EXECUTION_RELEASED' });
   assert.equal(f.execution.reconcile(record.id).analysisErrorCode, BREAKDOWN_INTERRUPTED_CODE);
+  assert.throws(() => f.execution.assertWritable(record.id, record.facts.analysisRunId, TOKEN, { finalizing: true }),
+    cause => ['BREAKDOWN_EXECUTION_REQUIRED', 'BREAKDOWN_EXECUTION_RELEASED'].includes(cause.code));
 });
 
 test('register fails closed if the caller bypasses pre-save checks and replaces a live generation in the database', t => {
@@ -225,8 +228,44 @@ test('late heartbeat and registration cannot revive an expired generation before
     assert.equal(row.analysis_status, 'failed');
     assert.equal(row.analysis_error_code, BREAKDOWN_INTERRUPTED_CODE);
     assert.equal(row.transcript_text, '已有口播文案');
-    assert.equal(f.database.prepare('SELECT COUNT(*) AS count FROM video_breakdown_execution_leases WHERE record_id=?').get(record.id).count, 0);
+    const tombstone = f.database.prepare('SELECT * FROM video_breakdown_execution_leases WHERE record_id=?').get(record.id);
+    assert.ok(tombstone.expires_at > 0, 'automatic expiry keeps only the hashed finalization proof');
+    assert.equal(tombstone.token_hash, createHash('sha256').update(TOKEN).digest('hex'));
   }
+});
+
+test('an expired matching capability can archive one validated terminal result without reviving execution', t => {
+  const f = fixture(t);
+  const record = f.insert({ id: 'finalize-expired' });
+  f.execution.register(record, TOKEN);
+  f.advance(f.leaseMs + 1);
+  const interrupted = f.execution.reconcile(record.id);
+  assert.equal(interrupted.analysisErrorCode, BREAKDOWN_INTERRUPTED_CODE);
+  const before = f.database.prepare('SELECT * FROM video_breakdown_execution_leases WHERE record_id=?').get(record.id);
+  assert.ok(before.expires_at > 0 && before.expires_at <= f.now());
+  assert.throws(() => f.execution.assertWritable(record.id, record.facts.analysisRunId, TOKEN), { code: BREAKDOWN_INTERRUPTED_CODE });
+  assert.throws(() => f.execution.assertWritable(record.id, record.facts.analysisRunId, OTHER_TOKEN, { finalizing: true }), { code: 'BREAKDOWN_EXECUTION_REQUIRED' });
+  assert.throws(() => f.execution.assertWritable(record.id, 'analysis-two', TOKEN, { finalizing: true }), { code: 'BREAKDOWN_ANALYSIS_STALE' });
+  assert.equal(f.execution.assertWritable(record.id, record.facts.analysisRunId, TOKEN, { finalizing: true }).id, record.id);
+  assert.deepEqual(f.database.prepare('SELECT * FROM video_breakdown_execution_leases WHERE record_id=?').get(record.id), before,
+    'finalization authorization neither renews nor replaces the expired capability');
+  assert.throws(() => f.execution.heartbeat(record.id, record.facts.analysisRunId, TOKEN), { code: BREAKDOWN_INTERRUPTED_CODE });
+
+  f.database.prepare("UPDATE video_breakdown_records SET analysis_status='ready',analysis_stage='ready',analysis_error_code=NULL,analysis_error_message=NULL WHERE id=?").run(record.id);
+  assert.equal(f.execution.register({ ...record, analysisStatus: 'ready', analysisStage: 'ready' }, TOKEN).state, 'inactive');
+  assert.equal(f.database.prepare('SELECT COUNT(*) AS count FROM video_breakdown_execution_leases WHERE record_id=?').get(record.id).count, 0,
+    'successful terminal registration consumes the finalization proof');
+
+  const released = f.insert({ id: 'finalize-released' });
+  f.execution.register(released, TOKEN);
+  f.execution.release(released.id, released.facts.analysisRunId, TOKEN);
+  f.execution.reconcile(released.id);
+  f.restart();
+  f.execution.reconcile(released.id);
+  const revokedLease = f.database.prepare('SELECT * FROM video_breakdown_execution_leases WHERE record_id=?').get(released.id);
+  assert.equal(revokedLease.expires_at, 0, 'explicit revocation must survive reconciliation and restart');
+  assert.throws(() => f.execution.assertWritable(released.id, released.facts.analysisRunId, TOKEN, { finalizing: true }),
+    { code: 'BREAKDOWN_EXECUTION_RELEASED' });
 });
 
 test('a late tracked call is rejected before invocation, and an expired writer must choose a new generation', async t => {

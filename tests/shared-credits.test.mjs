@@ -87,7 +87,7 @@ test('legacy balances consolidate once across restart while original ledgers and
     import path from 'node:path';
     const store = await import('./server/store.mjs');
     store.consumeCredits('admin',30,{referenceId:'legacy-use'});
-    const db = new DatabaseSync(path.join(process.env.YINGYAN_DATA_DIR,'yingyan.db'));
+    const db = new DatabaseSync(path.join(process.env.YINGYAN_DATA_DIR,'whaleops.db'));
     db.exec('DROP TABLE workspace_credit_account');
     const now = new Date().toISOString();
     db.prepare("INSERT INTO app_users(id,display_name,role,avatar_color,is_active,created_at) VALUES('archived-user','Archived','member','#4D6BFE',0,?)").run(now);
@@ -117,7 +117,7 @@ test('legacy balances consolidate once across restart while original ledgers and
     assert.equal(store.getCreditAccount('workspace-user').balance,100);
     assert.equal(store.getCreditAdminSummary().balance,100);
     assert.equal(store.listCreditLedger('admin').length,5);
-    const db = new DatabaseSync(path.join(process.env.YINGYAN_DATA_DIR,'yingyan.db'));
+    const db = new DatabaseSync(path.join(process.env.YINGYAN_DATA_DIR,'whaleops.db'));
     const wallet = db.prepare('SELECT * FROM workspace_credit_account').get();
     assert.equal(wallet.migration_version,'shared-workspace-credits-v1');
     assert.equal(JSON.parse(wallet.legacy_accounts_json).reduce((sum,row) => sum + row.balanceMicros,0),97000000);
@@ -134,7 +134,7 @@ test('a zero legacy balance stays zero rather than receiving a new welcome grant
     import {DatabaseSync} from 'node:sqlite';
     import path from 'node:path';
     await import('./server/store.mjs');
-    const db = new DatabaseSync(path.join(process.env.YINGYAN_DATA_DIR,'yingyan.db'));
+    const db = new DatabaseSync(path.join(process.env.YINGYAN_DATA_DIR,'whaleops.db'));
     db.exec('DROP TABLE workspace_credit_account');
     db.prepare("INSERT INTO credit_accounts(user_id,balance_micros,updated_at) VALUES('admin',0,?)").run(new Date().toISOString());
     db.close();

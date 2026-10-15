@@ -1,5 +1,12 @@
 import http from "node:http";
 import { closeApiResources, handleApi } from "./app.mjs";
+import { registerLocalUiOrigin } from "./request-security.mjs";
+
+if (process.send) process.on("message", message => {
+  if (message?.type !== "whaleops:register-ui-origin") return;
+  const ok = registerLocalUiOrigin(message.origin);
+  if (process.connected) process.send({ type: "whaleops:ui-origin-ready", origin: message.origin, ok });
+});
 
 const configuredPort = Number(process.env.YINGYAN_API_PORT);
 const port = Number.isFinite(configuredPort) && configuredPort >= 0 ? configuredPort : 8234;

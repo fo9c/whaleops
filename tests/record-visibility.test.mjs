@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -15,7 +16,7 @@ function temporaryDirectory(context) {
 
 test("explicit workflow links backfill internal history without guessing from other records", context => {
   const dataDirectory = temporaryDirectory(context);
-  const db = new DatabaseSync(path.join(dataDirectory, "yingyan.db"));
+  const db = new DatabaseSync(path.join(dataDirectory, "whaleops.db"));
   db.exec(`
     CREATE TABLE digital_human_records (id TEXT PRIMARY KEY, record_json TEXT);
     CREATE TABLE long_video_projects (id TEXT PRIMARY KEY, record_json TEXT);
@@ -115,6 +116,7 @@ test("failed internal chat archiving keeps successful answers, never leaks parti
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-visibility-api-"));
   const previous = Object.fromEntries(["YINGYAN_DATA_DIR", "YINGYAN_USER_PASSWORD", "YINGYAN_INITIAL_CREDITS"].map(key => [key, process.env[key]]));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  enableDesktopOriginFixture(context);
   process.env.YINGYAN_USER_PASSWORD = "visibility-test-password";
   process.env.YINGYAN_INITIAL_CREDITS = "100";
   let upstreamCalls = 0;
@@ -153,13 +155,13 @@ test("failed internal chat archiving keeps successful answers, never leaks parti
   const port = await listen(api);
   const baseUrl = `http://127.0.0.1:${port}`;
   const headers = {
-    origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0",
+    ...DESKTOP_ORIGIN_HEADERS, "user-agent": "Mozilla/5.0 Electron/44.0.0",
     "x-auth-transport": "header", "x-device-id": "visibility-test-device", "content-type": "application/json",
   };
   const login = await fetch(baseUrl + "/api/auth/login", { method: "POST", headers, body: JSON.stringify({ password: "visibility-test-password" }) });
   assert.equal(login.status, 200);
   headers["x-session-token"] = (await login.json()).sessionToken;
-  db = new DatabaseSync(path.join(dataDirectory, "yingyan.db"));
+  db = new DatabaseSync(path.join(dataDirectory, "whaleops.db"));
   const body = JSON.stringify({ prompt: "internal task", model: "test-model", recordVisibility: "internal", workflowType: "test", parentRecordId: "test-parent" });
   const consumedCount = () => store.listCreditLedger("admin").filter(row => row.entryType === "consume").length;
   const initialChargeCount = consumedCount();

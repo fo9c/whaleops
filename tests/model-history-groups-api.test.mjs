@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -11,10 +12,11 @@ test("shared model histories use two groups before pagination while asset librar
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-model-history-groups-"));
   const previous = process.env.YINGYAN_DATA_DIR;
   process.env.YINGYAN_DATA_DIR = directory;
+  enableDesktopOriginFixture(context);
   const app = await import("../server/app.mjs");
   const store = await import("../server/store.mjs");
   const visibility = createRecordVisibilityStore({ dataDirectory: directory });
-  const database = new DatabaseSync(path.join(directory, "yingyan.db"));
+  const database = new DatabaseSync(path.join(directory, "whaleops.db"));
   const api = http.createServer(app.handleApi);
   context.after(async () => {
     if (api.listening) await new Promise(resolve => api.close(resolve));
@@ -51,7 +53,7 @@ test("shared model histories use two groups before pagination while asset librar
     api.listen(0, "127.0.0.1", resolve);
   });
   const baseUrl = `http://127.0.0.1:${api.address().port}`;
-  const headers = { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "model-history-test", "content-type": "application/json" };
+  const headers = { ...DESKTOP_ORIGIN_HEADERS, "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "model-history-test", "content-type": "application/json" };
   const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers, body: JSON.stringify({ password: "jingyu123" }) });
   assert.equal(login.status, 200);
   headers["x-session-token"] = (await login.json()).sessionToken;

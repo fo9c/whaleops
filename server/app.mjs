@@ -11,6 +11,8 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { WebSocket } from "ws";
+import { requestOriginPolicy } from "./request-security.mjs";
+import { DESKTOP_MAINTENANCE_PATH, createDesktopMaintenanceGuard, runtimeMaintenanceCounts, trackCollectorMaintenance } from './desktop-maintenance.mjs';
 import { assertProjectIdentifier, mediaDirectory, managedMediaPath, openManagedMedia, detectMedia, detectUploadedMedia, MEDIA_SECURITY_HEADERS } from "./media-security.mjs";
 import { publicRemakeInspiration, readRemakeInspiration, remakeInspirationDirectory } from './remake-inspiration.mjs';
 import {
@@ -79,6 +81,7 @@ import {
   getVideoBreakdownRecord,
   getVideoBreakdownRecovery,
   getVideoBreakdownRecordByAsrRunId,
+  restoreVideoBreakdownArchive,
   saveVideoBreakdownRecord,
   breakdownExecution,
   listKnowledgeEntries,
@@ -124,7 +127,7 @@ import {
 } from "./store.mjs";
 import { assetDownloadName, attachmentDisposition } from "./download-name.mjs";
 import { calculateCreditCost, publicCreditPricing, CREDIT_POINTS_PER_YUAN, CREDIT_PRICING_VERSION, CREDIT_PRICING_SOURCE } from "./credit-pricing.mjs";
-import { hasCreditCharge } from "./store.mjs";
+import { getCreditCharge, getRemakeVideoSubmission } from "./store.mjs";
 import { remakePrice, REMAKE_PRICING_VERSION } from "./remake-pricing.mjs";
 import { buildTimedReplicaPrompt, enforceNoVisibleTextNegative, normalizeChineseVisualPrompt } from "./shot-timeline-prompt.mjs";
 import { normalizeRemakeRevision, REMAKE_REVISION_SYSTEM, remakeRevisionModelPrompt, finalizeRemakeRevision } from "./one-click-remake-revision.mjs";
@@ -135,6 +138,7 @@ import { createImageDecomposeHistoryStore, imageDecomposeHistoryId } from "./ima
 
 const webDataCollector = createWebDataCollector({ dataDirectory: storageInfo.dataDirectory });
 const xiaohongshuWebCollector = createXiaohongshuWebCollector({ dataDirectory: storageInfo.dataDirectory });
+const collectorMaintenanceTracking = [webDataCollector, xiaohongshuWebCollector].map(collector => ({ collector, tracking: trackCollectorMaintenance(collector) }));
 const shotHistory = createShotHistoryStore(storageInfo);
 const imageDecomposeHistory = createImageDecomposeHistoryStore(storageInfo);
 const recordVisibility = createRecordVisibilityStore(storageInfo);
@@ -199,40 +203,9 @@ function lastForwardedValue(value) {
   return String(value || "").split(",").at(-1)?.trim() || "";
 }
 
-function requestPublicOrigin(request) {
-  const trustedProxy = trustedProxyRequest(request);
-  const forwardedProtocol = trustedProxy ? lastForwardedValue(request.headers["x-forwarded-proto"]).toLowerCase() : "";
-  const protocol = forwardedProtocol === "https" || forwardedProtocol === "http"
-    ? `${forwardedProtocol}:`
-    : request.socket.encrypted ? "https:" : "http:";
-  const forwardedHost = trustedProxy ? lastForwardedValue(request.headers["x-forwarded-host"]) : "";
-  const authority = forwardedHost || String(request.headers.host || "").trim();
-  if (!authority || authority.length > 512 || /[\s/@?#]/.test(authority)) throw new Error("Invalid request authority");
-  const publicUrl = new URL(`${protocol}//${authority}`);
-  const forwardedPort = trustedProxy ? lastForwardedValue(request.headers["x-forwarded-port"]) : "";
-  if (!publicUrl.port && /^\d{1,5}$/.test(forwardedPort)) {
-    const numericPort = Number(forwardedPort);
-    if (numericPort >= 1 && numericPort <= 65535) publicUrl.port = forwardedPort;
-  }
-  return publicUrl.origin;
-}
-
 function originAllowed(request) {
-  const origin = request.headers.origin;
-  if (!origin) return null;
-  if (origin === "null") {
-    const electronRequest = /\bElectron\//i.test(String(request.headers["user-agent"] || ""));
-    return electronRequest || process.env.YINGYAN_ALLOW_FILE_ORIGIN === "1" ? "null" : false;
-  }
-  const explicit = new Set(String(process.env.YINGYAN_ALLOWED_ORIGINS || "").split(",").map((item) => item.trim()).filter(Boolean));
-  if (explicit.has(origin)) return origin;
-  try {
-    const parsed = new URL(origin);
-    if (!["http:", "https:"].includes(parsed.protocol)) return false;
-    return parsed.origin === requestPublicOrigin(request) ? origin : false;
-  } catch {
-    return false;
-  }
+  const policy = requestOriginPolicy(request);
+  return policy.allowed ? policy.origin : false;
 }
 
 function attachCors(request, response) {
@@ -905,12 +878,21 @@ function publicLongVideoMedia(media) {
 }
 
 function longVideoProjectView(context, record) {
-  return record ? {
+  if (!record) return record;
+  const finalSubmission = ['one-click-remake', 'one-click-remake-turbo'].includes(record.workflowType)
+    ? getRemakeVideoSubmission(record.id) : null;
+  // Old clients persisted "submitting" before a definite upstream rejection.
+  // Recover its presentation from durable ledger/task evidence, without
+  // overwriting the customer's archived inputs or immutable billing records.
+  const retryable = finalSubmission?.retryable && record.status !== 'completed';
+  return {
     ...historyRecordView(context, record),
+    ...(finalSubmission ? { finalSubmission } : {}),
+    ...(retryable ? { status: 'ready', submissionStartedAt: null, videoRunId: null, videoTaskId: null, videoUrl: '', errorMessage: '上次视频生成明确失败，积分已退回，可以重新提交。' } : {}),
     source: publicLongVideoMedia(record.source),
     materials: (record.materials || []).map(publicLongVideoMedia),
     recordDeleted: recordLifecycle.isDeleted("long_video_project", record.id), viewerCanDelete: canDeleteLongVideoProject(context, record),
-  } : record;
+  };
 }
 
 function requireConversationWriteAccess(context, conversationId) {
@@ -1141,6 +1123,10 @@ function sendLibraryMedia(request, response, record, directory, label, attachmen
     headers["content-length"] = range.end - range.start + 1;
   } else headers["content-length"] = totalBytes;
   response.writeHead(range ? 206 : 200, headers);
+  if (request.method === "HEAD") {
+    fs.closeSync(fd);
+    return response.end();
+  }
   // The verified descriptor is reused for streaming, so swapping the path
   // after validation cannot redirect a response to a different file.
   const stream = fs.createReadStream(filePath, { fd, autoClose: true, ...(range || {}) });
@@ -2912,7 +2898,7 @@ async function openCompletion(provider, payload) {
   return response;
 }
 
-function exchangeMeta(input, request, answer, usage, latencyMs, requestId, response, ownerUserId = null) {
+function exchangeMeta(input, request, answer, usage, latencyMs, requestId, response, ownerUserId = null, archiveMetadata = null) {
   if (input.conversationId && getConversation(input.conversationId)) {
     recordVisibility.set("conversation", input.conversationId, { recordVisibility: "workspace" });
   }
@@ -2936,6 +2922,11 @@ function exchangeMeta(input, request, answer, usage, latencyMs, requestId, respo
       }) : message.content,
     })),
   };
+  const workflowAnalysisRunId = input.workflowType === "video-breakdown"
+    && typeof archiveMetadata?.workflowAnalysisRunId === "string"
+    && archiveMetadata.workflowAnalysisRunId.trim().length <= 160
+    ? archiveMetadata.workflowAnalysisRunId.trim()
+    : "";
   const conversation = saveExchange({
     conversationId,
     title: request.prompt.trim().slice(0, 28),
@@ -2951,6 +2942,9 @@ function exchangeMeta(input, request, answer, usage, latencyMs, requestId, respo
     latencyMs,
     requestId,
     ownerUserId,
+    // Server-derived execution identity. This is archive provenance only and
+    // is never sent upstream or accepted from the request body.
+    analysisRunId: workflowAnalysisRunId || null,
   });
   return recordVisibility.annotate("conversation", conversation);
 }
@@ -2977,7 +2971,7 @@ function persistInternalCompletion({ payload, responsePayload, ownerUserId, pare
   }, contentToText(responsePayload.choices?.[0]?.message?.content), responsePayload.usage || null, latencyMs, requestId, responsePayload, ownerUserId);
 }
 
-async function completeChat(input, ownerUserId = null, { onCallStart = null, persistConversation = true } = {}) {
+async function completeChat(input, ownerUserId = null, { onCallStart = null, persistConversation = true, workflowAnalysisRunId = "" } = {}) {
   requireActiveWorkflow(input);
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
@@ -2992,7 +2986,7 @@ async function completeChat(input, ownerUserId = null, { onCallStart = null, per
   const latencyMs = Date.now() - startedAt;
   const requestId = requestIdFrom(upstream);
   const archived = persistConversation
-    ? persistExchangeSafely(input, request, answer, payload.usage || null, latencyMs, requestId, payload, ownerUserId)
+    ? persistExchangeSafely(input, request, answer, payload.usage || null, latencyMs, requestId, payload, ownerUserId, { workflowAnalysisRunId })
     : { conversation: null };
   return { ...archived, answer, usage: payload.usage || null, latencyMs, requestId, request: request.payload, response: payload };
 }
@@ -3822,6 +3816,7 @@ export function recordModelCallStart(context, action, operationId, targetType, d
   let credit = calculateCreditCost(action, pricingInput);
   let billingReference = operationId;
   let duplicatePolicy = null;
+  let remakeVideoProjectId = null;
   let remakeBilling = null;
   let workflowBilling = null;
   if (context.remakeProjectId) {
@@ -3829,14 +3824,17 @@ export function recordModelCallStart(context, action, operationId, targetType, d
     if (!project || !['one-click-remake', 'one-click-remake-turbo'].includes(project.workflowType)) throw apiError('同款制作记录不存在', 404, 'NOT_FOUND');
     const baseReference = `remake-base:${project.id}`;
     const finalReference = `remake-video:${project.id}`;
-    if (hasCreditCharge(context.session.user.id, finalReference)) throw apiError('该同款已扣费提交，请查看已提交任务，勿重复调用', 409, 'REMAKE_ALREADY_CHARGED');
+    const submission = getRemakeVideoSubmission(project.id);
+    if (!['not-submitted', 'failed-refunded'].includes(submission.status)) throw apiError('该同款已扣费提交或结果待确认，请查看原任务，勿重复调用', 409, 'REMAKE_ALREADY_CHARGED');
     const final = action === 'model.video.generate';
     if (final && pricingInput.mode !== 'one-click-remake') throw apiError('同款计费不能用于其他生成模式', 400);
     const price = remakePrice(final ? pricingInput.duration : project.source?.duration);
-    const points = final ? price.points - (hasCreditCharge(context.session.user.id, baseReference) ? 20 : 0) : 20;
-    billingReference = final ? finalReference : baseReference;
+    const baseCharge = getCreditCharge(context.session.user.id, baseReference);
+    const points = final ? price.points - (baseCharge && !baseCharge.refunded ? 20 : 0) : 20;
+    billingReference = final ? `${finalReference}:attempt:${operationId}` : baseReference;
     duplicatePolicy = final ? 'reject' : 'reuse';
-    remakeBilling = { projectId: project.id, pricingVersion: REMAKE_PRICING_VERSION, pointsPerYuan: 10, totalPoints: price.points, billableSeconds: price.seconds, phase: final ? 'video' : 'preparation' };
+    remakeVideoProjectId = final ? project.id : null;
+    remakeBilling = { projectId: project.id, ...(final ? { attemptId: operationId } : {}), pricingVersion: REMAKE_PRICING_VERSION, pointsPerYuan: 10, totalPoints: price.points, billableSeconds: price.seconds, phase: final ? 'video' : 'preparation' };
     credit = { ...credit, points, amountMicros: points * 1000000, ruleKey: 'workflow.one-click-remake', explanation: final ? `一键做同款 · ${price.seconds} 秒 · 整套 ${price.points} 积分，本次尾款 ${points} 积分` : '一键做同款 · 识别、提示词与分镜基础费 20 积分' };
   } else if (action === 'model.video.generate' && pricingInput.mode === 'one-click-remake') {
     const price = remakePrice(pricingInput.duration);
@@ -3853,6 +3851,7 @@ export function recordModelCallStart(context, action, operationId, targetType, d
     ? consumeCredits(context.session.user.id, credit.points, {
         referenceId: billingReference,
         duplicatePolicy,
+        remakeVideoProjectId,
         description: `${action} · ${credit.explanation}`,
         metadata: {
           action,
@@ -3906,9 +3905,29 @@ export function recordModelCallStart(context, action, operationId, targetType, d
 }
 
 const accountAttempts = new Map();
+const desktopMaintenance = createDesktopMaintenanceGuard({ inspect: () => runtimeMaintenanceCounts({
+  collectors: collectorMaintenanceTracking,
+  realtimeSessions: audioRealtimeSessions,
+  databasePath: storageInfo.databasePath,
+  pendingShotResult: id => shotHistory.pendingResult(id),
+}) });
+
 export async function handleApi(request, response) {
   if (!attachCors(request, response)) return json(response, 403, { error: "请求来源不在允许范围内" });
   if (request.method === "OPTIONS") return json(response, 204, {});
+  const pathname = new URL(request.url, "http://127.0.0.1").pathname;
+  if (pathname === DESKTOP_MAINTENANCE_PATH) {
+    const result = desktopMaintenance.prepare(request);
+    return json(response, result.status, result.body);
+  }
+  if (desktopMaintenance.reserved) {
+    if (request.method === 'GET' && pathname === '/api/health') return json(response, 200, { ok: true });
+    return json(response, 503, { error: '桌面实例已准备维护，请等待重启', code: 'DESKTOP_MAINTENANCE_RESERVED' });
+  }
+  return desktopMaintenance.run(request, response, handleApiRequest);
+}
+
+async function handleApiRequest(request, response) {
   const url = new URL(request.url, "http://127.0.0.1");
   const context = requestContext(request, response);
   context.remakeProjectId = ['/api/audio/transcriptions', '/api/shot-timeline/analyze', '/api/one-click-remake/revise', '/api/images/generate', '/api/videos/tasks'].includes(url.pathname)
@@ -3961,7 +3980,7 @@ export async function handleApi(request, response) {
       }
       return json(response,405,{error:'请求方法不支持'});
     }
-    if (context.session && !(context.session.user.role === 'admin' && url.pathname.startsWith('/api/admin/')) && !url.pathname.startsWith('/api/auth/') && !url.pathname.startsWith('/api/bootstrap/') && url.pathname !== '/api/health') {
+    if (context.session && !(context.session.user.role === 'admin' && url.pathname.startsWith('/api/admin/')) && !url.pathname.startsWith('/api/auth/') && url.pathname !== '/api/health') {
       const license=getSoftwareLicenseStatus();
       if (!license.active) return json(response,403,{error:'软件授权未激活或已到期，请激活或续期',code:'APP_LICENSE_REQUIRED',license});
     }
@@ -4236,26 +4255,6 @@ export async function handleApi(request, response) {
       });
     }
 
-    // The packaged desktop app needs a first-run provider wizard before any
-    // account session exists. Keep this narrow: loopback Electron requests
-    // only, never LAN/browser traffic. This must precede the general auth gate.
-    if (url.pathname === "/api/bootstrap/provider" && !context.session?.user) {
-      const desktopBootstrap = String(request.headers["x-desktop-bootstrap"] || "") === "1"
-        && /\bElectron\//i.test(String(request.headers["user-agent"] || ""))
-        && isLoopbackAddress(String(request.socket.remoteAddress || "").replace(/^::ffff:/, ""));
-      if (!desktopBootstrap) return json(response, 403, { error: "首次配置仅允许桌面应用本机操作" });
-      if (request.method === "GET") return json(response, 200, getProvider());
-      if (request.method === "POST") {
-        const body = await readBody(request);
-        validateProvider(body);
-        const candidate = { ...body, apiKey: String(body.apiKey || "").trim() };
-        if (!candidate.apiKey) return json(response, 400, { error: "请填写 API Key" });
-        const models = await fetchModelCatalog(candidate);
-        const saved = saveProvider(candidate);
-        return json(response, 200, { ...saved, test: { modelCount: models.length } });
-      }
-    }
-
     if (!context.session) {
       clearInvalidSessionCookie(request, response, context);
       audit(context, {
@@ -4444,7 +4443,7 @@ export async function handleApi(request, response) {
             ? await webCollectorForPlatform(target.platform).status(context.session.user.id, {
                 includeQr: false,
                 mode: resolutionMode,
-                ensureSession: true,
+                ensureSession: false,
               })
             : {
                 state: "unsupported",
@@ -4536,6 +4535,26 @@ export async function handleApi(request, response) {
       const recovered = getVideoBreakdownRecovery(id);
       requireExistingRecord(recovered?.record, "拆解记录");
       return json(response, 200, { ...recovered, record: historyRecordView(context, recovered.record) });
+    }
+    const breakdownArchiveRestore = request.method === "POST" && url.pathname.match(/^\/api\/video-breakdown\/records\/([^/]+)\/restore-archive$/);
+    if (breakdownArchiveRestore) {
+      const id = decodeURIComponent(breakdownArchiveRestore[1]);
+      let body = {};
+      const record = await audited(context, {
+        action: "data_collection.breakdown.archive.restore",
+        targetType: "video_breakdown_record",
+        targetId: id,
+        details: () => ({ analysisRunId: String(body.analysisRunId || "").slice(0, 160), source: "archived-model-exchanges", billableCall: false }),
+      }, async () => {
+        body = await readBody(request);
+        if (!body || typeof body !== "object" || Array.isArray(body)
+          || Object.keys(body).some(key => key !== "analysisRunId")
+          || typeof body.analysisRunId !== "string" || !body.analysisRunId.trim() || body.analysisRunId.length > 160) {
+          throw apiError("归档恢复请求只能提供当前分析任务 ID", 400, "BREAKDOWN_ARCHIVE_RESTORE_INVALID_REQUEST");
+        }
+        return restoreVideoBreakdownArchive(id, body.analysisRunId);
+      });
+      return json(response, 200, { record: historyRecordView(context, record) });
     }
     const breakdownExecutionMatch = request.method === "POST" && url.pathname.match(/^\/api\/video-breakdown\/records\/([^/]+)\/execution$/);
     if (breakdownExecutionMatch) {
@@ -4768,7 +4787,7 @@ export async function handleApi(request, response) {
 
     const collectorRecordMatch = url.pathname.match(/^\/api\/collector\/records\/([^/]+)$/);
 
-    if (request.method === "GET" && /^\/api\/collector\/media\/[a-f0-9]{64}$/.test(url.pathname)) {
+    if (["GET", "HEAD"].includes(request.method) && /^\/api\/collector\/media\/[a-f0-9]{64}$/.test(url.pathname)) {
       const id = url.pathname.split("/").pop();
       let media = webDataCollector.mediaForOwner(context.session.user.id, id)
         || xiaohongshuWebCollector.mediaForOwner(context.session.user.id, id);
@@ -5477,14 +5496,16 @@ export async function handleApi(request, response) {
         });
       });
       let creditRefunded = false;
+      let creditRefundAlreadyApplied = false;
       if (result?.run?.taskStatus && ["FAILED", "CANCELED"].includes(result.run.taskStatus) && result.run.request?.billingReference) {
         const refund = refundCreditCharge(context.session.user.id, result.run.request.billingReference, {
           reason: "视频任务失败，积分已退回",
           metadata: { action: "model.video.generate", runId: result.run.id, failureCode: result.run.errorCode || null },
         });
         creditRefunded = Boolean(refund.refunded);
+        creditRefundAlreadyApplied = Boolean(refund.duplicate);
       }
-      return json(response, 200, { ...result, creditRefunded });
+      return json(response, 200, { ...result, creditRefunded, creditRefundAlreadyApplied });
     }
     if (request.method === "POST" && url.pathname === "/api/video-replacement/analyze") {
       let body = {};
@@ -5774,14 +5795,16 @@ export async function handleApi(request, response) {
           });
         }
         let creditRefunded = false;
+        let creditRefundAlreadyApplied = false;
         if (refreshed?.taskStatus && ["FAILED", "CANCELED"].includes(refreshed.taskStatus) && refreshed.request?.billingReference) {
           const refund = refundCreditCharge(context.session.user.id, refreshed.request.billingReference, {
             reason: "视频任务失败，积分已退回",
             metadata: { action: "model.video.generate", runId: refreshed.id, failureCode: refreshed.errorCode || null },
           });
           creditRefunded = Boolean(refund.refunded);
+          creditRefundAlreadyApplied = Boolean(refund.duplicate);
         }
-        return json(response, 200, { ...publicVideoRun(refreshed), creditRefunded });
+        return json(response, 200, { ...publicVideoRun(refreshed), creditRefunded, creditRefundAlreadyApplied });
       } catch (error) {
         audit(context, {
           action: "model.video.refresh",
@@ -5885,6 +5908,7 @@ export async function handleApi(request, response) {
           source: body.image,
           previewDataUrl: body.image?.dataUrl,
           input: {
+            clientTaskId: body.clientTaskId,
             analysisType: body.analysisType,
             depth: body.depth,
             visionModel: body.visionModel || body.model,
@@ -6008,7 +6032,11 @@ export async function handleApi(request, response) {
       }, async () => {
         body = await readBody(request);
         requireConversationWriteAccess(context, body.conversationId);
+        const workflowAnalysisRunId = body.workflowType === "video-breakdown"
+          ? String(request.headers["x-breakdown-analysis-id"] || "").trim()
+          : "";
         return trackBreakdownRequest(request, body, () => completeChat(body, context.session.user.id, {
+          workflowAnalysisRunId,
           onCallStart: () => {
             recordModelCallStart(context, "model.text.generate", operationId, "conversation", textAuditDetails(body));
             providerCallAttempted = true;

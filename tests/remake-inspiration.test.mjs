@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -10,6 +11,7 @@ test('inspiration copies are authenticated, independent and expose only the sele
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'jingyu-remake-inspiration-'));
   const previousDirectory = process.env.YINGYAN_DATA_DIR, previousPassword = process.env.YINGYAN_ADMIN_PASSWORD;
   process.env.YINGYAN_DATA_DIR = directory;
+  enableDesktopOriginFixture(context);
   process.env.YINGYAN_ADMIN_PASSWORD = 'inspiration-test-password';
   const { handleApi, closeApiResources } = await import('../server/app.mjs');
   const server = http.createServer(handleApi);
@@ -28,7 +30,7 @@ test('inspiration copies are authenticated, independent and expose only the sele
     if (previousDirectory === undefined) delete process.env.YINGYAN_DATA_DIR; else process.env.YINGYAN_DATA_DIR = previousDirectory;
     if (previousPassword === undefined) delete process.env.YINGYAN_ADMIN_PASSWORD; else process.env.YINGYAN_ADMIN_PASSWORD = previousPassword;
   });
-  const device = { origin: 'null', 'user-agent': 'Mozilla/5.0 Electron/44.0.0', 'x-auth-transport': 'header', 'x-device-id': 'inspiration-test' };
+  const device = { ...DESKTOP_ORIGIN_HEADERS, 'user-agent': 'Mozilla/5.0 Electron/44.0.0', 'x-auth-transport': 'header', 'x-device-id': 'inspiration-test' };
   const login = async input => {
     const response = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { ...device, 'content-type': 'application/json' }, body: JSON.stringify(input) });
     assert.equal(response.status, 200);

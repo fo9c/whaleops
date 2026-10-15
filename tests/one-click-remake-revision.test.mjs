@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -29,6 +30,7 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
   const previousPassword = process.env.YINGYAN_ADMIN_PASSWORD;
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-remake-revision-"));
   process.env.YINGYAN_DATA_DIR = directory;
+  enableDesktopOriginFixture(context);
   process.env.YINGYAN_ADMIN_PASSWORD = "revision-test-password";
   const originalFetch = globalThis.fetch;
   let calls = [];
@@ -59,7 +61,7 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
     if (previousDirectory === undefined) delete process.env.YINGYAN_DATA_DIR; else process.env.YINGYAN_DATA_DIR = previousDirectory;
     if (previousPassword === undefined) delete process.env.YINGYAN_ADMIN_PASSWORD; else process.env.YINGYAN_ADMIN_PASSWORD = previousPassword;
   });
-  const device = { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "revision-test" };
+  const device = { ...DESKTOP_ORIGIN_HEADERS, "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "revision-test" };
   const login = await originalFetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { ...device, "content-type": "application/json" }, body: JSON.stringify({ admin: true, password: "revision-test-password" }) });
   assert.equal(login.status, 200);
   const account = await login.json();
@@ -141,7 +143,7 @@ test("one-click revision HTTP route makes one charged scoped call and preserves 
     assert.doesNotMatch(JSON.stringify(textCall), /禁止泄漏/);
     const charged = listCreditLedger(account.user.id).filter((entry) => entry.referenceId?.startsWith(result.data.operationId));
     assert.equal(charged.length, 2);
-    assert.equal(charged.reduce((sum, entry) => sum + entry.delta, 0), -.2);
+    assert.equal(charged.reduce((sum, entry) => sum + entry.delta, 0), -2, "two model calls use the existing 1-point-per-call rate");
     assert.ok(result.data.usage.total_tokens > 0);
     const saved = await originalFetch(`${baseUrl}/api/long-video/projects`, { method: "POST", headers, body: JSON.stringify({
       id: "revision-round-trip", workflowType: "one-click-remake", workflowVersion: 2,

@@ -1,4 +1,11 @@
-import { assertBreakdownPayloadCapacity, BREAKDOWN_REPORT_LIMITS, normalizePartialBreakdownReport } from "../shared/video-breakdown-report.mjs";
+import { isDeepStrictEqual } from "node:util";
+import {
+  assertBreakdownPayloadCapacity,
+  BREAKDOWN_REPORT_LIMITS,
+  normalizePartialBreakdownReport,
+  validateBreakdownPlan,
+  validateBreakdownReport,
+} from "../shared/video-breakdown-report.mjs";
 import { fillBreakdownResponseGaps, normalizeBreakdownModelResponse } from "../shared/video-breakdown-response.mjs";
 
 export const BREAKDOWN_RECOVERY_LIMITS = Object.freeze({ maxRuns: 80, maxExchangeBytes: 4_000_000, maxTotalBytes: 24_000_000, maxPromptChars: 600_000 });
@@ -10,6 +17,17 @@ const sameNumber = (left, right) => typeof left === "number" && typeof right ===
 const sameIds = (left, right) => Array.isArray(left) && Array.isArray(right) && left.length === right.length && new Set(left).size === left.length && left.every((id, index) => id === right[index]);
 const setIds = (left, right) => Array.isArray(left) && Array.isArray(right) && left.length === right.length && new Set(left).size === left.length && left.every(id => right.includes(id));
 const error = (code, message, statusCode = 422) => Object.assign(new Error(message), { code, statusCode });
+
+export const BREAKDOWN_ARCHIVE_RESTORE_CODES = Object.freeze({
+  invalidRequest: "BREAKDOWN_ARCHIVE_RESTORE_INVALID_REQUEST",
+  runMismatch: "BREAKDOWN_ARCHIVE_RESTORE_RUN_MISMATCH",
+  notInterrupted: "BREAKDOWN_ARCHIVE_RESTORE_NOT_INTERRUPTED",
+  busy: "BREAKDOWN_ARCHIVE_RESTORE_BUSY",
+  released: "BREAKDOWN_ARCHIVE_RESTORE_RELEASED",
+  evidenceUnavailable: "BREAKDOWN_ARCHIVE_RESTORE_EVIDENCE_UNAVAILABLE",
+  evidenceConflict: "BREAKDOWN_ARCHIVE_RESTORE_EVIDENCE_CONFLICT",
+  incomplete: "BREAKDOWN_ARCHIVE_RESTORE_INCOMPLETE",
+});
 
 // Read a single JSON envelope directly after a trusted marker. Brackets in
 // quoted transcript text, escaped quotes and nested arrays are not boundaries.
@@ -147,6 +165,295 @@ function countRestored(original, recovered) {
     for (const item of recovered[key] || []) strings(original[key]?.find(old => old[idKey] === item[idKey]), item);
   }
   return count;
+}
+
+function promptJsonValues(prompt, markers) {
+  const values = [];
+  for (const marker of markers) {
+    let offset = 0;
+    while (offset < prompt.length) {
+      const position = prompt.indexOf(marker, offset);
+      if (position < 0) break;
+      const value = extractPromptJson(prompt, marker, offset);
+      if (value != null && !values.some(entry => isDeepStrictEqual(entry, value))) values.push(value);
+      offset = position + marker.length;
+    }
+  }
+  return values;
+}
+
+function exactArchiveEvidence(value, record) {
+  if (!ownObject(value) || !ownObject(value.video) || !sameNumber(value.video.duration, record.facts?.duration)) return null;
+  for (const key of ["width", "height"]) {
+    if (Number.isFinite(record.facts?.[key]) && !sameNumber(value.video[key], record.facts[key])) return null;
+  }
+  const speech = record.transcriptSegments || record.facts?.transcriptSegments || [];
+  if (!Array.isArray(value.sentences) || value.sentences.length !== speech.length) return null;
+  if (value.sentences.some((item, index) => item?.id !== speech[index]?.id || item?.text !== speech[index]?.text
+    || !sameNumber(item?.start, speech[index]?.start) || !sameNumber(item?.end, speech[index]?.end))) return null;
+  if (!Array.isArray(value.shots) || !value.shots.length || value.shots.length > BREAKDOWN_REPORT_LIMITS.maxEvidenceShots) return null;
+  const shotIds = new Set();
+  for (const shot of value.shots) {
+    if (!nonempty(shot?.id) || shotIds.has(shot.id) || !nonempty(shot.boundarySource)
+      || typeof shot.hasFrame !== "boolean" || ![shot.start, shot.end, shot.time].every(Number.isFinite)
+      || shot.start < 0 || shot.end <= shot.start || shot.end > value.video.duration + .000001
+      || shot.time < shot.start || shot.time > shot.end) return null;
+    shotIds.add(shot.id);
+  }
+  if (!Array.isArray(value.visualEvidence) || !Array.isArray(value.analysisIssues)) return null;
+  const visualIds = new Set();
+  for (const frame of value.visualEvidence) {
+    if (!nonempty(frame?.id) || !shotIds.has(frame.id) || visualIds.has(frame.id) || !nonempty(frame.scene) || !nonempty(frame.visualPurpose)
+      || !["subjects", "actions", "visibleText", "uncertainties"].every(key => Array.isArray(frame[key]) && frame[key].every(nonempty))) return null;
+    visualIds.add(frame.id);
+  }
+  return clone(value);
+}
+
+const measuredShot = shot => pick(shot, ["id", "start", "end", "time", "boundarySource", "hasFrame"]);
+const visualFrame = frame => pick(frame, ["id", "time", "scene", "subjects", "actions", "visibleText", "visualPurpose", "uncertainties"]);
+
+function verifyArchivedVisualEvidence(evidence, exchanges, until) {
+  const shots = new Map(evidence.shots.map(shot => [shot.id, shot]));
+  const frames = new Map();
+  const seenMetadata = new Set();
+  for (const run of exchanges) {
+    if (Date.parse(run.createdAt) > until) continue;
+    const metadataCandidates = promptJsonValues(run.prompt, ["\u672c\u6279\u9644\u4ef6ID\u4e0e\u4f4d\u7f6e\u4e25\u683c\u4e00\u4e00\u5bf9\u5e94\uff1a"]);
+    if (!metadataCandidates.length) continue;
+    const metadata = metadataCandidates[0];
+    if (!Array.isArray(metadata) || !metadata.length || metadataCandidates.some(item => !isDeepStrictEqual(item, metadata))) {
+      throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.evidenceConflict, "\u5f52\u6863\u753b\u9762\u6279\u6b21\u5305\u542b\u51b2\u7a81\u7684\u6d4b\u91cf\u4fe1\u606f");
+    }
+    const ids = new Set();
+    for (const item of metadata) {
+      const measured = shots.get(item?.id);
+      if (!measured || ids.has(item.id) || !isDeepStrictEqual(measuredShot(item), measuredShot(measured))) {
+        throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.evidenceConflict, "\u5f52\u6863\u753b\u9762\u6279\u6b21\u4e0e\u5f53\u524d\u539f\u7247\u6d4b\u91cf\u4e0d\u4e00\u81f4");
+      }
+      ids.add(item.id);
+      seenMetadata.add(item.id);
+    }
+    const raw = responseOf(run);
+    const normalized = normalizeBreakdownModelResponse(raw, "visual");
+    if (!Array.isArray(normalized?.frames)) continue;
+    const responseIds = normalized.frames.map(frame => frame?.id);
+    if (!sameIds(responseIds, metadata.map(item => item.id))) continue;
+    for (const frame of normalized.frames) {
+      if (!nonempty(frame.scene) || !nonempty(frame.visualPurpose)
+        || !["subjects", "actions", "visibleText", "uncertainties"].every(key => Array.isArray(frame[key]) && frame[key].every(nonempty))) continue;
+      frames.set(frame.id, visualFrame({ ...frame, time: shots.get(frame.id).time }));
+    }
+  }
+  const expectedIds = evidence.shots.filter(shot => shot.hasFrame).map(shot => shot.id);
+  if (!sameIds([...seenMetadata], expectedIds) || !sameIds(evidence.visualEvidence.map(frame => frame.id), expectedIds)) return false;
+  return evidence.visualEvidence.every(frame => isDeepStrictEqual(visualFrame(frame), frames.get(frame.id)));
+}
+
+const PLAN_FIELDS = ["id", "start", "end", "title", "tag", "sentenceIds", "shotIds", "startSentenceIndex", "endSentenceIndex", "startBoundaryId", "endBoundaryId", "boundarySource"];
+const SEGMENT_FIELDS = [...PLAN_FIELDS, "representativeFrameTime", "evidenceUnavailableReason"];
+
+function verifiedArchiveSegments(structure, plan, evidence) {
+  if (!Array.isArray(structure) || structure.length !== plan.length) return null;
+  const shots = new Map(evidence.shots.map(shot => [shot.id, shot]));
+  const result = [];
+  for (const [index, planned] of plan.entries()) {
+    const section = structure[index];
+    if (!ownObject(section) || section.id !== planned.id) return null;
+    for (const key of PLAN_FIELDS.filter(key => key !== "shotIds")) {
+      if (!isDeepStrictEqual(section[key], planned[key])) return null;
+    }
+    let expectedShotIds = planned.shotIds;
+    if (!expectedShotIds.length) {
+      const recoveredId = `evidence-${planned.id}`;
+      const recovered = shots.get(recoveredId);
+      if (!recovered || !sameNumber(recovered.start, planned.start) || !sameNumber(recovered.end, planned.end)
+        || !sameNumber(recovered.time, (planned.start + planned.end) / 2) || recovered.boundarySource !== "local-section-recapture") return null;
+      expectedShotIds = [recoveredId];
+    }
+    if (!sameIds(section.shotIds, expectedShotIds)) return null;
+    const selected = expectedShotIds.map(id => shots.get(id)).filter(Boolean)
+      .sort((left, right) => Number(Boolean(right.hasFrame)) - Number(Boolean(left.hasFrame))
+        || Math.abs(left.time - (planned.start + planned.end) / 2) - Math.abs(right.time - (planned.start + planned.end) / 2))[0];
+    if (!selected || !sameNumber(section.representativeFrameTime, selected.time)) return null;
+    const unavailable = selected.hasFrame ? "" : "\u6b64\u677f\u5757\u672a\u83b7\u5f97\u53ef\u7528\u753b\u9762\u8bc1\u636e\uff0c\u4ec5\u6839\u636e\u5df2\u6709\u8bc1\u636e\u5206\u6790\uff0c\u4e0d\u80fd\u786e\u8ba4\u5177\u4f53\u753b\u9762\u52a8\u4f5c";
+    if (section.evidenceUnavailableReason !== unavailable) return null;
+    result.push(pick(section, SEGMENT_FIELDS));
+  }
+  return result;
+}
+
+/**
+ * Rebuild a terminal archive solely from this run's already-paid, server-side
+ * exchanges. Unlike partial repair, this starts from no saved report and may
+ * return only a fully validated schema-v2 result. It never writes or calls a
+ * provider; the store owns lifecycle/CAS authorization.
+ */
+export function rebuildInterruptedVideoBreakdownArchive({ record, runs = [], analysisRunId } = {}) {
+  const runId = String(analysisRunId || "").trim();
+  if (!runId || runId.length > 160) throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.invalidRequest, "\u5f52\u6863\u6062\u590d\u7684\u5206\u6790\u4efb\u52a1 ID \u65e0\u6548", 400);
+  if (!record?.id || String(record.facts?.analysisRunId || "") !== runId) {
+    throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.runMismatch, "\u5f53\u524d\u8bb0\u5f55\u5df2\u5207\u6362\u5230\u5176\u4ed6\u5206\u6790\u4efb\u52a1", 409);
+  }
+  if (record.executionState === "active") throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.busy, "\u5f53\u524d\u62c6\u89e3\u4efb\u52a1\u4ecd\u5728\u6267\u884c", 409);
+  if (record.analysisStatus !== "failed" || record.analysisStage !== "failed" || record.analysisErrorCode !== "BREAKDOWN_ANALYSIS_INTERRUPTED") {
+    throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.notInterrupted, "\u53ea\u80fd\u6062\u590d\u5df2\u4e2d\u65ad\u7684\u7ec8\u6001\u62c6\u89e3\u5f52\u6863", 409);
+  }
+  // This path exists only for the narrow crash window where every paid model
+  // exchange was archived but the first report write never happened. A saved
+  // report or any saved segment can contain user-reviewed/manual content and
+  // must stay on the ordinary partial-recovery path instead of being replaced.
+  if (record.facts?.breakdownInsights != null || !Array.isArray(record.segments) || record.segments.length !== 0) {
+    throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.notInterrupted, "\u5f53\u524d\u8bb0\u5f55\u5df2\u6709\u5f52\u6863\u62a5\u544a\u6216\u9010\u6bb5\u5185\u5bb9\uff0c\u4e0d\u80fd\u4ece\u7a7a\u7ed3\u679c\u6062\u590d\u5165\u53e3\u8986\u76d6", 409);
+  }
+  if (!Array.isArray(runs) || runs.length > BREAKDOWN_RECOVERY_LIMITS.maxRuns) throw error("BREAKDOWN_RECOVERY_CAPACITY", "\u5f52\u6863\u4ea4\u6362\u6570\u91cf\u8d85\u8fc7\u5b89\u5168\u6062\u590d\u5bb9\u91cf");
+  const startedAt = Date.parse(record.facts?.analysisStartedAt);
+  const endedAt = Date.parse(record.updatedAt);
+  if (!Number.isFinite(startedAt) || !Number.isFinite(endedAt) || endedAt < startedAt) {
+    throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.evidenceUnavailable, "\u5f53\u524d\u4efb\u52a1\u7f3a\u5c11\u53ef\u6838\u5bf9\u7684\u5f52\u6863\u65f6\u95f4\u8303\u56f4");
+  }
+  let totalBytes = 0;
+  const exchanges = [];
+  for (const run of runs) {
+    const createdAt = Date.parse(run?.createdAt);
+    if (!Number.isFinite(createdAt) || createdAt < startedAt || createdAt > endedAt || run.workflowType !== "video-breakdown"
+      || run.parentRecordId !== record.id || run.analysisRunId && run.analysisRunId !== runId) continue;
+    const bytes = new TextEncoder().encode(JSON.stringify(run)).byteLength;
+    totalBytes += bytes;
+    if (bytes > BREAKDOWN_RECOVERY_LIMITS.maxExchangeBytes || totalBytes > BREAKDOWN_RECOVERY_LIMITS.maxTotalBytes) {
+      throw error("BREAKDOWN_RECOVERY_CAPACITY", "\u5f52\u6863\u4ea4\u6362\u5185\u5bb9\u8d85\u8fc7\u5b89\u5168\u6062\u590d\u5bb9\u91cf");
+    }
+    const prompt = promptOf(run);
+    if (prompt.length > BREAKDOWN_RECOVERY_LIMITS.maxPromptChars) throw error("BREAKDOWN_RECOVERY_CAPACITY", "\u5f52\u6863\u8bc1\u636e\u6587\u672c\u8d85\u8fc7\u5b89\u5168\u6062\u590d\u5bb9\u91cf");
+    exchanges.push({ ...run, prompt, createdAt: run.createdAt });
+  }
+  exchanges.sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || String(left.id).localeCompare(String(right.id)));
+  if (!exchanges.length) throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.evidenceUnavailable, "\u5f53\u524d\u4efb\u52a1\u6ca1\u6709\u53ef\u6838\u5bf9\u7684\u6a21\u578b\u4ea4\u6362\u5f52\u6863");
+
+  const plans = [];
+  for (const run of exchanges) {
+    const raw = responseOf(run);
+    if (!ownObject(raw) || !Array.isArray(raw.sections)) continue;
+    for (const candidate of promptJsonValues(run.prompt, ["\u5b8c\u6574\u8bc1\u636e\uff1a"])) {
+      const evidence = exactArchiveEvidence(candidate, record);
+      if (!evidence) continue;
+      try {
+        const plan = validateBreakdownPlan(raw, { sentences: record.transcriptSegments || [], shots: evidence.shots, duration: record.facts.duration });
+        if (!verifyArchivedVisualEvidence(evidence, exchanges, Date.parse(run.createdAt))) continue;
+        plans.push({ plan, evidence, at: Date.parse(run.createdAt) });
+      } catch (cause) {
+        // A malformed planning candidate may be ignored, but a verified
+        // archive conflict is a property of the evidence set itself. Never
+        // relabel that conflict as merely missing evidence and then select a
+        // more convenient candidate from the same time window.
+        if (cause?.code === BREAKDOWN_ARCHIVE_RESTORE_CODES.evidenceConflict || cause?.code === "BREAKDOWN_RECOVERY_CAPACITY") throw cause;
+      }
+    }
+  }
+  if (!plans.length) throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.evidenceUnavailable, "\u672a\u627e\u5230\u4e0e\u5f53\u524d\u539f\u7247\u5b8c\u5168\u4e00\u81f4\u7684\u89c4\u5212\u8bc1\u636e");
+  if (plans.some(candidate => !isDeepStrictEqual(candidate.plan, plans[0].plan) || !isDeepStrictEqual(candidate.evidence, plans[0].evidence))) {
+    throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.evidenceConflict, "\u5f53\u524d\u4efb\u52a1\u5f52\u6863\u4e2d\u5305\u542b\u51b2\u7a81\u7684\u89c4\u5212\u6216\u539f\u7247\u8bc1\u636e");
+  }
+
+  const trustedRuns = [];
+  for (const run of exchanges) {
+    const raw = normalizeBreakdownModelResponse(responseOf(run), "context");
+    if (!ownObject(raw) || !["overview", "narrativeStages", "replication", "sectionAnalyses"].some(key => raw[key] !== undefined)) continue;
+    const evidences = promptJsonValues(run.prompt, ["\u5b8c\u6574\u8bc1\u636e\u548c\u524d\u540e\u6587\uff1a", "\u5b8c\u6574\u8bc1\u636e\uff1a"]).map(value => exactArchiveEvidence(value, record)).filter(Boolean);
+    const structures = promptJsonValues(run.prompt, ["\u6574\u7247\u7ed3\u6784\uff1a", "\u5b8c\u6574\u7ed3\u6784\uff1a"]);
+    const batches = promptJsonValues(run.prompt, ["\u672c\u6279\u677f\u5757\uff1a"]);
+    const matches = [];
+    for (const evidence of evidences) for (const structure of structures) for (const planned of plans) {
+      const segments = verifiedArchiveSegments(structure, planned.plan, evidence);
+      if (!segments || !verifyArchivedVisualEvidence(evidence, exchanges, Date.parse(run.createdAt))) continue;
+      if (evidence.analysisIssues.length) continue;
+      const batch = batches.find(items => Array.isArray(items) && items.every((item, index) => isDeepStrictEqual(item, structure[structure.findIndex(section => section.id === items[0]?.id) + index]))) || null;
+      if (batches.length && !batch) continue;
+      const permitted = new Set((batch || structure).map(item => item.id));
+      if (Array.isArray(raw.sectionAnalyses) && raw.sectionAnalyses.some(item => !permitted.has(item?.sectionId))) continue;
+      matches.push({ evidence, segments });
+    }
+    if (!matches.length) {
+      if (evidences.length && structures.length) {
+        throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.evidenceConflict, "\u5f53\u524d\u4efb\u52a1\u7684\u5206\u6790\u8bf7\u6c42\u4e0e\u5df2\u6838\u9a8c\u89c4\u5212\u6216\u6d4b\u91cf\u8bc1\u636e\u51b2\u7a81");
+      }
+      continue;
+    }
+    const first = matches[0];
+    if (matches.some(match => !isDeepStrictEqual(match.evidence, first.evidence) || !isDeepStrictEqual(match.segments, first.segments))) {
+      throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.evidenceConflict, "\u5f53\u524d\u4efb\u52a1\u5f52\u6863\u4e2d\u5305\u542b\u51b2\u7a81\u7684\u7ed3\u6784\u6216\u6d4b\u91cf\u8bc1\u636e");
+    }
+    trustedRuns.push({ run, raw, ...first });
+  }
+  if (!trustedRuns.length) throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.evidenceUnavailable, "\u672a\u627e\u5230\u4e0e\u539f\u59cb\u89c4\u5212\u53ca\u6d4b\u91cf\u4e00\u81f4\u7684\u5b8c\u6574\u5206\u6790\u5f52\u6863");
+  const firstTrusted = trustedRuns[0];
+  if (trustedRuns.some(item => !isDeepStrictEqual(item.evidence, firstTrusted.evidence) || !isDeepStrictEqual(item.segments, firstTrusted.segments))) {
+    throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.evidenceConflict, "\u5f53\u524d\u4efb\u52a1\u5f52\u6863\u4e2d\u5305\u542b\u51b2\u7a81\u7684\u5b8c\u6574\u8bc1\u636e");
+  }
+
+  const segments = firstTrusted.segments;
+  const evidence = firstTrusted.evidence;
+  const reportContext = { segments, transcriptSegments: record.transcriptSegments || [] };
+  const fixedArchiveFields = {
+    schemaVersion: 2,
+    reportStatus: "complete",
+    analysisRunId: runId,
+    analysisSource: "asr+visual+context-model",
+    coverage: {
+      duration: record.facts.duration,
+      sectionIds: segments.map(item => item.id),
+      sentenceIds: (record.transcriptSegments || []).map(item => item.id),
+      shotIds: evidence.shots.map(item => item.id),
+    },
+    visualEvidence: evidence.visualEvidence.map(visualFrame),
+  };
+  let recoveredReport = normalizePartialBreakdownReport(fixedArchiveFields, reportContext);
+  let completeReport = null;
+  for (const { raw } of trustedRuns) {
+    try {
+      // Validate each archived response before it can contribute content. Then
+      // replay repair semantics exactly as the live pipeline does: an already
+      // verified value wins, while later responses may only fill diagnosed
+      // gaps. This prevents a repair response from rewriting valid analysis.
+      const contribution = normalizePartialBreakdownReport({
+        ...fixedArchiveFields,
+        ...(ownObject(raw.overview) ? { overview: safeOverview(raw.overview, fixedArchiveFields.coverage.sectionIds) } : {}),
+        ...(Array.isArray(raw.narrativeStages) ? { narrativeStages: raw.narrativeStages } : {}),
+        ...(ownObject(raw.replication) ? { replication: raw.replication } : {}),
+        ...(Array.isArray(raw.sectionAnalyses) ? { sectionAnalyses: raw.sectionAnalyses.map(safeDetail) } : {}),
+      }, reportContext);
+      const missingPaths = (recoveredReport.completeness?.issues || []).flatMap(item => {
+        const indexed = canonicalPath(item.path, recoveredReport, segments);
+        const identified = indexed.replace(/sectionAnalyses\[(\d+)\]/u, (match, index) => segments[Number(index)]
+          ? `sectionAnalyses.${segments[Number(index)].id}`
+          : match);
+        return [item.path, indexed, identified];
+      });
+      const merged = fillBreakdownResponseGaps(recoveredReport, contribution, { missingPaths });
+      delete merged.completeness;
+      recoveredReport = normalizePartialBreakdownReport({ ...merged, ...fixedArchiveFields }, reportContext);
+      if (recoveredReport.reportStatus === "complete" && !recoveredReport.completeness?.issues?.length) {
+        completeReport = validateBreakdownReport(recoveredReport, reportContext);
+      }
+    } catch { /* Keep scanning later repair responses from this same archive. */ }
+  }
+  if (!completeReport) throw error(BREAKDOWN_ARCHIVE_RESTORE_CODES.incomplete, "\u5df2\u5f52\u6863\u7684\u6a21\u578b\u7ed3\u679c\u4ecd\u7f3a\u5c11\u53ef\u6838\u5bf9\u7684\u5fc5\u586b\u5185\u5bb9");
+  const detailsById = new Map(completeReport.sectionAnalyses.map(item => [item.sectionId, item]));
+  const restoredSegments = segments.map(section => ({ ...section, ...pick(detailsById.get(section.id), ["summary", "purpose", "transition", "evidence"]) }));
+  return {
+    record: {
+      ...record,
+      facts: { ...record.facts, breakdownInsights: completeReport },
+      segments: restoredSegments,
+      analysisStatus: "ready",
+      analysisStage: "ready",
+      analysisErrorCode: null,
+      analysisErrorMessage: null,
+    },
+    sourceShots: evidence.shots.map(measuredShot),
+    recoveredFields: countRestored({}, completeReport),
+    exchangeCount: exchanges.length,
+  };
 }
 
 /** Free deterministic recovery from one archive's already-paid exchanges.

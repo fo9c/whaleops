@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -278,6 +279,7 @@ test("collector API parses the sample URL and enforces platform login before res
   const previousAdminPassword = process.env.YINGYAN_ADMIN_PASSWORD;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-data-collection-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  enableDesktopOriginFixture(context);
   // The application login is password-gated; keep this integration test
   // deterministic without depending on a developer's local password.
   process.env.YINGYAN_ADMIN_PASSWORD = "collector-test-password";
@@ -301,7 +303,7 @@ test("collector API parses the sample URL and enforces platform login before res
   });
 
   const deviceHeaders = {
-    origin: "null",
+    ...DESKTOP_ORIGIN_HEADERS,
     "user-agent": "Mozilla/5.0 Electron/44.0.0",
     "x-auth-transport": "header",
     "x-device-id": "collector-test-browser",

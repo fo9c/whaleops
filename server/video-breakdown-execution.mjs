@@ -103,13 +103,25 @@ export function createVideoBreakdownExecution({ database, now = Date.now, leaseM
     return expiresAt;
   }
 
-  function assertWritable(recordId, analysisRunId, token) {
+  function assertWritable(recordId, analysisRunId, token, { finalizing = false } = {}) {
     let record = read(recordId);
     if (pending(record) && stateFor(record) === 'interrupted') record = reconcile(recordId);
     const runId = String(analysisRunId || '').trim();
     const currentRun = runFor(record);
     const lease = leaseFor(recordId);
     const state = stateFor(record);
+    // A completed, already-validated report may arrive just after the browser
+    // lease expires (for example while the local API is restarting). Keep the
+    // expired capability as a one-way archival proof: it cannot renew the
+    // worker, call a model, revive a released token or authorize another run.
+    if (finalizing && interrupted(record)) {
+      if (runId !== currentRun) throw failure('分析任务已更新，旧执行者不能归档结果', 'BREAKDOWN_ANALYSIS_STALE');
+      if (!lease || lease.analysis_run_id !== runId || !sameDigest(lease.token_hash, token)) {
+        throw failure('分析执行凭据不匹配，不能归档过期任务', 'BREAKDOWN_EXECUTION_REQUIRED');
+      }
+      if (lease.expires_at === 0) throw failure('此分析执行凭据已释放', 'BREAKDOWN_EXECUTION_RELEASED');
+      return record;
+    }
     if (interrupted(record) && currentRun === runId) throw failure('此分析已中断，旧任务不能覆盖历史结果', BREAKDOWN_INTERRUPTED_CODE);
     if (state === 'active') {
       if (runId !== currentRun || lease && (lease.analysis_run_id !== runId || !sameDigest(lease.token_hash, token))) {
@@ -135,6 +147,16 @@ export function createVideoBreakdownExecution({ database, now = Date.now, leaseM
       return { state: stateFor(current) };
     }
     const existing = leaseFor(current.id);
+    if (!pending(current)) {
+      if (existing) {
+        if (existing.analysis_run_id !== currentRun || !sameDigest(existing.token_hash, token)) {
+          const code = existing.expires_at > timestamp() || requestCount(current.id) ? 'RECORD_BUSY' : 'BREAKDOWN_EXECUTION_REQUIRED';
+          throw failure(code === 'RECORD_BUSY' ? '当前拆解任务仍在执行，不能接管' : '分析执行凭据不匹配', code);
+        }
+        database.prepare('DELETE FROM video_breakdown_execution_leases WHERE record_id=?').run(current.id);
+      }
+      return { state: stateFor(current) };
+    }
     const liveExisting = existing && (existing.expires_at > timestamp() || requestCount(current.id));
     if (liveExisting && (existing.analysis_run_id !== currentRun || !sameDigest(existing.token_hash, token))) {
       throw failure('当前拆解任务仍在执行，不能接管', 'RECORD_BUSY');
@@ -153,13 +175,6 @@ export function createVideoBreakdownExecution({ database, now = Date.now, leaseM
     if (!existing && pending(current) && stateFor(current) === 'interrupted') {
       reconcile(current.id);
       throw failure('此分析没有存活的执行者，请显式创建新的任务', BREAKDOWN_INTERRUPTED_CODE);
-    }
-    if (!pending(current)) {
-      if (existing) {
-        if (existing.analysis_run_id !== currentRun || !sameDigest(existing.token_hash, token)) throw failure('分析执行凭据不匹配', 'BREAKDOWN_EXECUTION_REQUIRED');
-        database.prepare('DELETE FROM video_breakdown_execution_leases WHERE record_id=?').run(current.id);
-      }
-      return { state: stateFor(current) };
     }
     if (!currentRun || currentRun.length > 160) throw failure('分析任务 ID 无效', 'BREAKDOWN_ANALYSIS_STALE', 400);
     const expiresAt = timestamp() + leaseMs;
@@ -221,7 +236,10 @@ export function createVideoBreakdownExecution({ database, now = Date.now, leaseM
     database.prepare(`UPDATE video_breakdown_records SET analysis_status='failed',analysis_stage='failed',
       analysis_error_code=?,analysis_error_message=?,updated_at=? WHERE id=?`)
       .run(BREAKDOWN_INTERRUPTED_CODE, INTERRUPTED_MESSAGE, new Date(timestamp()).toISOString(), id);
-    database.prepare('DELETE FROM video_breakdown_execution_leases WHERE record_id=?').run(id);
+    // Keep automatic expiry and explicit release distinguishable across
+    // history reads and restarts. Only a positive expired timestamp can
+    // authorize finalization; expires_at=0 remains a durable revocation marker
+    // that also prevents the separate server-owned archive restore path.
     return read(id);
   }
 

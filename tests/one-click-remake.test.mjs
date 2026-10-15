@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -20,6 +21,7 @@ test("one-click remake analyzes real keyframes without persisting image bytes", 
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-one-click-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  enableDesktopOriginFixture(context);
   const originalFetch = globalThis.fetch;
   let completionPayload = null;
   globalThis.fetch = async (input, init) => {
@@ -61,7 +63,7 @@ test("one-click remake analyzes real keyframes without persisting image bytes", 
     fs.rmSync(dataDirectory, { recursive: true, force: true });
   });
 
-  const deviceHeaders = { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "one-click-test-browser" };
+  const deviceHeaders = { ...DESKTOP_ORIGIN_HEADERS, "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "one-click-test-browser" };
   const login = await originalFetch(`http://127.0.0.1:${apiPort}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json", ...deviceHeaders }, body: JSON.stringify({ admin: true, password: "jingyu123" }) });
   const { sessionToken } = await login.json();
   const authHeaders = { ...deviceHeaders, "x-session-token": sessionToken, "content-type": "application/json" };

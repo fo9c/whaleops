@@ -53,7 +53,7 @@ test("source filters apply before limits and library provenance survives deletio
   process.env.YINGYAN_DATA_DIR = dataDirectory;
   const store = await import("../server/store.mjs");
   const visibility = createRecordVisibilityStore({ dataDirectory });
-  const database = new DatabaseSync(path.join(dataDirectory, "yingyan.db"));
+  const database = new DatabaseSync(path.join(dataDirectory, "whaleops.db"));
   context.after(() => {
     visibility.close(); database.close();
     if (previous === undefined) delete process.env.YINGYAN_DATA_DIR; else process.env.YINGYAN_DATA_DIR = previous;

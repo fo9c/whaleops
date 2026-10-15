@@ -34,7 +34,7 @@ function sha256(value) {
 }
 
 function seedLegacyAdminSession(dataDirectory, deviceToken, sessionToken, olderSessionToken) {
-  const database = new DatabaseSync(path.join(dataDirectory, "yingyan.db"));
+  const database = new DatabaseSync(path.join(dataDirectory, "whaleops.db"));
   database.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE app_users (
@@ -98,8 +98,12 @@ function seedLegacyAdminSession(dataDirectory, deviceToken, sessionToken, olderS
 
 test("fixed password accounts preserve device sessions, shared business access and append-only redacted audit", async (context) => {
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
+  const previousFileOrigin = process.env.YINGYAN_ALLOW_FILE_ORIGIN;
+  const previousFileToken = process.env.YINGYAN_FILE_ORIGIN_TOKEN;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-auth-audit-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  process.env.YINGYAN_ALLOW_FILE_ORIGIN = "1";
+  process.env.YINGYAN_FILE_ORIGIN_TOKEN = "b".repeat(64);
   const legacyDeviceToken = crypto.randomBytes(32).toString("base64url");
   const legacySessionToken = crypto.randomBytes(32).toString("base64url");
   const olderLegacySessionToken = crypto.randomBytes(32).toString("base64url");
@@ -125,6 +129,10 @@ test("fixed password accounts preserve device sessions, shared business access a
     await closeApiResources();
     if (previousDataDirectory === undefined) delete process.env.YINGYAN_DATA_DIR;
     else process.env.YINGYAN_DATA_DIR = previousDataDirectory;
+    if (previousFileOrigin === undefined) delete process.env.YINGYAN_ALLOW_FILE_ORIGIN;
+    else process.env.YINGYAN_ALLOW_FILE_ORIGIN = previousFileOrigin;
+    if (previousFileToken === undefined) delete process.env.YINGYAN_FILE_ORIGIN_TOKEN;
+    else process.env.YINGYAN_FILE_ORIGIN_TOKEN = previousFileToken;
     fs.rmSync(dataDirectory, { recursive: true, force: true });
   });
   const session = headers => fetch(baseUrl + "/api/auth/session", { headers }).then(r => r.json());
@@ -179,7 +187,7 @@ test("fixed password accounts preserve device sessions, shared business access a
   await post("/api/auth/logout", copiedHeaders, {});
   assert.equal((await session(userHeaders)).authenticated, true, "a rejected copied session cannot log the legitimate session out");
 
-  const adminHeaders = { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "admin-installation" };
+  const adminHeaders = { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "admin-installation", "x-desktop-origin-token": process.env.YINGYAN_FILE_ORIGIN_TOKEN };
   const adminLogin = await post("/api/auth/login", adminHeaders, { admin: true, password: "jingyu123" });
   const adminPayload = await adminLogin.json();
   assert.equal(adminPayload.user.id, "admin");
@@ -230,7 +238,7 @@ test("fixed password accounts preserve device sessions, shared business access a
   assert.equal(parameterAudit.details.maxTokens, 2048);
   assert.equal(parameterAudit.details.thinkingTokens, 512);
   assert.equal(parameterAudit.details.sessionToken, "<redacted>");
-  const database = new DatabaseSync(path.join(dataDirectory, "yingyan.db"));
+  const database = new DatabaseSync(path.join(dataDirectory, "whaleops.db"));
   try {
     const rawSession = database.prepare("SELECT token_hash AS tokenHash FROM auth_sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 1").get("workspace-user");
     assert.notEqual(rawSession.tokenHash, sessionCookie.split("=")[1]);
@@ -264,9 +272,11 @@ test("fixed password accounts preserve device sessions, shared business access a
   assert.equal(ordinaryClient.authenticated, false, "normal clients do not gain desktop device fallback");
 
   const previousTrustProxy = process.env.YINGYAN_TRUST_PROXY;
+  const previousOrigins = process.env.YINGYAN_ALLOWED_ORIGINS;
   try {
     process.env.YINGYAN_TRUST_PROXY = "1";
     const lanOrigin = "http://192.168.1.108:5174";
+    process.env.YINGYAN_ALLOWED_ORIGINS = lanOrigin;
     const proxyHeaders = { host: "api:8787", "x-forwarded-host": "192.168.1.108:5174", "x-forwarded-proto": "http" };
     const proxiedOrigin = await fetch(baseUrl + "/api/auth/session", { headers: { ...proxyHeaders, origin: lanOrigin } });
     assert.equal(proxiedOrigin.status, 200);
@@ -278,5 +288,7 @@ test("fixed password accounts preserve device sessions, shared business access a
   } finally {
     if (previousTrustProxy === undefined) delete process.env.YINGYAN_TRUST_PROXY;
     else process.env.YINGYAN_TRUST_PROXY = previousTrustProxy;
+    if (previousOrigins === undefined) delete process.env.YINGYAN_ALLOWED_ORIGINS;
+    else process.env.YINGYAN_ALLOWED_ORIGINS = previousOrigins;
   }
 });

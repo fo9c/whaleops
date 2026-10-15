@@ -5,17 +5,22 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DatabaseSync } from "node:sqlite";
+import { openWorkspaceDatabase } from './workspace-database.mjs';
+import { defaultDataDirectory, databaseFilename } from './data-paths.mjs';
 import { assertProjectIdentifier, protectProjectMedia } from "./media-security.mjs";
 import { initializeRecordVisibility } from "./record-visibility-store.mjs";
 import { createRecordLifecycleStore, liveRecordPredicate } from "./record-lifecycle-store.mjs";
-import { createVideoBreakdownExecution } from "./video-breakdown-execution.mjs";
+import { BREAKDOWN_INTERRUPTED_CODE, createVideoBreakdownExecution } from "./video-breakdown-execution.mjs";
 import { BREAKDOWN_REPORT_LIMITS, assertBreakdownPayloadCapacity, validateBreakdownReport } from "../shared/video-breakdown-report.mjs";
-
-import { recoverVideoBreakdownRecord, BREAKDOWN_RECOVERY_LIMITS } from "./video-breakdown-recovery.mjs";
+import {
+  BREAKDOWN_ARCHIVE_RESTORE_CODES,
+  BREAKDOWN_RECOVERY_LIMITS,
+  rebuildInterruptedVideoBreakdownArchive,
+  recoverVideoBreakdownRecord,
+} from "./video-breakdown-recovery.mjs";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const dataDirectory = process.env.YINGYAN_DATA_DIR || path.join(projectRoot, ".data");
+const dataDirectory = defaultDataDirectory();
 const assetsDirectory = path.join(dataDirectory, "assets");
 const referencesDirectory = path.join(dataDirectory, "references");
 const videoInputsDirectory = path.join(dataDirectory, "video-inputs");
@@ -24,6 +29,10 @@ const digitalHumanDirectory = path.join(dataDirectory, "digital-human-inputs");
 const longVideoDirectory = path.join(dataDirectory, "long-video-inputs");
 const materialsDirectory = path.join(dataDirectory, "materials");
 const charactersDirectory = path.join(dataDirectory, "characters");
+
+const selectedDatabaseName = databaseFilename();
+const databasePath = path.join(dataDirectory, selectedDatabaseName);
+const database = openWorkspaceDatabase({ dataDirectory, databaseName: selectedDatabaseName, openMode: process.env.YINGYAN_DATABASE_OPEN_MODE || 'default' });
 
 fs.mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(assetsDirectory, { recursive: true, mode: 0o700 });
@@ -35,8 +44,6 @@ fs.mkdirSync(longVideoDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(materialsDirectory, { recursive: true, mode: 0o700 });
 fs.mkdirSync(charactersDirectory, { recursive: true, mode: 0o700 });
 
-const databasePath = path.join(dataDirectory, "yingyan.db");
-const database = new DatabaseSync(databasePath);
 fs.chmodSync(databasePath, 0o600);
 database.exec(`
   PRAGMA journal_mode = WAL;
@@ -82,6 +89,7 @@ database.exec(`
     usage_json TEXT,
     latency_ms INTEGER,
     request_id TEXT,
+    analysis_run_id TEXT,
     created_at TEXT NOT NULL
   );
 
@@ -506,6 +514,7 @@ function ensureColumn(table, name, declaration) {
 
 ensureColumn("conversations", "owner_user_id", "TEXT");
 ensureColumn("model_runs", "owner_user_id", "TEXT");
+ensureColumn("model_runs", "analysis_run_id", "TEXT");
 ensureColumn("image_runs", "owner_user_id", "TEXT");
 ensureColumn("video_runs", "owner_user_id", "TEXT");
 ensureColumn("assets", "owner_user_id", "TEXT");
@@ -956,6 +965,68 @@ export function getCreditCharge(userId, referenceId) {
 }
 
 /**
+ * Final remake submissions are attempts, not the project's lifetime debit.
+ * Keep every consume/refund immutable and only allow another attempt after a
+ * definite provider failure has been refunded. An unlinked debit is an
+ * uncertain submission, including after a process restart.
+ */
+export function getRemakeVideoSubmission(projectId) {
+  const legacyReference = `remake-video:${projectId}`;
+  const charges = database.prepare(`
+    SELECT id, reference_id AS referenceId, metadata_json AS metadataJson
+    FROM credit_ledger
+    WHERE entry_type = 'consume' AND (
+      reference_id = ? OR
+      (json_extract(metadata_json, '$.projectId') = ? AND json_extract(metadata_json, '$.phase') = 'video')
+    )
+    ORDER BY rowid DESC
+  `).all(legacyReference, projectId);
+  const refunds = database.prepare(`
+    SELECT metadata_json AS metadataJson FROM credit_ledger
+    WHERE entry_type = 'refund' AND json_extract(metadata_json, '$.originalChargeId') = ?
+    ORDER BY rowid DESC LIMIT 1
+  `);
+  const submittedRun = database.prepare(`
+    SELECT id, task_id AS taskId, task_status AS taskStatus
+    FROM video_runs WHERE json_extract(request_json, '$.billingReference') = ?
+    ORDER BY rowid DESC LIMIT 1
+  `);
+  let retryable = null;
+  for (const charge of charges) {
+    const run = submittedRun.get(charge.referenceId);
+    const refund = refunds.get(charge.id);
+    const refundMetadata = parseJson(refund?.metadataJson, {});
+    const failedTask = run && ['FAILED', 'CANCELED'].includes(run.taskStatus);
+    const explicitRejection = !run && Number(refundMetadata.providerStatus) >= 400;
+    const snapshot = {
+      billingReference: charge.referenceId,
+      attemptId: parseJson(charge.metadataJson, {}).attemptId || null,
+      runId: run?.id || null,
+      taskId: run?.taskId || null,
+      taskStatus: run?.taskStatus || null,
+    };
+    if (!refund || (!failedTask && !explicitRejection)) {
+      return { ...snapshot, status: run && !failedTask ? 'submitted' : 'unknown', retryable: false };
+    }
+    retryable ||= { ...snapshot, status: 'failed-refunded', retryable: true };
+  }
+  // Legacy accepted tasks may predate billingReference. Explicit task links
+  // still prevent a new charge; a refunded FAILED/CANCELED task may retry.
+  const project = database.prepare('SELECT record_json AS recordJson FROM long_video_projects WHERE id = ?').get(projectId);
+  const record = parseJson(project?.recordJson, {});
+  if (record.videoRunId) {
+    const run = database.prepare('SELECT id, task_id AS taskId, task_status AS taskStatus FROM video_runs WHERE id = ?').get(record.videoRunId);
+    if (run && !['FAILED', 'CANCELED'].includes(run.taskStatus)) {
+      return { status: 'submitted', retryable: false, runId: run.id, taskId: run.taskId, taskStatus: run.taskStatus };
+    }
+    if (!run && !retryable) return { status: 'unknown', retryable: false, runId: record.videoRunId, taskId: record.videoTaskId || null };
+  } else if (record.videoTaskId || record.status === 'completed') {
+    return { status: 'unknown', retryable: false, runId: null, taskId: record.videoTaskId || null };
+  }
+  return retryable || { status: 'not-submitted', retryable: false, runId: null, taskId: null };
+}
+
+/**
  * Refund one failed provider call exactly once.  The consume ledger remains
  * intact for audit and a linked refund row restores the shared balance.
  */
@@ -1006,12 +1077,20 @@ export function refundCreditCharge(userId, referenceId, {
   }
 }
 
-export function consumeCredits(userId, amount, { referenceId = null, description = "模型调用", metadata = {}, duplicatePolicy = null } = {}) {
+export function consumeCredits(userId, amount, { referenceId = null, description = "模型调用", metadata = {}, duplicatePolicy = null, remakeVideoProjectId = null } = {}) {
   const amountMicros = parseCreditAmount(amount);
   const user = getAppUser(userId);
   if (!user) throw creditError("用户不存在或已停用", "USER_NOT_FOUND", 404);
   database.exec("BEGIN IMMEDIATE");
   try {
+    // This check and the debit share the workspace wallet transaction, so
+    // different accounts/processes cannot submit two payable attempts.
+    if (remakeVideoProjectId) {
+      const submission = getRemakeVideoSubmission(remakeVideoProjectId);
+      if (!['not-submitted', 'failed-refunded'].includes(submission.status)) {
+        throw creditError('该同款已扣费提交或结果待确认，请查看原任务，勿重复生成', 'REMAKE_ALREADY_CHARGED', 409);
+      }
+    }
     if (duplicatePolicy && referenceId && hasCreditCharge(userId, referenceId)) {
       if (duplicatePolicy === 'reject') throw creditError('该同款任务已扣费提交，请查看历史记录，勿重复生成', 'REMAKE_ALREADY_CHARGED', 409);
       database.exec('COMMIT');
@@ -1858,7 +1937,8 @@ export function getConversation(id) {
     attachments: JSON.parse(attachmentsJson || "[]"),
   }));
   const runs = database.prepare(`
-    SELECT id, model, owner_user_id AS ownerUserId, request_json AS requestJson, parameters_json AS parametersJson,
+    SELECT id, model, owner_user_id AS ownerUserId, analysis_run_id AS analysisRunId,
+           request_json AS requestJson, parameters_json AS parametersJson,
            response_json AS responseJson, usage_json AS usageJson,
            latency_ms AS latencyMs, request_id AS requestId, created_at AS createdAt
     FROM model_runs WHERE conversation_id = ? ORDER BY created_at ASC
@@ -1872,7 +1952,7 @@ export function getConversation(id) {
   return { ...conversation, messages, runs };
 }
 
-export function saveExchange({ conversationId, title, model, systemPrompt = "", prompt, attachments, answer, request = null, parameters = {}, response = null, usage = null, latencyMs = null, requestId = null, ownerUserId = null }) {
+export function saveExchange({ conversationId, title, model, systemPrompt = "", prompt, attachments, answer, request = null, parameters = {}, response = null, usage = null, latencyMs = null, requestId = null, ownerUserId = null, analysisRunId = null }) {
   const id = conversationId || crypto.randomUUID();
   if (recordLifecycle.isDeleted("conversation", id)) throw Object.assign(new Error("文字记录已删除，请创建新对话"), { statusCode: 410, code: "RECORD_DELETED" });
   const now = new Date().toISOString();
@@ -1897,8 +1977,8 @@ export function saveExchange({ conversationId, title, model, systemPrompt = "", 
   database.prepare(`
     INSERT INTO model_runs (
       id, conversation_id, model, request_json, parameters_json, response_json, usage_json,
-      latency_ms, request_id, created_at, owner_user_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      latency_ms, request_id, created_at, owner_user_id, analysis_run_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     crypto.randomUUID(),
     id,
@@ -1911,6 +1991,7 @@ export function saveExchange({ conversationId, title, model, systemPrompt = "", 
     requestId,
     now,
     ownerUserId,
+    typeof analysisRunId === "string" && analysisRunId.trim() && analysisRunId.trim().length <= 160 ? analysisRunId.trim() : null,
   );
   return getConversation(id);
 }
@@ -2287,10 +2368,11 @@ export function getVideoBreakdownRecovery(id) {
   const updatedAt = Date.parse(record.updatedAt);
   if (!Number.isFinite(startedAt) || !Number.isFinite(updatedAt)) return recoverVideoBreakdownRecord({ record });
   const rows = database.prepare(`
-    SELECT m.id, m.created_at AS createdAt, m.request_json AS requestJson,
-      m.response_json AS responseJson, v.workflow_type AS workflowType,
+    SELECT m.id, m.created_at AS createdAt, m.analysis_run_id AS analysisRunId,
+      m.request_json AS requestJson, m.parameters_json AS parametersJson, m.response_json AS responseJson, v.workflow_type AS workflowType,
       v.parent_record_id AS parentRecordId,
-      length(CAST(COALESCE(m.request_json, '') AS BLOB)) + length(CAST(COALESCE(m.response_json, '') AS BLOB)) AS byteSize
+      length(CAST(COALESCE(m.request_json, '') AS BLOB)) + length(CAST(COALESCE(m.parameters_json, '') AS BLOB))
+        + length(CAST(COALESCE(m.response_json, '') AS BLOB)) AS byteSize
     FROM model_runs m INNER JOIN record_visibility v
       ON v.record_type = 'conversation' AND v.record_id = m.conversation_id
     WHERE v.workflow_type = 'video-breakdown' AND v.parent_record_id = ?
@@ -2301,9 +2383,136 @@ export function getVideoBreakdownRecovery(id) {
     || rows.reduce((sum, row) => sum + row.byteSize, 0) > BREAKDOWN_RECOVERY_LIMITS.maxTotalBytes) {
     throw Object.assign(new Error("归档交换内容超过安全恢复容量"), { code: "BREAKDOWN_RECOVERY_CAPACITY", statusCode: 422 });
   }
-  return recoverVideoBreakdownRecord({ record, runs: rows.map(({ requestJson, responseJson, byteSize, ...run }) => ({
-    ...run, request: parseJson(requestJson, null), response: parseJson(responseJson, null),
+  return recoverVideoBreakdownRecord({ record, runs: rows.map(({ requestJson, parametersJson, responseJson, byteSize, ...run }) => ({
+    ...run,
+    request: parseJson(requestJson, null),
+    response: parseJson(responseJson, null),
   })) });
+}
+
+function archivedBreakdownRuns(record) {
+  const startedAt = Date.parse(record.facts?.analysisStartedAt);
+  const updatedAt = Date.parse(record.updatedAt);
+  if (!Number.isFinite(startedAt) || !Number.isFinite(updatedAt) || updatedAt < startedAt) return [];
+  const rows = database.prepare(`
+    SELECT m.id, m.created_at AS createdAt, m.analysis_run_id AS analysisRunId,
+      m.request_json AS requestJson, m.parameters_json AS parametersJson, m.response_json AS responseJson, v.workflow_type AS workflowType,
+      v.parent_record_id AS parentRecordId,
+      length(CAST(COALESCE(m.request_json, '') AS BLOB)) + length(CAST(COALESCE(m.parameters_json, '') AS BLOB))
+        + length(CAST(COALESCE(m.response_json, '') AS BLOB)) AS byteSize
+    FROM model_runs m INNER JOIN record_visibility v
+      ON v.record_type = 'conversation' AND v.record_id = m.conversation_id
+    WHERE v.workflow_type = 'video-breakdown' AND v.parent_record_id = ?
+      AND m.created_at >= ? AND m.created_at <= ?
+    ORDER BY m.created_at ASC, m.id ASC LIMIT ?
+  `).all(record.id, new Date(startedAt).toISOString(), new Date(updatedAt).toISOString(), BREAKDOWN_RECOVERY_LIMITS.maxRuns + 1);
+  if (rows.length > BREAKDOWN_RECOVERY_LIMITS.maxRuns || rows.some(row => row.byteSize > BREAKDOWN_RECOVERY_LIMITS.maxExchangeBytes)
+    || rows.reduce((sum, row) => sum + row.byteSize, 0) > BREAKDOWN_RECOVERY_LIMITS.maxTotalBytes) {
+    throw Object.assign(new Error("归档交换内容超过安全恢复容量"), { code: "BREAKDOWN_RECOVERY_CAPACITY", statusCode: 422 });
+  }
+  return rows.map(({ requestJson, parametersJson, responseJson, byteSize, ...run }) => ({
+    ...run,
+    // Legacy exchanges legitimately have a null analysisRunId. Recovery never
+    // fills it from the parent record; it must pass the stricter legacy
+    // parent/time/ASR/measurement/plan/visual evidence chain instead.
+    request: parseJson(requestJson, null),
+    response: parseJson(responseJson, null),
+  }));
+}
+
+/**
+ * Explicitly publish a complete terminal archive reconstructed only from the
+ * current record's server-side exchanges. This is intentionally separate
+ * from saveVideoBreakdownRecord: callers cannot supply a report or bypass an
+ * active/released execution capability.
+ */
+export function restoreVideoBreakdownArchive(id, analysisRunId) {
+  const recordId = String(id || "").trim();
+  const requestedRunId = String(analysisRunId || "").trim();
+  if (!recordId || recordId.length > 512 || !requestedRunId || requestedRunId.length > 160) {
+    throw Object.assign(new Error("归档恢复请求无效"), { code: BREAKDOWN_ARCHIVE_RESTORE_CODES.invalidRequest, statusCode: 400 });
+  }
+  let transactionOpen = false;
+  try {
+    database.exec("BEGIN IMMEDIATE");
+    transactionOpen = true;
+    if (recordLifecycle.isDeleted("video_breakdown_record", recordId)
+      || database.prepare("SELECT 1 FROM deleted_video_breakdown_records WHERE id=?").get(recordId)) {
+      throw Object.assign(new Error("该拆解记录已删除，不能恢复归档"), { code: "BREAKDOWN_RECORD_DELETED", statusCode: 410 });
+    }
+    const row = database.prepare(`SELECT ${BREAKDOWN_COLUMNS} FROM video_breakdown_records WHERE id=?`).get(recordId);
+    if (!row) throw Object.assign(new Error("拆解记录不存在"), { code: "NOT_FOUND", statusCode: 404 });
+    const record = mapBreakdownRecord(row);
+    const currentRunId = String(record.facts?.analysisRunId || "");
+    if (currentRunId !== requestedRunId) {
+      throw Object.assign(new Error("当前记录已切换到其他分析任务"), { code: BREAKDOWN_ARCHIVE_RESTORE_CODES.runMismatch, statusCode: 409 });
+    }
+    if (record.analysisStatus === "ready" && record.analysisStage === "ready"
+      && record.facts?.breakdownInsights?.analysisRunId === requestedRunId) {
+      try {
+        const report = validateBreakdownReport(record.facts.breakdownInsights, record);
+        if (report.reportStatus === "complete" && !report.completeness?.issues?.length) {
+          database.exec("COMMIT");
+          transactionOpen = false;
+          return record;
+        }
+      } catch { /* A malformed ready row is not permission to replace it. */ }
+    }
+    if (record.analysisStatus !== "failed" || record.analysisStage !== "failed" || record.analysisErrorCode !== BREAKDOWN_INTERRUPTED_CODE) {
+      throw Object.assign(new Error("只能恢复已中断的终态拆解归档"), { code: BREAKDOWN_ARCHIVE_RESTORE_CODES.notInterrupted, statusCode: 409 });
+    }
+    if (record.facts?.breakdownInsights != null || !Array.isArray(record.segments) || record.segments.length !== 0) {
+      throw Object.assign(new Error("当前记录已有归档报告或逐段内容，请使用原有缺项恢复流程"), { code: BREAKDOWN_ARCHIVE_RESTORE_CODES.notInterrupted, statusCode: 409 });
+    }
+    if (breakdownExecution.runtimeState(record) === "active") {
+      throw Object.assign(new Error("当前拆解任务仍有运行中的请求"), { code: BREAKDOWN_ARCHIVE_RESTORE_CODES.busy, statusCode: 409 });
+    }
+    const lease = database.prepare("SELECT analysis_run_id AS analysisRunId, expires_at AS expiresAt FROM video_breakdown_execution_leases WHERE record_id=?").get(recordId);
+    if (lease?.expiresAt === 0) {
+      throw Object.assign(new Error("此分析执行凭据已显式释放，不能恢复归档"), { code: BREAKDOWN_ARCHIVE_RESTORE_CODES.released, statusCode: 409 });
+    }
+    if (lease && (lease.analysisRunId !== requestedRunId || lease.expiresAt > Date.now())) {
+      throw Object.assign(new Error("当前拆解任务仍有活跃执行租约"), { code: BREAKDOWN_ARCHIVE_RESTORE_CODES.busy, statusCode: 409 });
+    }
+    const restored = rebuildInterruptedVideoBreakdownArchive({
+      record,
+      runs: archivedBreakdownRuns(record),
+      analysisRunId: requestedRunId,
+    });
+    const factsValue = restored.record.facts;
+    const duration = Number(factsValue.duration);
+    assertBreakdownPayloadCapacity({ facts: factsValue, segments: restored.record.segments, transcriptSegments: record.transcriptSegments, transcript: record.transcript });
+    const segments = sanitizeBreakdownSegments(restored.record.segments, duration, true);
+    const transcriptSegments = sanitizeTranscriptSegments(record.transcriptSegments, duration, true);
+    const report = validateBreakdownReport(factsValue.breakdownInsights, { segments, transcriptSegments });
+    if (report.reportStatus !== "complete" || report.analysisRunId !== requestedRunId || report.completeness?.issues?.length
+      || !Number.isFinite(duration) || Math.abs(report.coverage.duration - duration) > .001) {
+      throw Object.assign(new Error("已归档的分析结果未形成完整可验证报告"), { code: BREAKDOWN_ARCHIVE_RESTORE_CODES.incomplete, statusCode: 422 });
+    }
+    const factsJson = safeJson(sanitizeBreakdownValue(factsValue, 0, true), {});
+    const segmentsJson = safeJson(segments, []);
+    const updatedAt = new Date().toISOString();
+    const update = database.prepare(`UPDATE video_breakdown_records
+      SET facts_json=?,segments_json=?,analysis_status='ready',analysis_stage='ready',
+        analysis_error_code=NULL,analysis_error_message=NULL,updated_at=?
+      WHERE id=? AND facts_json=? AND segments_json=? AND updated_at=? AND analysis_status='failed'
+        AND analysis_stage='failed' AND analysis_error_code=?`).run(
+      factsJson, segmentsJson, updatedAt, recordId, row.factsJson, row.segmentsJson, row.updatedAt, BREAKDOWN_INTERRUPTED_CODE,
+    );
+    if (update.changes !== 1) {
+      throw Object.assign(new Error("拆解记录已被其他任务更新"), { code: BREAKDOWN_ARCHIVE_RESTORE_CODES.runMismatch, statusCode: 409 });
+    }
+    database.prepare("DELETE FROM video_breakdown_execution_leases WHERE record_id=? AND analysis_run_id=? AND expires_at>0 AND expires_at<=?")
+      .run(recordId, requestedRunId, Date.now());
+    database.exec("COMMIT");
+    transactionOpen = false;
+    return getVideoBreakdownRecord(recordId, null);
+  } catch (cause) {
+    if (transactionOpen) {
+      try { database.exec("ROLLBACK"); } catch { /* Preserve the original failure. */ }
+    }
+    throw cause;
+  }
 }
 
 export function getVideoBreakdownRecordByAsrRunId(asrRunId) {
@@ -2398,10 +2607,6 @@ export function saveVideoBreakdownRecord(input = {}, { executionToken } = {}) {
       existing = selectExisting();
     }
   }
-  if (existing) {
-    breakdownExecution.reconcile(existing.id);
-    existing = selectExisting();
-  }
   const requestedStatus = has("analysisStatus")
     ? analysisStatus
     : (existing?.existingAnalysisStatus || "ready");
@@ -2481,7 +2686,8 @@ export function saveVideoBreakdownRecord(input = {}, { executionToken } = {}) {
   }
   const sanitizedSegments = sanitizeBreakdownSegments(segmentsValue, durationForBounds, v2);
   const sanitizedTranscriptSegments = sanitizeTranscriptSegments(transcriptSegmentsValue, durationForBounds, v2);
-  if (v2 && safeStatus === "ready") {
+  const finalizingReadyReport = v2 && safeStatus === "ready";
+  if (finalizingReadyReport) {
     const report = validateBreakdownReport(factsValue.breakdownInsights, { segments: sanitizedSegments, transcriptSegments: sanitizedTranscriptSegments });
     if (!Number.isFinite(Number(durationForBounds)) || Number(durationForBounds) <= 0
       || Math.abs(report.coverage.duration - Number(durationForBounds)) > 0.001) {
@@ -2495,7 +2701,15 @@ export function saveVideoBreakdownRecord(input = {}, { executionToken } = {}) {
       throw Object.assign(new Error("拆解报告与当前任务不一致"), { code: "BREAKDOWN_ANALYSIS_STALE", statusCode: 409 });
     }
   }
-  if (existing) breakdownExecution.assertWritable(existing.id, incomingAnalysisId, executionToken);
+  const writableRecord = existing
+    ? breakdownExecution.assertWritable(existing.id, incomingAnalysisId, executionToken, { finalizing: finalizingReadyReport })
+    : null;
+  // Only a fully validated report with the matching finalization capability
+  // may clear the lifecycle error created by automatic lease reconciliation.
+  if (finalizingReadyReport && writableRecord?.analysisErrorCode === BREAKDOWN_INTERRUPTED_CODE) {
+    safeErrorCode = null;
+    safeErrorMessage = null;
+  }
   const factsJson = safeJson(sanitizeBreakdownValue(factsValue, 0, v2), {});
   const segmentsJson = safeJson(sanitizedSegments, []);
   const transcriptSegmentsJson = safeJson(sanitizedTranscriptSegments, []);

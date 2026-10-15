@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -11,9 +12,10 @@ test("record deletion preserves archives and billing, and cleans only unreferenc
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-record-lifecycle-"));
   const previous = process.env.YINGYAN_DATA_DIR;
   process.env.YINGYAN_DATA_DIR = directory;
+  enableDesktopOriginFixture(context);
   const store = await import("../server/store.mjs");
   const { handleApi, closeApiResources } = await import("../server/app.mjs");
-  const database = new DatabaseSync(path.join(directory, "yingyan.db"));
+  const database = new DatabaseSync(path.join(directory, "whaleops.db"));
   const server = http.createServer(handleApi);
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -24,7 +26,7 @@ test("record deletion preserves archives and billing, and cleans only unreferenc
     if (previous === undefined) delete process.env.YINGYAN_DATA_DIR; else process.env.YINGYAN_DATA_DIR = previous;
     fs.rmSync(directory, { recursive: true, force: true });
   });
-  const headers = { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "lifecycle-test-device", "content-type": "application/json" };
+  const headers = { ...DESKTOP_ORIGIN_HEADERS, "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "lifecycle-test-device", "content-type": "application/json" };
   const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers, body: JSON.stringify({ password: "jingyu123" }) });
   assert.equal(login.status, 200);
   headers["x-session-token"] = (await login.json()).sessionToken;

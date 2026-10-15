@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -16,7 +17,7 @@ function close(server) { return new Promise((resolve) => server.close(resolve));
 
 function headers(deviceId, sessionToken = "") {
   return {
-    origin: "null",
+    ...DESKTOP_ORIGIN_HEADERS,
     "user-agent": "Mozilla/5.0 Electron/44.0.0",
     "x-auth-transport": "header",
     "x-device-id": deviceId,
@@ -39,6 +40,7 @@ test("fixed admin and workspace accounts use the default password and preserve t
   const previousUserPassword = process.env.YINGYAN_USER_PASSWORD;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-fixed-accounts-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  enableDesktopOriginFixture(context);
   delete process.env.YINGYAN_ADMIN_PASSWORD;
   delete process.env.YINGYAN_USER_PASSWORD;
 

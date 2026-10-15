@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -16,7 +17,7 @@ function listen(server) {
 function close(server) { return new Promise((resolve) => server.close(resolve)); }
 
 function deviceHeaders(deviceId) {
-  return { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": deviceId };
+  return { ...DESKTOP_ORIGIN_HEADERS, "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": deviceId };
 }
 
 async function adminIdentity(baseUrl, deviceId) {
@@ -51,6 +52,7 @@ test("积分兑换支持小数、次数限制和过期校验", async (context) =
   const previousAdminPassword = process.env.YINGYAN_ADMIN_PASSWORD;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-credit-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  enableDesktopOriginFixture(context);
   process.env.YINGYAN_ADMIN_PASSWORD = "credit-admin-password";
   const { handleApi, closeApiResources, recordModelCallStart, recordSuccessfulWorkflowCharge } = await import(`../server/app.mjs?credit-test=${Date.now()}`);
   const api = http.createServer(handleApi);

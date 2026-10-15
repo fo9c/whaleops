@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -20,6 +21,7 @@ test("video reference inputs are archived, streamed, and removed only with the r
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-video-inputs-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  enableDesktopOriginFixture(context);
 
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
@@ -75,7 +77,7 @@ test("video reference inputs are archived, streamed, and removed only with the r
   });
 
   const deviceHeaders = {
-    origin: "null",
+    ...DESKTOP_ORIGIN_HEADERS,
     "user-agent": "Mozilla/5.0 Electron/44.0.0",
     "x-auth-transport": "header",
     "x-device-id": "video-input-test-browser",

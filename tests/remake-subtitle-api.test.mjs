@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -17,6 +18,7 @@ test("the real video API enforces subtitle-free remake prompts without changing 
   const previousPassword = process.env.YINGYAN_ADMIN_PASSWORD;
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "jingyu-remake-subtitle-api-"));
   process.env.YINGYAN_DATA_DIR = directory;
+  enableDesktopOriginFixture(context);
   process.env.YINGYAN_ADMIN_PASSWORD = "remake-subtitle-test-password";
   const originalFetch = globalThis.fetch;
   const calls = [];
@@ -48,7 +50,7 @@ test("the real video API enforces subtitle-free remake prompts without changing 
     fs.rmSync(directory, { recursive: true, force: true });
   });
   const baseUrl = `http://127.0.0.1:${await listen(server)}`;
-  const device = { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "remake-subtitle-test" };
+  const device = { ...DESKTOP_ORIGIN_HEADERS, "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "remake-subtitle-test" };
   const login = await originalFetch(`${baseUrl}/api/auth/login`, {
     method: "POST", headers: { ...device, "content-type": "application/json" },
     body: JSON.stringify({ admin: true, password: "remake-subtitle-test-password" }),

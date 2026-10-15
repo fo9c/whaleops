@@ -47,7 +47,7 @@ function decodePreview(value) {
   return { bytes, extension: format === "jpeg" ? "jpg" : format, mimeType: `image/${format}` };
 }
 
-export function createImageDecomposeHistoryStore({ dataDirectory, databasePath = path.join(dataDirectory, "yingyan.db") }) {
+export function createImageDecomposeHistoryStore({ dataDirectory, databasePath = path.join(dataDirectory, "whaleops.db") }) {
   const directory = path.join(dataDirectory, "image-decompose-inputs");
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const database = new DatabaseSync(databasePath);
@@ -115,6 +115,7 @@ export function createImageDecomposeHistoryStore({ dataDirectory, databasePath =
         source,
         sourceMedia: { localFile, mimeType: preview.mimeType, byteSize: preview.bytes.length },
         input: {
+          clientTaskId: cleanText(input?.clientTaskId, 160),
           analysisType: cleanText(input?.analysisType, 80) || "auto",
           depth: cleanText(input?.depth, 80) || "fast",
           visionModel: cleanText(input?.visionModel, 160),

@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -44,9 +45,9 @@ test("uploaded image facts only show original dimensions and file format", () =>
 
 test("selecting a saved decomposition renders its archived source in the left preview", () => {
   const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/ImageDecomposer.jsx"), "utf8");
-  assert.match(source, /const archivedSource = historyRecord\?\.source\?\.url \? historyRecord\.source : null;/);
+  assert.match(source, /const archivedSource = selectedRecord\?\.source\?\.url \? selectedRecord\.source : null;/);
   assert.match(source, /!source && !archivedSource/);
-  assert.match(source, /archivedSource \? <ArchivedSourceStage source=\{archivedSource\}\/>/);
+  assert.match(source, /archivedSource \? <ArchivedSourceStage source=\{archivedSource\} key=\{archivedSource.url\}\/>/);
   assert.match(source, /useMediaUrl\(source\?\.url \? apiUrl\(source\.url\) : "", Boolean\(source\?\.url\)\)/);
 });
 
@@ -54,6 +55,7 @@ test("long image decomposition analyzes ordered overlapping slices and never aud
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-decomposer-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  enableDesktopOriginFixture(context);
   const requests = [];
   let failNext = false;
   const upstream = http.createServer(async (request, response) => {
@@ -97,7 +99,7 @@ test("long image decomposition analyzes ordered overlapping slices and never aud
     fs.rmSync(dataDirectory, { recursive: true, force: true });
   });
 
-  const deviceHeaders = { origin: "null", "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "decomposer-device" };
+  const deviceHeaders = { ...DESKTOP_ORIGIN_HEADERS, "user-agent": "Mozilla/5.0 Electron/44.0.0", "x-auth-transport": "header", "x-device-id": "decomposer-device" };
   const loginResponse = await fetch(`http://127.0.0.1:${apiPort}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json", ...deviceHeaders }, body: JSON.stringify({ password: "jingyu123" }) });
   const { sessionToken } = await loginResponse.json();
   const authHeaders = { ...deviceHeaders, "x-session-token": sessionToken, "content-type": "application/json" };

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
   BREAKDOWN_REPORT_LIMITS,
@@ -483,12 +484,15 @@ test("v2 档案在隔离库中完整保存、保留标注、拒绝迟到任务�
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "whaleops-breakdown-v2-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  let database;
   context.after(() => {
+    database?.close();
     if (previousDataDirectory === undefined) delete process.env.YINGYAN_DATA_DIR;
     else process.env.YINGYAN_DATA_DIR = previousDataDirectory;
     fs.rmSync(dataDirectory, { recursive: true, force: true });
   });
   const store = await import(`../server/store.mjs?report-v2=${Date.now()}`);
+  database = new DatabaseSync(store.storageInfo.databasePath);
   const owner = store.createAppUser({ name: "Report fixture" });
   const data = fixture();
   const longText = "上下文、节奏和转折分析需要完整保留。".repeat(240);
@@ -511,6 +515,75 @@ test("v2 档案在隔离库中完整保存、保留标注、拒绝迟到任务�
   assert.deepEqual(newSaved.facts.breakdownInsights, newReport);
   assert.deepEqual(store.getVideoBreakdownRecord(newSaved.id, owner.id).facts.breakdownInsights, newReport);
   assert.equal(Object.hasOwn(newSaved.facts.breakdownInsights.overview, "contentMechanism"), false);
+  const finalizationToken = "isolated-expired-finalization-token";
+  const finalizationRunId = "analysis-expired-finalization";
+  const finalizationDraft = store.saveVideoBreakdownRecord({
+    ...input,
+    id: "expired-finalization-record",
+    stableKey: "v2-expired-finalization",
+    facts: { duration: 10, analysisRunId: finalizationRunId, analysisStartedAt: "2026-10-09T03:00:00.000Z" },
+    segments: [],
+    analysisStatus: "draft",
+    analysisStage: "analyzing",
+  }, { executionToken: finalizationToken });
+  database.prepare("UPDATE video_breakdown_execution_leases SET expires_at=1 WHERE record_id=?").run(finalizationDraft.id);
+  const finalizationReport = structuredClone(newReport);
+  finalizationReport.analysisRunId = finalizationRunId;
+  const invalidFinalizationReport = structuredClone(finalizationReport);
+  delete invalidFinalizationReport.sectionAnalyses[1].purpose;
+  const finalizationPayload = {
+    ...input,
+    id: finalizationDraft.id,
+    stableKey: finalizationDraft.stableKey,
+    facts: { duration: 10, analysisRunId: finalizationRunId, analysisStartedAt: "2026-10-09T03:00:00.000Z", breakdownInsights: finalizationReport },
+    analysisStatus: "ready",
+    analysisStage: "ready",
+  };
+  assert.throws(() => store.saveVideoBreakdownRecord({
+    ...finalizationPayload,
+    facts: { ...finalizationPayload.facts, breakdownInsights: invalidFinalizationReport },
+  }, { executionToken: finalizationToken }), isInvalid);
+  const stillPending = database.prepare("SELECT analysis_status,analysis_stage,analysis_error_code FROM video_breakdown_records WHERE id=?").get(finalizationDraft.id);
+  assert.deepEqual({ ...stillPending }, { analysis_status: "draft", analysis_stage: "analyzing", analysis_error_code: null },
+    "invalid terminal payload is rejected before expiry reconciliation mutates the archive");
+  assert.equal(database.prepare("SELECT COUNT(*) AS count FROM video_breakdown_execution_leases WHERE record_id=? AND expires_at>0").get(finalizationDraft.id).count, 1);
+  const finalized = store.saveVideoBreakdownRecord(finalizationPayload, { executionToken: finalizationToken });
+  assert.equal(finalized.analysisStatus, "ready");
+  assert.equal(finalized.analysisStage, "ready");
+  assert.equal(finalized.analysisErrorCode, null);
+  assert.equal(finalized.analysisErrorMessage, null);
+  assert.deepEqual(finalized.facts.breakdownInsights, finalizationReport);
+  assert.equal(database.prepare("SELECT COUNT(*) AS count FROM video_breakdown_execution_leases WHERE record_id=?").get(finalizationDraft.id).count, 0,
+    "successful final archive consumes the expired capability tombstone");
+  const partialFinalizationToken = "isolated-expired-partial-finalization-token";
+  const partialFinalizationRunId = "analysis-expired-partial-finalization";
+  const partialFinalizationDraft = store.saveVideoBreakdownRecord({
+    ...input,
+    id: "expired-partial-finalization-record",
+    stableKey: "v2-expired-partial-finalization",
+    facts: { duration: 10, analysisRunId: partialFinalizationRunId, analysisStartedAt: "2026-10-09T04:00:00.000Z" },
+    segments: [],
+    analysisStatus: "draft",
+    analysisStage: "analyzing",
+  }, { executionToken: partialFinalizationToken });
+  database.prepare("UPDATE video_breakdown_execution_leases SET expires_at=1 WHERE record_id=?").run(partialFinalizationDraft.id);
+  const partialFinalizationSource = structuredClone(invalidFinalizationReport);
+  partialFinalizationSource.analysisRunId = partialFinalizationRunId;
+  const partialFinalizationReport = normalizePartialBreakdownReport(partialFinalizationSource, data);
+  assert.equal(partialFinalizationReport.reportStatus, "partial");
+  const partialFinalized = store.saveVideoBreakdownRecord({
+    ...input,
+    id: partialFinalizationDraft.id,
+    stableKey: partialFinalizationDraft.stableKey,
+    facts: { duration: 10, analysisRunId: partialFinalizationRunId, analysisStartedAt: "2026-10-09T04:00:00.000Z", breakdownInsights: partialFinalizationReport },
+    analysisStatus: "ready",
+    analysisStage: "ready",
+  }, { executionToken: partialFinalizationToken });
+  assert.equal(partialFinalized.analysisStatus, "ready");
+  assert.equal(partialFinalized.facts.breakdownInsights.reportStatus, "partial");
+  assert.deepEqual(partialFinalized.facts.breakdownInsights, partialFinalizationReport,
+    "an explicitly normalized partial terminal report is archived without fabricating missing fields");
+  assert.equal(database.prepare("SELECT COUNT(*) AS count FROM video_breakdown_execution_leases WHERE record_id=?").get(partialFinalizationDraft.id).count, 0);
   assert.equal(saved.segments[0].purpose, longText);
   assert.equal(saved.segments[0].summary, longText);
   assert.equal(saved.segments[0].labels.人工标注, "已人工校准");

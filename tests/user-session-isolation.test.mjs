@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -17,7 +18,7 @@ function close(server) { return new Promise((resolve) => server.close(resolve));
 
 function headers(deviceId, sessionToken = "") {
   return {
-    origin: "null",
+    ...DESKTOP_ORIGIN_HEADERS,
     "user-agent": "Mozilla/5.0 Electron/44.0.0",
     "x-auth-transport": "header",
     "x-device-id": deviceId,
@@ -52,6 +53,7 @@ test("the two fixed accounts share business histories, media and mutations while
   const previousUserPassword = process.env.YINGYAN_USER_PASSWORD;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-shared-video-history-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  enableDesktopOriginFixture(context);
   delete process.env.YINGYAN_ADMIN_PASSWORD;
   delete process.env.YINGYAN_USER_PASSWORD;
 
@@ -133,7 +135,7 @@ test("the two fixed accounts share business histories, media and mutations while
   const continuedByAdmin = store.getConversation(workspaceConversation.id);
   assert.equal(continuedByAdmin.ownerUserId, workspace.user.id);
   assert.equal(continuedByAdmin.messages.length, 4);
-  const attributionDb = new DatabaseSync(path.join(dataDirectory, "yingyan.db"), { readOnly: true });
+  const attributionDb = new DatabaseSync(path.join(dataDirectory, "whaleops.db"), { readOnly: true });
   try {
     const lastCall = attributionDb.prepare("SELECT owner_user_id AS ownerUserId FROM model_runs WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1").get(workspaceConversation.id);
     assert.equal(lastCall.ownerUserId, admin.user.id, "model call records its actual operator independently of the conversation creator");

@@ -1,3 +1,4 @@
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from "./helpers/desktop-origin-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -20,6 +21,7 @@ test("image edit references are archived, exposed, and removed with the run", as
   const previousDataDirectory = process.env.YINGYAN_DATA_DIR;
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "yingyan-references-"));
   process.env.YINGYAN_DATA_DIR = dataDirectory;
+  enableDesktopOriginFixture(context);
 
   const outputBytes = Buffer.from([5, 6, 7, 8]);
   const upstream = http.createServer(async (request, response) => {
@@ -51,7 +53,7 @@ test("image edit references are archived, exposed, and removed with the run", as
   });
 
   const deviceHeaders = {
-    origin: "null",
+    ...DESKTOP_ORIGIN_HEADERS,
     "user-agent": "Mozilla/5.0 Electron/44.0.0",
     "x-auth-transport": "header",
     "x-device-id": "reference-test-browser",

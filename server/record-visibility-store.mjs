@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
+import { DATABASE_FILENAME } from './data-paths.mjs';
 import { recordSourceLabel, matchesSourceScope } from "../shared/record-source.mjs";
 
 // A history category, not an authorization boundary: workflows may still
@@ -33,7 +34,7 @@ export function recordClassification(input = {}) {
   };
 }
 
-export function createRecordVisibilityStore({ dataDirectory, databasePath = path.join(dataDirectory, "yingyan.db") }) {
+export function createRecordVisibilityStore({ dataDirectory, databasePath = path.join(dataDirectory, DATABASE_FILENAME) }) {
   const database = new DatabaseSync(databasePath);
   database.exec("PRAGMA busy_timeout = 5000");
   initializeRecordVisibility(database);
