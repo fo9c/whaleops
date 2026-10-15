@@ -109,6 +109,7 @@ class FakePage {
 
 function fakeBrowserLaunch(page) {
   return async () => {
+    page.closed = false;
     const listeners = new Map();
     return {
       connected: true,

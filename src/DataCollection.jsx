@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
 import {
@@ -56,15 +56,20 @@ import {
   getVideoBreakdownRecords,
   getProvider,
   parseCollectorUrl,
+  prepareCollectorMediaPreview,
+  releaseCollectorMediaPreview,
+  revealCollectedMedia,
   resolveCollectorVideo,
   saveVideoBreakdownRecord,
   startCollectorWebLogin,
   uploadBinary,
+  usesHeaderAuthTransport,
 } from "./api.js";
+import { collectorMediaPath, startCollectorVideoDownload } from "./collector-media.js";
 import { CreditCostGroup } from "./credit-preview.jsx";
 import { normalizeTranscriptSegments } from "./video-breakdown-asr.js";
 import { analyzeVideoBreakdown, repairSavedVideoBreakdown } from "./video-breakdown-analysis.js";
-import { saveCanonicalBreakdownReport } from "./video-breakdown-publication.js";
+import { restoreCanonicalBreakdownArchive, saveCanonicalBreakdownReport } from "./video-breakdown-publication.js";
 import { scanBreakdownEvidence, recoverSourceFrames } from "./shot-recognition.js";
 import { BreakdownReport } from "./BreakdownReport.jsx";
 import { validateBreakdownReport } from "../shared/video-breakdown-report.mjs";
@@ -315,26 +320,7 @@ function safeMediaUrl(value, protocols) {
 }
 
 function safeLocalAssetUrl(value) {
-  const raw = String(value || "").trim();
-  if (!raw) return "";
-  const electronMedia = safeMediaUrl(raw, ["yingyan-media:"]);
-  if (electronMedia) {
-    // Older Electron records may still contain the custom protocol. A normal
-    // web renderer cannot play that scheme, so resolve the same owner-checked
-    // asset through the API; the desktop renderer keeps the protocol for its
-    // native save dialog.
-    if (typeof window === "undefined" || window.desktopApp?.collector) return electronMedia;
-    const mediaId = /^yingyan-media:\/\/asset\/([a-f0-9]{64})\.(?:mp4|webm|mov)$/.exec(electronMedia)?.[1];
-    return mediaId ? `/api/collector/media/${mediaId}` : "";
-  }
-  try {
-    const parsed = new URL(raw, window.location.origin);
-    if (parsed.origin !== window.location.origin) return "";
-    if (!/^\/api\/collector\/media\/[a-f0-9]{64}$/.test(parsed.pathname)) return "";
-    return `${parsed.pathname}${parsed.search}`;
-  } catch {
-    return "";
-  }
+  return collectorMediaPath(value);
 }
 
 function normalizedResult(payload, parsedTarget, sourceUrl) {
@@ -509,22 +495,68 @@ function RecordRail({ records, selectedRecordId, loading, onSelect }) {
 function VideoResultActions({ result, onDownload, downloading, onDelete, deleting }) {
   const downloadable = Boolean(result?.downloadAsset?.localUrl);
   return <div className="data-result-actions" aria-label="视频记录操作">
-    {result?.canonicalUrl && <button type="button" aria-label="查看原作品" onClick={() => window.open(result.canonicalUrl, "_blank", "noopener,noreferrer")}><ExternalLink /><span>查看原作品</span></button>}
+    {result?.canonicalUrl && <button type="button" aria-label="查看原作品" onClick={() => window.open(result.canonicalUrl, "_blank", "noopener,noreferrer")}><ExternalLink aria-hidden="true"/><span>查看原作品</span></button>}
     <button type="button" className="primary" disabled={!downloadable || downloading || deleting} onClick={onDownload}>
-      {downloading ? <LoaderCircle className="data-spinner" /> : <Download />}
-      <span>{downloading ? "正在保存" : "下载视频"}</span>
+      {downloading ? <LoaderCircle className="data-spinner" aria-hidden="true"/> : <Download aria-hidden="true"/>}
+      <span>{downloading ? "正在保存…" : "下载视频"}</span>
     </button>
     <button type="button" className="danger" disabled={deleting || downloading || !onDelete} onClick={onDelete}>
-      {deleting ? <LoaderCircle className="data-spinner" /> : <Trash2 />}
-      <span>{deleting ? "删除中" : "删除记录"}</span>
+      {deleting ? <LoaderCircle className="data-spinner" aria-hidden="true"/> : <Trash2 aria-hidden="true"/>}
+      <span>{deleting ? "删除中…" : "删除记录"}</span>
     </button>
   </div>;
 }
 
 function VideoResult({ result }) {
   const source = result.localAsset?.localUrl || "";
+  const [previewAttempt, setPreviewAttempt] = useState(0);
+  const [preview, setPreview] = useState({ source: "", url: "", state: "loading", error: "" });
   const [backdrop, setBackdrop] = useState(null);
   const backdropUrl = backdrop?.source === source ? backdrop.image : result.coverUrl;
+  useEffect(() => {
+    let active = true;
+    let nativeUrl = "";
+    setPreview({ source, url: "", state: source ? "loading" : "empty", error: "" });
+    if (source) {
+      const prepare = usesHeaderAuthTransport()
+        ? prepareCollectorMediaPreview(source)
+        : Promise.resolve({ localUrl: source });
+      prepare.then(prepared => {
+        nativeUrl = usesHeaderAuthTransport() ? prepared.localUrl : "";
+        if (!active) {
+          if (nativeUrl) void Promise.resolve(releaseCollectorMediaPreview(nativeUrl)).catch(() => {});
+          return;
+        }
+        if (!prepared?.localUrl) throw new Error("未能读取归档视频，请重试预览");
+        setPreview({ source, url: prepared.localUrl, state: "loading", error: "" });
+      }).catch(caught => {
+        const message = caught?.message === "采集视频文件不存在，请重新采集"
+          ? "预览文件不存在，请重试预览；若原文件仍在，可独立下载"
+          : caught?.message || "视频读取失败，请重试预览";
+        if (active) setPreview({ source, url: "", state: "error", error: message });
+      });
+    }
+    return () => {
+      active = false;
+      if (nativeUrl) void Promise.resolve(releaseCollectorMediaPreview(nativeUrl)).catch(() => {});
+    };
+  }, [source, previewAttempt]);
+  const currentPreview = preview.source === source ? preview : { url: "", state: "loading", error: "" };
+  useEffect(() => {
+    if (!source || currentPreview.state !== "loading") return;
+    const timer = setTimeout(() => setPreview(current => current.source === source && current.state === "loading"
+      ? { ...current, state: "error", error: "视频读取超时，请重试预览；仍可独立下载原文件" }
+      : current), 30_000);
+    return () => clearTimeout(timer);
+  }, [source, currentPreview.state, currentPreview.url]);
+  const previewReady = () => setPreview(current => current.source === source ? { ...current, state: "ready", error: "" } : current);
+  const previewFailed = event => {
+    const code = event.currentTarget.error?.code;
+    const message = [3, 4].includes(code)
+      ? "播放器无法解码此视频，请下载原文件使用本机播放器查看"
+      : "视频读取失败，请重试预览或下载原文件";
+    setPreview(current => current.source === source ? { ...current, state: "error", error: message } : current);
+  };
   const captureBackdrop = (event) => {
     const video = event.currentTarget;
     if (!video.videoWidth || !video.videoHeight) return;
@@ -556,10 +588,15 @@ function VideoResult({ result }) {
     <div className="data-media-stage">
       {backdropUrl && <img className="data-media-backdrop" src={backdropUrl} alt="" aria-hidden="true"/>}
       {hasVideo
-        ? <video src={source} poster={result.coverUrl || undefined} controls preload="auto" onLoadedData={captureBackdrop} />
+        ? currentPreview.url && <video key={`${source}:${previewAttempt}`} src={currentPreview.url} aria-label={result.title || "采集视频预览"} poster={result.coverUrl || undefined} controls playsInline preload="metadata" onLoadedData={event => { captureBackdrop(event); previewReady(); }} onCanPlay={previewReady} onError={previewFailed} />
         : result.coverUrl
           ? <img src={result.coverUrl} alt={result.title ? `${result.title}封面` : "视频封面"} />
           : <div className="data-media-unavailable"><FileVideo2 /><b>已读取作品信息</b><small>平台未提供可在本机播放的媒体文件</small></div>}
+      {hasVideo && currentPreview.state !== "ready" && <div className="data-media-feedback" role={currentPreview.state === "error" ? "alert" : "status"} aria-live="polite">
+        {currentPreview.state === "error" ? <AlertCircle aria-hidden="true"/> : <FileVideo2 aria-hidden="true"/>}
+        <p>{currentPreview.state === "error" ? currentPreview.error : "正在读取本地视频…"}</p>
+        {currentPreview.state === "error" && <button type="button" onClick={() => setPreviewAttempt(value => value + 1)}><RefreshCw aria-hidden="true"/>重试预览</button>}
+      </div>}
       <div className="data-media-badges">
         {hasVideo && <span className="muted">预览 {formatQuality(result.localAsset)}</span>}
         {downloadable && <span className="muted">下载 {formatQuality(result.downloadAsset)}</span>}
@@ -599,11 +636,12 @@ function VideoResult({ result }) {
 }
 
 
-function LoginDialog({ dialog, onClose, onLogin, onRetry, onContinue }) {
+function LoginDialog({ dialog, onClose, onLogin, onRetry, onContinue, onRefresh, checking }) {
   const dialogRef = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
-  const waiting = dialog?.mode === "opening";
+  const closing = dialog?.mode === "closing";
+  const waiting = dialog?.mode === "opening" || closing;
   const desktopRequired = dialog?.mode === "desktop_required";
   const webQr = ["web_qr", "waiting_confirmation", "qr_expired"].includes(dialog?.mode);
   const webFlow = webQr || dialog?.transport === "web";
@@ -666,9 +704,11 @@ function LoginDialog({ dialog, onClose, onLogin, onRetry, onContinue }) {
         else element.setAttribute("aria-hidden", ariaHidden);
       });
     };
-  }, [dialog, waiting]);
+  }, [Boolean(dialog), dialog?.mode, waiting]);
   if (!dialog) return null;
-  const title = authenticatedReady
+  const title = closing
+    ? "正在关闭登录窗口"
+    : authenticatedReady
     ? "抖音已登录"
     : desktopRequired
     ? "请在桌面版完成登录"
@@ -689,15 +729,18 @@ function LoginDialog({ dialog, onClose, onLogin, onRetry, onContinue }) {
         : `需要先登录${dialog.platformLabel}`;
   return <div className="data-modal-backdrop" role="presentation" onMouseDown={event => event.target === event.currentTarget && !waiting && onClose()}>
     <section ref={dialogRef} className="data-login-dialog" role="dialog" aria-modal="true" aria-labelledby="data-login-title" tabIndex="-1">
-      {!waiting && <button className="data-dialog-close" type="button" aria-label="关闭" onClick={onClose}><X /></button>}
-      <div className={`data-dialog-icon ${verification ? "warning" : ""}`}>{desktopRequired ? <MonitorUp /> : verification ? <AlertCircle /> : <LockKeyhole />}</div>
+      {!waiting && <button className="data-dialog-close" type="button" aria-label="关闭" onClick={onClose}><X aria-hidden="true"/></button>}
+      <div className={`data-dialog-icon ${verification ? "warning" : ""}`} aria-hidden="true">{desktopRequired ? <MonitorUp /> : verification ? <AlertCircle /> : <LockKeyhole />}</div>
       <h2 id="data-login-title">{title}</h2>
-      {authenticatedReady ? <>
+      {closing ? <>
+        <p>正在关闭独立 Edge 登录窗口，登录资料会保留，请稍候。</p>
+        <div className="data-dialog-wait" role="status"><LoaderCircle className="data-spinner" aria-hidden="true"/><span>正在切换采集会话…</span></div>
+      </> : authenticatedReady ? <>
         <p>已确认当前 Edge 登录会话可用。点击下方按钮关闭登录窗口，并继续解析当前视频。</p>
-        <div className="data-dialog-security"><ShieldCheck /><span>登录资料保存在采集浏览器的独立会话中，不会写入普通 Edge 配置。</span></div>
+        <div className="data-dialog-security"><ShieldCheck aria-hidden="true"/><span>登录资料保存在采集浏览器的独立会话中，不会写入普通 Edge 配置。</span></div>
       </> : browserLogin ? <>
-        <p>{waiting ? "正在打开独立 Edge 登录窗口，请稍候。" : "独立 Edge 登录窗口已经打开。请在该窗口中完成扫码或账号验证，完成后回到这里等待状态变为已登录。"}</p>
-        <div className="data-dialog-security"><MonitorUp /><span>这是采集专用浏览器资料，不会读取或修改你日常 Edge 的 Cookie。</span></div>
+        <p>{waiting ? "正在打开独立 Edge 登录窗口，请稍候。" : dialog.mode === "login" ? "点击下方按钮后才会打开独立 Edge 窗口。请在那里完成抖音登录，再返回这里确认并继续采集。" : "请在独立 Edge 窗口完成扫码或账号验证；返回这里后会自动检测，确认已登录后再关闭窗口并继续采集。若窗口未打开，请取消后重试。"}</p>
+        <div className="data-dialog-security"><MonitorUp aria-hidden="true"/><span>这是采集专用浏览器资料，不会读取或修改你日常 Edge 的 Cookie。</span></div>
       </> : waiting ? <>
         <p>{webFlow ? "正在打开抖音登录窗口并获取二维码。" : "登录窗口已经打开，请在那里完成扫码、账号登录或验证码。完成后回到这里，系统会继续检测。"}</p>
         <div className="data-dialog-wait"><LoaderCircle className="data-spinner" /><span><b>{webFlow ? "正在生成安全登录二维码" : "正在等待登录结果"}</b><small>请勿在本工具内输入平台密码</small></span></div>
@@ -729,10 +772,11 @@ function LoginDialog({ dialog, onClose, onLogin, onRetry, onContinue }) {
           : `解析作品前需要确认有效的平台会话。登录会在独立的${dialog.platformLabel}窗口中完成，成功后系统会自动继续读取当前链接。`}</p>
         <div className="data-dialog-security"><ShieldCheck /><span>{webFlow ? "不需要额外窗口；Cookie 仅由后端隔离保存。" : "不会收集账号密码，也不会向渲染页面暴露 Cookie。"}</span></div>
       </>}
+      {dialog.statusMessage && <p role="status" aria-live="polite">{dialog.statusMessage}</p>}
       <footer>
-        {!waiting && <button type="button" className="secondary" autoFocus={desktopRequired} onClick={onClose}>{desktopRequired ? "我知道了" : "暂不登录"}</button>}
-        {!waiting && !desktopRequired && <button type="button" className="primary" autoFocus={!webQr} onClick={authenticatedReady ? onContinue : verification ? onRetry : onLogin}>
-          {authenticatedReady ? <Check /> : webQr ? <RefreshCw /> : <ExternalLink />}{authenticatedReady ? "关闭登录窗口并继续采集" : webQr ? "刷新二维码" : verification ? `打开${dialog.platformLabel}验证窗口` : browserLogin ? `打开${dialog.platformLabel}登录窗口` : reauth ? `打开${dialog.platformLabel}重新登录` : `前往${dialog.platformLabel}登录`}
+        {!waiting && <button type="button" className="secondary" autoFocus={desktopRequired} onClick={onClose}>{desktopRequired ? "我知道了" : dialog.windowOpened ? "取消并关闭窗口" : "暂不登录"}</button>}
+        {!waiting && !desktopRequired && <button type="button" className="primary" disabled={checking} autoFocus={!webQr} onClick={authenticatedReady ? onContinue : dialog.windowOpened ? onRefresh : verification ? onRetry : onLogin}>
+          {checking ? <LoaderCircle className="data-spinner" aria-hidden="true"/> : authenticatedReady ? <Check aria-hidden="true"/> : dialog.windowOpened || webQr ? <RefreshCw aria-hidden="true"/> : <ExternalLink aria-hidden="true"/>}{checking ? "正在检测…" : authenticatedReady ? "关闭登录窗口并继续采集" : dialog.windowOpened ? "检测登录状态" : webQr ? "刷新二维码" : verification ? `打开${dialog.platformLabel}验证窗口` : browserLogin ? `打开${dialog.platformLabel}登录窗口` : reauth ? `打开${dialog.platformLabel}重新登录` : `前往${dialog.platformLabel}登录`}
         </button>}
       </footer>
     </section>
@@ -1474,6 +1518,8 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
   const [savingReport, setSavingReport] = useState(false);
   const [historyChecking, setHistoryChecking] = useState(false);
   const [repairingReport, setRepairingReport] = useState(false);
+  const [restoringArchive, setRestoringArchive] = useState(false);
+  const archiveRestoreRequestRef = useRef(false);
   const executionRef = useRef(null);
   const pendingFinalRecordRef = useRef(null);
   const scanPromiseRef = useRef(null);
@@ -1513,7 +1559,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
   const transcriptSourceRef = useRef(transcriptSource);
   const ownerKeyRef = useRef(ownerKey);
   const loadedOwnerKeyRef = useRef(null);
-  const analysisBusy = repairingReport || scanning || savingReport || ["uploading", "scanning", "queued", "transcribing", "summarizing", "analyzing", "saving"].includes(analysisStage) && !readOnlyHistoryRef.current;
+  const analysisBusy = restoringArchive || repairingReport || scanning || savingReport || ["uploading", "scanning", "queued", "transcribing", "summarizing", "analyzing", "saving"].includes(analysisStage) && !readOnlyHistoryRef.current;
   useEffect(() => {
     if (!analysisBusy && !savePending) return undefined;
     const warnBeforeUnload = event => { event.preventDefault(); event.returnValue = ""; };
@@ -1543,7 +1589,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     let active = true;
     let pending = false;
     const heartbeat = async () => {
-      if (pending || !active || execution !== executionRef.current) return;
+      if (pending || !active || execution !== executionRef.current || execution.finalArchiveOnly) return;
       pending = true;
       try {
         await apiRequest(`/api/video-breakdown/records/${encodeURIComponent(execution.recordId)}/execution`, {
@@ -1554,6 +1600,14 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
       } catch (error) {
         if (!active || execution !== executionRef.current) return;
         const code = error?.payload?.code;
+        if (code === "BREAKDOWN_ANALYSIS_INTERRUPTED" && pendingFinalRecordRef.current) {
+          // A completed report waiting only for persistence must survive an
+          // expired worker lease. It can retry archival, never model work.
+          execution.finalArchiveOnly = true;
+          setSavePending(true);
+          setAnalysisStage("save_failed");
+          return;
+        }
         if (["BREAKDOWN_ANALYSIS_INTERRUPTED", "BREAKDOWN_ANALYSIS_STALE", "BREAKDOWN_RECORD_DELETED", "BREAKDOWN_EXECUTION_RELEASED", "BREAKDOWN_EXECUTION_REQUIRED"].includes(code)) {
           executionRef.current = null;
           analysisTokenRef.current += 1;
@@ -2153,7 +2207,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     void restoreSegmentFrames();
   }
 
-  function persistRecord(record, { quiet = false, select = true, analysisToken = null, updateHistory = true } = {}) {
+  function persistRecord(record, { quiet = false, select = true, analysisToken = null, updateHistory = true, propagateError = false } = {}) {
     if (!record) return Promise.resolve(null);
     const recordOwnerKey = ownerKey;
     // Manual saves need the same source-switch guard as analysis saves.
@@ -2211,6 +2265,11 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
       } catch (error) {
         if (ownerKeyRef.current !== recordOwnerKey) return null;
         const executionCode = error?.payload?.code || error?.code;
+        if (executionCode === "BREAKDOWN_ANALYSIS_INTERRUPTED" && propagateError && pendingFinalRecordRef.current) {
+          if (capturedToken !== analysisTokenRef.current) return null;
+          if (executionRef.current) executionRef.current.finalArchiveOnly = true;
+          throw error;
+        }
         if (["BREAKDOWN_ANALYSIS_INTERRUPTED", "BREAKDOWN_ANALYSIS_STALE", "BREAKDOWN_EXECUTION_REQUIRED", "BREAKDOWN_EXECUTION_RELEASED", "RECORD_BUSY"].includes(executionCode)) {
           if (capturedToken !== analysisTokenRef.current) return null;
           executionRef.current = null;
@@ -2239,6 +2298,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
         if (capturedToken !== analysisTokenRef.current) return null;
         setPersistenceState((current) => current === "server" ? "degraded" : current);
         if (!quiet) notify?.(`拆解结果已保存在本机，但云端记录暂时不可用：${breakdownErrorMessage(error, "请求失败")}`);
+        if (propagateError) throw error;
         return null;
       }
     };
@@ -2534,7 +2594,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     try {
       const saved = await saveCanonicalBreakdownReport({
         record, isCurrent: current,
-        saveRecord: (snapshot) => persistRecord(snapshot, { quiet: true, analysisToken, updateHistory: false }),
+        saveRecord: (snapshot) => persistRecord(snapshot, { quiet: true, analysisToken, updateHistory: false, propagateError: true }),
         readRecord: (id) => apiRequest("/api/video-breakdown/records/" + encodeURIComponent(id)),
       });
       if (!current()) return;
@@ -2558,6 +2618,40 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
   function retryReportSave() {
     const pending = pendingFinalRecordRef.current;
     if (pending && !savingReport) void publishSavedReport(pending.record, pending.analysisToken, pending.sourceKey);
+  }
+
+  async function restoreInterruptedArchive() {
+    const previous = canonicalRecord;
+    if (!previous?.facts?.analysisRunId || previous.analysisErrorCode !== "BREAKDOWN_ANALYSIS_INTERRUPTED"
+      || previous.facts.breakdownInsights != null || previous.segments?.length
+      || previous.executionState === "active" || analysisBusy || savePending || historyChecking || archiveRestoreRequestRef.current) return;
+    const token = ++analysisTokenRef.current;
+    const recordOwnerKey = ownerKey;
+    const current = () => token === analysisTokenRef.current && ownerKeyRef.current === recordOwnerKey && activeRecordIdRef.current === previous.id;
+    archiveRestoreRequestRef.current = true;
+    executionRef.current = null;
+    setRestoringArchive(true);
+    setAnalysisError("");
+    try {
+      const restored = await restoreCanonicalBreakdownArchive({
+        recordId: previous.id, analysisRunId: previous.facts.analysisRunId, isCurrent: current,
+        restoreArchive: ({ recordId, analysisRunId }) => apiRequest(`/api/video-breakdown/records/${encodeURIComponent(recordId)}/restore-archive`, {
+          method: "POST", timeoutMs: 20000, body: JSON.stringify({ analysisRunId }),
+        }),
+        readRecord: id => apiRequest(`/api/video-breakdown/records/${encodeURIComponent(id)}`, { timeoutMs: 12000 }),
+      });
+      if (!current()) return;
+      readOnlyHistoryRef.current = true;
+      applyCanonicalRecord(restored, token);
+      void restoreSegmentFrames();
+      notify?.("已恢复并保存完整解析，没有重新调用模型或扣费");
+    } catch (error) {
+      if (!current() || error?.code === "STALE_ANALYSIS") return;
+      setAnalysisError("归档恢复未完成确认：" + breakdownErrorMessage(error));
+    } finally {
+      archiveRestoreRequestRef.current = false;
+      setRestoringArchive(false);
+    }
   }
 
   async function repairCurrentReport() {
@@ -2641,7 +2735,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
   async function startAiBreakdown() {
     const currentFile = fileRef.current;
     const factsSnapshot = factsRef.current;
-    if (!currentFile || !factsSnapshot || historyChecking || canonicalRecord?.executionState === "active" || scanning || savingReport || savePending || (!readOnlyHistoryRef.current && ["uploading", "scanning", "queued", "transcribing", "summarizing", "analyzing", "saving"].includes(analysisStage))) return;
+    if (!currentFile || !factsSnapshot || archiveRestoreRequestRef.current || historyChecking || canonicalRecord?.executionState === "active" || scanning || savingReport || savePending || (!readOnlyHistoryRef.current && ["uploading", "scanning", "queued", "transcribing", "summarizing", "analyzing", "saving"].includes(analysisStage))) return;
     if (!provider?.hasApiKey) {
       const message = "请先在设置中配置可用模型，才能开始拆解。";
       setAnalysisError(message); notify?.(message); return;
@@ -2799,12 +2893,14 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     // Task tokens, not a transient render cleanup, own this workflow.
   }, [asrRun?.id, asrRun?.taskStatus]);
 
-  const analysisButtonLabel = analysisStage === "uploading" ? "正在创建任务…"
+  const analysisButtonLabel = restoringArchive ? "正在恢复归档…" : analysisStage === "uploading" ? "正在创建任务…"
     : analysisStage === "transcribing" ? "正在识别口播…"
       : analysisStage === "saving" ? "正在保存完整解析…" : "正在拆解内容…";
   const estimatedAsrModel = asrModels.find((item) => (!item.maxBytes || item.maxBytes >= (file?.size || 0)) && (!item.maxDurationSeconds || item.maxDurationSeconds >= (facts?.duration || 0))) || { id: "qwen3-asr-flash" };
   const selectedHistoryRecord = history.find((record) => record.id === selectedHistoryId) || null;
   const reportReady = Boolean(canonicalRecord && breakdownRecordStage(canonicalRecord) === "ready");
+  const canRestoreArchive = Boolean(canonicalRecord?.analysisErrorCode === "BREAKDOWN_ANALYSIS_INTERRUPTED"
+    && canonicalRecord?.facts?.analysisRunId && canonicalRecord.facts.breakdownInsights == null && !canonicalRecord.segments?.length);
   const partialReport = reportReady && canonicalRecord.facts?.breakdownInsights?.reportStatus === "partial";
   const progressValue = Math.max(0, Math.min(99, Number(analysisProgress.progress) || 0));
   const showAnalysisState = analysisBusy || savePending || analysisStage === "failed" || Boolean(canonicalRecord && !reportReady);
@@ -2834,7 +2930,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
     </aside>
     <main className="video-breakdown-result">
       <header className="breakdown-result-head video-workspace-result-header">
-        <VideoWorkspaceHeading icon={FileImage} title="解析结果" description={reportReady ? `${segments.length} 个内容板块 · ${partialReport ? "部分解析已归档" : "完整归档报告"}` : analysisBusy ? "正在分析视频，请稍候" : analysisStage === "failed" ? "分析未完成，可重新拆解" : file ? "视频已上传，点击开始拆解" : "等待上传视频"}/>
+        <VideoWorkspaceHeading icon={FileImage} title="解析结果" description={reportReady ? `${segments.length} 个内容板块 · ${partialReport ? "部分解析已归档" : "完整归档报告"}` : restoringArchive ? "正在恢复已有解析，不重新分析" : analysisBusy ? "正在分析视频，请稍候" : analysisStage === "failed" ? "分析未完成，可重新拆解" : file ? "视频已上传，点击开始拆解" : "等待上传视频"}/>
         <div className="breakdown-result-head-meta">
           {history.length > 0 && <details className="breakdown-history-menu">
             <summary className="shot-history-toggle"><History aria-hidden="true"/><span>历史生成记录</span><small>{history.length > 99 ? "99+" : history.length}</small><ChevronDown aria-hidden="true"/></summary>
@@ -2847,11 +2943,14 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
         <BreakdownReport record={canonicalRecord} segments={segments} highlightedSegmentId={highlightedSegmentId} onFocusSegment={focusSegment} onSeekSegment={seekSegment} segmentCardRefs={segmentCardRefs}
           onRepair={repairCurrentReport} repairing={repairingReport} repairMessage={repairingReport ? analysisProgress.message : analysisError} repairDisabled={analysisBusy || savePending}/>
       </div> : showAnalysisState ? <section className="breakdown-analysis-state" aria-label="视频分析状态">
-        <header>{analysisBusy ? <LoaderCircle className="data-spinner" aria-hidden="true"/> : <AlertCircle aria-hidden="true"/>}<h3>{savePending ? "解析结果等待保存" : analysisBusy ? "正在分析视频…" : canonicalRecord?.analysisErrorCode === "BREAKDOWN_ANALYSIS_INTERRUPTED" ? "拆解已中断" : canonicalRecord?.executionState === "active" ? "拆解仍在处理中" : "此记录尚未完成分析"}</h3></header>
-        <p className="breakdown-analysis-stage" role="status" aria-live="polite">{analysisError || (readOnlyHistoryRef.current ? "历史回看不会自动继续分析或调用模型。" : analysisProgress.message || "正在准备分析…")}</p>
-        {readOnlyHistoryRef.current && <button type="button" className="breakdown-save-retry" disabled={historyChecking} onClick={() => refreshHistoryState(selectedHistoryId)}><RefreshCw aria-hidden="true"/>{historyChecking ? "正在核对状态…" : "刷新任务状态"}</button>}
-        {!analysisBusy && transcript && <section className="breakdown-recovered-transcript" aria-label="已保存的口播文案"><InputCardHeading icon={FileText} title="已保存的口播文案"/><p tabIndex={0}>{transcript}</p></section>}
-        {analysisBusy && <>
+        <header>{analysisBusy ? <LoaderCircle className="data-spinner" aria-hidden="true"/> : <AlertCircle aria-hidden="true"/>}<h3>{savePending ? "解析结果等待保存" : restoringArchive ? "正在恢复已有解析…" : analysisBusy ? "正在分析视频…" : canonicalRecord?.analysisErrorCode === "BREAKDOWN_ANALYSIS_INTERRUPTED" ? "拆解已中断" : canonicalRecord?.executionState === "active" ? "拆解仍在处理中" : "此记录尚未完成分析"}</h3></header>
+        <p className="breakdown-analysis-stage" role="status" aria-live="polite">{restoringArchive ? "正在核验并保存本次已有分析，不重新调用模型或扣费。" : analysisError || (readOnlyHistoryRef.current ? "历史回看不会自动继续分析或调用模型。" : analysisProgress.message || "正在准备分析…")}</p>
+        {(readOnlyHistoryRef.current || canRestoreArchive) && <div className="breakdown-archive-actions">
+          {readOnlyHistoryRef.current && <button type="button" className="breakdown-save-retry" disabled={historyChecking || analysisBusy} onClick={() => refreshHistoryState(selectedHistoryId)}><RefreshCw aria-hidden="true"/>{historyChecking ? "正在核对状态…" : "刷新任务状态"}</button>}
+          {canRestoreArchive && <button type="button" className="breakdown-save-retry" disabled={analysisBusy || historyChecking || canonicalRecord.executionState === "active"} onClick={restoreInterruptedArchive}><RefreshCw aria-hidden="true"/>{restoringArchive ? "正在恢复归档…" : "恢复已完成解析"}</button>}
+        </div>}
+        {(!analysisBusy || restoringArchive) && transcript && <section className="breakdown-recovered-transcript" aria-label="已保存的口播文案"><InputCardHeading icon={FileText} title="已保存的口播文案"/><p tabIndex={0}>{transcript}</p></section>}
+        {analysisBusy && !restoringArchive && <>
           <div className="breakdown-analysis-progress" role="progressbar" aria-label="预计分析进度" aria-valuenow={Math.round(progressValue)} aria-valuemin={0} aria-valuemax={100}><span style={{ transform: `scaleX(${progressValue / 100})` }} aria-hidden="true"/></div>
           <small>预计进度 {Math.round(progressValue)}%</small>
         </>}
@@ -2863,7 +2962,7 @@ function VideoBreakdown({ notify, currentUser, entryVersion, openRecordRequest }
   </section>;
 }
 
-export function DataCollection({ notify, mode = "resolver", currentUser = null, entryVersion = 0, openRecordRequest }) {
+export function DataCollection({ notify, mode = "resolver", active = true, currentUser = null, entryVersion = 0, openRecordRequest }) {
   const [url, setUrl] = useState(SAMPLE_URL);
   const [parsedTarget, setParsedTarget] = useState(null);
   const [status, setStatus] = useState("idle");
@@ -2877,14 +2976,64 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
   const [platformLoginStatus, setPlatformLoginStatus] = useState({ state: "unknown", authenticated: false });
   const [loginAction, setLoginAction] = useState("");
   const [downloading, setDownloading] = useState(false);
+  const [saveOutcome, setSaveOutcome] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState(null);
   const requestId = useRef(0);
   const loginPollId = useRef(0);
+  const loginStatusVersion = useRef(0);
+  const loginStatusRequest = useRef(null);
+  const loginMutation = useRef(false);
+  const collectorBusy = useRef(false);
   const submitButtonRef = useRef(null);
   const recognition = useMemo(() => identifyUrl(url), [url]);
-  const collector = typeof window !== "undefined" ? window.desktopApp?.collector : null;
   const loginPlatform = recognition.platform || parsedTarget?.platform || "douyin";
+  const processing = ["parsing", "checking", "resolving"].includes(status);
+  collectorBusy.current = processing;
+
+  const invalidateLoginStatus = useCallback(() => {
+    loginStatusVersion.current += 1;
+    loginStatusRequest.current = null;
+  }, []);
+
+  const applyLoginStatus = useCallback(payload => {
+    const next = payload && typeof payload.state === "string"
+      ? payload
+      : { state: "unknown", authenticated: false };
+    setPlatformLoginStatus(next);
+    setLoginDialog(previous => {
+      if (!previous || ["opening", "closing"].includes(previous.mode)) return previous;
+      if (next.state === "challenge_required") return { ...previous, mode: "verification", statusMessage: "请在 Edge 窗口完成安全验证，返回后会再次检测。" };
+      if (next.authenticated) return { ...previous, mode: "authenticated_ready", statusMessage: "" };
+      if (["error", "unknown"].includes(next.state)) return { ...previous, statusMessage: next.message || "暂时无法确认登录状态，请稍后重新检测。" };
+      if (previous.mode === "authenticated_ready") return { ...previous, mode: previous.windowOpened ? "browser_login" : "login", statusMessage: "登录状态已变化，请重新确认。" };
+      return { ...previous, statusMessage: next.state === "waiting_confirmation" ? "已检测到扫码，请在手机上确认登录。" : "" };
+    });
+    return next;
+  }, []);
+
+  // Focus, entry and polling share one request. A new login/clear/close action
+  // invalidates all older responses before they can overwrite the new state.
+  const queryLoginStatus = useCallback(({ showChecking = false } = {}) => {
+    if (!active || mode !== "resolver" || !loginPlatform || loginMutation.current || collectorBusy.current) return Promise.resolve(null);
+    const version = loginStatusVersion.current;
+    const previous = loginStatusRequest.current;
+    if (previous?.version === version) return previous.promise;
+    if (showChecking) setPlatformLoginStatus(value => ({ ...value, state: "checking" }));
+    const request = { version, promise: null };
+    request.promise = getCollectorWebLoginStatus(loginPlatform, collectorMode).then(payload => {
+      if (version !== loginStatusVersion.current) return null;
+      return applyLoginStatus(payload);
+    }).catch(caught => {
+      if (version !== loginStatusVersion.current) return null;
+      applyLoginStatus({ state: "error", authenticated: false, message: caught?.message || "登录状态检测失败" });
+      throw caught;
+    }).finally(() => {
+      if (loginStatusRequest.current === request) loginStatusRequest.current = null;
+    });
+    loginStatusRequest.current = request;
+    return request.promise;
+  }, [active, mode, loginPlatform, collectorMode, applyLoginStatus]);
 
   useEffect(() => {
     try {
@@ -2904,16 +3053,49 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
   }, [collectorMode, currentUser?.id]);
 
   useEffect(() => {
-    if (mode !== "resolver" || !loginPlatform) return undefined;
-    let active = true;
-    setPlatformLoginStatus(previous => ({ ...previous, state: "checking" }));
-    getCollectorWebLoginStatus(loginPlatform, collectorMode).then(payload => {
-      if (active) setPlatformLoginStatus(payload || { state: "unknown", authenticated: false });
-    }).catch(caught => {
-      if (active) setPlatformLoginStatus({ state: "error", authenticated: false, message: caught?.message || "登录状态检测失败" });
-    });
-    return () => { active = false; };
-  }, [collectorMode, loginPlatform, mode]);
+    invalidateLoginStatus();
+    if (!active || mode !== "resolver") return undefined;
+    const check = () => {
+      if (document.visibilityState !== "hidden") void queryLoginStatus({ showChecking: true }).catch(() => {});
+    };
+    check();
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      invalidateLoginStatus();
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [active, mode, entryVersion, queryLoginStatus, invalidateLoginStatus]);
+
+  useEffect(() => {
+    if (!active || mode !== "resolver" || !["browser_login", "verification"].includes(loginDialog?.mode) || !loginDialog?.windowOpened) return undefined;
+    let cancelled = false;
+    let timer;
+    let failures = 0;
+    let attempts = 0;
+    const poll = async () => {
+      if (cancelled) return;
+      if (document.visibilityState !== "hidden") {
+        try {
+          const result = await queryLoginStatus();
+          if (cancelled || result?.authenticated && result.state !== "challenge_required") return;
+          failures = result?.state === "error" ? failures + 1 : 0;
+        } catch {
+          failures += 1;
+        }
+        attempts += 1;
+      }
+      if (cancelled) return;
+      if (failures >= 3 || attempts >= 90) {
+        setLoginDialog(previous => previous ? { ...previous, statusMessage: "暂未确认登录。请检查 Edge 窗口，完成登录或验证后点击“检测登录状态”。" } : previous);
+        return;
+      }
+      timer = setTimeout(poll, 1800);
+    };
+    timer = setTimeout(poll, 1800);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [active, mode, loginDialog?.mode, loginDialog?.windowOpened, queryLoginStatus]);
 
   const targetFromRecord = record => {
     const sourceRecognition = identifyUrl(record.sourceUrl || record.canonicalUrl);
@@ -2937,6 +3119,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
     const target = targetFromRecord(record);
     requestId.current += 1;
     loginPollId.current += 1;
+    invalidateLoginStatus();
     setUrl(record.sourceUrl || record.canonicalUrl || "");
     setParsedTarget(target);
     setResult(normalizedResult(record.result, target, record.sourceUrl));
@@ -2992,6 +3175,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
       if (!value.trim()) throw new Error();
       requestId.current += 1;
       loginPollId.current += 1;
+      invalidateLoginStatus();
       setUrl(value.trim());
       setParsedTarget(null);
       setStatus("idle");
@@ -3008,30 +3192,50 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
     setStatus("idle");
     setLoginDialog({
       mode,
-      // Both extraction strategies intentionally share the same owner-scoped
+      // Both extraction strategies intentionally share the same workspace
       // backend browser profile. The mode changes how the page is inspected,
       // never which Cookie jar is used.
       transport: "visible_edge",
+      windowOpened: false,
       platform: target.platform,
       platformLabel: target.platformLabel || recognition.platformLabel || "平台",
       target,
     });
   };
 
-  const dismissLoginDialog = () => {
-    loginPollId.current += 1;
-    setLoginDialog(null);
-    requestAnimationFrame(() => submitButtonRef.current?.focus());
+  const dismissLoginDialog = async () => {
+    if (loginMutation.current) return;
+    const current = loginDialog;
+    const operation = ++loginPollId.current;
+    invalidateLoginStatus();
+    if (!current?.windowOpened) {
+      setLoginDialog(null);
+      requestAnimationFrame(() => submitButtonRef.current?.focus());
+      return;
+    }
+    loginMutation.current = true;
+    setLoginAction("closing");
+    setLoginDialog({ ...current, mode: "closing", statusMessage: "" });
+    try {
+      const closed = await closeCollectorWebLogin(current.platform, collectorMode);
+      if (operation !== loginPollId.current) return;
+      applyLoginStatus(closed);
+      setLoginDialog(null);
+      requestAnimationFrame(() => submitButtonRef.current?.focus());
+    } catch (caught) {
+      if (operation !== loginPollId.current) return;
+      applyLoginStatus({ state: "error", authenticated: false, message: caught?.message || "未能关闭登录窗口" });
+      setLoginDialog({ ...current, statusMessage: caught?.message || "未能关闭登录窗口，请重试或手动关闭 Edge 窗口。" });
+    } finally {
+      loginMutation.current = false;
+      setLoginAction("");
+    }
   };
 
   const resolveWebPage = async (target, submittedUrl, currentRequest) => {
     setStatus("resolving");
     try {
-      // Xiaohongshu's short-lived xsec query is useful only for the authenticated
-      // source navigation. The backend strips it before persistence or response.
-      const resolutionUrl = target.platform === "xiaohongshu"
-        ? submittedUrl
-        : target.canonicalUrl || submittedUrl;
+      const resolutionUrl = target.canonicalUrl || submittedUrl;
       const payload = await withClientTimeout(
         resolveCollectorVideo(resolutionUrl, collectorMode),
         90_000,
@@ -3053,10 +3257,12 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
       if (currentRequest !== requestId.current) return;
       const code = caught?.payload?.code || caught?.code || "WEB_RESOLUTION_FAILED";
       if (["login_required", "LOGIN_REQUIRED"].includes(code)) {
+        applyLoginStatus({ state: "login_required", authenticated: false });
         openLoginDialog(target, "login");
         return;
       }
       if (["challenge_required", "CHALLENGE_REQUIRED"].includes(code)) {
+        applyLoginStatus({ state: "challenge_required", authenticated: false });
         openLoginDialog(target, "verification");
         return;
       }
@@ -3064,78 +3270,46 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
     }
   };
 
-  const waitForWebLogin = async (dialogState, currentRequest) => {
-    const pollId = loginPollId.current + 1;
-    loginPollId.current = pollId;
-    let consecutiveFailures = 0;
-    for (let attempt = 0; attempt < 90; attempt += 1) {
-      await new Promise(resolve => setTimeout(resolve, 1800));
-      if (pollId !== loginPollId.current || currentRequest !== requestId.current) return;
-      try {
-        const loginStatus = await getCollectorWebLoginStatus(dialogState.platform, collectorMode);
-        consecutiveFailures = 0;
-        if (pollId !== loginPollId.current || currentRequest !== requestId.current) return;
-        if (loginStatus?.state === "challenge_required") {
-          loginPollId.current += 1;
-          setStatus("idle");
-          setLoginDialog(previous => previous ? { ...previous, mode: "verification" } : previous);
-          return;
-        }
-        if (loginStatus?.authenticated) {
-          setPlatformLoginStatus(loginStatus);
-          loginPollId.current += 1;
-          setLoginDialog(previous => previous ? { ...previous, mode: "authenticated_ready" } : previous);
-          return;
-        }
-        setLoginDialog(previous => previous ? {
-          ...previous,
-          // The QR, if any, lives in the visible Edge window. Keep the web
-          // dialog in browser-login mode instead of rendering a second stale
-          // QR state inside the app.
-          mode: "browser_login",
-          qrCode: loginStatus?.qrCode || previous.qrCode,
-          expiresAt: loginStatus?.expiresAt || previous.expiresAt,
-        } : previous);
-      } catch (caught) {
-        if (pollId !== loginPollId.current) return;
-        if (["REQUEST_TIMEOUT", "CLIENT_TIMEOUT"].includes(caught?.code)) {
-          // A timed-out status probe must not keep issuing another probe while
-          // the isolated browser is unresponsive. End the dialog visibly so
-          // the employee can retry once the local service/platform recovers.
-          setLoginDialog(null);
-          setError({
-            message: caught.message || "平台登录状态检查超时，请确认本地服务和网络后重试",
-            code: caught.code,
-          });
-          setStatus("error");
-          return;
-        }
-        consecutiveFailures += 1;
-        if ((!caught?.status || caught.status >= 500) && consecutiveFailures < 3) continue;
-        setLoginDialog(null);
-        setError({ message: caught?.message || "无法检查平台登录状态", code: caught?.payload?.code || "LOGIN_STATUS_FAILED" });
-        setStatus("error");
-        return;
-      }
-    }
-    if (pollId === loginPollId.current) {
-      setLoginDialog(previous => previous ? { ...previous, mode: "qr_expired" } : previous);
-    }
-  };
-
   const continueAfterLogin = async () => {
     const current = loginDialog;
-    if (!current || current.mode !== "authenticated_ready") return;
-    loginPollId.current += 1;
-    setLoginDialog(null);
+    if (!current || current.mode !== "authenticated_ready" || loginMutation.current) return;
+    const operation = ++loginPollId.current;
+    const currentRequest = requestId.current;
+    invalidateLoginStatus();
+    loginMutation.current = true;
+    setLoginAction("closing");
+    setStatus("checking");
+    setLoginDialog({ ...current, mode: "closing", statusMessage: "" });
+    let windowClosed = false;
     try {
-      await resolveWebPage(current.target, url.trim(), requestId.current);
+      const closed = await closeCollectorWebLogin(current.platform, collectorMode);
+      if (operation !== loginPollId.current || currentRequest !== requestId.current) return;
+      applyLoginStatus(closed);
+      windowClosed = true;
+      if (!closed?.authenticated || closed.state === "challenge_required") {
+        setStatus("idle");
+        setLoginDialog({ ...current, mode: "login", windowOpened: false, statusMessage: closed?.message || "暂未确认有效登录，请重新打开 Edge 登录窗口。" });
+        return;
+      }
+      setLoginDialog(null);
+      await resolveWebPage(current.target, url.trim(), currentRequest);
+    } catch (caught) {
+      if (operation !== loginPollId.current || currentRequest !== requestId.current) return;
+      const message = caught?.message || (windowClosed ? "视频采集失败，请重试。" : "未能关闭登录窗口，请重试。");
+      if (!windowClosed) {
+        applyLoginStatus({ state: "error", authenticated: false, message });
+        setLoginDialog({ ...current, statusMessage: message });
+      }
+      setError({ message, code: caught?.payload?.code || caught?.code || "WEB_RESOLUTION_FAILED" });
+      setStatus("error");
     } finally {
-      await closeCollectorWebLogin(current.platform, collectorMode).catch(() => {});
+      loginMutation.current = false;
+      setLoginAction("");
     }
   };
 
   const runExtraction = async () => {
+    if (loginMutation.current || processing) return;
     const submittedUrl = url.trim();
     if (recognition.state !== "valid") {
       setError({ message: recognition.message || "请先输入受支持的视频链接", code: "INVALID_URL" });
@@ -3145,6 +3319,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
 
     const currentRequest = requestId.current + 1;
     requestId.current = currentRequest;
+    invalidateLoginStatus();
     setError(null);
     setResult(null);
     setSelectedRecordId(null);
@@ -3158,7 +3333,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
       );
       if (currentRequest !== requestId.current) return;
       setParsedTarget({ ...target, linkType: recognition.linkType });
-      if (target?.access) setPlatformLoginStatus(target.access);
+      if (target?.access) applyLoginStatus(target.access);
       setStatus("checking");
 
       await resolveWebPage(target, submittedUrl, currentRequest);
@@ -3174,35 +3349,42 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
 
   const startLogin = async () => {
     const current = loginDialog;
-    if (!current) return;
-    setLoginDialog({ ...current, mode: "opening" });
+    if (!current || loginMutation.current) return;
+    const operation = ++loginPollId.current;
+    const currentRequest = requestId.current;
+    invalidateLoginStatus();
+    loginMutation.current = true;
+    setLoginAction("opening");
+    setLoginDialog({ ...current, mode: "opening", windowOpened: true, statusMessage: "" });
     try {
       const loginStatus = await startCollectorWebLogin(current.target.canonicalUrl || url.trim(), collectorMode);
-      setPlatformLoginStatus(loginStatus || { state: "login_required", authenticated: false });
-      if (loginStatus?.authenticated) {
-        setPlatformLoginStatus(loginStatus);
-        setLoginDialog(null);
-        await resolveWebPage(current.target, url.trim(), requestId.current);
-        return;
-      }
-      const nextDialog = {
+      if (operation !== loginPollId.current || currentRequest !== requestId.current) return;
+      applyLoginStatus(loginStatus);
+      setLoginDialog({
         ...current,
-        mode: "browser_login",
-        qrCode: loginStatus?.qrCode || "",
-        expiresAt: loginStatus?.expiresAt || null,
-      };
-      setLoginDialog(nextDialog);
-      void waitForWebLogin(nextDialog, requestId.current);
+        mode: loginStatus?.state === "challenge_required" ? "verification" : loginStatus?.authenticated ? "authenticated_ready" : "browser_login",
+        windowOpened: true,
+        statusMessage: loginStatus?.state === "error" ? loginStatus.message || "暂时无法确认登录状态，请重新检测。" : "",
+      });
     } catch (caught) {
+      if (operation !== loginPollId.current || currentRequest !== requestId.current) return;
       const code = caught?.payload?.code || caught?.code;
       if (["challenge_required", "CHALLENGE_REQUIRED"].includes(code)) {
+        applyLoginStatus({ state: "challenge_required", authenticated: false });
         setStatus("idle");
-        setLoginDialog({ ...current, mode: "verification" });
+        setLoginDialog({ ...current, mode: "verification", windowOpened: true, statusMessage: "请在 Edge 窗口完成安全验证，返回后会再次检测。" });
         return;
       }
-      setLoginDialog(null);
-      setError({ message: caught?.message || "无法启动网页登录", code: caught?.payload?.code || "WEB_LOGIN_FAILED" });
+      const message = caught?.message || "无法启动网页登录";
+      applyLoginStatus({ state: "error", authenticated: false, message });
+      // A timeout does not prove that Edge failed to open. Keep a safe cancel
+      // action so an already-open window can still be closed without logout.
+      setLoginDialog({ ...current, mode: "browser_login", windowOpened: true, statusMessage: message });
+      setError({ message, code: code || "WEB_LOGIN_FAILED" });
       setStatus("error");
+    } finally {
+      loginMutation.current = false;
+      setLoginAction("");
     }
   };
 
@@ -3211,15 +3393,21 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
   };
 
   const refreshPlatformLoginStatus = async () => {
-    if (!loginPlatform) return;
+    if (!loginPlatform || loginMutation.current || processing) return;
     setLoginAction("checking");
-    setPlatformLoginStatus(previous => ({ ...previous, state: "checking" }));
     try {
-      const payload = await getCollectorWebLoginStatus(loginPlatform, collectorMode);
-      setPlatformLoginStatus(payload || { state: "unknown", authenticated: false });
-      notify?.(payload?.authenticated ? `${payload.platformLabel || "平台"}已登录` : `${payload?.platformLabel || "平台"}当前未登录`);
+      const payload = await queryLoginStatus({ showChecking: true });
+      if (!payload) return;
+      notify?.(payload.state === "challenge_required"
+        ? "请在 Edge 窗口完成抖音安全验证"
+        : payload.authenticated
+          ? "抖音已登录"
+          : payload.state === "waiting_confirmation"
+            ? "已扫码，请在手机上确认登录"
+            : ["login_required", "login_cleared"].includes(payload.state)
+              ? "抖音当前未登录"
+              : payload.message || "暂时无法确认登录状态，请完成登录后再次检测");
     } catch (caught) {
-      setPlatformLoginStatus({ state: "error", authenticated: false, message: caught?.message || "登录状态检测失败" });
       notify?.(caught?.message || "无法检测平台登录状态");
     } finally {
       setLoginAction("");
@@ -3227,6 +3415,7 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
   };
 
   const clearLoginAndRelogin = async () => {
+    if (loginMutation.current || processing) return;
     if (loginPlatform !== "douyin") {
       notify?.("当前只支持重置抖音的隔离登录会话");
       return;
@@ -3234,71 +3423,64 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
     const target = parsedTarget?.platform === loginPlatform
       ? parsedTarget
       : recognition.state === "valid" ? recognition : null;
+    const operation = ++loginPollId.current;
+    const currentRequest = requestId.current;
+    invalidateLoginStatus();
+    loginMutation.current = true;
     setLoginAction("clearing");
-    loginPollId.current += 1;
     setLoginDialog(null);
+    let dialogState = null;
     try {
       const cleared = await clearCollectorWebLogin(loginPlatform, collectorMode);
-      setPlatformLoginStatus(cleared || { state: "login_cleared", authenticated: false });
-      notify?.("已清除当前用户的抖音登录态，正在重新建立会话");
+      if (operation !== loginPollId.current || currentRequest !== requestId.current) return;
+      applyLoginStatus(cleared || { state: "login_cleared", authenticated: false });
+      notify?.("已清除采集专用抖音登录态，正在重新打开 Edge 登录窗口");
       if (!target) return;
-      const dialogState = {
+      dialogState = {
         mode: "opening",
         transport: "visible_edge",
+        windowOpened: true,
         platform: target.platform,
         platformLabel: target.platformLabel || "抖音",
         target,
       };
       setLoginDialog(dialogState);
       const loginStatus = await startCollectorWebLogin(target.canonicalUrl || url.trim(), collectorMode);
-      if (loginStatus?.authenticated) {
-        setPlatformLoginStatus(loginStatus);
-        setLoginDialog(null);
-        return;
-      }
-      const nextDialog = {
+      if (operation !== loginPollId.current || currentRequest !== requestId.current) return;
+      applyLoginStatus(loginStatus);
+      setLoginDialog({
         ...dialogState,
-        mode: "browser_login",
-        qrCode: loginStatus?.qrCode || "",
-        expiresAt: loginStatus?.expiresAt || null,
-      };
-      setLoginDialog(nextDialog);
-      void waitForWebLogin(nextDialog, requestId.current);
+        mode: loginStatus?.state === "challenge_required" ? "verification" : loginStatus?.authenticated ? "authenticated_ready" : "browser_login",
+      });
     } catch (caught) {
-      setLoginDialog(null);
-      setPlatformLoginStatus({ state: "error", authenticated: false, message: caught?.message || "重置登录态失败" });
+      if (operation !== loginPollId.current || currentRequest !== requestId.current) return;
+      applyLoginStatus({ state: "error", authenticated: false, message: caught?.message || "重置登录态失败" });
+      setLoginDialog(dialogState ? { ...dialogState, mode: "browser_login", statusMessage: caught?.message || "重新登录暂未完成，请检测状态或取消后重试。" } : null);
       setError({ message: caught?.message || "无法清除登录态并重新登录", code: caught?.payload?.code || "LOGIN_RESET_FAILED" });
       setStatus("error");
     } finally {
+      loginMutation.current = false;
       setLoginAction("");
     }
   };
 
   const downloadVideo = async () => {
-    const asset = result?.downloadAsset || result?.localAsset;
-    if (!asset?.localUrl) return;
+    const mediaKey = result?.downloadAsset?.localUrl || result?.localAsset?.localUrl;
+    if (!mediaKey || downloading) return;
     setDownloading(true);
+    setSaveOutcome(null);
     try {
-      if (!collector?.saveMedia || !/^yingyan-media:\/\/asset\//.test(String(asset.localUrl || ""))) {
-        const downloadUrl = new URL(asset.localUrl, window.location.href);
-        downloadUrl.searchParams.set("download", "1");
-        downloadUrl.searchParams.set("filename", result.title || "提取视频");
-        const anchor = document.createElement("a");
-        anchor.href = downloadUrl.href;
-        anchor.download = "";
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
+      const saved = await startCollectorVideoDownload(result);
+      if (saved.state === "started") {
         notify?.("已开始下载视频");
         return;
       }
-      const saved = await collector.saveMedia({
-        localUrl: asset.localUrl,
-        suggestedName: result.title || "提取视频",
-      });
-      if (saved?.saved) notify?.("视频已保存到所选位置");
-      else if (saved?.state !== "cancelled") notify?.("未能保存视频，请重试");
+      if (saved.saved) {
+        setSaveOutcome({ ...saved, mediaKey });
+        notify?.("视频已保存并校验，可在详情中查看保存位置");
+      }
     } catch (caught) {
+      setSaveOutcome({ mediaKey, error: caught?.message || "保存视频失败，请重试" });
       notify?.(caught?.message || "保存视频失败");
     } finally {
       setDownloading(false);
@@ -3354,17 +3536,22 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
     }
   };
 
-  const processing = ["parsing", "checking", "resolving"].includes(status);
   const loginChecking = platformLoginStatus.state === "checking" || loginAction === "checking";
   const loginStatusLabel = loginChecking
     ? "检测中"
-    : platformLoginStatus.authenticated
-      ? "已登录"
-      : platformLoginStatus.state === "error"
-        ? "状态异常"
-        : platformLoginStatus.state === "login_cleared"
-          ? "已清除"
-          : "未登录";
+    : platformLoginStatus.state === "challenge_required"
+      ? "待验证"
+      : platformLoginStatus.state === "waiting_confirmation"
+        ? "待确认"
+        : platformLoginStatus.state === "error"
+          ? "状态异常"
+          : platformLoginStatus.authenticated
+            ? "已登录"
+            : platformLoginStatus.state === "login_cleared"
+              ? "已清除"
+              : platformLoginStatus.state === "login_required"
+                ? "未登录"
+                : "待检测";
   return <section className="data-collection-shell">
     {mode === "breakdown" ? <VideoBreakdown notify={notify} currentUser={currentUser} entryVersion={entryVersion} openRecordRequest={openRecordRequest}/> : <section className="data-collection-layout">
     <section className="data-input-column">
@@ -3377,12 +3564,15 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
             <input
               type="text"
               id="collector-video-url"
+              name="collector-video-url"
+              autoComplete="off"
               value={url}
               spellCheck="false"
               placeholder="粘贴完整的视频作品链接"
               onChange={event => {
                 requestId.current += 1;
                 loginPollId.current += 1;
+                invalidateLoginStatus();
                 setUrl(event.target.value);
                 setParsedTarget(null);
                 setStatus("idle");
@@ -3400,20 +3590,20 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
         <section className="data-login-note data-collector-mode-card">
           <div className="data-collector-mode-head">
             <div><LockKeyhole /><span><b>解析模式</b></span></div>
-            <span className={`data-login-state ${platformLoginStatus.authenticated ? "authenticated" : platformLoginStatus.state === "error" ? "error" : ""}`}><i/>{loginStatusLabel}</span>
+            <span className={`data-login-state ${platformLoginStatus.state === "error" ? "error" : platformLoginStatus.authenticated && platformLoginStatus.state === "authenticated" ? "authenticated" : ""}`} role="status" aria-live="polite"><i aria-hidden="true"/>{loginStatusLabel}</span>
           </div>
           <div className="data-collector-mode-switch" role="group" aria-label="选择视频解析模式">
-            <button type="button" className={collectorMode === "smart" ? "active" : ""} aria-pressed={collectorMode === "smart"} disabled={processing || Boolean(loginAction)} onClick={() => { loginPollId.current += 1; setLoginDialog(null); setCollectorMode("smart"); }}><Sparkles/><span><b>智能模式</b></span></button>
-            <button type="button" className={collectorMode === "traditional" ? "active" : ""} aria-pressed={collectorMode === "traditional"} disabled={processing || Boolean(loginAction)} onClick={() => { loginPollId.current += 1; setLoginDialog(null); setCollectorMode("traditional"); }}><Link2/><span><b>传统模式</b></span></button>
+            <button type="button" className={collectorMode === "smart" ? "active" : ""} aria-pressed={collectorMode === "smart"} disabled={processing || Boolean(loginAction)} onClick={() => { loginPollId.current += 1; invalidateLoginStatus(); setLoginDialog(null); setCollectorMode("smart"); }}><Sparkles/><span><b>智能模式</b></span></button>
+            <button type="button" className={collectorMode === "traditional" ? "active" : ""} aria-pressed={collectorMode === "traditional"} disabled={processing || Boolean(loginAction)} onClick={() => { loginPollId.current += 1; invalidateLoginStatus(); setLoginDialog(null); setCollectorMode("traditional"); }}><Link2/><span><b>传统模式</b></span></button>
           </div>
           <div className="data-login-actions">
-            <button type="button" disabled={loginChecking} onClick={refreshPlatformLoginStatus}>{loginChecking ? <LoaderCircle className="data-spinner"/> : <RefreshCw/>}检测登录状态</button>
-            <button type="button" className="danger" disabled={loginChecking || loginPlatform !== "douyin"} onClick={clearLoginAndRelogin}>{loginAction === "clearing" ? <LoaderCircle className="data-spinner"/> : <X/>}清除并重新登录</button>
+            <button type="button" disabled={loginChecking || processing || Boolean(loginAction)} onClick={refreshPlatformLoginStatus}>{loginChecking ? <LoaderCircle className="data-spinner"/> : <RefreshCw/>}检测登录状态</button>
+            <button type="button" className="danger" disabled={loginChecking || processing || Boolean(loginAction) || loginPlatform !== "douyin"} onClick={clearLoginAndRelogin}>{loginAction === "clearing" ? <LoaderCircle className="data-spinner"/> : <X/>}清除并重新登录</button>
           </div>
         </section>
       </div>
       <footer className="data-submit-bar video-generation-submit">
-        <button className="video-generation-primary" ref={submitButtonRef} type="button" disabled={processing || recognition.state !== "valid"} onClick={runExtraction}>
+        <button className="video-generation-primary" ref={submitButtonRef} type="button" disabled={processing || Boolean(loginAction) || recognition.state !== "valid"} onClick={runExtraction}>
           {processing ? <LoaderCircle className="data-spinner" /> : <Zap />}
           {processing ? "正在采集" : recognition.state === "selection_required" ? "需先打开具体作品" : "开始采集"}
         </button>
@@ -3434,6 +3624,12 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
         onSelect={selectRecord}
       />
       <div className="data-result-surface">
+        {saveOutcome && saveOutcome.mediaKey === (result?.downloadAsset?.localUrl || result?.localAsset?.localUrl) && <div className={`data-save-outcome${saveOutcome.error ? " is-error" : ""}`} role={saveOutcome.error ? "alert" : "status"} aria-live="polite">
+          {saveOutcome.error ? <><AlertCircle aria-hidden="true"/><p>{saveOutcome.error}</p></> : <>
+            <CheckCircle2 aria-hidden="true"/><div><b>视频已保存并校验</b><span title={saveOutcome.path}>{saveOutcome.path}</span></div>
+            <button type="button" onClick={() => revealCollectedMedia(saveOutcome.path).catch(caught => notify?.(caught?.message || "无法打开保存位置"))}><ExternalLink aria-hidden="true"/>{window.desktopApp?.platform === "darwin" ? "在 Finder 中显示" : "打开文件位置"}</button>
+          </>}
+        </div>}
         {status === "idle" && <EmptyResult />}
         {processing && <ProgressResult status={status} platformLabel={(parsedTarget || recognition).platformLabel} />}
         {status === "error" && <ErrorResult error={error} retry={runExtraction} />}
@@ -3442,11 +3638,13 @@ export function DataCollection({ notify, mode = "resolver", currentUser = null, 
     </section>
 
     <LoginDialog
-      dialog={loginDialog}
+      dialog={active ? loginDialog : null}
       onClose={dismissLoginDialog}
       onLogin={startLogin}
       onRetry={openVerification}
       onContinue={continueAfterLogin}
+      onRefresh={refreshPlatformLoginStatus}
+      checking={loginChecking}
     />
     <RecordDeleteDialog
       open={Boolean(deleteDialog)}

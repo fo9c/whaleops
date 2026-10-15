@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { defaultDataDirectory } from './data-paths.mjs';
 import { SHARED_COLLECTOR_OWNER, COLLECTOR_CACHE_ARGS, clearCollectorCache, legacyCollectorProfiles, consolidateCollectorProfiles } from './collector-profile.mjs';
 import { promises as dns } from "node:dns";
 import fs from "node:fs";
@@ -11,6 +12,7 @@ import { pipeline } from "node:stream/promises";
 import puppeteer from "puppeteer-core";
 
 import { DataCollectionError } from "./data-collection.mjs";
+import { CollectorLoginState } from "./collector-login-state.mjs";
 
 const PLATFORM = "douyin";
 const LOGIN_COOKIE_GROUPS = Object.freeze([
@@ -241,7 +243,11 @@ export function textIndicatesChallenge(value) {
 }
 
 function authenticatedCookieEvidence(cookies) {
-  const names = new Set(cookies.filter(cookieIsActive).map((cookie) => cookie.name));
+  const names = new Set(cookies.filter(cookieIsActive).filter(cookie => {
+    if (!cookie.domain) return true; // Minimal deterministic CDP test doubles.
+    const domain = String(cookie.domain).replace(/^\./, '').toLowerCase();
+    return domain === 'douyin.com' || domain.endsWith('.douyin.com');
+  }).map((cookie) => cookie.name));
   const evidence = LOGIN_COOKIE_GROUPS.map((group) => group.some((name) => names.has(name)));
   return {
     authenticated: evidence.every(Boolean),
@@ -671,6 +677,7 @@ function waitForDouyinDetailResponse(page, expectedContentId, timeout = 20_000) 
     const cleanup = () => {
       if (timer) clearTimeout(timer);
       if (typeof page.off === "function") page.off("response", handleResponse);
+      if (typeof page.off === "function") page.off("close", closed);
     };
     const finish = (value) => {
       if (settled) return;
@@ -693,7 +700,9 @@ function waitForDouyinDetailResponse(page, expectedContentId, timeout = 20_000) 
       if (!normalized?.detailFound || normalized.metadata?.id !== String(expectedContentId || "")) return;
       finish(normalized);
     };
+    const closed = () => finish(null);
     page.on("response", handleResponse);
+    page.on("close", closed);
     timer = setTimeout(() => finish(null), timeout);
   });
 }
@@ -753,19 +762,23 @@ async function pageCookies(page) {
   }
   // Do not fall back to BrowserContext.cookies()/page.cookies(): both map to
   // Storage.getCookies on managed Chromium and can throw an unsupported-CDP
-  // error. An empty result is handled as login_required by the caller.
-  return [];
+  // error. A failed inspection is NOT evidence of logout.
+  throw collectorError("login_status_unavailable", "暂时无法读取抖音登录状态，请重新检测；无需清除登录资料", 503, { platform: PLATFORM });
 }
 
-async function gotoDouyinWithRetry(page, url, options = {}) {
+function stalePageError(error) {
+  return /detached.*frame|frame.*detached|target closed|session closed|connection closed/i.test(String(error?.message || error));
+}
+
+async function gotoDouyinWithRetry(getPage, url, options = {}, recover = async () => {}) {
   let lastError;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      return await page.goto(url, options);
+      return await getPage().goto(url, options);
     } catch (error) {
       lastError = error;
-      if (!/detached frame|target closed|session closed/i.test(String(error?.message || error)) || attempt === 2) throw error;
-      await new Promise(resolve => setTimeout(resolve, 450));
+      if (!stalePageError(error) || attempt === 2) throw error;
+      await recover();
     }
   }
   throw lastError;
@@ -1243,7 +1256,7 @@ export class WebDataCollector {
     // out explicitly with YINGYAN_ALLOW_SYNTHETIC_DNS=0.
     allowSyntheticDns = process.env.YINGYAN_ALLOW_SYNTHETIC_DNS !== "0",
   } = {}) {
-    this.dataDirectory = dataDirectory || path.join(process.cwd(), ".data");
+    this.dataDirectory = dataDirectory || defaultDataDirectory();
     this.sessionsDirectory = path.join(this.dataDirectory, "collector-browser-sessions");
     this.mediaDirectory = path.join(this.dataDirectory, "collector-media");
     this.executablePath = executablePath || findBrowserExecutable();
@@ -1255,10 +1268,12 @@ export class WebDataCollector {
     this.sessions = new Map();
     this.creatingSessions = new Map();
     this.clearingSessions = new Map();
+    this.workspaceOperations = new Map();
+    this.loginState = new CollectorLoginState(this.sessionsDirectory, path.join(this.sessionsDirectory, SHARED_COLLECTOR_OWNER, PLATFORM));
     this.dnsChecks = new Map();
     fs.mkdirSync(this.sessionsDirectory, { recursive: true, mode: 0o700 });
     fs.mkdirSync(this.mediaDirectory, { recursive: true, mode: 0o700 });
-    this.cleanupTimer = setInterval(() => this.closeIdleSessions(), 60 * 1000);
+    this.cleanupTimer = setInterval(() => this.closeIdleSessions().catch(() => {}), 60 * 1000);
     this.cleanupTimer.unref?.();
   }
 
@@ -1282,6 +1297,7 @@ export class WebDataCollector {
       qrCode: includeQr && session?.state === "qr_ready" && typeof session.qrCode === "string" ? session.qrCode : null,
       expiresAt: session?.qrExpiresAt || null,
       checkedAt: new Date().toISOString(),
+      windowOpen: Boolean(session && !session.headless),
       evidence: {
         requiredGroups: evidence.requiredGroups,
         satisfiedGroups: evidence.satisfiedGroups,
@@ -1302,7 +1318,7 @@ export class WebDataCollector {
     return this.dnsChecks.get(normalized);
   }
 
-  async createSession(ownerUserId) {
+  async createSession(ownerUserId, { headless = process.env.YINGYAN_COLLECTOR_HEADLESS === "1" } = {}) {
     if (!this.executablePath) {
       throw collectorError(
         "browser_unavailable",
@@ -1327,9 +1343,9 @@ export class WebDataCollector {
       executablePath: this.executablePath,
       // Use a visible persistent browser for platform login/challenge flows.
       // Set YINGYAN_COLLECTOR_HEADLESS=1 only for controlled server runs.
-      headless: process.env.YINGYAN_COLLECTOR_HEADLESS === "1",
+      headless,
       userDataDir,
-      defaultViewport: process.env.YINGYAN_COLLECTOR_HEADLESS === "1"
+      defaultViewport: headless
         ? { width: 1280, height: 900, deviceScaleFactor: 1 }
         : null,
       protocolTimeout: 30_000,
@@ -1349,7 +1365,7 @@ export class WebDataCollector {
         "--disable-features=Translate,MediaRouter,OptimizationHints",
         "--disable-sync",
         "--mute-audio",
-        ...(process.env.YINGYAN_COLLECTOR_HEADLESS === "1" ? [] : ["--window-size=1280,900"]),
+        ...(headless ? [] : ["--window-size=1280,900"]),
       ],
     };
     try {
@@ -1384,27 +1400,54 @@ export class WebDataCollector {
     // overlay replaces that document during redirects, leaving a detached
     // frame behind. Create a fresh owned page and close only the launcher's
     // blank tabs before wiring interception/listeners.
-    const initialPages = await browser.pages();
-    // Real Puppeteer launches expose newPage(), allowing us to close the
-    // launcher's blank tab before the visible login window is handed to the
-    // user. Deterministic test doubles may only expose their initial page;
-    // retain that page in that case rather than failing session creation.
-    const page = typeof browser.newPage === "function"
-      ? await browser.newPage()
-      : initialPages[0];
-    if (!page) throw collectorError("browser_session_unavailable", "平台登录会话暂时不可用，请稍后重试", 503, { platform: PLATFORM });
-    if (typeof browser.newPage === "function") {
-      await Promise.all(initialPages.map((initialPage) => initialPage.close().catch(() => {})));
+    try {
+      const initialPages = await browser.pages();
+      // Real Puppeteer launches expose newPage(), allowing us to close the
+      // launcher's blank tab before the visible login window is handed to the
+      // user. Deterministic test doubles may only expose their initial page;
+      // retain that page in that case rather than failing session creation.
+      const page = typeof browser.newPage === "function"
+        ? await browser.newPage()
+        : initialPages[0];
+      if (!page) throw collectorError("browser_session_unavailable", "平台登录会话暂时不可用，请稍后重试", 503, { platform: PLATFORM });
+      if (typeof browser.newPage === "function") {
+        await Promise.all(initialPages.filter(initialPage => initialPage !== page).map((initialPage) => initialPage.close().catch(() => {})));
+      }
+      const originalUserAgent = await browser.userAgent();
+      const userAgent = originalUserAgent.replace(/HeadlessChrome\//, "Chrome/");
+      const session = {
+        ownerKey, browser, page, userDataDir, userAgent, headless,
+        state: "login_required", qrCode: null, qrExpiresAt: null,
+        lastActiveAt: Date.now(), operation: Promise.resolve(), networkMediaCandidates: [],
+      };
+      await this.configureSessionPage(session, page);
+      const cookies = await pageCookies(page);
+      if (!authenticatedCookieEvidence(cookies).authenticated) {
+        const saved = this.loginState.read();
+        if (authenticatedCookieEvidence(saved).authenticated) {
+          await this.restoreCookies(session, saved);
+        }
+      }
+      browser.on("disconnected", () => {
+        const key = this.sessionKey(ownerUserId);
+        if (this.sessions.get(key) === session) this.sessions.delete(key);
+      });
+      return session;
+    } catch (error) {
+      await browser.close().catch(() => {});
+      throw error;
     }
+  }
+
+  async configureSessionPage(session, page) {
     await page.setCacheEnabled?.(false);
-    const originalUserAgent = await browser.userAgent();
-    const userAgent = originalUserAgent.replace(/HeadlessChrome\//, "Chrome/");
-    await page.setUserAgent(userAgent);
+    await page.setUserAgent(session.userAgent);
     // A request can be emitted just as interception is disabled for the
     // interactive login page. Gate the handler so it never calls
     // continue()/abort() after Puppeteer has turned interception off.
-    let requestInterceptionEnabled = true;
-    await page.setRequestInterception(true);
+    let requestInterceptionEnabled = session.requestInterceptionEnabled !== false;
+    session.requestInterceptionEnabled = requestInterceptionEnabled;
+    await page.setRequestInterception(requestInterceptionEnabled);
     page.on("request", async (request) => {
       const alreadyHandled = () => typeof request.isInterceptResolutionHandled === "function"
         && request.isInterceptResolutionHandled();
@@ -1441,28 +1484,15 @@ export class WebDataCollector {
       }
     });
     page.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
-    const closeExtraPages = async () => {
-      const pages = await browser.pages().catch(() => []);
+    session.closeExtraPages = async () => {
+      const pages = await session.browser.pages().catch(() => []);
       await Promise.all(pages
-        .filter((candidate) => /^(?:about:blank|edge:\/\/newtab\/?|chrome:\/\/newtab\/?)/i.test(String(candidate.url?.() || "")))
+        .filter((candidate) => candidate !== session.page && /^(?:about:blank|edge:\/\/newtab\/?|chrome:\/\/newtab\/?)/i.test(String(candidate.url?.() || "")))
         .map((candidate) => candidate.close().catch(() => {})));
     };
-    const session = {
-      ownerKey,
-      browser,
-      page,
-      userDataDir,
-      userAgent,
-      state: "login_required",
-      qrCode: null,
-      qrExpiresAt: null,
-      lastActiveAt: Date.now(),
-      operation: Promise.resolve(),
-      networkMediaCandidates: [],
-      setRequestInterceptionEnabled(enabled) {
-        requestInterceptionEnabled = Boolean(enabled);
-      },
-      closeExtraPages,
+    session.setRequestInterceptionEnabled = (enabled) => {
+      requestInterceptionEnabled = Boolean(enabled);
+      session.requestInterceptionEnabled = requestInterceptionEnabled;
     };
     // Some Douyin builds expose only a blob/MSE element in the DOM. Capture
     // the underlying first-party response URL while the exact page is being
@@ -1478,11 +1508,63 @@ export class WebDataCollector {
     };
     page.on("response", captureMediaResponse);
     session.captureMediaResponse = captureMediaResponse;
-    browser.on("disconnected", () => {
-      const current = this.sessions.get(this.sessionKey(ownerUserId));
-      if (current === session) this.sessions.delete(this.sessionKey(ownerUserId));
-    });
-    return session;
+  }
+
+  async ensurePage(session, { force = false } = {}) {
+    const page = session.page;
+    const frame = page?.mainFrame?.();
+    if (!force && page && !page.isClosed?.() && !frame?.detached && !frame?.isDetached?.()) return page;
+    if (!session.browser.connected || typeof session.browser.newPage !== "function") {
+      throw collectorError("browser_session_unavailable", "采集页面已关闭，请重新打开登录窗口；已保存的登录资料不会清除", 503, { platform: PLATFORM });
+    }
+    const freshPage = await session.browser.newPage();
+    try { await this.configureSessionPage(session, freshPage); }
+    catch (error) { await freshPage.close().catch(() => {}); throw error; }
+    session.page = freshPage;
+    if (page && !page.isClosed?.()) await page.close?.().catch(() => {});
+    return freshPage;
+  }
+
+  async sessionCookies(session) {
+    await this.ensurePage(session);
+    try { return await pageCookies(session.page); }
+    catch {
+      await this.ensurePage(session, { force: true });
+      return pageCookies(session.page);
+    }
+  }
+
+  async restoreCookies(session, cookies) {
+    // Network.setCookies shares the compatible CDP surface used for reads.
+    if (typeof session.page.target === "function") {
+      const client = await session.page.target().createCDPSession();
+      try { await client.send("Network.setCookies", { cookies }); }
+      finally { await client.detach().catch(() => {}); }
+    } else if (typeof session.page.browserContext?.()?.setCookie === "function") {
+      await session.page.browserContext().setCookie(...cookies);
+    }
+  }
+
+  rememberLogin(session, cookies) {
+    const evidence = authenticatedCookieEvidence(cookies);
+    if (evidence.authenticated && this.loginState.isRejected(cookies)) {
+      evidence.authenticated = false;
+      session.evidence = evidence;
+      return evidence;
+    }
+    if (evidence.authenticated) this.loginState.save(cookies);
+    else this.loginState.clear();
+    session.evidence = evidence;
+    return evidence;
+  }
+
+  async navigate(session, url, options) {
+    await this.ensurePage(session);
+    try { return await gotoDouyinWithRetry(() => session.page, url, options, () => this.ensurePage(session, { force: true })); }
+    catch (error) {
+      if (!stalePageError(error)) throw error;
+      throw collectorError("browser_page_unavailable", "采集页面暂时失效，登录资料已保留，请重试采集或重新打开登录窗口", 503, { platform: PLATFORM });
+    }
   }
 
   async connectExistingProfile(userDataDir) {
@@ -1508,7 +1590,7 @@ export class WebDataCollector {
     }
   }
 
-  async getSession(ownerUserId, { create = false } = {}) {
+  async getSession(ownerUserId, { create = false, headless = true } = {}) {
     const key = this.sessionKey(ownerUserId);
     const clearing = this.clearingSessions.get(key);
     if (clearing) await clearing;
@@ -1520,7 +1602,7 @@ export class WebDataCollector {
     if (!session && create) {
       let creating = this.creatingSessions.get(key);
       if (!creating) {
-        creating = this.createSession(ownerUserId)
+        creating = this.createSession(ownerUserId, { headless })
           .then((created) => {
             this.sessions.set(key, created);
             return created;
@@ -1557,12 +1639,62 @@ export class WebDataCollector {
     }
   }
 
+  async runWorkspaceExclusive(ownerUserId, operation) {
+    // Lock the workspace, not a replaceable Page/Browser object. A window
+    // transition, status probe, reset and collection must never use two queues.
+    const key = this.sessionKey(ownerUserId);
+    const previous = this.workspaceOperations.get(key) || Promise.resolve();
+    let release;
+    const current = new Promise(resolve => { release = resolve; });
+    this.workspaceOperations.set(key, current);
+    await previous.catch(() => {});
+    try { return await operation(); }
+    finally {
+      release();
+      if (this.workspaceOperations.get(key) === current) this.workspaceOperations.delete(key);
+    }
+  }
+
+  hasSavedProfile() {
+    return fs.existsSync(path.join(this.sessionsDirectory, SHARED_COLLECTOR_OWNER, PLATFORM))
+      || legacyCollectorProfiles(this.sessionsDirectory).some(entry => entry.platform === PLATFORM);
+  }
+
+  async stopSession(ownerUserId, session, { remember = true } = {}) {
+    if (remember && session.browser.connected) {
+      this.rememberLogin(session, await this.sessionCookies(session));
+    }
+    try { await session.browser.close(); }
+    catch {
+      throw collectorError("login_window_close_failed", "登录窗口未能关闭，请关闭采集窗口后重新检测；登录资料已保留", 503, { platform: PLATFORM });
+    }
+    const key = this.sessionKey(ownerUserId);
+    if (this.sessions.get(key) === session) this.sessions.delete(key);
+    if (session.userDataDir) clearCollectorCache(session.userDataDir);
+  }
+
+  async switchSession(ownerUserId, session, headless) {
+    if (session.headless === headless) return session;
+    await this.stopSession(ownerUserId, session);
+    return this.getSession(ownerUserId, { create: true, headless });
+  }
+
   async status(ownerUserId, { includeQr = true, mode = "smart", ensureSession = false } = {}) {
+    return this.runWorkspaceExclusive(ownerUserId, () => this.inspectStatus(ownerUserId, { includeQr, mode, ensureSession }));
+  }
+
+  async inspectStatus(ownerUserId, { includeQr = true, mode = "smart", ensureSession = false } = {}) {
     const resolutionMode = normalizeCollectorMode(mode);
-    const session = await this.getSession(ownerUserId, { create: ensureSession });
+    // Read a saved profile in the background. Merely entering the page must
+    // never open a visible about:blank window or assume a closed window logged out.
+    const session = await this.getSession(ownerUserId, { create: ensureSession || this.hasSavedProfile(), headless: true });
     if (!session) return this.publicStatus(null, undefined, { includeQr, mode: resolutionMode });
-    const cookies = await pageCookies(session.page);
-    const evidence = authenticatedCookieEvidence(cookies);
+    const cookies = await this.sessionCookies(session);
+    const evidence = this.rememberLogin(session, cookies);
+    if (session.state === "challenge_required") {
+      const challenge = session.headless ? true : (await inspectDouyinLoginPage(session.page)).challengeDetected;
+      if (challenge) return this.publicStatus(session, { ...evidence, authenticated: false }, { includeQr, mode: resolutionMode });
+    }
     if (evidence.authenticated) {
       session.state = "authenticated";
       session.qrCode = null;
@@ -1570,7 +1702,7 @@ export class WebDataCollector {
     } else if (session.state === "authenticated") {
       session.state = "login_required";
     }
-    if (!evidence.authenticated && session.page && !session.page.isClosed()) {
+    if (!evidence.authenticated && !session.headless && session.page && !session.page.isClosed()) {
       const state = await session.page.evaluate(() => {
         const text = document.body?.innerText || "";
         const qr = [...document.querySelectorAll('article img[src^="data:image"], [role="dialog"] img[src^="data:image"]')]
@@ -1592,20 +1724,26 @@ export class WebDataCollector {
   }
 
   async startLogin(ownerUserId, target, { mode = "smart" } = {}) {
+    return this.runWorkspaceExclusive(ownerUserId, () => this.openLogin(ownerUserId, target, { mode }));
+  }
+
+  async openLogin(ownerUserId, target, { mode = "smart" } = {}) {
     const resolutionMode = normalizeCollectorMode(mode);
     if (target.platform !== PLATFORM) {
       throw collectorError("platform_login_unsupported", `${target.platformLabel || "该平台"}网页登录尚未接入`, 501, {
         platform: target.platform,
       });
     }
-    const session = await this.getSession(ownerUserId, { create: true });
+    let session = await this.getSession(ownerUserId, { create: true, headless: process.env.YINGYAN_COLLECTOR_HEADLESS === "1" });
+    const cookies = await this.sessionCookies(session);
+    const currentEvidence = this.rememberLogin(session, cookies);
+    const needsVerification = session.state === "challenge_required";
+    if (currentEvidence.authenticated && session.state !== "challenge_required") {
+      session.state = "authenticated";
+      return this.publicStatus(session, currentEvidence, { includeQr: true, mode: resolutionMode });
+    }
+    session = await this.switchSession(ownerUserId, session, process.env.YINGYAN_COLLECTOR_HEADLESS === "1");
     return this.runExclusive(session, async () => {
-      const cookies = await pageCookies(session.page);
-      const currentEvidence = authenticatedCookieEvidence(cookies);
-      if (currentEvidence.authenticated) {
-        session.state = "authenticated";
-        return this.publicStatus(session, currentEvidence, { includeQr: true, mode: resolutionMode });
-      }
       session.state = "opening_login";
       session.qrCode = null;
       session.qrExpiresAt = null;
@@ -1624,7 +1762,7 @@ export class WebDataCollector {
       // `error_code: 22 (非法应用)` response. Start from the normal web
       // surface instead, then open its first-party login overlay so the QR is
       // issued in the same context as a regular browser visit.
-      await gotoDouyinWithRetry(session.page, "https://www.douyin.com/", { waitUntil: "domcontentloaded", timeout: 15_000 });
+      await this.navigate(session, needsVerification ? target.canonicalUrl : "https://www.douyin.com/", { waitUntil: "domcontentloaded", timeout: 15_000 });
       await session.closeExtraPages?.();
       const clickLoginDeadline = Date.now() + 4_000;
       do {
@@ -1681,7 +1819,7 @@ export class WebDataCollector {
       } while (Date.now() < deadline);
       if (pageState?.challengeDetected) {
         session.state = "challenge_required";
-        throw collectorError("challenge_required", "抖音要求完成安全验证，请刷新二维码或稍后重试", 428, {
+        throw collectorError("challenge_required", "抖音要求完成安全验证，请在已打开的 Edge 窗口中完成后重新检测", 428, {
           platform: PLATFORM,
           action: "refresh_web_login",
         });
@@ -1700,24 +1838,37 @@ export class WebDataCollector {
   }
 
   async resolve(ownerUserId, target, { mode = "smart" } = {}) {
+    return this.runWorkspaceExclusive(ownerUserId, () => this.resolveInSession(ownerUserId, target, { mode }));
+  }
+
+  async resolveInSession(ownerUserId, target, { mode = "smart" } = {}) {
     const resolutionMode = normalizeCollectorMode(mode);
     if (target.platform !== PLATFORM) {
       throw collectorError("platform_parser_unsupported", `${target.platformLabel || "该平台"}网页解析尚未接入`, 501, {
         platform: target.platform,
       });
     }
-    const session = await this.getSession(ownerUserId);
+    let session = await this.getSession(ownerUserId, { create: this.hasSavedProfile(), headless: true });
     if (!session) {
       throw collectorError("login_required", "请先登录抖音后再提取视频", 428, {
         platform: PLATFORM,
         action: "start_web_login",
       });
     }
+    const loginCookies = await this.sessionCookies(session);
+    const loginEvidence = this.rememberLogin(session, loginCookies);
+    if (!loginEvidence.authenticated) {
+      session.state = "login_required";
+      throw collectorError("login_required", "请先登录抖音后再提取视频", 428, { platform: PLATFORM, action: "start_web_login" });
+    }
+    // All entry paths (including an already-authenticated fast path) close the
+    // foreground window before collection, using the same persistent profile.
+    session = await this.switchSession(ownerUserId, session, true);
     return this.runExclusive(session, async () => {
       session.setRequestInterceptionEnabled(true);
       await session.page.setRequestInterception(true).catch(() => {});
-      const cookies = await pageCookies(session.page);
-      const evidence = authenticatedCookieEvidence(cookies);
+      const cookies = await this.sessionCookies(session);
+      const evidence = this.rememberLogin(session, cookies);
       if (!evidence.authenticated) {
         session.state = "login_required";
         throw collectorError("login_required", "请先登录抖音后再提取视频", 428, {
@@ -1727,14 +1878,26 @@ export class WebDataCollector {
       }
       session.state = "resolving";
       session.networkMediaCandidates = [];
-      const apiDetailPromise = resolutionMode === "smart"
-        ? waitForDouyinDetailResponse(session.page, expectedVideoId(target))
-        : Promise.resolve(null);
-      await gotoDouyinWithRetry(session.page, target.canonicalUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
-      const [renderedPage, apiDetail] = await Promise.all([
-        inspectDouyinPage(session.page, expectedVideoId(target)),
-        apiDetailPromise,
-      ]);
+      let renderedPage, apiDetail;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const apiDetailPromise = resolutionMode === "smart"
+          ? waitForDouyinDetailResponse(session.page, expectedVideoId(target))
+          : Promise.resolve(null);
+        try {
+          // Retry the whole navigation/inspection, not just goto(). The API
+          // response listener must be attached to each replacement page *before*
+          // navigation, including videos whose DOM has no complete metadata.
+          await session.page.goto(target.canonicalUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
+          [renderedPage, apiDetail] = await Promise.all([
+            inspectDouyinPage(session.page, expectedVideoId(target)), apiDetailPromise,
+          ]);
+          break;
+        } catch (error) {
+          if (!stalePageError(error)) throw error;
+          if (attempt === 2) throw collectorError("browser_page_unavailable", "视频页面在加载中失效，登录资料已保留，请重新采集", 503, { platform: PLATFORM });
+          await this.ensurePage(session, { force: true });
+        }
+      }
       const page = apiDetail?.detailFound
         ? {
             ...renderedPage,
@@ -1762,6 +1925,9 @@ export class WebDataCollector {
       }
       if (page.loginPromptDetected && !page.detailFound) {
         session.state = "login_required";
+        // The actual platform rejected this session. Never resurrect the saved
+        // cookie snapshot after a confirmed login gate.
+        this.loginState.save(cookies, Date.now(), true);
         throw collectorError("login_required", "当前登录会话已过期，请重新扫码登录", 428, {
           platform: PLATFORM,
           contentId: target.contentId,
@@ -1998,6 +2164,10 @@ export class WebDataCollector {
   }
 
   async clearLogin(ownerUserId, { mode = "smart" } = {}) {
+    return this.runWorkspaceExclusive(ownerUserId, () => this.clearLoginInWorkspace(ownerUserId, { mode }));
+  }
+
+  async clearLoginInWorkspace(ownerUserId, { mode = "smart" } = {}) {
     const resolutionMode = normalizeCollectorMode(mode);
     const key = this.sessionKey(ownerUserId);
     let clearing = this.clearingSessions.get(key);
@@ -2010,8 +2180,8 @@ export class WebDataCollector {
         if (session) session.state = "clearing";
         if (session) {
           await this.runExclusive(session, async () => {
-            this.sessions.delete(key);
             await session.browser.close();
+            if (this.sessions.get(key) === session) this.sessions.delete(key);
           });
         }
         const profileDirectory = path.join(this.sessionsDirectory, SHARED_COLLECTOR_OWNER, PLATFORM);
@@ -2028,38 +2198,44 @@ export class WebDataCollector {
   }
 
   async closeLogin(ownerUserId, { mode = "smart" } = {}) {
-    const resolutionMode = normalizeCollectorMode(mode);
-    const key = this.sessionKey(ownerUserId);
-    const session = this.sessions.get(key);
-    if (session) {
-      await this.runExclusive(session, async () => {
-        this.sessions.delete(key);
-        await session.browser.close().catch(() => {});
-      });
-    }
-    return { ...this.publicStatus(null, undefined, { includeQr: false, mode: resolutionMode }), state: "login_window_closed" };
+    return this.runWorkspaceExclusive(ownerUserId, async () => {
+      const resolutionMode = normalizeCollectorMode(mode);
+      let session = await this.getSession(ownerUserId);
+      if (session && !session.headless) {
+        const cookies = await this.sessionCookies(session);
+        const evidence = this.rememberLogin(session, cookies);
+        await this.stopSession(ownerUserId, session, { remember: false });
+        session = evidence.authenticated
+          ? await this.getSession(ownerUserId, { create: true, headless: true })
+          : null;
+      }
+      const evidence = session ? this.rememberLogin(session, await this.sessionCookies(session)) : undefined;
+      // Preserve the authentication truth; closed is a *window* property.
+      return { ...this.publicStatus(session, evidence, { includeQr: false, mode: resolutionMode }), windowClosed: true };
+    });
   }
 
   async closeIdleSessions(now = Date.now()) {
     for (const [key, session] of this.sessions) {
-      if (session.pendingOperations || now - session.lastActiveAt < SESSION_IDLE_MS) continue;
-      this.sessions.delete(key);
-      const closing = session.browser.close().then(() => { if (session.userDataDir) clearCollectorCache(session.userDataDir); }).catch(() => {}).finally(() => this.clearingSessions.delete(key));
-      this.clearingSessions.set(key, closing);
-      await closing;
+      if (session.pendingOperations || this.workspaceOperations.has(key) || now - session.lastActiveAt < SESSION_IDLE_MS) continue;
+      await this.runWorkspaceExclusive(SHARED_COLLECTOR_OWNER, async () => {
+        if (this.sessions.get(key) !== session || session.pendingOperations || now - session.lastActiveAt < SESSION_IDLE_MS) return;
+        await this.stopSession(SHARED_COLLECTOR_OWNER, session);
+      }).catch(() => {});
     }
   }
 
   async close() {
     clearInterval(this.cleanupTimer);
+    await Promise.allSettled([...this.workspaceOperations.values()]);
     await Promise.allSettled([...this.creatingSessions.values()]);
     const sessions = [...this.sessions.values()];
-    this.sessions.clear();
     await Promise.allSettled(sessions.map(async (session) => {
       await session.operation.catch(() => {});
-      await session.browser.close();
-      if (session.userDataDir) clearCollectorCache(session.userDataDir);
+      try { await this.stopSession(SHARED_COLLECTOR_OWNER, session); }
+      catch { await session.browser.close().catch(() => {}); }
     }));
+    this.sessions.clear();
   }
 }
 

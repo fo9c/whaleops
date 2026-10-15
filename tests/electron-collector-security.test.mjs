@@ -31,6 +31,7 @@ function loadMainPolicy({ lookup, fetchImpl } = {}) {
     app: {
       disableHardwareAcceleration() {},
       getPath: () => mainDirectory,
+      setPath() {},
       on() {},
       setAppUserModelId() {},
       setName() {},

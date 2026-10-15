@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { defaultDataDirectory } from './data-paths.mjs';
 import { promises as dns } from "node:dns";
 import fs from "node:fs";
 import { BlockList, isIP } from "node:net";
@@ -522,8 +523,8 @@ export class XiaohongshuWebCollector {
     fetchImpl = fetch,
     allowSyntheticDns = process.env.YINGYAN_ALLOW_SYNTHETIC_DNS === "1",
   } = {}) {
-    this.sessionsDirectory = path.join(dataDirectory || path.join(process.cwd(), ".data"), "collector-browser-sessions");
-    this.mediaDirectory = path.join(dataDirectory || path.join(process.cwd(), ".data"), "collector-media");
+    this.sessionsDirectory = path.join(dataDirectory || defaultDataDirectory(), "collector-browser-sessions");
+    this.mediaDirectory = path.join(dataDirectory || defaultDataDirectory(), "collector-media");
     this.executablePath = executablePath || findBrowserExecutable();
     this.launch = launch;
     this.connect = connect;
