@@ -20,7 +20,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { apiRequest, apiUrl } from "./api.js";
+import { apiRequest, apiUrl, createClientId } from "./api.js";
 import { useMediaUrl } from "./AssetLibrary.jsx";
 import { CreditCost } from "./credit-preview.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
@@ -150,7 +150,7 @@ function EmptyResult({ hasHistory }) {
 }
 
 function LoadingResult({ stage, progress, isLong, sliceCount }) {
-  return <div className="decompose-loading">
+  return <div className="decompose-loading" role="status" aria-live="polite">
     <span><LoaderCircle/></span><h2>{stage}</h2>
     <p>{isLong ? `正在结合整图和 ${sliceCount} 个长图片段，保留上下文与阅读顺序。` : "正在识别主体、文字、构图和视觉风格。"}</p>
     <div className="decompose-progress"><i style={{ width: `${progress}%` }}/></div>
@@ -191,10 +191,18 @@ function AnalysisResult({ result, notify }) {
 export function ImageDecomposer({ notify, openRecordRequest }) {
   const inputRef = useRef(null);
   const historyRef = useRef(null);
+  const historyToggleRef = useRef(null);
   const deleteButtonRef = useRef(null);
   const detailReadToken = useRef(0);
+  const activeTaskRef = useRef(null);
+  const selectedTaskIdRef = useRef("");
+  const historyReadToken = useRef(0);
+  const completedRecordsRef = useRef(new Map());
+  const deletedRecordIdsRef = useRef(new Set());
   const [source, setSource] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [taskSessions, setTaskSessions] = useState([]);
+  const [selectedTaskId, setSelectedTaskId] = useState("");
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -215,21 +223,40 @@ export function ImageDecomposer({ notify, openRecordRequest }) {
   const providerCallCount = prepared?.isLong
     ? 2 + Math.ceil(prepared.slices.length / 4)
     : 1;
+  const viewBusy = busy && selectedTaskId === activeTaskRef.current?.id;
+  const localTasks = taskSessions.filter(task => !task.record);
   const selectedRecord = historyRecord || currentRecord;
   const selectedSource = selectedRecord?.source || (source ? { name: source.file.name, width: source.width, height: source.height } : null);
-  const archivedSource = historyRecord?.source?.url ? historyRecord.source : null;
-  const canDeleteRecord = Boolean(selectedRecord?.id && !busy && !detailLoading && !deletingRecord);
+  const archivedSource = selectedRecord?.source?.url ? selectedRecord.source : null;
+  const canDeleteRecord = Boolean(selectedRecord?.id && !viewBusy && !detailLoading && !deletingRecord);
+
+  const selectTaskId = id => {
+    selectedTaskIdRef.current = id;
+    setSelectedTaskId(id);
+  };
+  const updateTask = (id, updates) => {
+    setTaskSessions(current => current.map(task => task.id === id ? { ...task, ...updates } : task));
+  };
+  const closeHistory = () => {
+    setHistoryOpen(false);
+    if (historyOpen) requestAnimationFrame(() => historyToggleRef.current?.focus?.({ preventScroll: true }));
+  };
 
   const refreshHistory = async () => {
+    const token = ++historyReadToken.current;
     setHistoryLoading(true);
     setHistoryError("");
     try {
       const data = await apiRequest("/api/image-decompose/records");
-      setRecords(Array.isArray(data.records) ? data.records : []);
+      if (token !== historyReadToken.current) return;
+      const saved = new Map((Array.isArray(data.records) ? data.records : []).map(record => [record.id, record]));
+      // A history request may have started before a task finished or was deleted.
+      completedRecordsRef.current.forEach((record, id) => saved.set(id, record));
+      setRecords([...saved.values()].filter(record => !deletedRecordIdsRef.current.has(record.id)).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))));
     } catch (nextError) {
-      setHistoryError(nextError.message || "历史生成记录读取失败");
+      if (token === historyReadToken.current) setHistoryError(nextError.message || "历史生成记录读取失败");
     } finally {
-      setHistoryLoading(false);
+      if (token === historyReadToken.current) setHistoryLoading(false);
     }
   };
 
@@ -241,7 +268,7 @@ export function ImageDecomposer({ notify, openRecordRequest }) {
       if (!historyRef.current?.contains(event.target)) setHistoryOpen(false);
     };
     const closeFromKeyboard = event => {
-      if (event.key === "Escape") setHistoryOpen(false);
+      if (event.key === "Escape") closeHistory();
     };
     document.addEventListener("pointerdown", closeFromOutside);
     document.addEventListener("keydown", closeFromKeyboard);
@@ -252,9 +279,11 @@ export function ImageDecomposer({ notify, openRecordRequest }) {
   }, [historyOpen]);
 
   const startNew = () => {
+    if (deletingRecord) return;
     detailReadToken.current += 1;
+    selectTaskId("");
     setDetailLoading(false);
-    setHistoryOpen(false);
+    closeHistory();
     setHistoryRecord(null);
     setCurrentRecord(null);
     setSource(null);
@@ -266,9 +295,15 @@ export function ImageDecomposer({ notify, openRecordRequest }) {
   };
 
   const readHistoryRecord = async (id, { signal, fromSource = false } = {}) => {
-    if (!id || busy || deletingRecord) return;
+    if (!id || deletingRecord) return;
     const token = ++detailReadToken.current;
-    setHistoryOpen(false);
+    selectTaskId("");
+    closeHistory();
+    setSource(null);
+    setResult(null);
+    setHistoryRecord(null);
+    setCurrentRecord(null);
+    setError("");
     setDetailId(id);
     setDetailLoading(true);
     setDetailError("");
@@ -282,13 +317,31 @@ export function ImageDecomposer({ notify, openRecordRequest }) {
       setResult(data.record.result);
       setError("");
     } catch (nextError) {
+      if (signal?.aborted || token !== detailReadToken.current) return;
       if (fromSource) throw nextError;
       if (!signal?.aborted && token === detailReadToken.current) setDetailError(nextError.message || "拆解详情读取失败");
     } finally {
       if (token === detailReadToken.current) setDetailLoading(false);
     }
   };
-  useRecordNavigation(openRecordRequest, (id, options) => readHistoryRecord(id, { ...options, fromSource: true }), { busy: busy || deletingRecord, notify });
+  useRecordNavigation(openRecordRequest, (id, options) => readHistoryRecord(id, { ...options, fromSource: true }), { busy: deletingRecord, notify });
+
+  const readTaskSession = task => {
+    if (deletingRecord) return;
+    detailReadToken.current += 1;
+    selectTaskId(task.id);
+    closeHistory();
+    setDetailLoading(false);
+    setDetailError("");
+    setDetailId("");
+    setHistoryRecord(null);
+    setCurrentRecord(task.record || null);
+    setSource(task.source);
+    setResult(task.result || null);
+    setError(task.error || "");
+    setStage(task.stage);
+    setProgress(task.progress);
+  };
 
   const openDeleteDialog = () => {
     if (!canDeleteRecord) return;
@@ -312,7 +365,10 @@ export function ImageDecomposer({ notify, openRecordRequest }) {
     setDeletingRecord(true);
     try {
       await apiRequest(`/api/image-decompose/records/${encodeURIComponent(target.id)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
+      deletedRecordIdsRef.current.add(target.id);
+      completedRecordsRef.current.delete(target.id);
       setRecords(current => current.filter(record => record.id !== target.id));
+      setTaskSessions(current => current.filter(task => task.record?.id !== target.id));
       if (historyRecord?.id === target.id) setHistoryRecord(null);
       if (currentRecord?.id === target.id) setCurrentRecord(null);
       setResult(null);
@@ -324,43 +380,92 @@ export function ImageDecomposer({ notify, openRecordRequest }) {
   };
 
   const acceptFile = async file => {
+    if (deletingRecord) return;
     if (!file?.type?.startsWith("image/")) return setError("请选择 JPG、PNG、WebP 等图片文件");
     if (file.size > 20 * 1024 * 1024) return setError("图片不能超过 20MB");
+    const token = ++detailReadToken.current;
+    selectTaskId("");
+    setDetailLoading(false);
+    setHistoryOpen(false);
+    setSource(null);
+    setResult(null);
+    setHistoryRecord(null);
+    setCurrentRecord(null);
+    setDetailError("");
+    setDetailId("");
+    setError("");
     try {
       const next = await readImage(file);
+      if (token !== detailReadToken.current) return;
       setSource({ ...next, file });
-      setResult(null);
-      setHistoryRecord(null);
-      setCurrentRecord(null);
-      setDetailError("");
-      setDetailId("");
-      setError("");
-    } catch (nextError) { setError(nextError.message); }
+    } catch (nextError) {
+      if (token === detailReadToken.current) setError(nextError.message);
+    }
   };
 
   const analyze = async () => {
-    if (!source || !prepared || busy) return;
+    if (!source || !prepared || activeTaskRef.current) return;
+    // A task owns its input and result. Selecting a different draft or history
+    // record changes only the visible view, never this submitted snapshot.
+    const task = {
+      id: createClientId("image-decompose-"), source, prepared,
+      status: "running", stage: "读取图片结构", progress: 12,
+      createdAt: new Date().toISOString(), result: null, record: null, error: "",
+    };
+    activeTaskRef.current = task;
+    detailReadToken.current += 1;
+    selectTaskId(task.id);
+    setDetailLoading(false);
+    setDetailError("");
+    setDetailId("");
+    setHistoryRecord(null);
+    setCurrentRecord(null);
+    setTaskSessions(current => [task, ...current]);
     setBusy(true); setError(""); setResult(null); setStage("读取图片结构"); setProgress(12);
+    const advance = (nextStage, nextProgress) => {
+      updateTask(task.id, { stage: nextStage, progress: nextProgress });
+      if (selectedTaskIdRef.current === task.id) { setStage(nextStage); setProgress(nextProgress); }
+    };
     const timers = [
-      setTimeout(() => { setStage(prepared.isLong ? "分析长图页面结构" : "识别画面内容"); setProgress(34); }, 450),
-      setTimeout(() => { setStage(prepared.isLong ? "逐段提取文字与卖点" : "拆解构图、光线与风格"); setProgress(62); }, 1500),
-      setTimeout(() => { setStage("合并结果并生成提示词"); setProgress(82); }, 3600),
+      setTimeout(() => advance(task.prepared.isLong ? "分析长图页面结构" : "识别画面内容", 34), 450),
+      setTimeout(() => advance(task.prepared.isLong ? "逐段提取文字与卖点" : "拆解构图、光线与风格", 62), 1500),
+      setTimeout(() => advance("合并结果并生成提示词", 82), 3600),
     ];
     try {
       const selectedModels = imageDecomposeModels(DEFAULT_DEPTH);
       const payload = await apiRequest("/api/images/decompose", {
         method: "POST",
         body: JSON.stringify({
+          clientTaskId: task.id,
           ...selectedModels, analysisType: DEFAULT_ANALYSIS_TYPE, depth: DEFAULT_DEPTH,
-          image: { name: source.file.name, type: source.file.type, size: source.file.size, width: source.width, height: source.height, dataUrl: prepared.overview },
-          slices: prepared.slices,
+          image: { name: task.source.file.name, type: task.source.file.type, size: task.source.file.size, width: task.source.width, height: task.source.height, dataUrl: task.prepared.overview },
+          slices: task.prepared.slices,
         }),
       });
-      setProgress(100); setStage("拆解完成"); setResult(payload.result); setHistoryRecord(null); setCurrentRecord(payload.record || null);
-      if (payload.record) setRecords(current => [payload.record, ...current.filter(record => record.id !== payload.record.id)]);
-      notify(payload.archiveError || "图像提示词拆解完成");
-    } catch (nextError) { setError(nextError.message || "图像提示词拆解失败"); }
-    finally { timers.forEach(clearTimeout); setBusy(false); }
+      updateTask(task.id, {
+        status: "completed", progress: 100, stage: "拆解完成", result: payload.result, record: payload.record || null,
+        // Once archived, use the saved source and release the decoded image.
+        ...(payload.record ? { source: null, prepared: null } : {}),
+      });
+      if (selectedTaskIdRef.current === task.id) {
+        setProgress(100); setStage("拆解完成"); setResult(payload.result); setHistoryRecord(null); setCurrentRecord(payload.record || null);
+        if (payload.record) setSource(null);
+      }
+      if (payload.record) {
+        completedRecordsRef.current.set(payload.record.id, payload.record);
+        setRecords(current => [payload.record, ...current.filter(record => record.id !== payload.record.id)]);
+      }
+      notify(payload.archiveError || `“${task.source.file.name}”拆解完成，已保存到历史生成记录`);
+    } catch (nextError) {
+      const message = nextError.message || "图像提示词拆解失败";
+      updateTask(task.id, { status: "failed", error: message });
+      if (selectedTaskIdRef.current === task.id) setError(message);
+      else notify?.(`“${task.source.file.name}”拆解失败，可在历史生成记录中查看`);
+    } finally {
+      timers.forEach(clearTimeout);
+      if (activeTaskRef.current?.id === task.id) activeTaskRef.current = null;
+      setBusy(false);
+    }
   };
 
   return <section className="decompose-workspace video-business-workspace">
@@ -374,7 +479,7 @@ export function ImageDecomposer({ notify, openRecordRequest }) {
             <UploadCloud/><b>上传需要拆解的图片</b><small>JPG、PNG、WebP · 最大 20MB</small>
           </button> : <>
             <div className="decompose-image-card">
-              {archivedSource ? <ArchivedSourceStage source={archivedSource}/> : <div className="decompose-media-stage">
+              {archivedSource ? <ArchivedSourceStage source={archivedSource} key={archivedSource.url}/> : <div className="decompose-media-stage">
                 <img className="decompose-media-backdrop" src={source.dataUrl} alt="" aria-hidden="true"/>
                 <img className="decompose-media-foreground" src={source.dataUrl} alt="待拆解原图"/>
               </div>}
@@ -384,7 +489,7 @@ export function ImageDecomposer({ notify, openRecordRequest }) {
               </div>
             </div>
           </>}
-          <input ref={inputRef} className="sr-only" type="file" accept="image/*" onChange={event => acceptFile(event.target.files?.[0])}/>
+          <input ref={inputRef} className="sr-only" type="file" name="decomposition-image" aria-label="选择需要拆解的图片" accept="image/*" disabled={deletingRecord} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; acceptFile(file); }}/>
         </section>
         {(source || archivedSource) && <section className="decompose-input-section decompose-file-facts">
           <InputCardHeading icon={FileImage} title="图片信息"/>
@@ -393,22 +498,27 @@ export function ImageDecomposer({ notify, openRecordRequest }) {
         </div>
       </article>
       <footer className="shot-submit-area decompose-submit">
-        {selectedRecord ? <button type="button" className="shot-recognize" disabled={busy || detailLoading || deletingRecord} onClick={startNew}><RefreshCw aria-hidden="true"/><span>重新创作</span></button> : <button type="button" className={`shot-recognize ${busy ? "is-busy" : ""}`} disabled={!source || busy} onClick={analyze}>{busy ? <LoaderCircle/> : <Zap/>}<span>{busy ? "正在拆解" : "开始拆解"}</span></button>}
+        {selectedRecord ? <button type="button" className="shot-recognize" disabled={detailLoading || deletingRecord} onClick={startNew}><RefreshCw aria-hidden="true"/><span>重新创作</span></button> : <button type="button" className={`shot-recognize ${viewBusy ? "is-busy" : ""}`} disabled={!source || busy || detailLoading || deletingRecord} onClick={analyze}>{viewBusy ? <LoaderCircle aria-hidden="true"/> : <Zap aria-hidden="true"/>}<span>{viewBusy ? "正在拆解…" : busy ? "等待上一张拆解" : "开始拆解"}</span></button>}
         {!selectedRecord && <p className="shot-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{source && !busy && <><span aria-hidden="true">·</span><CreditCost action="model.image.decompose" details={{ model: imageDecomposeModels(DEFAULT_DEPTH).visionModel, width: source.width, height: source.height }}/></>}</p>}
+        {busy && !viewBusy && <p className="decompose-pending-note" role="status">“{activeTaskRef.current?.source.file.name}”正在拆解，可从历史生成记录查看。</p>}
       </footer>
     </aside>
     <section className="decompose-result-panel">
       <header className="video-workspace-result-header">
-        <VideoWorkspaceHeading className="decompose-result-title" icon={Sparkles} title="拆解结果" description={result && selectedSource ? `${selectedSource.width} × ${selectedSource.height} · ${result.meta?.isLong ? "详情长图" : "完整拆解结果"}` : busy ? "正在分析图像内容" : "等待完整拆解结果"}/>
+        <VideoWorkspaceHeading className="decompose-result-title" icon={Sparkles} title="拆解结果" description={result && selectedSource ? `${selectedSource.width} × ${selectedSource.height} · ${result.meta?.isLong ? "详情长图" : "完整拆解结果"}` : viewBusy ? "正在分析图像内容" : "等待完整拆解结果"}/>
         <div className="shot-result-actions decompose-result-actions">
           <div className="shot-history decompose-history" ref={historyRef}>
-            <button type="button" className="shot-history-toggle" aria-label="历史生成记录" aria-haspopup="dialog" aria-expanded={historyOpen} disabled={busy} onClick={() => { setHistoryOpen(current => !current); if (!historyOpen) refreshHistory(); }}><History/><span>历史生成记录</span><small>{records.length >= 100 ? "99+" : records.length}</small><ChevronDown/></button>
+            <button ref={historyToggleRef} type="button" className="shot-history-toggle" aria-label="历史生成记录" aria-haspopup="dialog" aria-expanded={historyOpen} disabled={deletingRecord} onClick={() => { setHistoryOpen(current => !current); if (!historyOpen) refreshHistory(); }}><History aria-hidden="true"/><span>历史生成记录</span><small>{records.length + localTasks.length >= 100 ? "99+" : records.length + localTasks.length}</small><ChevronDown aria-hidden="true"/></button>
             {historyOpen && <div className="shot-history-menu decompose-history-menu" role="dialog" aria-label="历史生成记录">
-              <div className="shot-history-menu-head"><b>历史生成记录</b><button type="button" disabled={busy || deletingRecord} onClick={startNew}><Plus/>重新创作</button></div>
+              <div className="shot-history-menu-head"><b>历史生成记录</b><button type="button" disabled={deletingRecord} onClick={startNew}><Plus aria-hidden="true"/>重新创作</button></div>
               {historyError && <div className="shot-history-error"><p>{historyError}</p><button type="button" onClick={refreshHistory}>重试读取</button></div>}
               {historyLoading && <p className="shot-history-message">正在读取记录…</p>}
-              {!historyLoading && !historyError && !records.length && <p className="shot-history-message">拆解后，原图与完整提示词会保存在这里。</p>}
-              <div className="shot-history-list">{records.map(record => <button type="button" className={`shot-history-item${selectedRecord?.id === record.id ? " active" : ""}`} key={record.id} onClick={() => readHistoryRecord(record.id)}>
+              {!historyLoading && !historyError && !records.length && !localTasks.length && <p className="shot-history-message">拆解后，原图与完整提示词会保存在这里。</p>}
+              <div className="shot-history-list">{localTasks.map(task => <button type="button" aria-pressed={selectedTaskId === task.id} className={`shot-history-item${selectedTaskId === task.id ? " active" : ""}`} key={task.id} onClick={() => readTaskSession(task)}>
+                <img src={task.source.dataUrl} alt={`${task.source.file.name}预览`} width="64" height="64" loading="lazy" decoding="async"/>
+                <span className="shot-history-copy"><b title={task.source.file.name}>{task.source.file.name}</b><small>{task.source.width} × {task.source.height} · 精细拆解</small><small>{task.status === "running" ? "正在拆解，可切回查看进度" : task.status === "failed" ? "本次拆解失败，可查看并重试" : "当前结果未归档，关闭应用后无法恢复"}</small></span>
+                <span className={`shot-history-status ${task.status === "completed" ? "completed" : ""}`}>{task.status === "running" ? "处理中" : task.status === "failed" ? "失败" : "未归档"}</span>
+              </button>)}{records.map(record => <button type="button" aria-pressed={selectedRecord?.id === record.id} className={`shot-history-item${selectedRecord?.id === record.id ? " active" : ""}`} key={record.id} onClick={() => readHistoryRecord(record.id)}>
                 <SavedImage source={record.source?.url} alt={`${record.source?.name || "原图"}预览`}/>
                 <span className="shot-history-copy"><b title={record.source?.name}>{record.source?.name || "未命名图片"}</b><small>{record.source?.width && record.source?.height ? `${record.source.width} × ${record.source.height}` : "尺寸未记录"} · {record.input?.depth === "precise" ? "精细拆解" : "快速分析"}</small><small>{dateLabel(record.createdAt)}</small></span>
                 <span className="shot-history-status completed">已完成</span>
@@ -419,7 +529,7 @@ export function ImageDecomposer({ notify, openRecordRequest }) {
         </div>
       </header>
       <div className="decompose-result-body">
-        <main>{detailLoading ? <LoadingResult stage="正在读取已保存记录" progress={70} isLong={false} sliceCount={0}/> : detailError ? <div className="decompose-error"><AlertTriangle/><h2>历史记录读取失败</h2><p>{detailError}</p><button type="button" onClick={() => readHistoryRecord(detailId)} disabled={!detailId}>重试读取</button></div> : busy ? <LoadingResult stage={stage} progress={progress} isLong={prepared?.isLong} sliceCount={prepared?.slices.length || 0}/> : result ? <AnalysisResult result={result} notify={notify}/> : error ? <div className="decompose-error"><X/><h2>暂时无法完成拆解</h2><p>{error}</p><button type="button" onClick={analyze} disabled={!source}>重新尝试</button></div> : <EmptyResult hasHistory={records.length > 0}/>}</main>
+        <main>{detailLoading ? <LoadingResult stage="正在读取已保存记录" progress={70} isLong={false} sliceCount={0}/> : detailError ? <div className="decompose-error" role="alert"><AlertTriangle aria-hidden="true"/><h2>历史记录读取失败</h2><p>{detailError}</p><button type="button" onClick={() => readHistoryRecord(detailId)} disabled={!detailId}>重试读取</button></div> : viewBusy ? <LoadingResult stage={stage} progress={progress} isLong={prepared?.isLong} sliceCount={prepared?.slices.length || 0}/> : result ? <AnalysisResult result={result} notify={notify}/> : error ? <div className="decompose-error" role="alert"><X aria-hidden="true"/><h2>暂时无法完成拆解</h2><p>{error}</p><button type="button" onClick={analyze} disabled={!source || busy || deletingRecord}>重新尝试</button></div> : <EmptyResult hasHistory={records.length + localTasks.length > 0}/>}</main>
       </div>
     </section>
     <RecordDeleteDialog open={Boolean(deleteDialog)} type="image_prompt_record" recordId={deleteDialog?.id} title={deleteDialog?.name} onClose={closeDeleteDialog} onConfirm={deleteRecord}/>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useHomePrefill } from './useHomePrefill.jsx';
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -26,6 +27,8 @@ import {
 } from "lucide-react";
 import { apiRequest, createClientId, getProvider, streamApiRequest } from "./api.js";
 import { formatJsonResponse } from "./text-response-format.js";
+import { formatMessageRecordTime } from "./text-message-time.mjs";
+import { createTextTaskSessions } from "./text-task-sessions.mjs";
 import { CreditCost } from "./credit-preview.jsx";
 import { PromptEditor } from "./PromptEditor.jsx";
 import { ModelResultHeader } from "./ModelResultHeader.jsx";
@@ -120,10 +123,11 @@ function normalizeMarkdown(value = "") {
 function Message({ message }) {
   const assistant = message.role === "assistant";
   const formattedJson = assistant ? formatJsonResponse(message.content) : null;
+  const recordTime = formatMessageRecordTime(message);
   return <article className={`text-message ${assistant ? "assistant" : "user"}`}>
     <span className="text-message-avatar">{assistant ? <Bot/> : <UserRound/>}</span>
     <div>
-      <header><b>{assistant ? "Assistant" : "User"}</b><small>{message.time || "刚刚"}</small></header>
+      <header><b translate="no">{assistant ? "鲸鱼AI智能助手" : "User"}</b><small title={recordTime.title}>{recordTime.dateTime ? <time dateTime={recordTime.dateTime}>{recordTime.text}</time> : recordTime.text}</small></header>
       {message.attachments?.length > 0 && <div className="text-message-files">
         {message.attachments.map((file) => <span key={file.name}><Paperclip/>{file.name}</span>)}
       </div>}
@@ -147,11 +151,11 @@ function Message({ message }) {
 function NumberParameter({ label, value, onChange, min, max, step = 0.1, hint = "可选", placeholder = "不发送" }) {
   return <label className="developer-parameter">
     <span><code>{label}</code><small>{hint}</small></span>
-    <input type="number" value={value} min={min} max={max} step={step} placeholder={placeholder} onChange={(event) => onChange(event.target.value)}/>
+    <input type="number" name={label} autoComplete="off" value={value} min={min} max={max} step={step} placeholder={placeholder} onChange={(event) => onChange(event.target.value)}/>
   </label>;
 }
 
-export function TextWorkspace({ currentUser, notify, openSettings }) {
+export function TextWorkspace({ homePrefill, currentUser, notify, openSettings }) {
   const [savedSession] = useState(() => readTextSession(currentUser?.id));
   const [systemPrompt, setSystemPrompt] = useState(savedSession.systemPrompt ?? DEFAULT_SYSTEM_MESSAGE);
   const [prompt, setPrompt] = useState(savedSession.prompt || "");
@@ -173,25 +177,32 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   const [responseFormat, setResponseFormat] = useState(savedSession.responseFormat === "json_object" ? "json_object" : "text");
   const [stop, setStop] = useState(savedSession.stop || "");
   const [inputStage, setInputStage] = useState(savedSession.inputStage === "advanced" ? "advanced" : "basic");
-  const [messages, setMessages] = useState([]);
+  const sessionsRef = useRef(null);
+  if (!sessionsRef.current) sessionsRef.current = createTextTaskSessions(createClientId("text-session-"), { ...savedSession, attachments: [] }, savedSession.conversationId || null);
+  const sessions = sessionsRef.current;
+  const [, renderSessions] = useState(0);
+  const session = sessions.current();
+  const messages = session.messages;
+  const conversationId = session.conversationId;
+  const sending = session.task?.status === "running";
+  const streamInfo = session.task || { chunks: 0, firstTokenMs: null };
   const [conversations, setConversations] = useState([]);
   const [sourceScope, setSourceScope] = useState("user");
   const sourceScopeRef = useRef(sourceScope);
   sourceScopeRef.current = sourceScope;
-  const [activeConversation, setActiveConversation] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const historyRequestSequence = useRef(0);
   const restoredSession = useRef(false);
-  const [conversationId, setConversationId] = useState(savedSession.conversationId || null);
-  const [sending, setSending] = useState(false);
-  const selectedConversation = conversationId ? conversations.find(item => item.id === conversationId) || activeConversation : null;
+  const selectedConversation = conversationId ? conversations.find(item => item.id === conversationId) || session.conversation || { title: session.title } : null;
   const canDeleteConversation = Boolean(selectedConversation);
   const [dragging, setDragging] = useState(false);
-  const [streamInfo, setStreamInfo] = useState({ chunks: 0, firstTokenMs: null });
   const fileInput = useRef(null);
   const modelMenuRoot = useRef(null);
   const messageViewport = useRef(null);
-  const requestStartedAt = useRef(null);
+  const draft = { prompt, attachments, systemPrompt, model, temperature, topP, maxTokens, thinking, thinkingBudget, presencePenalty, frequencyPenalty, seed, responseFormat, stop, inputStage };
+  sessions.saveDraft(session.key, draft);
+  const historyItems = sessions.history(conversations, sourceScope);
+  const homePrefillDialog = useHomePrefill({request:homePrefill,dirty:Boolean(prompt.trim() || attachments.length || messages.length || conversationId),busy:sending || session.loading,notify,onApply:value=>newConversation(value)});
 
   const curatedModels = getCuratedModels(models);
   const visibleCuratedModels = curatedModels.filter((item) => item.categories.includes(modelCategory));
@@ -204,9 +215,10 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   const thinkingSupport = selectedModel?.capabilities?.thinking || "unknown";
 
   useEffect(() => {
+    const initialSessionKey = sessions.current().key;
     getProvider().then((providerData) => {
       setProvider(providerData);
-      setModel(currentUser?.role === "admin" ? (savedSession.model || providerData.defaultModel || "qwen3.8-flash") : "qwen3.8-flash");
+      if (sessions.current().key === initialSessionKey && !sessions.current().conversationId) setModel(currentUser?.role === "admin" ? (savedSession.model || providerData.defaultModel || "qwen3.8-flash") : "qwen3.8-flash");
       refreshModels(false);
     }).catch(() => setProvider({ hasApiKey: false, defaultModel: "qwen3.8-flash" }));
   }, []);
@@ -221,7 +233,10 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
     if (restore && !restoredSession.current) {
       restoredSession.current = true;
       if (savedSession.conversationId && items.some((item) => item.id === savedSession.conversationId)) openConversation(savedSession.conversationId);
-      else if (savedSession.conversationId) setConversationId(null);
+      else if (savedSession.conversationId && sessions.current().conversationId === savedSession.conversationId) {
+        sessions.detachArchive(sessions.current().key);
+        updateSessions();
+      }
     }
   }
 
@@ -246,7 +261,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
   useEffect(() => {
     const viewport = messageViewport.current;
     if (!viewport) return;
-    viewport.scrollTo({ top: viewport.scrollHeight, behavior: "smooth" });
+    viewport.scrollTo({ top: viewport.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }, [messages, sending]);
 
   useEffect(() => {
@@ -281,10 +296,39 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
     }
   }
 
+  function updateSessions() {
+    renderSessions(revision => revision + 1);
+  }
+
+  function restoreDraft(value = {}) {
+    setPrompt(value.prompt || "");
+    setAttachments(value.attachments || []);
+    setModel(value.model || model);
+    setSystemPrompt(value.systemPrompt ?? DEFAULT_SYSTEM_MESSAGE);
+    setTemperature(value.temperature || "");
+    setTopP(value.topP || "");
+    setMaxTokens(value.maxTokens || "");
+    setPresencePenalty(value.presencePenalty || "");
+    setFrequencyPenalty(value.frequencyPenalty || "");
+    setSeed(value.seed || "");
+    setResponseFormat(value.responseFormat === "json_object" ? "json_object" : "text");
+    setStop(value.stop || "");
+    setThinking(value.thinking || (thinkingSupport === "optional" ? "off" : "default"));
+    setThinkingBudget(value.thinkingBudget || "");
+    setInputStage(value.inputStage === "advanced" ? "advanced" : "basic");
+    setDragging(false);
+    setConfirmDelete(false);
+    updateSessions();
+  }
+
   async function addFiles(fileList) {
-    const incoming = [...fileList].slice(0, Math.max(0, 6 - attachments.length));
+    const targetKey = sessions.current().key;
+    const target = sessions.get(targetKey);
+    if (target.loading || target.loadError) return;
+    const initialAttachments = target.draft.attachments || [];
+    const incoming = [...fileList].slice(0, Math.max(0, 6 - initialAttachments.length));
     const next = [];
-    let totalSize = attachments.reduce((sum, file) => sum + file.size, 0);
+    let totalSize = initialAttachments.reduce((sum, file) => sum + file.size, 0);
     for (const file of incoming) {
       if (file.size > 4 * 1024 * 1024) {
         notify(`${file.name} 超过 4MB，已跳过`);
@@ -300,148 +344,138 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
         notify(`${file.name} 暂不支持，请上传图片、TXT、Markdown、CSV 或 JSON`);
         continue;
       }
-      const data = await readFile(file);
-      next.push({
-        id: createClientId(),
-        name: file.name,
-        type: file.type || "text/plain",
-        size: file.size,
-        kind: isImage ? "image" : "text",
-        ...(isImage ? { dataUrl: data } : { content: data }),
-      });
-      totalSize += file.size;
+      try {
+        const data = await readFile(file);
+        next.push({
+          id: createClientId(), name: file.name, type: file.type || "text/plain",
+          size: file.size, kind: isImage ? "image" : "text",
+          ...(isImage ? { dataUrl: data } : { content: data }),
+        });
+        totalSize += file.size;
+      } catch (error) {
+        notify(error.message);
+      }
     }
-    setAttachments((items) => [...items, ...next]);
-    if (next.length) notify(`已加入 ${next.length} 个素材`);
+    const destination = sessions.get(targetKey);
+    if (!destination) return;
+    const merged = [...(destination.draft.attachments || [])];
+    let mergedSize = merged.reduce((sum, file) => sum + file.size, 0);
+    for (const file of next) {
+      if (merged.length >= 6 || mergedSize + file.size > 8 * 1024 * 1024) continue;
+      merged.push(file);
+      mergedSize += file.size;
+    }
+    destination.draft = { ...destination.draft, attachments: merged };
+    if (sessions.current().key === targetKey) setAttachments(merged);
+    if (next.length) notify(`已加入素材到原对话`);
   }
 
   async function submit() {
-    if (!prompt.trim() || sending) return;
+    const origin = sessions.current();
+    if (!prompt.trim() || origin.loading || origin.loadError || origin.task?.status === "running") return;
     if (!provider?.hasApiKey) {
       notify("请先在设置中配置服务商 API Key");
       openSettings();
       return;
     }
 
-    const displayPrompt = prompt;
-    const currentAttachments = attachments;
-    const streamMessageId = createClientId("stream-");
-    const idempotencyKey = createClientId("text-");
-    const history = messages.filter((item) => !item.pending).map(({ role, content }) => ({ role, content }));
-    const userMessage = {
-      role: "user",
-      content: displayPrompt,
-      attachments: currentAttachments.map(({ name, type, size, kind }) => ({ name, type, size, kind })),
-    };
-    setMessages((items) => [...items, userMessage, { id: streamMessageId, role: "assistant", content: "", pending: true }]);
+    const taskId = createClientId("text-");
+    const task = sessions.beginTask(origin.key, {
+      id: taskId, streamMessageId: createClientId("stream-"),
+      startedAt: performance.now(), createdAt: new Date().toISOString(),
+      body: {
+        systemPrompt, prompt, attachments, model, temperature, topP, maxTokens,
+        thinking, thinkingBudget, presencePenalty, frequencyPenalty, seed, responseFormat,
+        stop: stop.split(",").map(item => item.trim()).filter(Boolean),
+        history: origin.messages.filter(item => !item.pending && !item.failed).map(({ role, content }) => ({ role, content })),
+      },
+    });
+    if (!task) return;
+    restoredSession.current = true;
     setPrompt("");
     setAttachments([]);
-    setSending(true);
-    setStreamInfo({ chunks: 0, firstTokenMs: null });
-    requestStartedAt.current = performance.now();
-
-    const body = {
-      conversationId,
-      systemPrompt,
-      prompt: displayPrompt,
-      attachments: currentAttachments,
-      model,
-      temperature,
-      topP,
-      maxTokens,
-      thinking,
-      thinkingBudget,
-      presencePenalty,
-      frequencyPenalty,
-      seed,
-      responseFormat,
-      stop: stop.split(",").map((item) => item.trim()).filter(Boolean),
-      history,
-    };
+    updateSessions();
 
     try {
-      await streamApiRequest("/api/chat/stream", body, (event, data) => {
-        if (event === "delta") {
-          setStreamInfo((current) => ({
-            chunks: current.chunks + 1,
-            firstTokenMs: current.firstTokenMs ?? Math.round(performance.now() - requestStartedAt.current),
-          }));
-          setMessages((items) => items.map((item) => item.id === streamMessageId
-            ? { ...item, content: item.content + data.content }
-            : item));
-        }
-        if (event === "done") {
-          setConversationId(data.conversationId);
-          setMessages((items) => items.map((item) => item.id === streamMessageId ? data.message : item));
-        }
-      }, { idempotencyKey });
-      await refreshConversations();
-      notify("流式调用完成，消息与运行指标已写入 SQLite");
+      await streamApiRequest("/api/chat/stream", task.body, (event, data) => {
+        if (event === "delta" && sessions.delta(task, data.content, performance.now())) updateSessions();
+        if (event === "done" && sessions.complete(task, data)) updateSessions();
+      }, { idempotencyKey: taskId });
+      if (task.status === "complete") {
+        notify(task.archiveWarning ? "调用已完成，结果尚未归档，请保留当前页面" : "流式调用完成，消息已保存到原对话");
+        refreshConversations().catch(error => notify(`对话列表刷新失败：${error.message}`));
+      } else {
+        // A stream ending without `done` does not confirm a saved result.
+        sessions.fail(task, "响应已结束，但未收到完成确认，请检查原对话");
+      }
     } catch (error) {
-      setMessages((items) => items.map((item) => item.id === streamMessageId
-        ? { ...item, pending: false, content: `请求失败：${error.message}` }
-        : item));
-      notify(error.message);
+      sessions.fail(task, error.message);
+      notify(sessions.current().key === task.sessionKey ? error.message : `“${conversationPreviewTitle(sessions.get(task.sessionKey))}”请求失败，可回原对话查看`);
     } finally {
-      setSending(false);
+      // This renders the registry; it cannot clear another session's task.
+      updateSessions();
     }
+  }
+
+  function openLocalSession(key) {
+    restoredSession.current = true;
+    sessions.saveDraft(sessions.current().key, draft);
+    const target = sessions.select(key);
+    if (target) restoreDraft(target.draft);
   }
 
   async function openConversation(id) {
+    restoredSession.current = true;
+    sessions.saveDraft(sessions.current().key, draft);
+    const { session: target, ticket } = sessions.beginLoad(id, createClientId("text-session-"), sourceScopeRef.current);
+    restoreDraft(target.draft);
+    if (!ticket) return;
     try {
       const conversation = await apiRequest(`/api/conversations/${encodeURIComponent(id)}`);
-      setActiveConversation(conversation);
-      setConversationId(id);
-      setMessages(conversation.messages);
-      setModel(conversation.model);
-      setSystemPrompt(conversation.systemPrompt ?? "");
-      const run = conversation.runs?.at(-1);
-      const parameters = run?.parameters || {};
-      setTemperature(parameters.temperature?.toString() ?? "");
-      setTopP(parameters.top_p?.toString() ?? "");
-      setMaxTokens(parameters.max_tokens?.toString() ?? "");
-      setPresencePenalty(parameters.presence_penalty?.toString() ?? "");
-      setFrequencyPenalty(parameters.frequency_penalty?.toString() ?? "");
-      setSeed(parameters.seed?.toString() ?? "");
-      setResponseFormat(parameters.response_format?.type === "json_object" ? "json_object" : "text");
-      setStop(Array.isArray(parameters.stop) ? parameters.stop.join(", ") : parameters.stop || "");
-      setThinking(parameters.enable_thinking === true ? "on" : parameters.enable_thinking === false ? "off" : "default");
-      setThinkingBudget(parameters.thinking_budget?.toString() ?? "");
+      const parameters = conversation.runs?.at(-1)?.parameters || {};
+      const loaded = sessions.applyLoad(ticket, conversation, {
+        model: conversation.model, systemPrompt: conversation.systemPrompt ?? "",
+        temperature: parameters.temperature?.toString() ?? "",
+        topP: parameters.top_p?.toString() ?? "", maxTokens: parameters.max_tokens?.toString() ?? "",
+        presencePenalty: parameters.presence_penalty?.toString() ?? "",
+        frequencyPenalty: parameters.frequency_penalty?.toString() ?? "", seed: parameters.seed?.toString() ?? "",
+        responseFormat: parameters.response_format?.type === "json_object" ? "json_object" : "text",
+        stop: Array.isArray(parameters.stop) ? parameters.stop.join(", ") : parameters.stop || "",
+        thinking: parameters.enable_thinking === true ? "on" : parameters.enable_thinking === false ? "off" : "default",
+        thinkingBudget: parameters.thinking_budget?.toString() ?? "",
+      });
+      if (loaded && sessions.current().key === target.key) restoreDraft(loaded.draft);
+      else updateSessions();
     } catch (error) {
+      if (sessions.failLoad(ticket, error.message)) updateSessions();
       notify(error.message);
     }
   }
 
-  function newConversation() {
-    setConversationId(null);
-    setActiveConversation(null);
-    setSystemPrompt(DEFAULT_SYSTEM_MESSAGE);
-    setMessages([]);
-    setPrompt("");
-    setAttachments([]);
-    setTemperature("");
-    setTopP("");
-    setMaxTokens("");
-    setPresencePenalty("");
-    setFrequencyPenalty("");
-    setSeed("");
-    setResponseFormat("text");
-    setStop("");
-    setThinking(thinkingSupport === "optional" ? "off" : "default");
-    setThinkingBudget("");
+  function newConversation(prefill = "") {
+    restoredSession.current = true;
+    sessions.saveDraft(sessions.current().key, draft);
+    const target = sessions.newSession(createClientId("text-session-"), {
+      model, systemPrompt: DEFAULT_SYSTEM_MESSAGE, prompt: typeof prefill === "string" ? prefill : "",
+      thinking: thinkingSupport === "optional" ? "off" : "default",
+    });
+    restoreDraft(target.draft);
   }
 
   async function removeConversation({ deleteLocalFiles }) {
-    if (!conversationId || !canDeleteConversation) return;
-    await apiRequest(`/api/conversations/${encodeURIComponent(conversationId)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
+    const target = sessions.current();
+    if (!target.conversationId || target.task?.status === "running") return;
+    await apiRequest(`/api/conversations/${encodeURIComponent(target.conversationId)}`, { method: "DELETE", body: JSON.stringify({ deleteLocalFiles }) });
     historyRequestSequence.current += 1;
-    newConversation();
+    if (sessions.current().key === target.key) newConversation();
+    sessions.remove(target.key);
     setConfirmDelete(false);
-    setConversations((items) => items.filter((item) => item.id !== conversationId));
+    setConversations(items => items.filter(item => item.id !== target.conversationId));
     notify("对话已删除，账单与审计保留，不自动退款");
   }
 
   return <div className="text-tool-layout developer-playground model-tool-workspace">
+    {homePrefillDialog}
     <div className="model-create-column">
       <VideoWorkspaceHeading as="header" intro icon={MessageSquareText} title="文本模型调用" description="输入需求，生成与续写文字内容"/>
     <aside className="text-input-panel">
@@ -450,6 +484,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
         <button type="button" className={inputStage === "advanced" ? "active" : ""} onClick={() => setInputStage("advanced")}><span>2</span>高级参数</button>
       </nav>
       <div className="text-input-scroll">
+        <fieldset className="text-input-fields" disabled={session.loading || Boolean(session.loadError)}>
         {inputStage === "basic" && <div className="text-stage-content" key="basic">
           <section className="text-input-card upload-card">
             <InputCardHeading icon={Paperclip} title="参考素材"/>
@@ -463,7 +498,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
             >
               <UploadCloud/><b>拖入文件或点击选择</b><small>图片 / TXT / Markdown / CSV / JSON</small>
             </button>
-            <input ref={fileInput} className="sr-only" type="file" multiple accept="image/*,.txt,.md,.csv,.json" onChange={(event) => addFiles(event.target.files)}/>
+            <input ref={fileInput} className="sr-only" type="file" name="text-attachments" aria-label="选择文字对话参考素材" multiple accept="image/*,.txt,.md,.csv,.json" onChange={(event) => { const files = [...event.target.files]; event.target.value = ""; addFiles(files); }}/>
             {attachments.length > 0 && <div className="text-files">
               {attachments.map((file) => <div key={file.id}>
                 <span>{file.kind === "image" ? <ImageIcon/> : <FileText/>}</span>
@@ -479,9 +514,6 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
               label="用户消息"
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
-              onKeyDown={(event) => {
-                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit();
-              }}
               placeholder="输入要直接发送给模型的问题或测试内容…"
               minHeight={150}
               countLimit={8000}
@@ -532,10 +564,11 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
           </section>
 
         </div>}
+        </fieldset>
       </div>
       <footer className="video-submit-footer video-generation-submit">
-        <button type="button" className="video-generation-primary" disabled={!prompt.trim() || sending} onClick={submit}>
-          {sending ? <LoaderCircle className="rotating"/> : <Zap/>}<span>{sending ? "正在生成" : "开始生成"}</span>
+        <button type="button" className="video-generation-primary" disabled={!prompt.trim() || sending || session.loading || Boolean(session.loadError)} onClick={submit}>
+          {sending ? <LoaderCircle className="rotating" aria-hidden="true"/> : <Zap aria-hidden="true"/>}<span>{sending ? "正在生成…" : "开始生成"}</span>
         </button>
         <p className="video-generation-caption"><i aria-hidden="true"/><span>鲸鱼AI</span>{prompt.trim() && !sending && <><span aria-hidden="true">·</span><CreditCost action="model.text.generate" details={{ model }}/></>}</p>
       </footer>
@@ -543,25 +576,27 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
     </div>
 
     <section className="text-conversation-panel">
-      <ModelResultHeader title="对话记录" summary={`${conversations.length} 个对话`}>
-        <RecordSourceFilter value={sourceScope} onChange={setSourceScope} currentUser={currentUser} disabled={sending}/>
-        <button className="danger" type="button" aria-label="删除对话" title="删除对话" disabled={!canDeleteConversation || sending} onClick={() => setConfirmDelete(true)}><Trash2/><span className="model-action-label">删除对话</span></button>
+      <ModelResultHeader title="对话记录" summary={`${historyItems.length} 个对话`}>
+        <RecordSourceFilter value={sourceScope} onChange={setSourceScope} currentUser={currentUser}/>
+        <button className="danger" type="button" aria-label="删除对话" title="删除对话" disabled={!canDeleteConversation || sending || session.loading} onClick={() => setConfirmDelete(true)}><Trash2/><span className="model-action-label">删除对话</span></button>
         <button type="button" aria-label="新对话" title="新对话" onClick={newConversation}><Plus/><span className="model-action-label">新对话</span></button>
       </ModelResultHeader>
 
       <>
-        {conversations.length > 0 && <div className="text-history-strip">
+        {historyItems.length > 0 && <div className="text-history-strip">
           <span><Clock3/>对话记录</span>
-          <div>{conversations.map((item) => {
+          <div>{historyItems.map((item) => {
             const previewTitle = conversationPreviewTitle(item);
-            return <button type="button" className={item.id === conversationId ? "active" : ""} key={item.id} onClick={() => openConversation(item.id)}>
+            return <button type="button" className={item.sessionKey === session.key || item.id === conversationId ? "active" : ""} aria-pressed={item.sessionKey === session.key || item.id === conversationId} key={item.id} onClick={() => item.local || item.running ? openLocalSession(item.sessionKey) : openConversation(item.id)}>
               <b title={previewTitle}>{previewTitle}</b>
-              <small title={item.model || ""}>{item.ownerDisplayName ? `${item.ownerDisplayName} · ` : ""}{item.model || "未知模型"}</small>
+              <small title={item.model || ""}>{item.running ? "正在生成 · " : item.failed ? "请求失败 · " : item.draft ? "未提交 · " : item.archiveWarning ? "尚未归档 · " : ""}{item.ownerDisplayName ? `${item.ownerDisplayName} · ` : ""}{item.model || "未知模型"}</small>
             </button>;
           })}</div>
         </div>}
         <div className="text-messages" ref={messageViewport}>
-          {messages.length === 0 ? <div className="text-empty-state developer-empty">
+          {session.loading ? <div className="text-empty-state" role="status"><LoaderCircle className="rotating"/><p>正在读取所选对话…</p></div>
+          : session.loadError ? <div className="text-empty-state" role="alert"><p>对话读取失败：{session.loadError}</p><button type="button" onClick={() => openConversation(conversationId)}>重新读取</button></div>
+          : messages.length === 0 ? <div className="text-empty-state developer-empty">
             <div className="text-empty-icon"><MessageSquareText/></div>
             <h3>开始一次文本调用</h3>
             <p>输入用户消息，或使用下面的示例快速开始。</p>
@@ -585,7 +620,7 @@ export function TextWorkspace({ currentUser, notify, openSettings }) {
       </>
 
       <footer className="text-workspace-footer developer-footer">
-        <span><Database/>SQLite 已持久化 · conversations / messages / model_runs</span>
+        <span><Database aria-hidden="true"/>{sending ? "结果将保存到原对话" : session.task?.archiveWarning ? "结果尚未归档，请保留当前页面" : conversationId && !session.loadError ? "对话已归档" : "新消息通过按钮提交"}</span>
         <b>{sending ? `Streaming · ${streamInfo.chunks} chunks` : model}</b>
       </footer>
     </section>
