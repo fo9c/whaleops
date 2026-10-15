@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "./settings-surface.css";
 import { StorageSettings } from './StorageSettings.jsx';
+import { DesktopDataManager } from './DesktopDataManager.jsx';
 import { SoftwareLicenseSettings } from './SoftwareLicenseSettings.jsx';
 import { creditLedgerLabel } from "../shared/credit-ledger-label.mjs";
 import {
@@ -89,10 +90,13 @@ export function SettingsPage({ notify }) {
   const [localData, setLocalData] = useState(null);
   const [localLoading, setLocalLoading] = useState(false);
   const [openingFolder, setOpeningFolder] = useState(false);
+  const [showDataManager, setShowDataManager] = useState(false);
+  const dataManagerHost = useRef(null), dataManagerEntry = useRef(null), dataManagerOpened = useRef(false);
+  const canManageDesktopData = window.location.protocol === 'file:' && typeof window.desktopApp?.storage?.apply === 'function';
   async function openDataFolder() {
     setOpeningFolder(true);
     try {
-      const result = window.desktopApp?.storage?.open
+      const result = canManageDesktopData
         ? await window.desktopApp.storage.open()
         : await apiRequest('/api/storage/open-folder', { method: 'POST' });
       if (result?.error) throw new Error(result.error);
@@ -108,6 +112,18 @@ export function SettingsPage({ notify }) {
     refreshLocalData(false);
     refreshCredits(false);
   }, []);
+
+  useEffect(() => {
+    if (activeSection !== "local") return;
+    if (showDataManager) {
+      dataManagerOpened.current = true;
+      const heading = dataManagerHost.current?.querySelector('.desktop-data-heading h2');
+      if (heading) { heading.tabIndex = -1; heading.focus(); }
+    } else if (dataManagerOpened.current) {
+      dataManagerEntry.current?.focus();
+      dataManagerOpened.current = false;
+    }
+  }, [activeSection, showDataManager]);
 
   async function refreshLocalData(showNotice = true) {
     setLocalLoading(true);
@@ -187,6 +203,10 @@ export function SettingsPage({ notify }) {
           <header><span><Database/></span><div><h3>SQLite 数据库</h3><p>模型调用记录由本地 API 实时写入。</p></div><b className={localData?.ok ? "ready" : ""}>{localData?.ok ? "运行正常" : "等待连接"}</b></header>
           <div className="local-path-row"><span>数据目录</span><code title={dataDirectory}>{displayDirectory || "正在读取本地存储位置…"}</code><small title="数据库文件大小">{formatBytes(stats.databaseBytes)}</small><button type="button" className="local-open-folder" disabled={openingFolder} onClick={openDataFolder} title="打开当前服务的数据文件夹">{openingFolder ? <LoaderCircle size={16} /> : <ExternalLink size={16} />}{openingFolder ? '正在打开…' : '打开文件夹'}</button></div>
         </article>
+        {canManageDesktopData && <section className="settings-data-management" ref={dataManagerHost}>
+          {showDataManager ? <DesktopDataManager onClose={() => setShowDataManager(false)} onChanged={() => { refreshLocalData(false); notify('数据目录已更新'); }}/>
+            : <div className="settings-data-management-entry"><div><h3>数据目录与旧版迁移</h3><p>迁移是可选操作。原目录可继续使用，不会自动合并不同数据库。</p></div><button type="button" ref={dataManagerEntry} onClick={() => setShowDataManager(true)}><Database aria-hidden="true"/>管理数据目录</button></div>}
+        </section>}
 
         <section className="local-stats-grid" aria-label="本地记录统计">
           <StatCard icon={<MessageSquareText/>} label="文字对话" value={stats.conversations} table={`包含 ${stats.messages ?? "—"} 条消息`}/>
@@ -218,7 +238,7 @@ function CreditsSettings({ credits, redeemCode, setRedeemCode, redeeming, redeem
     <section className="credit-balance-card">
       <div className="credit-balance-icon"><Coins/></div>
       <div><span>工作台共享积分</span><strong>{account ? account.balance.toLocaleString(undefined, { maximumFractionDigits: 6 }) : "—"}</strong></div>
-      <div className="credit-redeem-form"><label><Ticket/><input value={redeemCode} onChange={(event) => setRedeemCode(event.target.value)} onKeyDown={(event) => event.key === "Enter" && redeem()} placeholder="输入产品激活码 / 礼品卡"/></label><button type="button" className="primary-action" disabled={redeeming} onClick={redeem}>{redeeming ? <LoaderCircle className="rotating"/> : <Check/>}兑换</button></div>
+      <div className="credit-redeem-form"><label><Ticket aria-hidden="true"/><input aria-label="积分激活码或礼品卡" name="credit-code" autoComplete="off" spellCheck={false} value={redeemCode} onChange={(event) => setRedeemCode(event.target.value)} placeholder="输入产品激活码 / 礼品卡"/></label><button type="button" className="primary-action" disabled={redeeming} onClick={redeem}>{redeeming ? <LoaderCircle className="rotating"/> : <Check/>}兑换</button></div>
     </section>
     <section className="credit-columns credit-ledger-only">
       <article className="credit-panel"><header><div><h3>最近积分流水</h3><p>模型调用、初始赠送和激活码兑换都会记录在这里。</p></div></header>{ledger.length ? <div className="credit-ledger-list">{ledger.map((entry) => <div className="credit-ledger-row" key={entry.id}><span className={`credit-ledger-sign ${entry.delta >= 0 ? "positive" : "negative"}`}>{entry.delta >= 0 ? "+" : "−"}{Math.abs(entry.delta).toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><div><b>{creditLedgerLabel(entry)}</b><small>{new Date(entry.createdAt).toLocaleString()} · 余额 {entry.balanceAfter}</small></div></div>)}</div> : <div className="credit-empty">暂无流水记录</div>}</article>

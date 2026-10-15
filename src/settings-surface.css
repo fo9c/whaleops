@@ -165,3 +165,17 @@
 @media (prefers-reduced-motion: reduce) {
   .app-shell .settings-page-layout .settings-nav-panel nav button { transition: none; }
 }
+.settings-data-management { min-width: 0; padding: 18px; border: 1px solid #e0e6ef; border-radius: 14px; background: #fff; }
+.settings-data-management-entry { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.settings-data-management-entry h3 { margin: 0 0 5px; font-size: 14px; font-weight: 600; }
+.settings-data-management-entry p { margin: 0; color: #56677e; font-size: 12px; line-height: 1.7; }
+.settings-data-management-entry button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 8px 12px; border: 1px solid #d7e0ed; border-radius: 8px; background: #fff; color: #3e5477; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.settings-data-management-entry button svg { width: 17px; height: 17px; }
+.settings-data-management-entry button:focus-visible { outline: 2px solid var(--brand-600); outline-offset: 3px; }
+.settings-data-management-entry > div { min-width: 0; }
+.settings-data-management-entry h3 { text-wrap: balance; }
+.settings-data-management-entry button { touch-action: manipulation; transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease; }
+.settings-data-management-entry button:hover { color: #294caa; border-color: #a9bceb; background: #f4f7fe; }
+.settings-data-management-entry button:active { border-color: #6f8dde; background: #edf2fe; }
+.settings-data-management .desktop-data-heading h2:focus-visible { outline: 2px solid var(--brand-600); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .settings-data-management-entry button { transition: none; } }

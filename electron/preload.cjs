@@ -20,6 +20,8 @@ function collectorSaveRequest(input) {
   return {
     localUrl: typeof input?.localUrl === "string" ? input.localUrl : "",
     suggestedName: typeof input?.suggestedName === "string" ? input.suggestedName : "",
+    sessionToken: typeof input?.sessionToken === "string" ? input.sessionToken : "",
+    deviceId: typeof input?.deviceId === "string" ? input.deviceId : "",
   };
 }
 
@@ -29,7 +31,7 @@ let apiBaseUrl = apiArgument
   : process.env.YINGYAN_API_URL || "";
 let apiStartupError = "";
 let apiReadyResolve;
-const apiReady = new Promise((resolve) => { apiReadyResolve = resolve; });
+let apiReady = new Promise((resolve) => { apiReadyResolve = resolve; });
 if (apiBaseUrl) apiReadyResolve(apiBaseUrl);
 
 function acceptApiState(state = {}) {
@@ -50,6 +52,10 @@ function acceptApiState(state = {}) {
 // event, so a fast API startup cannot be lost before this preload subscribes.
 ipcRenderer.on("desktop:api-ready", (_event, payload) => acceptApiState(payload));
 ipcRenderer.on("desktop:api-error", (_event, payload) => acceptApiState({ error: payload?.message }));
+ipcRenderer.on("desktop:api-starting", () => {
+  apiBaseUrl = ""; apiStartupError = "";
+  apiReady = new Promise((resolve) => { apiReadyResolve = resolve; });
+});
 if (!apiBaseUrl) {
   ipcRenderer.invoke("desktop:get-api-state").then(acceptApiState).catch(() => {});
 }
@@ -64,8 +70,11 @@ contextBridge.exposeInMainWorld("desktopApp", {
   getInfo: () => ipcRenderer.invoke("app:getInfo"),
   storage: Object.freeze({
     getInfo: () => ipcRenderer.invoke("storage:getInfo"),
-    open: () => ipcRenderer.invoke("storage:open"),
-    confirm: () => ipcRenderer.invoke("storage:confirm"),
+    open: request => ipcRenderer.invoke("storage:open", request?.id ? { id: String(request.id) } : {}),
+    rescan: () => ipcRenderer.invoke("storage:rescan"),
+    choose: () => ipcRenderer.invoke("storage:choose"),
+    apply: request => ipcRenderer.invoke("storage:apply", { id: typeof request?.id === "string" ? request.id : "", action: typeof request?.action === "string" ? request.action : "" }),
+    prepareMaintenance: () => ipcRenderer.invoke("storage:prepare-maintenance"),
   }),
   collector: Object.freeze({
     getPlatformLoginStatus: (platform) => (
@@ -83,5 +92,8 @@ contextBridge.exposeInMainWorld("desktopApp", {
     saveMedia: (request) => (
       ipcRenderer.invoke("collector:saveMedia", collectorSaveRequest(request))
     ),
+    prepareMedia: (request) => ipcRenderer.invoke("collector:prepareMedia", { localUrl: typeof request?.localUrl === "string" ? request.localUrl : "", sessionToken: typeof request?.sessionToken === "string" ? request.sessionToken : "", deviceId: typeof request?.deviceId === "string" ? request.deviceId : "" }),
+    releaseMedia: (request) => ipcRenderer.invoke("collector:releaseMedia", { localUrl: typeof request?.localUrl === "string" ? request.localUrl : "" }),
+    revealSavedMedia: (request) => ipcRenderer.invoke("collector:revealSavedMedia", { path: typeof request?.path === "string" ? request.path : "" }),
   }),
 });

@@ -9,7 +9,12 @@ const {
   session: electronSession,
 } = require("electron");
 const { launchLocalApi } = require("./local-api.cjs");
-const { createHash } = require("node:crypto");
+const { rollbackDesktopMigration } = require("./desktop-data.cjs");
+const { discoverDesktopStorage, inspectDesktopStorageDirectory, saveDesktopStorageChoice, migrationOptionsForSelection } = require("./desktop-storage.cjs");
+const { collectorMediaReference, collectorMediaFileName, requestCollectorMedia, saveCollectorMediaToPath } = require("./collector-media-save.cjs");
+const { Worker } = require("node:worker_threads");
+const { createHash, randomBytes } = require("node:crypto");
+const { pathToFileURL } = require("node:url");
 const { promises: dns } = require("node:dns");
 const fs = require("node:fs");
 const { BlockList, isIP } = require("node:net");
@@ -76,6 +81,7 @@ let gpuFallbackRestartStarted = false;
 let gpuProcessCrashedDuringStartup = false;
 let rendererProcessGoneDuringStartup = false;
 let mainWindow;
+const localApiOriginToken = randomBytes(32).toString("hex");
 // Keep the renderer bridge empty until the embedded API reports its actual
 // random loopback port. Passing the old fixed-port fallback here creates a
 // startup race where the first requests fail before the API is ready.
@@ -83,6 +89,10 @@ let localApiUrl = process.env.ELECTRON_API_EXTERNAL === "1"
   ? (process.env.YINGYAN_API_URL || "http://127.0.0.1:8234") : "";
 const platformLoginOperations = new Map();
 const hardenedCollectorSessions = new WeakSet();
+const collectorPreviewHandles = new Map();
+const savedCollectorMediaPaths = new Map();
+const nativeCollectorOperations = new Set();
+const COLLECTOR_PREVIEW_TTL = 60 * 60 * 1000;
 
 const NON_PUBLIC_NETWORKS = new BlockList();
 [
@@ -140,9 +150,8 @@ if (SMOKE_MODE && process.env.ELECTRON_SMOKE_APP_DATA_DIR) {
 // Keep the legacy folder name only as a migration lookup. It is not exposed
 // as a product name and must remain readable so existing installations retain
 // their database, media and encrypted settings after the whaleops rename.
-const legacyUserDataPath = path.join(app.getPath("appData"), "影研 AI");
-const defaultUserDataPath = path.join(app.getPath("appData"), "鲸鱼 AI");
-const storageConfigPath = path.join(app.getPath("appData"), "鲸鱼 AI", "storage-location.json");
+const defaultUserDataPath = path.join(app.getPath("appData"), "whaleops");
+const storageConfigPath = path.join(defaultUserDataPath, "storage-location.json");
 function readConfiguredStoragePath() {
   try {
     const value = JSON.parse(fs.readFileSync(storageConfigPath, "utf8"));
@@ -150,12 +159,45 @@ function readConfiguredStoragePath() {
       ? value.dataDirectory : "";
   } catch { return ""; }
 }
-// Existing packaged installations keep using their original data directory so
-// a branding-only update cannot hide the SQLite database or encrypted keys.
-if (SMOKE_MODE) app.setPath("userData", path.resolve(process.env.ELECTRON_SMOKE_DATA_DIR));
-else if (readConfiguredStoragePath()) app.setPath("userData", readConfiguredStoragePath());
-else if (fs.existsSync(legacyUserDataPath)) app.setPath("userData", legacyUserDataPath);
-else if (fs.existsSync(defaultUserDataPath)) app.setPath("userData", defaultUserDataPath);
+let desktopStorageError, desktopRollbackResult;
+const desktopStorageOptions = { appData: app.getPath("appData"), env: { WHALEOPS_LEGACY_DATA_DIR: process.env.WHALEOPS_LEGACY_DATA_DIR } };
+const managedStorageEnabled = (app.isPackaged && !SMOKE_MODE)
+  || (SMOKE_MODE && process.env.ELECTRON_SMOKE_STORAGE_FLOW === "1" && Boolean(process.env.ELECTRON_SMOKE_APP_DATA_DIR));
+const maintenanceRequested = process.argv.includes("--manage-data");
+// Chromium cache, single-instance lock and UI diagnostics must not occupy or
+// populate a business source/target, even when no workspace has been chosen.
+const desktopShellDirectory = path.join(app.getPath("appData"), ".whaleops-desktop");
+const storageChoiceFile = path.join(desktopShellDirectory, "storage-choice.json");
+let desktopStorageSnapshot, storageOperation = false, storageProgress = "", storageActionError = "", startingApi = false;
+let activeDataDirectory = "", activeDatabaseName = "whaleops.db";
+let activeDatabaseOpenMode = managedStorageEnabled ? "existing" : "default";
+const pickedStorageCandidates = new Map();
+if (managedStorageEnabled) {
+  try {
+    if (process.argv.includes("--rollback-data")) {
+      desktopRollbackResult = rollbackDesktopMigration(defaultUserDataPath);
+    }
+    desktopStorageSnapshot = discoverDesktopStorage({ ...desktopStorageOptions, configFile: storageChoiceFile });
+    if (desktopStorageSnapshot.status === "ready") {
+      activeDataDirectory = desktopStorageSnapshot.dataDirectory;
+      activeDatabaseName = desktopStorageSnapshot.databaseName;
+    }
+  }
+  catch (error) { desktopStorageError = error; }
+  fs.mkdirSync(desktopShellDirectory, { recursive: true, mode: 0o700 });
+  app.setPath("userData", desktopShellDirectory);
+  app.setPath("sessionData", desktopShellDirectory);
+} else {
+  // Dev previews and the regular smoke retain their explicit isolated/default
+  // runtime. They cannot migrate/select production storage via desktop IPC.
+  activeDataDirectory = SMOKE_MODE ? path.resolve(process.env.ELECTRON_SMOKE_DATA_DIR)
+    : readConfiguredStoragePath() || defaultUserDataPath;
+  app.setPath("userData", activeDataDirectory);
+}
+const businessDataDirectory = () => {
+  if (!activeDataDirectory) throw new Error("尚未选择工作台数据目录，请在登录页管理数据；未创建空数据库。");
+  return activeDataDirectory;
+};
 app.setAppUserModelId(APP_ID);
 
 const GPU_FALLBACK_MARKER_PATH = path.join(app.getPath("userData"), "desktop-gpu-fallback.json");
@@ -625,7 +667,7 @@ async function openPlatformLogin(input, parentWindow) {
 }
 
 function getCollectorMediaDirectory() {
-  return path.join(app.getPath("userData"), "collector-media");
+  return path.join(businessDataDirectory(), "collector-media");
 }
 
 function mediaMimeType(fileName) {
@@ -684,6 +726,38 @@ function registerCollectorMediaProtocol() {
         status: 405,
         headers: { Allow: "GET, HEAD" },
       });
+    }
+    const previewMatch = /^yingyan-media:\/\/preview\/([a-f0-9]{32})$/.exec(request.url);
+    if (previewMatch) {
+      const preview = collectorPreviewHandles.get(previewMatch[1]);
+      if (!preview || preview.expiresAt <= Date.now()) {
+        disposeCollectorPreview(previewMatch[1]);
+        return new Response("Preview expired", { status: 404 });
+      }
+      const controller = new AbortController();
+      preview.activeRequests.add(controller);
+      try {
+        const requestSignal = request.signal ? AbortSignal.any([controller.signal, request.signal]) : controller.signal;
+        const { response } = await requestCollectorMedia({
+          localUrl: preview.localUrl, apiBaseUrl: localApiUrl, originToken: localApiOriginToken,
+          sessionToken: preview.sessionToken, deviceId: preview.deviceId, method: request.method, range: request.headers.get("range"), signal: requestSignal,
+        });
+        const headers = { "Cache-Control": "private, no-store" };
+        for (const name of ["content-type", "content-length", "content-range", "accept-ranges"]) {
+          const value = response.headers.get(name);
+          if (value != null) headers[name] = value;
+        }
+        if (request.method === "HEAD") {
+          preview.activeRequests.delete(controller);
+          return new Response(null, { status: response.status, headers });
+        }
+        return new Response(collectorPreviewBody(response.body, controller, preview), { status: response.status, headers });
+      } catch (error) {
+        preview.activeRequests.delete(controller);
+        controller.abort();
+        if ([401, 403].includes(error.status)) disposeCollectorPreview(previewMatch[1]);
+        return new Response("Unable to read preview", { status: [401, 403, 404, 416].includes(error.status) ? error.status : 502 });
+      }
     }
     const asset = resolveCollectorMediaUrl(request.url);
     if (!asset) return new Response("Not found", { status: 404 });
@@ -1015,32 +1089,148 @@ async function archiveAuthenticatedMedia(platform, pageUrl, mediaUrl, { purpose 
 }
 
 async function saveCollectorMedia(event, request) {
-  const asset = resolveCollectorMediaUrl(request?.localUrl);
-  if (!asset || !fs.existsSync(asset.filePath)) {
-    return { ok: false, state: "not_found", reason: "local-media-not-found" };
-  }
+  requireCollectorSender(event);
+  const controller = new AbortController();
+  nativeCollectorOperations.add(controller);
+  try {
+    const reference = collectorMediaReference(request?.localUrl);
+    const mediaOptions = { localUrl: reference.mediaPath, apiBaseUrl: localApiUrl, originToken: localApiOriginToken, sessionToken: request?.sessionToken, deviceId: request?.deviceId, signal: controller.signal };
+    const { response, info } = await requestCollectorMedia({ ...mediaOptions, method: "HEAD" });
+    await response.body?.cancel().catch(() => {});
+    const extension = info.extension;
+    const safeName = collectorMediaFileName(request?.suggestedName, extension);
+    const parentWindow = BrowserWindow.fromWebContents(event.sender);
+    const options = {
+      title: "保存提取的视频",
+      defaultPath: path.join(app.getPath("downloads"), safeName),
+      filters: [{ name: "Video", extensions: [extension] }],
+    };
+    const result = parentWindow && !parentWindow.isDestroyed()
+      ? await dialog.showSaveDialog(parentWindow, options)
+      : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return { ok: true, state: "cancelled", saved: false };
+    controller.signal.throwIfAborted();
+    requireCollectorSender(event);
+    const parentDirectory = await fs.promises.realpath(path.dirname(result.filePath));
+    const archiveDirectory = await fs.promises.realpath(getCollectorMediaDirectory()).catch(() => path.resolve(getCollectorMediaDirectory()));
+    const relativeParent = path.relative(archiveDirectory, parentDirectory);
+    if (!relativeParent || (!relativeParent.startsWith(`..${path.sep}`) && relativeParent !== ".." && !path.isAbsolute(relativeParent))) {
+      throw new Error("请另选保存位置，不能覆盖程序中的采集源文件");
+    }
+    const saved = await saveCollectorMediaToPath({ ...mediaOptions, destinationPath: result.filePath });
+    savedCollectorMediaPaths.set(saved.path, { senderId: event.sender.id, bytes: saved.bytes });
+    while (savedCollectorMediaPaths.size > 64) savedCollectorMediaPaths.delete(savedCollectorMediaPaths.keys().next().value);
+    return saved;
+  } finally { nativeCollectorOperations.delete(controller); }
+}
 
-  const extension = asset.fileName.split(".").pop();
-  const requestedName = typeof request?.suggestedName === "string" ? request.suggestedName.trim() : "";
-  const safeBaseName = requestedName.length <= 180 && requestedName && !/[\\/:*?"<>|]/.test(requestedName)
-    ? requestedName
-    : "提取视频";
-  const safeName = safeBaseName.toLowerCase().endsWith(`.${extension}`)
-    ? safeBaseName
-    : `${safeBaseName}.${extension}`;
-  const parentWindow = BrowserWindow.fromWebContents(event.sender);
-  const options = {
-    title: "保存提取的视频",
-    defaultPath: path.join(app.getPath("downloads"), safeName),
-    filters: [{ name: "Video", extensions: [extension] }],
+function disposeCollectorPreview(id) {
+  const preview = collectorPreviewHandles.get(id);
+  if (!preview) return false;
+  collectorPreviewHandles.delete(id);
+  preview.sessionToken = "";
+  preview.deviceId = "";
+  for (const controller of preview.activeRequests) controller.abort(new Error("视频预览已关闭"));
+  preview.activeRequests.clear();
+  return true;
+}
+
+function clearCollectorNativeMedia() {
+  for (const id of collectorPreviewHandles.keys()) disposeCollectorPreview(id);
+  for (const controller of nativeCollectorOperations) controller.abort(new Error("程序窗口已关闭，视频保存已停止"));
+  nativeCollectorOperations.clear();
+  savedCollectorMediaPaths.clear();
+}
+
+function collectorPreviewBody(body, controller, preview) {
+  const reader = body.getReader();
+  let finished = false;
+  const cleanup = () => {
+    if (finished) return;
+    finished = true;
+    preview.activeRequests.delete(controller);
+    controller.signal.removeEventListener("abort", abort);
   };
-  const result = parentWindow && !parentWindow.isDestroyed()
-    ? await dialog.showSaveDialog(parentWindow, options)
-    : await dialog.showSaveDialog(options);
-  if (result.canceled || !result.filePath) return { ok: true, state: "cancelled", saved: false };
+  let streamController;
+  const abort = () => {
+    if (finished) return;
+    cleanup();
+    void reader.cancel(controller.signal.reason).catch(() => {});
+    try { streamController.error(controller.signal.reason); } catch {}
+  };
+  return new ReadableStream({
+    start(sink) {
+      streamController = sink;
+      controller.signal.addEventListener("abort", abort, { once: true });
+      if (controller.signal.aborted) abort();
+    },
+    async pull(sink) {
+      try {
+        const chunk = await reader.read();
+        if (finished) return;
+        if (chunk.done) { cleanup(); sink.close(); }
+        else sink.enqueue(chunk.value);
+      } catch (error) { cleanup(); sink.error(error); }
+    },
+    async cancel(reason) {
+      cleanup();
+      controller.abort(reason);
+      await reader.cancel(reason).catch(() => {});
+    },
+  });
+}
 
-  await fs.promises.copyFile(asset.filePath, result.filePath);
-  return { ok: true, state: "saved", saved: true, path: result.filePath };
+function requireCollectorSender(event) {
+  const frame = mainWindow?.webContents?.mainFrame, sender = event?.senderFrame;
+  let trusted = false;
+  try {
+    const url = new URL(sender?.url || ""); url.hash = ""; url.search = "";
+    trusted = mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents
+      && sender?.processId === frame?.processId && sender?.routingId === frame?.routingId
+      && Number.isInteger(sender?.processId) && Number.isInteger(sender?.routingId)
+      && url.href === pathToFileURL(path.join(__dirname, "..", "dist", "client", "index.html")).href;
+  } catch {}
+  if (!trusted) throw new Error("只有本程序的主界面可以读取或保存采集视频");
+}
+
+async function prepareCollectorMedia(event, request) {
+  requireCollectorSender(event);
+  const controller = new AbortController();
+  nativeCollectorOperations.add(controller);
+  try {
+    const reference = collectorMediaReference(request?.localUrl, { allowLegacy: false });
+    const { response, info } = await requestCollectorMedia({
+      localUrl: reference.mediaPath, apiBaseUrl: localApiUrl, originToken: localApiOriginToken,
+      sessionToken: request?.sessionToken, deviceId: request?.deviceId, range: "bytes=0-0", signal: controller.signal,
+    });
+    await response.body?.cancel().catch(() => {});
+    controller.signal.throwIfAborted();
+    requireCollectorSender(event);
+    for (const [id, entry] of collectorPreviewHandles) if (entry.expiresAt <= Date.now()) disposeCollectorPreview(id);
+    while (collectorPreviewHandles.size >= 32) disposeCollectorPreview(collectorPreviewHandles.keys().next().value);
+    const id = randomBytes(16).toString("hex");
+    collectorPreviewHandles.set(id, { localUrl: reference.mediaPath, sessionToken: request.sessionToken, deviceId: request.deviceId, senderId: event.sender.id, expiresAt: Date.now() + COLLECTOR_PREVIEW_TTL, activeRequests: new Set() });
+    return { ok: true, localUrl: `${COLLECTOR_MEDIA_SCHEME}://preview/${id}`, mimeType: info.mimeType, bytes: info.totalBytes };
+  } finally { nativeCollectorOperations.delete(controller); }
+}
+
+function releaseCollectorMedia(event, request) {
+  requireCollectorSender(event);
+  const match = /^yingyan-media:\/\/preview\/([a-f0-9]{32})$/.exec(String(request?.localUrl || ""));
+  const entry = match ? collectorPreviewHandles.get(match[1]) : null;
+  const released = Boolean(entry && entry.senderId === event.sender.id && disposeCollectorPreview(match[1]));
+  return { ok: true, released };
+}
+
+async function revealSavedCollectorMedia(event, request) {
+  requireCollectorSender(event);
+  const requestedPath = typeof request?.path === "string" ? request.path : "";
+  const saved = savedCollectorMediaPaths.get(requestedPath);
+  if (!saved || saved.senderId !== event.sender.id) throw new Error("该文件不是本次程序确认保存的视频");
+  const stats = await fs.promises.lstat(requestedPath);
+  if (!stats.isFile() || stats.size !== saved.bytes || stats.size <= 0) throw new Error("保存的视频已不存在或发生变化，请重新保存");
+  shell.showItemInFolder(requestedPath);
+  return { ok: true, path: requestedPath };
 }
 
 function withTimeout(promise, milliseconds, message) {
@@ -1546,9 +1736,13 @@ async function startLocalApi() {
   apiRuntime = await launchLocalApi({
     executable: process.execPath,
     serverPath,
-    dataDirectory: app.getPath("userData"),
+    dataDirectory: businessDataDirectory(),
+    databaseName: activeDatabaseName,
+    databaseOpenMode: activeDatabaseOpenMode,
+    logDirectory: managedStorageEnabled ? desktopShellDirectory : businessDataDirectory(),
     browserExecutable,
     packaged: app.isPackaged || Boolean(isolatedRuntime),
+    fileOriginToken: DEV_URL ? undefined : localApiOriginToken,
   });
   apiProcess = apiRuntime.child;
   localApiUrl = apiRuntime.url;
@@ -1584,7 +1778,15 @@ function createMainWindow() {
     },
   });
   mainWindow = window;
+  window.on("close", event => {
+    if (!storageOperation && !startingApi) return;
+    // Keep the visible owner alive until the worker has released its locks.
+    // Cancelling app.quit alone would destroy this window and leave a hidden API.
+    event.preventDefault();
+    window.show();
+  });
   window.once("closed", () => {
+    clearCollectorNativeMedia();
     if (mainWindow === window) mainWindow = null;
   });
 
@@ -1650,7 +1852,7 @@ function createMainWindow() {
   });
 
   window.once("ready-to-show", () => {
-    if (!SMOKE_MODE) window.show();
+    if (!SMOKE_MODE || process.env.ELECTRON_SMOKE_MANUAL === "1") window.show();
   });
 
   window.webContents.once("did-finish-load", () => {
@@ -1702,7 +1904,7 @@ function createMainWindow() {
   });
 
   window.webContents.once("did-finish-load", async () => {
-    if (!SMOKE_MODE) return;
+    if (!SMOKE_MODE || process.env.ELECTRON_SMOKE_MANUAL === "1") return;
 
     try {
       const expectActivation = process.env.ELECTRON_SMOKE_EXPECT_ACTIVATION === "1";
@@ -1742,6 +1944,12 @@ function createMainWindow() {
             };
           }
           if (heading === "工作台登录" && !localApiReady) {
+            // The window intentionally mounts before the local API is ready.
+            // Keep the bounded smoke-test wait when the bridge is present.
+            if (typeof window.desktopApp?.waitForApi === "function") {
+              await delay(100);
+              continue;
+            }
             return {
               smokeError: "Missing desktop API bridge",
               heading,
@@ -1854,19 +2062,139 @@ ipcMain.handle("app:getInfo", () => ({
 }));
 ipcMain.handle("desktop:get-api-state", () => ({ apiBaseUrl: localApiUrl, error: localApiError }));
 
-ipcMain.handle("storage:getInfo", () => ({
-  dataDirectory: app.getPath("userData"),
-  configured: Boolean(readConfiguredStoragePath()),
-}));
-ipcMain.handle("storage:open", async () => ({
-  error: await shell.openPath(app.getPath("userData")),
-  dataDirectory: app.getPath("userData"),
-}));
-
-ipcMain.handle("storage:confirm", () => {
-  fs.mkdirSync(path.dirname(storageConfigPath), { recursive: true });
-  fs.writeFileSync(storageConfigPath, `${JSON.stringify({ dataDirectory: app.getPath("userData") }, null, 2)}\n`, { mode: 0o600 });
-  return { dataDirectory: app.getPath("userData") };
+function storageSnapshot({ rescan = false } = {}) {
+  if (!managedStorageEnabled) return { canManage: false, configured: true, status: "ready", dataDirectory: activeDataDirectory };
+  if ((rescan || !desktopStorageSnapshot) && !storageOperation) {
+    desktopStorageSnapshot = discoverDesktopStorage({ ...desktopStorageOptions, configFile: storageChoiceFile });
+  }
+  const snapshot = desktopStorageSnapshot || { status: "error", candidates: [], issues: [], targetDirectory: defaultUserDataPath };
+  const candidates = [...snapshot.candidates];
+  for (const candidate of pickedStorageCandidates.values()) {
+    if (!candidates.some(item => item.id === candidate.id)) candidates.push(candidate);
+  }
+  return { ...snapshot, canManage: true, candidates, configured: Boolean(activeDataDirectory),
+    dataDirectory: activeDataDirectory || snapshot.dataDirectory || "", databaseName: activeDataDirectory ? activeDatabaseName : snapshot.databaseName,
+    running: Boolean(apiRuntime || startingApi), canApply: !apiRuntime && !startingApi && !storageOperation,
+    busy: storageOperation, progress: storageProgress, error: storageActionError || desktopStorageError?.message || localApiError };
+}
+function requireStorageSender(event) {
+  const frame = mainWindow?.webContents?.mainFrame, sender = event?.senderFrame;
+  let trusted = false;
+  try {
+    const url = new URL(sender?.url || ""); url.hash = ""; url.search = "";
+    trusted = managedStorageEnabled && mainWindow && !mainWindow.isDestroyed()
+      && event.sender === mainWindow.webContents && sender?.processId === frame?.processId && sender?.routingId === frame?.routingId
+      && Number.isInteger(sender?.processId) && Number.isInteger(sender?.routingId)
+      && url.href === pathToFileURL(path.join(__dirname, "..", "dist", "client", "index.html")).href;
+  } catch {}
+  if (!trusted) throw new Error("只有本程序的本机主界面可以管理数据目录");
+}
+function storageCandidate(id) {
+  const candidate = storageSnapshot().candidates.find(item => item.id === id && !item.problem);
+  if (!candidate) throw new Error("数据目录不在本次发现/选择清单内，请重新扫描或选择文件夹");
+  const validated = inspectDesktopStorageDirectory(candidate.directory);
+  if (validated.databaseName !== candidate.databaseName) throw new Error("数据库已变更，请重新扫描后选择");
+  return validated;
+}
+function runStorageWorker(payload) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(path.join(__dirname, "storage-worker.cjs"), { workerData: payload });
+    let settled = false;
+    const finish = (error, result) => { if (settled) return; settled = true; error ? reject(error) : resolve(result); };
+    worker.on("message", message => {
+      if (message.progress) { storageProgress = message.progress; return; }
+      if (message.error) return finish(new Error(message.error));
+      if (message.result) finish(null, message.result);
+    });
+    worker.on("error", error => finish(error));
+    worker.on("exit", code => { if (!settled) finish(new Error(`数据检查进程异常退出（${code}）；请重新扫描，原数据未被覆盖。`)); });
+  });
+}
+async function startResolvedStorage() {
+  if (startingApi || apiRuntime) return;
+  startingApi = true; localApiError = "";
+  mainWindow?.webContents.send("desktop:api-starting");
+  try {
+    // Every selected existing source must be idle before another local API
+    // opens it. The UI stays responsive during OS process/lock checks.
+    if (managedStorageEnabled && activeDataDirectory && desktopStorageSnapshot?.status === "ready") {
+      await runStorageWorker({ action: "use", directory: activeDataDirectory });
+    }
+    await startLocalApi();
+  } catch (error) {
+    localApiError = error.message || "内置服务启动失败";
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desktop:api-error", { message: localApiError });
+    throw error;
+  } finally { startingApi = false; }
+}
+ipcMain.handle("storage:getInfo", event => { if (managedStorageEnabled) requireStorageSender(event); return storageSnapshot(); });
+ipcMain.handle("storage:rescan", event => { requireStorageSender(event); return storageSnapshot({ rescan: true }); });
+ipcMain.handle("storage:open", async (event, request = {}) => {
+  requireStorageSender(event);
+  const candidate = request.id ? storageSnapshot().candidates.find(item => item.id === request.id) : null;
+  if (request.id && !candidate) throw new Error("数据目录不在发现/选择清单内，请重新扫描");
+  const directory = candidate?.directory || businessDataDirectory();
+  const stat = fs.lstatSync(directory);
+  if (!stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync(directory) !== directory) throw new Error("所选数据文件夹已变更，请重新扫描");
+  return { error: await shell.openPath(directory), dataDirectory: directory };
+});
+ipcMain.handle("storage:choose", async event => {
+  requireStorageSender(event);
+  if (storageOperation) throw new Error("正在处理数据，请等待完成后再选择目录");
+  const result = await dialog.showOpenDialog(mainWindow, { title: "选择已有工作台数据目录", properties: ["openDirectory", "dontAddToRecent"] });
+  if (result.canceled || !result.filePaths.length) return { cancelled: true };
+  const info = inspectDesktopStorageDirectory(result.filePaths[0]);
+  const within = (root, candidate) => { const relative = path.relative(root, candidate); return relative === "" || (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`)); };
+  if (within(desktopShellDirectory, info.directory) || within(info.directory, desktopShellDirectory)) throw new Error("界面缓存目录不能作为业务数据目录");
+  const id = createHash("sha256").update(`picked:${info.directory}\0${info.databaseName}`).digest("hex").slice(0, 24);
+  pickedStorageCandidates.set(id, { ...info, id, label: "手动选择的数据目录" });
+  return storageSnapshot();
+});
+ipcMain.handle("storage:apply", async (event, request = {}) => {
+  requireStorageSender(event);
+  if (storageOperation || startingApi || apiRuntime) throw new Error("请先重启进入数据管理状态，运行中的工作台不会直接切换数据库");
+  if (!["use", "migrate", "create"].includes(request.action)) throw new Error("未知的数据操作");
+  const selected = request.action === "create" ? null : storageCandidate(request.id);
+  if (request.action === "create" && storageSnapshot({ rescan: true }).status !== "new") throw new Error("发现已有数据或目录冲突，不能创建空工作台");
+  storageOperation = true; storageActionError = ""; storageProgress = request.action === "migrate" ? "正在检查来源与备份条件" : "正在检查数据目录";
+  try {
+    let info = selected;
+    if (request.action === "migrate") {
+      const options = migrationOptionsForSelection({ appData: desktopStorageOptions.appData, directory: selected.directory, targetDirectory: defaultUserDataPath });
+      const migrated = await runStorageWorker({ action: "migrate", options });
+      info = inspectDesktopStorageDirectory(migrated.directory);
+    } else if (request.action === "use") {
+      info = await runStorageWorker({ action: "use", directory: selected.directory });
+    }
+    if (info) saveDesktopStorageChoice({ configFile: storageChoiceFile, directory: info.directory, databaseName: info.databaseName });
+    activeDataDirectory = info?.directory || defaultUserDataPath;
+    activeDatabaseName = info?.databaseName || "whaleops.db";
+    activeDatabaseOpenMode = request.action === "create" ? "create" : "existing";
+    desktopStorageError = null; storageProgress = "正在连接选定的工作台";
+    // Create is possible only after a clean read-only discovery AND explicit
+    // user confirmation. Existing legacy workspaces never enter this branch.
+    await startResolvedStorage();
+    activeDatabaseOpenMode = "existing";
+    if (!info) saveDesktopStorageChoice({ configFile: storageChoiceFile, directory: activeDataDirectory, databaseName: activeDatabaseName });
+    desktopStorageSnapshot = discoverDesktopStorage({ ...desktopStorageOptions, configFile: storageChoiceFile });
+    storageProgress = "数据目录已就绪；可以返回登录，迁移无需重复执行";
+  } catch (error) { storageActionError = error.message; throw error; }
+  finally { storageOperation = false; }
+  return storageSnapshot();
+});
+ipcMain.handle("storage:prepare-maintenance", async event => {
+  requireStorageSender(event);
+  if (storageOperation || startingApi) throw new Error("正在处理数据或启动服务，请稍后再试");
+  if (!apiRuntime) return storageSnapshot();
+  if (platformLoginOperations.size) throw new Error("采集登录仍在进行，请先关闭登录窗口并完成采集");
+  const response = await fetch(`${localApiUrl}/api/desktop/prepare-maintenance`, { method: "POST", headers: { "X-Desktop-Origin-Token": localApiOriginToken }, signal: AbortSignal.timeout(10000) });
+  const result = await response.json();
+  if (!response.ok || result.ready !== true) throw new Error(result.error || "尚不能确认服务空闲，请完成任务后再管理数据");
+  const args = process.argv.slice(1).filter(argument => argument !== "--manage-data");
+  args.push("--manage-data");
+  app.relaunch({ args });
+  app.quit(); // before-quit stops only the API owned by this desktop instance.
+  return { ...storageSnapshot(), progress: "正在重启到登录页；不会自动迁移数据" };
 });
 
 ipcMain.handle("collector:getPlatformLoginStatus", (_event, platform) => (
@@ -1884,11 +2212,43 @@ ipcMain.handle("collector:resolveAuthenticatedPage", (_event, request) => (
 ipcMain.handle("collector:saveMedia", (event, request) => (
   saveCollectorMedia(event, request)
 ));
+ipcMain.handle("collector:prepareMedia", (event, request) => prepareCollectorMedia(event, request));
+ipcMain.handle("collector:releaseMedia", (event, request) => releaseCollectorMedia(event, request));
+ipcMain.handle("collector:revealSavedMedia", (event, request) => revealSavedCollectorMedia(event, request));
 
+// The UI cache is separate from all selectable business data directories.
 const ownsDesktopInstance = !app.isPackaged || app.requestSingleInstanceLock();
 if (!ownsDesktopInstance) app.quit();
 else Promise.resolve(app.whenReady()).then(async () => {
+  if (desktopRollbackResult) {
+    dialog.showMessageBoxSync({ type: "info", title: "工作台数据已恢复", message: "已恢复升级前目录，请重新打开程序。", detail: `本次新目录和备份均保留在：${desktopRollbackResult.backupDirectory}`, buttons: ["关闭"] });
+    app.quit(); return;
+  }
   Menu.setApplicationMenu(null);
+  if (!DEV_URL) {
+    const rendererUrl = pathToFileURL(path.join(__dirname, "..", "dist", "client", "index.html")).href;
+    electronSession.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["http://127.0.0.1:*/*", "ws://127.0.0.1:*/*"] }, (details, callback) => {
+      const headers = { ...details.requestHeaders };
+      // No child frames, collector windows, other services, or remote origins
+      // can receive this capability, including sandboxed Origin:null frames.
+      for (const name of Object.keys(headers)) if (name.toLowerCase() === "x-desktop-origin-token") delete headers[name];
+      let trusted = false;
+      try {
+        const frame = mainWindow?.webContents.mainFrame;
+        const sender = details.frame;
+        const target = new URL(details.url), api = new URL(localApiUrl);
+        const frameUrl = new URL(sender?.url || "");
+        frameUrl.hash = ""; frameUrl.search = "";
+        trusted = !mainWindow.isDestroyed() && details.webContentsId === mainWindow.webContents.id
+          && Number.isInteger(details.webContentsId) && Number.isInteger(sender?.processId) && Number.isInteger(sender?.routingId)
+          && sender?.processId === frame?.processId && sender?.routingId === frame?.routingId
+          && frameUrl.href === rendererUrl && ["http:", "ws:"].includes(target.protocol)
+          && target.host === api.host;
+      } catch { /* The API has not become ready, or the request is not trusted. */ }
+      if (trusted) headers["X-Desktop-Origin-Token"] = localApiOriginToken;
+      callback({ requestHeaders: headers });
+    });
+  }
   registerCollectorMediaProtocol();
   // Create the renderer first so the user sees the startup screen immediately.
   // The preload/API client still waits for the health-checked random loopback
@@ -1896,7 +2256,9 @@ else Promise.resolve(app.whenReady()).then(async () => {
   // connection race.
   createMainWindow();
   try {
-    await startLocalApi();
+    // Data discovery errors and optional migration never prevent the login
+    // shell from opening. A maintenance launch does not start any business API.
+    if ((!managedStorageEnabled || desktopStorageSnapshot?.status === "ready") && !maintenanceRequested) await startResolvedStorage();
   } catch (error) {
     localApiError = error.message || "内置服务启动失败";
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1923,6 +2285,7 @@ app.on("second-instance", () => {
 });
 
 app.on("before-quit", (event) => {
+  if (storageOperation || startingApi) { event.preventDefault(); return; }
   if (!apiRuntime) return;
   event.preventDefault();
   if (quitting) return;

@@ -18,7 +18,11 @@ export function ActivationProviderSetup({disabled,onBusyChange}) {
   }
   return <details className="license-provider-setup">
     <summary><Server size={16}/><span>模型服务配置</span><small>可选</small><ChevronDown size={16}/></summary>
-    <div className="license-provider-fields" onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();if(!disabled&&!saving&&baseUrl.trim()&&apiKey.trim())save()}}}>
+    <div className="license-provider-fields" onKeyDown={event=>{
+      // This section sits inside the activation form. Editing a provider field
+      // must not implicitly submit that parent form or save provider settings.
+      if(event.key==='Enter'&&event.target.tagName==='INPUT')event.preventDefault();
+    }}>
       <label htmlFor="activation-provider-url">OpenAI 兼容地址</label>
       <input id="activation-provider-url" type="text" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://服务地址/v1" value={baseUrl} disabled={disabled||saving} onChange={event=>{setBaseUrl(event.target.value);setNotice('')}}/>
       <label htmlFor="activation-provider-key">API Key</label>

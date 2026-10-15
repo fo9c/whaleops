@@ -36,3 +36,14 @@ test("packaged desktop enforces software activation and strips inherited develop
     }
   }
 });
+test('runtime filename is explicitly provided and cannot be inherited or escape its directory', () => {
+  const previous = process.env.YINGYAN_DATABASE_FILENAME;
+  process.env.YINGYAN_DATABASE_FILENAME = 'yingyan.db';
+  try {
+    assert.equal(runtimeEnvironment({packaged:true,dataDirectory:'/tmp/isolated'}).YINGYAN_DATABASE_FILENAME,'whaleops.db');
+    assert.equal(runtimeEnvironment({packaged:true,dataDirectory:'/tmp/isolated',databaseName:'yingyan.db'}).YINGYAN_DATABASE_FILENAME,'yingyan.db');
+    assert.throws(() => runtimeEnvironment({packaged:true,dataDirectory:'/tmp/isolated',databaseName:'../other.db'}), /不支持/);
+  } finally {
+    if (previous === undefined) delete process.env.YINGYAN_DATABASE_FILENAME; else process.env.YINGYAN_DATABASE_FILENAME = previous;
+  }
+});

@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { apiRequest, getAuthSession, logoutAuthSession, loginWithPassword, AUTH_SESSION_INVALID_EVENT } from "./api.js";
 import { ProviderAdminPanel } from "./SettingsPage.jsx";
+import { DesktopDataManager } from "./DesktopDataManager.jsx";
 
 const STATUS_META = {
   admin: ["管理员", "admin"],
@@ -22,56 +23,48 @@ const AUDIT_CATEGORIES = [
 export const authRoleLabel = (role) => role === "admin" ? "管理员" : "工作台用户";
 export const authToneForUser = () => "cobalt";
 export const authUserInitials = (name) => String(name || "?").trim().slice(-2);
-const Brand = () => <div className="auth-brand"><img src="./assets/whale-ai-logo.png" alt="鲸鱼 AI"/></div>;
+const Brand = () => <div className="auth-brand"><img src="./assets/whale-ai-logo.png" alt="鲸鱼 AI" width="1997" height="500"/></div>;
 function defaultLicenseExpiry() {
   const date = new Date(Date.now() + 10 * 60 * 60 * 1000);
   date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
   return date.toISOString().slice(0, 16);
 }
 
-function AuthForm({ mode, setMode, password, setPassword, message, busy, submit, onAdminShortcut }) {
+function AuthForm({ mode, setMode, password, setPassword, message, busy, submit, onAdminShortcut, dataInfo, openDataManager, connectionPending, loginUnavailable, continueCurrentData, focusDataEntry }) {
+  const messageRef = useRef(null), dataEntryRef = useRef(null);
+  useEffect(() => {
+    if (focusDataEntry) dataEntryRef.current?.focus();
+    else if (message) messageRef.current?.focus();
+  }, [message, focusDataEntry]);
   const copy = mode === "admin"
     ? ["管理员登录", "输入管理员密码进入审计与系统管理后台"]
     : ["工作台登录", "输入工作台密码进入鲸鱼 AI"];
   return <div className="auth-screen"><div className="auth-ambient auth-ambient-one"/><div className="auth-ambient auth-ambient-two"/><section className="auth-shell">
     <aside className="auth-intro"><Brand/><div><span className="auth-kicker">INTERNAL AI WORKSPACE</span><h2>让每一次创作<br/>都有迹可循</h2><p>统一管理模型、素材与生成资产，并保留完整的账号与操作记录。</p></div><footer><ShieldCheck/><span>企业内部访问 · 审计记录已启用</span></footer></aside>
     <form className="auth-panel auth-account-panel" onSubmit={submit}><div className="auth-mobile-brand"><Brand/></div><header className="auth-heading">{mode === "admin" ? <button type="button" className="auth-admin-dev-trigger" aria-label="管理员登录" disabled={busy} onClick={onAdminShortcut}><LockKeyhole/></button> : <span><UserRound/></span>}<h1>{copy[0]}</h1><p>{copy[1]}</p></header>
-      <label className="password-field"><span>{mode === "admin" ? "管理员密码" : "工作台密码"}</span><div><KeyRound/><input required autoFocus type="password" autoComplete="current-password" placeholder="请输入密码" value={password} onChange={(event) => setPassword(event.target.value)}/></div></label>
-      {message && <div className={`auth-message ${/成功|联系管理员/.test(message) ? "success" : "error"}`} role="status">{/成功|联系管理员/.test(message) ? <CheckCircle2/> : <CircleAlert/>}<span>{message}</span></div>}
-      <button className="auth-submit" disabled={busy}>{busy ? <><LoaderCircle className="auth-spin"/>正在处理</> : <>登录<ArrowRight/></>}</button>
+      <label className="password-field"><span>{mode === "admin" ? "管理员密码" : "工作台密码"}</span><div><KeyRound aria-hidden="true"/><input required autoFocus={window.matchMedia('(min-width: 721px)').matches} name={mode === "admin" ? "administrator-password" : "workspace-password"} type="password" autoComplete="current-password" aria-describedby={message ? 'auth-login-feedback' : undefined} placeholder="请输入密码…" value={password} onChange={(event) => setPassword(event.target.value)}/></div></label>
+      {message && <div id="auth-login-feedback" ref={messageRef} tabIndex={-1} className={`auth-message ${/成功|联系管理员/.test(message) ? "success" : "error"}`} role="status" aria-live="polite">{/成功|联系管理员/.test(message) ? <CheckCircle2 aria-hidden="true"/> : <CircleAlert aria-hidden="true"/>}<span>{message}</span></div>}
+      <button className="auth-submit" disabled={busy || loginUnavailable}>{busy ? <><LoaderCircle aria-hidden="true" className="auth-spin"/>正在处理…</> : <>登录<ArrowRight aria-hidden="true"/></>}</button>
+      {openDataManager && <div className="auth-data-entry">
+        <p role="status">{connectionPending ? '正在连接本机服务，数据迁移可稍后处理。' : dataInfo?.status === 'needs-selection' ? '发现多份历史数据。请选择要使用的一份，无需先迁移。' : dataInfo?.status === 'new' ? '尚未建立工作台。可选择旧数据，或确认创建新工作台。' : loginUnavailable ? '本机服务尚未就绪，可以先查看和选择数据目录。' : '继续使用现有数据；迁移可在设置中稍后处理。'}</p>
+        <div><button type="button" ref={dataEntryRef} onClick={openDataManager}><FolderOpen aria-hidden="true"/>管理数据目录</button>{continueCurrentData && <button type="button" disabled={busy || connectionPending} onClick={continueCurrentData}>继续使用当前数据</button>}</div>
+      </div>}
       <div className="auth-mode-actions">{mode === "admin" ? <button type="button" onClick={() => setMode("login")}><ArrowLeft/>返回工作台登录</button> : <button type="button" onClick={() => setMode("admin")}>管理员登录</button>}</div>
     </form>
   </section></div>;
 }
 
-function DesktopStorageSetup({ info, onComplete }) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState("");
-  async function openFolder() {
-    setBusy(true); setError("");
-    try {
-      const result = await window.desktopApp.storage.open();
-      if (result?.error) setError(result.error);
-    } catch (caught) { setError(caught.message || "无法保存数据目录"); }
-    finally { setBusy(false); }
-  }
+function DesktopStoragePanel({ onClose, onChanged }) {
+  const panelRef = useRef(null);
+  useEffect(() => {
+    const heading = panelRef.current?.querySelector('.desktop-data-heading h2');
+    if (heading) { heading.tabIndex = -1; heading.focus(); }
+  }, []);
   return <div className="auth-screen"><div className="auth-ambient auth-ambient-one"/><div className="auth-ambient auth-ambient-two"/><section className="auth-shell provider-setup-shell">
-    <aside className="auth-intro"><Brand/><div><span className="auth-kicker">FIRST RUN SETUP</span><h2>先确认数据位置<br/>再开始使用</h2><p>历史记录、积分、素材和登录会话会保存在选定目录。升级程序时该目录会继续保留。</p></div><footer><ShieldCheck/><span>本机保存 · 可随时迁移</span></footer></aside>
-    <section className="auth-panel auth-account-panel provider-setup-panel"><header className="auth-heading"><span><FolderOpen/></span><h1>配置数据位置</h1><p>请选择鲸鱼 AI 的本地数据目录</p></header>
-      <div className="storage-location-preview"><small>当前目录</small><code>{info?.dataDirectory || "系统默认目录"}</code></div>
-      {error && <div className="auth-message error" role="alert"><CircleAlert/><span>{error}</span></div>}
-      <button className="auth-submit" type="button" disabled={busy} onClick={openFolder}>{busy ? <><LoaderCircle className="auth-spin"/>正在打开</> : <>打开数据文件夹<FolderOpen/></>}</button>
-      <button className="storage-continue" type="button" disabled={busy} onClick={onComplete}>使用当前目录，继续配置<ArrowRight/></button>
-      <p className="provider-setup-note">数据目录由程序固定管理；如需迁移，请先备份后由管理员处理。</p>
-    </section>
-  </section></div>;
-}
-
-function DesktopStartupError({ message }) {
-  return <div className="auth-screen"><div className="auth-ambient auth-ambient-one"/><div className="auth-ambient auth-ambient-two"/><section className="auth-shell provider-setup-shell">
-    <aside className="auth-intro"><Brand/><div><span className="auth-kicker">LOCAL SERVICE</span><h2>先连接本机服务<br/>再继续使用</h2><p>登录、模型环境配置和软件激活都需要本机服务正常运行。现有数据不会因重试而改变。</p></div><footer><ShieldCheck/><span>服务仅在本机回环地址运行</span></footer></aside>
-    <section className="auth-panel auth-account-panel provider-setup-panel"><header className="auth-heading"><span><CircleAlert/></span><h1>无法连接本地服务</h1><p>暂时无法读取配置，因此不会跳过首次设置或进入登录页。</p></header>
-      <div className="auth-message error" role="alert"><CircleAlert/><span>{message || "本机服务没有正常响应，请重新检查。"}</span></div>
-      <button className="auth-submit" type="button" onClick={() => window.location.reload()}>重新检查<RefreshCw/></button>
+    <aside className="auth-intro"><Brand/><div><h2>数据留在本机<br/>迁移由你决定</h2><p>可以继续使用原来的工作台，也可以在方便时备份并迁移。不同数据库不会自动合并。</p></div><footer><ShieldCheck/><span>保留历史数据与回滚材料</span></footer></aside>
+    <section className="auth-panel auth-account-panel auth-data-panel" ref={panelRef}>
+      <h1 className="sr-only">管理本地数据</h1>
+      <DesktopDataManager onClose={onClose} onChanged={onChanged}/>
     </section>
   </section></div>;
 }
@@ -80,20 +73,35 @@ export function AuthGate({ children }) {
   const [user, setUser] = useState(null), [loading, setLoading] = useState(true), [mode, setModeState] = useState("login");
   const [password, setPassword] = useState(""), [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false), [adminView, setAdminView] = useState(false), [storageReady, setStorageReady] = useState(null), [storageInfo, setStorageInfo] = useState(null), [startupError, setStartupError] = useState("");
+  const [showDataManager, setShowDataManager] = useState(false);
+  const [focusDataEntry, setFocusDataEntry] = useState(false);
+  const desktopStorage = window.location.protocol === 'file:' && window.desktopApp?.storage;
   const shortcutClicks = useRef(0), shortcutTimer = useRef(null);
   const resetShortcut = () => { shortcutClicks.current = 0; if (shortcutTimer.current) clearTimeout(shortcutTimer.current); shortcutTimer.current = null; };
-  const setMode = (next) => { resetShortcut(); setModeState(next); setMessage(""); setPassword(""); };
+  const setMode = (next) => { resetShortcut(); setModeState(next); setMessage(""); setPassword(""); setFocusDataEntry(false); };
 
-  useEffect(() => {
-    if (window.desktopApp?.storage) window.desktopApp.storage.getInfo().then(info => { setStorageInfo(info); setStorageReady(Boolean(info?.configured)); }).catch(error => { setStorageReady(true); setStartupError(error.message || "无法读取本地数据目录"); });
-    else setStorageReady(true);
-    getAuthSession()
+  async function refreshSession(info) {
+    setStartupError(''); setLoading(true);
+    if (info) setStorageInfo(info);
+    if (info?.canManage && !info.running) {
+      setStorageReady(false); setUser(null); setLoading(false);
+      if (info.error) setStartupError(info.error);
+      return;
+    }
+    setStorageReady(true);
+    return getAuthSession()
       .then((payload) => setUser(payload.authenticated ? payload.user : null))
       .catch((error) => {
         setUser(null);
         if (error.status !== 401) setStartupError(error.message || "无法连接本地服务");
       })
       .finally(() => setLoading(false));
+  }
+  useEffect(() => {
+    if (desktopStorage) desktopStorage.getInfo().then(refreshSession).catch(error => {
+      setStorageReady(false); setLoading(false); setStartupError(error.message || '无法读取本地数据目录');
+    });
+    else refreshSession();
     const invalid = () => {
       setUser(null);
       setAdminView(false);
@@ -108,7 +116,10 @@ export function AuthGate({ children }) {
   }, []);
 
   async function submit(event) {
-    event.preventDefault(); setBusy(true); setMessage("");
+    event.preventDefault();
+    if (loading || !storageReady || startupError) return;
+    setFocusDataEntry(false);
+    setBusy(true); setMessage("");
     try {
       const payload = await loginWithPassword(password, { admin: mode === "admin" });
       setUser(payload.user); setPassword(""); setAdminView(mode === "admin");
@@ -135,12 +146,27 @@ export function AuthGate({ children }) {
     try { await logoutAuthSession(); }
     finally { setUser(null); setAdminView(false); setModeState("login"); setPassword(""); }
   }
-  if (loading || storageReady === null) return <div className="auth-screen auth-loading"><div><Brand/><LoaderCircle className="auth-spin"/><span>正在检查本地运行环境…</span></div></div>;
-  if (startupError && window.desktopApp) return <DesktopStartupError message={startupError}/>;
-  if (!storageReady && window.desktopApp?.storage) return <DesktopStorageSetup info={storageInfo} onComplete={async () => { await window.desktopApp.storage.confirm(); setStorageReady(true); }} />;
+  const canManageData = Boolean(desktopStorage?.apply && storageInfo?.canManage !== false);
+  async function dataChanged(info) { setFocusDataEntry(false); setShowDataManager(false); setUser(null); setPassword(''); setMessage(''); await refreshSession(info); }
+  async function continueCurrentData() {
+    const candidate = storageInfo?.candidates?.find(item => item.directory === storageInfo.dataDirectory && !item.problem);
+    if (!candidate) return setShowDataManager(true);
+    setFocusDataEntry(false);
+    setBusy(true); setMessage('');
+    try { await dataChanged(await desktopStorage.apply({ id: candidate.id, action: 'use' })); }
+    catch (error) { setMessage(error.message); }
+    finally { setBusy(false); }
+  }
+  if (showDataManager && canManageData) return <DesktopStoragePanel onClose={() => { setFocusDataEntry(true); setShowDataManager(false); }} onChanged={dataChanged}/>;
+  if ((loading || storageReady === null) && !desktopStorage) return <div className="auth-screen auth-loading"><div><Brand/><LoaderCircle className="auth-spin"/><span>正在检查本地运行环境…</span></div></div>;
   if (user && adminView && user.role === "admin") return <AdminView currentUser={user} exit={() => setAdminView(false)} logout={logout}/>;
   if (user && !adminView) return <AppLicenseGate user={user} logout={logout}>{children({ currentUser: user, logout, switchIdentity: logout })}</AppLicenseGate>;
-  return <AuthForm {...{ mode, setMode, password, setPassword, message, busy, submit, onAdminShortcut }}/>;
+  return <AuthForm {...{ mode, setMode, password, setPassword, busy, submit, onAdminShortcut }}
+    message={message || startupError} dataInfo={storageInfo}
+    focusDataEntry={focusDataEntry}
+    connectionPending={loading} loginUnavailable={loading || !storageReady || Boolean(startupError)}
+    openDataManager={canManageData ? () => { setFocusDataEntry(false); setShowDataManager(true); } : undefined}
+    continueCurrentData={canManageData && !loading && !storageInfo?.running && storageInfo?.status === 'ready' ? continueCurrentData : undefined}/>;
 }
 
 function StatusBadge({ status }) { const [label, tone] = STATUS_META[status] || [status || "未知", "neutral"]; return <span className={`admin-status ${tone}`}><i/>{label}</span>; }

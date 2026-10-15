@@ -3,7 +3,9 @@ const path = require("node:path");
 const http = require("node:http");
 const { spawn } = require("node:child_process");
 
-function runtimeEnvironment({ packaged, dataDirectory, browserExecutable, port = 0, requireAppLicense = true }) {
+function runtimeEnvironment({ packaged, dataDirectory, databaseName = 'whaleops.db', databaseOpenMode = 'default', browserExecutable, port = 0, requireAppLicense = true, fileOriginToken }) {
+  if (!['whaleops.db', 'yingyan.db'].includes(databaseName)) throw new Error('不支持的数据文件名称');
+  if (!['default', 'existing', 'create'].includes(databaseOpenMode)) throw new Error('无效的数据库打开方式');
   const env = { ...process.env };
   // An installed app must not inherit another checkout's paths, seed keys or
   // Node hooks. OS proxy settings and certificate configuration stay intact.
@@ -16,12 +18,19 @@ function runtimeEnvironment({ packaged, dataDirectory, browserExecutable, port =
     // gate on a clean data directory; never inherit a development override.
     env.YINGYAN_REQUIRE_APP_LICENSE = requireAppLicense ? "1" : "0";
   }
+  // The main process injects this per-instance capability into requests from
+  // the trusted file frame; it is never exposed to renderer JS or persisted.
+  env.YINGYAN_ALLOW_FILE_ORIGIN = fileOriginToken ? "1" : "0";
+  if (fileOriginToken) env.YINGYAN_FILE_ORIGIN_TOKEN = fileOriginToken;
+  else delete env.YINGYAN_FILE_ORIGIN_TOKEN;
   return {
     ...env,
     ELECTRON_RUN_AS_NODE: "1",
     YINGYAN_API_HOST: "127.0.0.1",
     YINGYAN_API_PORT: String(port),
     YINGYAN_DATA_DIR: dataDirectory,
+    YINGYAN_DATABASE_FILENAME: databaseName,
+    YINGYAN_DATABASE_OPEN_MODE: databaseOpenMode,
     ...(browserExecutable ? { YINGYAN_BROWSER_EXECUTABLE: browserExecutable } : {}),
   };
 }
@@ -44,11 +53,12 @@ function healthCheck(url) {
   });
 }
 
-async function launchLocalApi({ executable, serverPath, dataDirectory, browserExecutable, packaged = false, port = 0, timeoutMs = 30000, requireAppLicense = true }) {
+async function launchLocalApi({ executable, serverPath, dataDirectory, databaseName = 'whaleops.db', databaseOpenMode = 'default', logDirectory = dataDirectory, browserExecutable, packaged = false, port = 0, timeoutMs = 30000, requireAppLicense = true, fileOriginToken }) {
   if (!fs.existsSync(serverPath)) throw new Error("程序中的本地服务文件缺失，请重新下载完整程序");
   if (browserExecutable && !fs.existsSync(browserExecutable)) throw new Error("程序中的采集浏览器缺失，请重新下载完整程序");
-  fs.mkdirSync(dataDirectory, { recursive: true });
-  const logPath = path.join(dataDirectory, "desktop-api.log");
+  if (databaseOpenMode !== 'existing') fs.mkdirSync(dataDirectory, { recursive: true });
+  fs.mkdirSync(logDirectory, { recursive: true });
+  const logPath = path.join(logDirectory, "desktop-api.log");
   if (fs.existsSync(logPath) && fs.statSync(logPath).size > 1024 * 1024) fs.renameSync(logPath, `${logPath}.previous`);
   const log = fs.createWriteStream(logPath, { flags: "a" });
   // An unwritable diagnostics file must not turn a child-process error into
@@ -57,7 +67,7 @@ async function launchLocalApi({ executable, serverPath, dataDirectory, browserEx
   log.write(`\n[${new Date().toISOString()}] Starting bundled API\n`);
   const child = spawn(executable, [serverPath], {
     cwd: dataDirectory,
-    env: runtimeEnvironment({ packaged, dataDirectory, browserExecutable, port, requireAppLicense }),
+    env: runtimeEnvironment({ packaged, dataDirectory, databaseName, databaseOpenMode, browserExecutable, port, requireAppLicense, fileOriginToken }),
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });

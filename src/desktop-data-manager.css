@@ -1,0 +1,105 @@
+/* Desktop data management preserves the existing cold-white settings surface. */
+.desktop-data-manager {
+  min-width: 0;
+  color: #34435c;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.desktop-data-manager * { box-sizing: border-box; }
+.desktop-data-manager p { margin: 0; }
+.desktop-data-manager svg { width: 17px; height: 17px; flex-shrink: 0; }
+.desktop-data-manager button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid #d7e0ed;
+  border-radius: 8px;
+  background: #fff;
+  color: #3e5477;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: rgba(54, 87, 231, .12);
+  transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease;
+}
+.desktop-data-manager button:hover { color: #294caa; border-color: #a9bceb; background: #f4f7fe; }
+.desktop-data-manager button:active { border-color: #6f8dde; background: #edf2fe; }
+.desktop-data-manager button:disabled { cursor: not-allowed; opacity: .55; }
+.desktop-data-manager button:disabled:hover { color: #3e5477; border-color: #d7e0ed; background: #fff; }
+.desktop-data-manager button:focus-visible,
+.desktop-data-manager input:focus-visible,
+.desktop-data-confirmation h3:focus-visible,
+.desktop-data-error:focus-visible { outline: 2px solid var(--brand-600, #3657e7); outline-offset: 3px; }
+.desktop-data-manager .desktop-data-primary { border-color: var(--brand-600, #3657e7); color: #fff; background: var(--brand-600, #3657e7); }
+.desktop-data-manager .desktop-data-primary:hover { border-color: #294acb; color: #fff; background: #294acb; }
+.desktop-data-manager .desktop-data-primary:active { background: #2341b6; }
+.desktop-data-manager .desktop-data-primary:disabled:hover { border-color: var(--brand-600, #3657e7); color: #fff; background: var(--brand-600, #3657e7); }
+.desktop-data-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.desktop-data-heading > div { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.desktop-data-heading > div > svg { color: #6077a3; }
+.desktop-data-heading h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 24px; text-wrap: balance; }
+.desktop-data-manager .desktop-data-back { min-height: 36px; padding: 6px 10px; }
+.desktop-data-manager .desktop-data-intro { margin-bottom: 18px; color: #617089; }
+.desktop-data-current { margin-bottom: 12px; padding: 14px; border: 1px solid #e0e6ef; border-radius: 14px; background: #fafbfe; }
+.desktop-data-directory { display: grid; gap: 6px; min-width: 0; }
+.desktop-data-directory > span { color: #617089; font-size: 12px; }
+.desktop-data-directory code,
+.desktop-data-candidate code { display: block; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; color: #34435c; font-family: inherit; font-size: 13px; line-height: 1.7; }
+.desktop-data-current-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.desktop-data-file { overflow-wrap: anywhere; color: #617089; font-size: 12px; }
+.desktop-data-tools { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0; }
+.desktop-data-candidates { display: grid; gap: 8px; min-width: 0; padding: 0; margin: 0 0 16px; border: 0; }
+.desktop-data-candidates legend { float: left; width: 100%; margin: 0 0 8px; color: #34435c; font-size: 14px; font-weight: 500; }
+.desktop-data-candidate { display: flex; align-items: center; gap: 10px; min-width: 0; border: 1px solid #e0e6ef; border-radius: 8px; background: #fff; }
+.desktop-data-candidate.is-selected { border-color: #a9bceb; background: #f5f8ff; }
+.desktop-data-candidate:focus-within { border-color: #6f8dde; }
+.desktop-data-candidate-label { display: flex; align-items: flex-start; gap: 9px; min-width: 0; flex: 1; padding: 13px 0 13px 12px; cursor: pointer; touch-action: manipulation; }
+.desktop-data-candidate-label input { width: 16px; height: 16px; margin: 3px 0 0; flex-shrink: 0; accent-color: var(--brand-600, #3657e7); }
+.desktop-data-candidate-content { display: grid; gap: 4px; min-width: 0; }
+.desktop-data-candidate-content b { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.desktop-data-candidate-content code { font-size: 12px; }
+.desktop-data-candidate-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: #617089; font-variant-numeric: tabular-nums; }
+.desktop-data-candidate-meta > span { overflow-wrap: anywhere; }
+.desktop-data-manager .desktop-data-candidate > button { flex-shrink: 0; min-height: 36px; margin: 10px 10px 10px 0; padding: 6px 9px; font-size: 12px; }
+.desktop-data-candidate-problem { color: #a33f4d; font-size: 12px; overflow-wrap: anywhere; }
+.desktop-data-manager .desktop-data-empty { padding: 16px; margin-bottom: 16px; border: 1px solid #e0e6ef; border-radius: 8px; background: #fafbfe; color: #617089; }
+.desktop-data-issues { display: flex; gap: 9px; padding: 13px; margin: 0 0 16px; border: 1px solid #e8d5d9; border-radius: 8px; color: #853f4d; background: #fff9fa; }
+.desktop-data-issues > svg { margin-top: 3px; }
+.desktop-data-issues > div { min-width: 0; }
+.desktop-data-issues b { font-size: 13px; font-weight: 500; }
+.desktop-data-issues ul { margin: 5px 0 0; padding-left: 18px; font-size: 12px; overflow-wrap: anywhere; }
+.desktop-data-maintenance { display: grid; justify-items: start; gap: 12px; padding: 14px; border: 1px solid #dce5f4; border-radius: 8px; background: #f5f8fe; }
+.desktop-data-maintenance p { color: #536683; }
+.desktop-data-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.desktop-data-manager .desktop-data-help { margin-top: 8px; color: #617089; font-size: 12px; }
+.desktop-data-confirmation { margin-top: 16px; padding: 16px; border: 1px solid #bdccee; border-radius: 8px; background: #f4f7fe; }
+.desktop-data-confirmation h3 { margin: 0 0 7px; font-size: 14px; font-weight: 600; line-height: 22px; text-wrap: balance; }
+.desktop-data-confirmation > p { color: #536683; }
+.desktop-data-confirmation-paths { display: grid; gap: 10px; margin-top: 12px; }
+.desktop-data-confirmation-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 14px; }
+.desktop-data-feedback { display: grid; gap: 8px; min-width: 0; }
+.desktop-data-manager .desktop-data-status { margin-top: 12px; color: #3f5b8a; overflow-wrap: anywhere; }
+.desktop-data-error { display: flex; align-items: flex-start; gap: 8px; padding: 12px; margin-top: 12px !important; border: 1px solid #e8d5d9; border-radius: 8px; background: #fff9fa; color: #853f4d; }
+.desktop-data-error > svg { margin-top: 2px; }
+.desktop-data-error > span { min-width: 0; overflow-wrap: anywhere; }
+.desktop-data-manager .desktop-data-preservation { display: flex; align-items: flex-start; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid #e2e7ef; color: #617089; font-size: 12px; }
+.desktop-data-preservation svg { margin-top: 2px; }
+.desktop-data-preservation span { min-width: 0; }
+@media (max-width: 560px) {
+  .desktop-data-candidate { align-items: flex-start; flex-wrap: wrap; gap: 0; }
+  .desktop-data-candidate-label { flex-basis: 100%; padding-right: 12px; }
+  .desktop-data-manager .desktop-data-candidate > button { margin: 0 12px 12px 37px; }
+  .desktop-data-actions > button { max-width: 100%; }
+  .desktop-data-confirmation { padding: 13px; }
+  .desktop-data-confirmation-actions { justify-content: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .desktop-data-manager button { transition: none; }
+}

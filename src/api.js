@@ -1,4 +1,10 @@
-const initialDesktopApi = typeof window !== "undefined" ? window.desktopApp?.apiBaseUrl : "";
+function usesDesktopApiBridge() {
+  return typeof window !== "undefined" && window.location?.protocol === "file:";
+}
+
+// An HTTP renderer (including Electron's Vite preview) uses its own /api
+// proxy. Only the installed file renderer needs the desktop loopback bridge.
+const initialDesktopApi = usesDesktopApiBridge() ? window.desktopApp?.apiBaseUrl : "";
 // Packaged desktop builds bind the API to a random loopback port. Never fall
 // back to a fixed port: that can silently target an unrelated service (or a
 // port where this app is not listening).
@@ -32,12 +38,11 @@ export function createClientId(prefix = "") {
 let volatileDeviceId = "";
 
 export function usesHeaderAuthTransport() {
-  if (typeof window === "undefined") return false;
-  return window.location?.protocol === "file:" || Boolean(window.desktopApp?.apiBaseUrl);
+  return usesDesktopApiBridge();
 }
 
 async function ensureApiReady() {
-  if (typeof window === "undefined" || !window.desktopApp) return;
+  if (!usesDesktopApiBridge() || !window.desktopApp) return;
   const desktop = window.desktopApp;
   const currentBase = desktop.apiBaseUrl;
   if (currentBase) resolvedDesktopApi = currentBase;
@@ -66,10 +71,14 @@ async function ensureApiReady() {
   }
 }
 
-function requestUrl(path) {
-  const base = typeof window !== "undefined"
+function currentApiBase() {
+  return usesDesktopApiBridge()
     ? (resolvedDesktopApi || window.desktopApp?.apiBaseUrl || FALLBACK_API_BASE)
-    : FALLBACK_API_BASE;
+    : "";
+}
+
+function requestUrl(path) {
+  const base = currentApiBase();
   if (!base && typeof window !== "undefined" && window.location?.protocol === "file:") {
     throw new Error("桌面本地服务尚未就绪，请重新检查或重新启动应用");
   }
@@ -227,10 +236,50 @@ export async function fetchAuthenticatedMedia(path) {
 }
 
 export function apiUrl(path) {
-  const base = typeof window !== "undefined"
-    ? (resolvedDesktopApi || window.desktopApp?.apiBaseUrl || FALLBACK_API_BASE)
-    : FALLBACK_API_BASE;
-  return `${base}${path}`;
+  return `${currentApiBase()}${path}`;
+}
+
+async function collectorDesktopRequest(method, request) {
+  await ensureApiReady();
+  if (!usesDesktopApiBridge() || typeof window.desktopApp?.collector?.[method] !== "function") {
+    throw new Error("桌面视频读取与保存组件不可用，请更新客户端后重试");
+  }
+  const sessionToken = getFallbackSessionToken();
+  if (!sessionToken) throw new Error("工作台登录已失效，请重新登录后重试");
+  try {
+    return await window.desktopApp.collector[method]({ ...request, sessionToken, deviceId: getDeviceId() });
+  } catch (caught) {
+    throw collectorDesktopError(caught);
+  }
+}
+
+function collectorDesktopError(caught) {
+  const message = String(caught?.message || "读取或保存视频失败，请重试")
+    .replace(/^Error invoking remote method '[^']+': (?:Error:\s*)?/, "");
+  return new Error(message);
+}
+
+export function prepareCollectorMediaPreview(localUrl) {
+  return collectorDesktopRequest("prepareMedia", { localUrl });
+}
+
+export function releaseCollectorMediaPreview(localUrl) {
+  return window.desktopApp?.collector?.releaseMedia?.({ localUrl });
+}
+
+export function saveCollectedMedia(request) {
+  return collectorDesktopRequest("saveMedia", request);
+}
+
+export async function revealCollectedMedia(path) {
+  if (!usesDesktopApiBridge() || typeof window.desktopApp?.collector?.revealSavedMedia !== "function") {
+    throw new Error("当前客户端无法打开保存位置，请在文件管理器中查看上方路径");
+  }
+  try {
+    return await window.desktopApp.collector.revealSavedMedia({ path });
+  } catch (caught) {
+    throw collectorDesktopError(caught);
+  }
 }
 
 export async function streamApiRequest(path, body, onEvent, options = {}) {
