@@ -1,4 +1,5 @@
 import { GlassVideo } from "./GlassVideo.jsx";
+import { Homepage } from './Homepage.jsx';
 import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
 import { requireNavigableRecord, useRecordNavigation } from "./useRecordNavigation.js";
 import { Component, useEffect, useRef, useState } from "react";
@@ -178,7 +179,7 @@ function Sidebar({ expanded, setExpanded, toast, activeTool, setActiveTool, data
       </div>
       <nav aria-label="全局功能导航">
         <div className="nav-primary">
-          <button className="nav-item" aria-label="首页" title="首页" onClick={() => future("首页")}><House/><span>首页</span></button>
+          <button className={`nav-item ${activeTool === 'home' ? 'active' : ''}`} aria-current={activeTool === 'home' ? 'page' : undefined} aria-label="首页" title="首页" onClick={() => setActiveTool('home')}><House/><span>首页</span></button>
           <button className={`nav-item nav-section ${["assets", "materials", "characters"].includes(activeTool) ? "section-active" : ""}`} aria-label="素材管理" title="素材管理" aria-expanded={librarySectionOpen} aria-controls="nav-library-children" onClick={() => toggleSection(setLibraryOpen)}><FolderOpen/><span>素材管理</span><ChevronDown className="nav-tail"/></button>
           <div id="nav-library-children" className={`nav-children-shell ${librarySectionOpen ? "is-open" : ""}`} aria-hidden={!librarySectionOpen} inert={!librarySectionOpen ? true : undefined}><div className="nav-children">
             <button className={activeTool === "assets" ? "active" : ""} aria-label="资产库" title="资产库" onClick={() => setActiveTool("assets")}><FolderOpen/><span>资产库</span></button>
@@ -944,6 +945,7 @@ function GuideModal({ guide, close }) {
 }
 
 const WORKSPACE_TOOL_IDS = new Set([
+  "home",
   "assets", "materials", "characters", "text-chat", "audio-transcription",
   "image-call", "image-decompose", "generate", "digital-human", "replicate", "one-click-remake",
   "data-collect", "settings",
@@ -974,8 +976,27 @@ function WorkspaceRoute({ active, children }) {
 
 function WorkspaceApp({ currentUser, onLogout }) {
   const [initialSession] = useState(() => readWorkspaceSession(currentUser?.id));
-  const [expanded, setExpanded] = useState(true);
-  const [activeTool, setActiveTool] = useState(initialSession.activeTool);
+  const [expanded, setExpanded] = useState(() => !window.matchMedia('(max-width: 760px)').matches);
+  const wideNavigation = useRef(true);
+  const mainRef = useRef(null);
+  const focusedTool = useRef('home');
+  useEffect(() => {
+    const narrow = window.matchMedia('(max-width: 760px)');
+    const resizeNavigation = () => setExpanded(previous => {
+      if (narrow.matches) { wideNavigation.current = previous; return false; }
+      return wideNavigation.current;
+    });
+    narrow.addEventListener('change', resizeNavigation);
+    return () => narrow.removeEventListener('change', resizeNavigation);
+  }, []);
+  const [activeTool, setActiveTool] = useState('home');
+  const [homePrefills, setHomePrefills] = useState({});
+  const homePrefillSequence = useRef(0);
+  const prefillFromHome = (tool, prompt, parameters) => {
+    const request = { id: ++homePrefillSequence.current, prompt, parameters };
+    setHomePrefills(current => ({ ...current, [tool]: request }));
+    navigateTool(tool);
+  };
   const [replacementEntryVersion, setReplacementEntryVersion] = useState(0);
   const [remakeEntryVersion, setRemakeEntryVersion] = useState(0);
   const [dataEntryVersion, setDataEntryVersion] = useState(0);
@@ -997,9 +1018,10 @@ function WorkspaceApp({ currentUser, onLogout }) {
     if (tool === "replicate") setReplacementEntryVersion(value => value + 1);
     if (tool === "one-click-remake") setRemakeEntryVersion(value => value + 1);
     setActiveTool(tool);
+    if (window.matchMedia('(max-width: 760px)').matches) setExpanded(false);
   }
   const [dataMode, setDataMode] = useState(initialSession.dataMode);
-  const [visitedTools, setVisitedTools] = useState(() => new Set([initialSession.activeTool]));
+  const [visitedTools, setVisitedTools] = useState(() => new Set(['home']));
   const [ratio, setRatio] = useState("9:16");
   const [advanced, setAdvanced] = useState(false);
   const [selected, setSelected] = useState(0);
@@ -1037,7 +1059,25 @@ function WorkspaceApp({ currentUser, onLogout }) {
     }
   }, [activeTool, dataMode, currentUser?.id]);
 
+  useEffect(() => {
+    if (!visitedTools.has(activeTool) || focusedTool.current === activeTool) return;
+    let frame;
+    const transferFocus = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        // Native dialogs own focus while draft replacement is confirmed.
+        if (focusedTool.current === activeTool || document.querySelector('dialog[open]')) return;
+        mainRef.current?.focus({ preventScroll: true });
+        focusedTool.current = activeTool;
+      });
+    };
+    transferFocus();
+    document.addEventListener('close', transferFocus, true);
+    return () => { cancelAnimationFrame(frame); document.removeEventListener('close', transferFocus, true); };
+  }, [activeTool, visitedTools]);
+
   const isGenerate = activeTool === "generate";
+  const isHome = activeTool === 'home';
   const isDigitalHuman = activeTool === "digital-human";
   const isReplicate = activeTool === "replicate";
   const isOneClickRemake = activeTool === "one-click-remake";
@@ -1081,20 +1121,22 @@ function WorkspaceApp({ currentUser, onLogout }) {
         : ["视频工具 · 复刻工作台", "爆款视频复刻", "上传参考视频，智能拆解镜头并替换素材，一键生成同款视频。"];
 
   return <div className="app-shell">
+    <a className="workspace-skip" href="#workspace-main" onClick={event=>{event.preventDefault();mainRef.current?.focus({preventScroll:true});}}>跳到主内容</a>
     <Sidebar expanded={expanded} setExpanded={setExpanded} toast={notify} activeTool={activeTool} setActiveTool={navigateTool} dataMode={dataMode} setDataMode={setDataMode} currentUser={currentUser} onLogout={onLogout}/>
-    <main className={`main-shell${isAudioTranscription ? " audio-transcription-main" : ""}${isData ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}${isImageDecompose ? " image-decompose-main" : ""}${isOneClickRemake ? " one-click-remake-main" : ""}${isReplicate ? " video-replacement-main" : ""}${isDigitalHuman ? " digital-human-main" : ""}`}>
-      {!isSettings && !isAssets && !isMaterials && !isCharacters && !isText && !isImage && !isGenerate && !isAudioTranscription && !isDigitalHuman && !isReplicate && !isShotTimelineTest && !isImageDecompose && !isData && !isOneClickRemake && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
-      {visitedTools.has("text-chat") && <WorkspaceRoute active={isText}><TextWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
+    <main ref={mainRef} id="workspace-main" tabIndex={-1} aria-label={isHome ? '首页' : isShotTimelineTest ? '视频提示词拆解' : isOneClickRemake ? '一键做同款' : pageMeta[1]} className={`main-shell${isAudioTranscription ? " audio-transcription-main" : ""}${isData ? " data-collection-main" : ""}${isShotTimelineTest ? " shot-timeline-main" : ""}${isImageDecompose ? " image-decompose-main" : ""}${isOneClickRemake ? " one-click-remake-main" : ""}${isReplicate ? " video-replacement-main" : ""}${isDigitalHuman ? " digital-human-main" : ""}`}>
+      {visitedTools.has('home') && <WorkspaceRoute active={isHome}><Homepage active={isHome} onNavigate={navigateTool} onPrefill={prefillFromHome}/></WorkspaceRoute>}
+      {!isHome && !isSettings && !isAssets && !isMaterials && !isCharacters && !isText && !isImage && !isGenerate && !isAudioTranscription && !isDigitalHuman && !isReplicate && !isShotTimelineTest && !isImageDecompose && !isData && !isOneClickRemake && <header className="page-header"><div><span className="eyebrow"><i/>{pageMeta[0]}</span><h1>{pageMeta[1]}</h1>{pageMeta[2] && <p>{pageMeta[2]}</p>}</div>{activeGuide && <div className="header-actions"><button type="button" onClick={() => setGuideOpen(true)}><CircleHelp/>使用指南</button></div>}</header>}
+      {visitedTools.has("text-chat") && <WorkspaceRoute active={isText}><TextWorkspace homePrefill={homePrefills['text-chat']} currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("audio-transcription") && <WorkspaceRoute active={isAudioTranscription}><AudioTranscriptionWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
-      {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
+      {visitedTools.has("image-call") && <WorkspaceRoute active={isImage}><ImageWorkspace homePrefill={homePrefills['image-call']} currentUser={currentUser} notify={notify} openSettings={() => setActiveTool("settings")} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
       {visitedTools.has("image-decompose") && <WorkspaceRoute active={isImageDecompose}><ImageDecomposer openRecordRequest={openRecordRequests["image-decompose"]} notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("assets") && <WorkspaceRoute active={isAssets}><AssetLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("materials") && <WorkspaceRoute active={isMaterials}><MaterialLibrary currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("characters") && <WorkspaceRoute active={isCharacters}><CharacterLibrary openRecordRequest={openRecordRequests.characters} currentUser={currentUser} notify={notify}/></WorkspaceRoute>}
-      {visitedTools.has("data-collect") && <WorkspaceRoute active={isData}><DataCollection openRecordRequest={openRecordRequests["data-collect"]} notify={notify} mode={dataMode} currentUser={currentUser} entryVersion={dataEntryVersion}/></WorkspaceRoute>}
+      {visitedTools.has("data-collect") && <WorkspaceRoute active={isData}><DataCollection active={isData} openRecordRequest={openRecordRequests["data-collect"]} notify={notify} mode={dataMode} currentUser={currentUser} entryVersion={dataEntryVersion}/></WorkspaceRoute>}
       {visitedTools.has("settings") && <WorkspaceRoute active={isSettings}><SettingsPage notify={notify}/></WorkspaceRoute>}
       {visitedTools.has("shot-timeline-test") && <WorkspaceRoute active={isShotTimelineTest}><ShotTimelineWorkspace openRecordRequest={openRecordRequests["shot-timeline-test"]} active={isShotTimelineTest} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
-      {visitedTools.has("generate") && <WorkspaceRoute active={isGenerate}><VideoGeneration currentUser={currentUser} notify={notify} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
+      {visitedTools.has("generate") && <WorkspaceRoute active={isGenerate}><VideoGeneration homePrefill={homePrefills.generate} currentUser={currentUser} notify={notify} openAssets={() => setActiveTool("assets")}/></WorkspaceRoute>}
       {visitedTools.has("digital-human") && <WorkspaceRoute active={isDigitalHuman}><DigitalHumanWorkspace openRecordRequest={openRecordRequests["digital-human"]} notify={notify} openSettings={() => setActiveTool("settings")}/></WorkspaceRoute>}
       {visitedTools.has("replicate") && <WorkspaceRoute active={isReplicate}><VideoReplacementErrorBoundary openRecordRequest={openRecordRequests.replicate} notify={notify} active={isReplicate} entryVersion={replacementEntryVersion}/></WorkspaceRoute>}
       {visitedTools.has("one-click-remake") && <WorkspaceRoute active={activeTool === "one-click-remake"}><OneClickRemakeWorkspace openRecordRequest={openRecordRequests["one-click-remake"]} active={activeTool === "one-click-remake"} entryVersion={remakeEntryVersion} notify={notify} openSettings={() => setActiveTool("settings")} openVideoGeneration={() => setActiveTool("generate")}/></WorkspaceRoute>}
@@ -1106,7 +1148,7 @@ function WorkspaceApp({ currentUser, onLogout }) {
         </div>
       </>}
     </main>
-    {toast && <div className="toast"><CheckCircle2/>{toast}</div>}
+    <div className="workspace-announcements" role="status" aria-live="polite" aria-atomic="true">{toast && <div className="toast"><CheckCircle2 aria-hidden="true"/>{toast}</div>}</div>
     {guideOpen && activeGuide && <GuideModal guide={activeGuide} close={() => setGuideOpen(false)}/>}
   </div>;
 }

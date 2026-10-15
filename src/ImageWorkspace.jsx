@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useHomePrefill } from './useHomePrefill.jsx';
+import {IMAGE_ASPECT_PRESETS as ASPECT_PRESETS,IMAGE_RESOLUTION_PRESETS as RESOLUTION_PRESETS,IMAGE_SIZE_MATRIX as SIZE_PRESET_MATRIX,normalizeHomeParameters} from './home-creation.mjs';
 import {
   Check,
   ChevronDown,
@@ -136,45 +138,6 @@ function getImageModels(models) {
   return models.filter((item) => isImageCatalogModel(item) && !IMAGE_MODEL_SNAPSHOT_PATTERN.test(item.id)).map(describeImageModel).sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
 }
 
-const ASPECT_PRESETS = [
-  { id: "auto", label: "自动", name: "智能构图" },
-  { id: "1:1", label: "1:1", name: "方形" },
-  { id: "4:3", label: "4:3", name: "横图" },
-  { id: "3:4", label: "3:4", name: "竖图" },
-  { id: "16:9", label: "16:9", name: "宽屏" },
-  { id: "9:16", label: "9:16", name: "竖屏" },
-];
-
-const RESOLUTION_PRESETS = [
-  { id: "fast", label: "快速预览", hint: "更快验证构图" },
-  { id: "standard", label: "标准成图", hint: "日常生成推荐" },
-  { id: "fine", label: "精细输出", hint: "更高像素细节" },
-];
-
-const SIZE_PRESET_MATRIX = {
-  fast: {
-    "1:1": "1024*1024",
-    "4:3": "1024*768",
-    "3:4": "768*1024",
-    "16:9": "1344*768",
-    "9:16": "768*1344",
-  },
-  standard: {
-    "1:1": "1536*1536",
-    "4:3": "1536*1152",
-    "3:4": "1152*1536",
-    "16:9": "1792*1024",
-    "9:16": "1024*1792",
-  },
-  fine: {
-    "1:1": "2048*2048",
-    "4:3": "2368*1728",
-    "3:4": "1728*2368",
-    "16:9": "2688*1536",
-    "9:16": "1536*2688",
-  },
-};
-
 const GENERATION_PHASES = [
   { afterMs: 0, label: "正在提交生成请求", progress: 16 },
   { afterMs: 1200, label: "模型正在解析画面", progress: 38 },
@@ -284,7 +247,7 @@ function GenerationPlaceholder({ generation, index }) {
   </article>;
 }
 
-export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }) {
+export function ImageWorkspace({ homePrefill, currentUser, notify, openSettings, openAssets }) {
   const [prompt, setPrompt] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
   const [references, setReferences] = useState([]);
@@ -331,6 +294,16 @@ export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }
   const [materialStates, setMaterialStates] = useState({});
   const [pendingGenerations, setPendingGenerations] = useState(readPendingGenerations);
   const [submitting, setSubmitting] = useState(false);
+  const homePrefillDialog = useHomePrefill({request:homePrefill,dirty:Boolean(prompt.trim() || references.length || mask),busy:submitting,notify,onApply:(value,parameters)=>{
+    if(typeof value==='string'){setPrompt(value); setReferences([]); setMask(null); setNegativePrompt('');}
+    const presets=normalizeHomeParameters('image-call',parameters);
+    if(presets){
+      setModel('qwen-image-3.0'); setProtocol('auto');
+      setAspectPreset(presets.aspect); setResolutionPreset(presets.aspect==='auto'?'custom':presets.resolution);
+      setSize(presets.aspect==='auto'?'auto':SIZE_PRESET_MATRIX[presets.resolution][presets.aspect]);
+    }
+    setDetailAsset(null); setDetailRun(null); setInputStage('basic');
+  }});
   const [dragging, setDragging] = useState(false);
   const referenceInput = useRef(null);
   const maskInput = useRef(null);
@@ -889,6 +862,7 @@ export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }
   }
 
   return <div className="text-tool-layout developer-playground image-playground model-tool-workspace">
+    {homePrefillDialog}
     <div className="model-create-column">
       <VideoWorkspaceHeading as="header" intro icon={ImageIcon} title="图像生成" description="描述画面，或上传参考图像开始创作"/>
     <aside className="text-input-panel">
@@ -936,7 +910,7 @@ export function ImageWorkspace({ currentUser, notify, openSettings, openAssets }
 
           <section className="text-input-card prompt-card image-prompt-card">
             <InputCardHeading icon={SquarePen} title="图像提示词"/>
-            <PromptEditor label="图像提示词" value={prompt} onChange={(event) => setPrompt(event.target.value)} onPaste={handleReferencePaste} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder="描述希望生成的画面；也可以直接粘贴图片，自动加入参考图…" minHeight={164}/>
+            <PromptEditor label="图像提示词" value={prompt} onChange={(event) => setPrompt(event.target.value)} onPaste={handleReferencePaste} placeholder="描述希望生成的画面；也可以直接粘贴图片，自动加入参考图…" minHeight={164}/>
           </section>
         </div>}
 
