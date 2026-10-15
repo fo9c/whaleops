@@ -47,7 +47,7 @@ try {
   await fs.cp(path.join(stage, 'runtime'), path.join(temporary, 'runtime'), { recursive: true });
   await fs.cp(path.join(root, 'dist/client'), path.join(temporary, 'web'), { recursive: true });
   await fs.cp(path.join(stage, 'browser'), path.join(temporary, 'browser'), { recursive: true });
-  for (const name of LAUNCHER_FILES) await fs.copyFile(path.join(root, 'scripts', name), path.join(temporary, name === 'windows-service-launcher.mjs' ? 'launcher.mjs' : name));
+  for (const name of LAUNCHER_FILES) await fs.copyFile(path.join(root, name === 'desktop-data.cjs' ? 'electron' : 'scripts', name), path.join(temporary, name === 'windows-service-launcher.mjs' ? 'launcher.mjs' : name));
   const require = createRequire(import.meta.url);
   const builderRequire = createRequire(require.resolve('app-builder-lib/package.json'));
   const { Open } = builderRequire('unzipper');

@@ -4,6 +4,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { createConnection } from "node:net";
+import { randomBytes } from "node:crypto";
 import electronExecutable from "electron";
 
 // Exercise the shipped JavaScript with the host Electron's bundled Node.
@@ -34,6 +35,7 @@ const isolatedRuntime = path.join(fixtureRoot, "runtime");
 const isolatedApplication = path.join(fixtureRoot, "app");
 const dataDirectory = path.join(fixtureRoot, "data");
 let runningApi = null;
+const fileOriginToken = randomBytes(32).toString("hex");
 let passed = false;
 
 function headersFor(identity, token = "") {
@@ -42,6 +44,7 @@ function headersFor(identity, token = "") {
     "User-Agent": "JingyuDesktopRuntimeCheck Electron/44.0.0",
     "X-Device-ID": `desktop-runtime-check-${identity}`,
     "X-Auth-Transport": "header",
+    "X-Desktop-Origin-Token": fileOriginToken,
     ...(token ? { "X-Session-Token": token } : {}),
   };
 }
@@ -149,6 +152,7 @@ try {
       serverPath: path.join(isolatedRuntime, "server", "index.mjs"),
       dataDirectory,
       packaged: true,
+      fileOriginToken,
       // This verifier exercises histories and persistence without signing a
       // release license. Packaged Electron startup is separately smoke-tested
       // with license enforcement enabled.
@@ -212,9 +216,9 @@ try {
   check(provider.hasApiKey === false, "Clean desktop runtime unexpectedly contains a provider API key");
   await request("/api/settings/provider", { ...member, method: "PUT", body: {}, status: 403 });
   const authenticatedHealth = await request("/api/health", member);
-  check(path.resolve(authenticatedHealth.database || "") === path.join(dataDirectory, "yingyan.db"),
+  check(path.resolve(authenticatedHealth.database || "") === path.join(dataDirectory, "whaleops.db"),
     "Runtime wrote its database outside the isolated fixture");
-  check((await fs.stat(path.join(dataDirectory, "yingyan.db"))).size > 0, "Runtime did not create its SQLite database");
+  check((await fs.stat(path.join(dataDirectory, "whaleops.db"))).size > 0, "Runtime did not create its SQLite database");
   await stopAndVerify();
 
   await start();

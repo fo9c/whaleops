@@ -1,6 +1,6 @@
 {
   "name": "ai-video-ui-prototype",
-  "version": "0.2.1",
+  "version": "0.2.4",
   "description": "鲸鱼 AI 电商视频工作台桌面端",
   "private": true,
   "type": "module",

@@ -15,7 +15,7 @@ async function fixture(t) {
   await write('package-lock.json', '{}', root);
   await write('src/App.jsx', 'export default function App() {}', root);
   await write('server/index.mjs', 'export {};', root);
-  for (const relative of ['web/index.html', 'runtime/server/index.mjs', 'browser/chrome.exe', 'node.exe', 'launcher.mjs', 'windows-service-paths.mjs']) await write(relative, relative.endsWith('.mjs') ? 'export {};' : 'fixture');
+  for (const relative of ['web/index.html', 'runtime/server/index.mjs', 'browser/chrome.exe', 'node.exe', 'launcher.mjs', 'windows-service-paths.mjs', 'desktop-data.cjs', 'desktop-data-recovery.mjs']) await write(relative, relative.endsWith('.mjs') ? 'export {};' : 'fixture');
   const packages = ['puppeteer-core', 'ws', '@puppeteer/browsers'].map(name => ({ name, version: '1.0.0', path: `node_modules/${name}` }));
   for (const pkg of packages) await write(`runtime/${pkg.path}/package.json`, JSON.stringify({ name: pkg.name, version: pkg.version, ...(pkg.name === 'puppeteer-core' ? { dependencies: { '@puppeteer/browsers': '1.0.0' } } : {}) }));
   await write('runtime/runtime-manifest.json', JSON.stringify({ target: 'win32-x64', bundledBrowser: true, packages }));

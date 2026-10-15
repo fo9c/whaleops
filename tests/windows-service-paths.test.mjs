@@ -8,7 +8,7 @@ import { resolveServiceDataDirectory } from '../scripts/windows-service-paths.mj
 function fixture(t) {
   const appData = fs.mkdtempSync(path.join(os.tmpdir(), 'whaleops-service-paths-'));
   t.after(() => fs.rmSync(appData, { recursive: true, force: true }));
-  const database = directory => { fs.mkdirSync(directory, { recursive: true }); fs.writeFileSync(path.join(directory, 'yingyan.db'), Buffer.from('SQLite format 3\0')); return directory; };
+  const database = directory => { fs.mkdirSync(directory, { recursive: true }); fs.writeFileSync(path.join(directory, 'whaleops.db'), Buffer.from('SQLite format 3\0')); return directory; };
   const config = (directory, dataDirectory) => { fs.mkdirSync(directory, { recursive: true }); fs.writeFileSync(path.join(directory, 'storage-location.json'), JSON.stringify({ dataDirectory })); };
   return { appData, database, config, resolve: env => resolveServiceDataDirectory({ env: { APPDATA: appData, ...env } }) };
 }
@@ -21,25 +21,30 @@ test('new service resolves default directory without creating data', t => {
 test('existing current database remains authoritative over legacy directories and stale configuration', t => {
   const f = fixture(t), current = f.database(path.join(f.appData, 'whaleops'));
   f.database(path.join(f.appData, '影研 AI')); f.config(path.join(f.appData, '鲸鱼 AI'), '/missing');
-  assert.deepEqual(f.resolve(), { directory: fs.realpathSync(current), source: 'current' });
+  const resolved = f.resolve();
+  assert.equal(resolved.directory, fs.realpathSync(current));
+  assert.equal(resolved.source, 'current');
+  assert.match(resolved.warnings[0], /未合并或覆盖/);
 });
-test('unique legacy or configured custom database is reused in place without copying', t => {
+test('unique legacy custom database produces a read-only single-source migration plan', t => {
   const f = fixture(t), custom = f.database(path.join(f.appData, 'custom'));
-  const before = fs.readFileSync(path.join(custom, 'yingyan.db'));
+  const before = fs.readFileSync(path.join(custom, 'whaleops.db'));
   f.config(path.join(f.appData, '鲸鱼 AI'), custom);
-  assert.deepEqual(f.resolve(), { directory: fs.realpathSync(custom), source: 'legacy' });
-  assert.deepEqual(fs.readFileSync(path.join(custom, 'yingyan.db')), before);
+  const target = path.join(fs.realpathSync(f.appData), 'whaleops');
+  assert.deepEqual(f.resolve(), { directory: target, source: 'legacy', migration: { sourceDirectory: fs.realpathSync(custom), sourceDatabase: 'whaleops.db', targetDirectory: target } });
+  assert.deepEqual(fs.readFileSync(path.join(custom, 'whaleops.db')), before);
   assert.equal(fs.existsSync(path.join(f.appData, 'whaleops')), false);
 });
 test('legacy brand directory is discovered and duplicate config references are deduplicated', t => {
   const f = fixture(t), legacy = f.database(path.join(f.appData, '影研 AI'));
   f.config(path.join(f.appData, '鲸鱼 AI'), legacy);
-  assert.deepEqual(f.resolve(), { directory: fs.realpathSync(legacy), source: 'legacy' });
+  const target = path.join(fs.realpathSync(f.appData), 'whaleops');
+  assert.deepEqual(f.resolve(), { directory: target, source: 'legacy', migration: { sourceDirectory: fs.realpathSync(legacy), sourceDatabase: 'whaleops.db', targetDirectory: target } });
 });
 test('multiple old databases require an explicit choice instead of a new wallet', t => {
   const f = fixture(t), first = f.database(path.join(f.appData, '影研 AI'));
   f.database(path.join(f.appData, '鲸鱼 AI'));
-  assert.throws(() => f.resolve(), /多个旧数据目录.*YINGYAN_DATA_DIR/);
+  assert.throws(() => f.resolve(), /多个旧数据目录.*WHALEOPS_LEGACY_DATA_DIR/);
   assert.deepEqual(f.resolve({ YINGYAN_DATA_DIR: first }), { directory: fs.realpathSync(first), source: 'explicit' });
   assert.equal(fs.existsSync(path.join(f.appData, 'whaleops')), false);
 });
@@ -53,9 +58,9 @@ test('unavailable configured directory and malformed configuration fail clearly'
 });
 test('damaged database and orphaned WAL never cause silent fresh initialization', t => {
   const f = fixture(t), current = f.database(path.join(f.appData, 'whaleops'));
-  fs.writeFileSync(path.join(current, 'yingyan.db'), 'not sqlite');
+  fs.writeFileSync(path.join(current, 'whaleops.db'), 'not sqlite');
   assert.throws(() => f.resolve(), /无法识别/);
-  fs.unlinkSync(path.join(current, 'yingyan.db')); fs.writeFileSync(path.join(current, 'yingyan.db-wal'), 'leftover');
+  fs.unlinkSync(path.join(current, 'whaleops.db')); fs.writeFileSync(path.join(current, 'whaleops.db-wal'), 'leftover');
   assert.throws(() => f.resolve(), /主文件缺失/);
 });
 test('explicit path is absolute and missing AppData is reported instead of using install directory', t => {

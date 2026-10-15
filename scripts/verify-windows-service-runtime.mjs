@@ -82,7 +82,7 @@ async function stop() {
 try {
   check(!fixture.startsWith(`${root}${path.sep}`), 'Verification must run outside the source checkout');
   await fs.mkdir(payload);
-  for (const name of ['runtime', 'web', 'launcher.mjs', 'windows-service-paths.mjs']) await fs.cp(path.join(source, name), path.join(payload, name), { recursive: true });
+  for (const name of ['runtime', 'web', 'launcher.mjs', 'windows-service-paths.mjs', 'desktop-data.cjs', 'desktop-data-recovery.mjs']) await fs.cp(path.join(source, name), path.join(payload, name), { recursive: true });
   if (process.platform === 'win32') await fs.copyFile(path.join(source, 'node.exe'), path.join(payload, 'node.exe'));
   // Browser startup/collection needs Windows QA; this test makes no browser or model requests.
   await start();
@@ -100,9 +100,9 @@ try {
   const admin = await (await request('/api/auth/login', { method: 'POST', body: { admin: true, password: adminPassword } })).json();
   check(admin.authenticated && admin.user?.role === 'admin', 'Explicit fixture administrator login failed');
   const health = await (await request('/api/health')).json();
-  check(path.resolve(health.database || '') === path.join(data, 'yingyan.db'), 'Runtime database escaped isolated data directory');
+  check(path.resolve(health.database || '') === path.join(data, 'whaleops.db'), 'Runtime database escaped isolated data directory');
   await stop();
-  check((await fs.stat(path.join(data, 'yingyan.db'))).size > 0, 'Runtime did not persist SQLite');
+  check((await fs.stat(path.join(data, 'whaleops.db'))).size > 0, 'Runtime did not persist SQLite');
   await start();
   const restored = await (await request('/api/auth/session')).json();
   check(restored.authenticated && restored.user?.role === 'admin', 'Session did not persist across service restart');
@@ -111,7 +111,7 @@ try {
   await request('/api/assets', { status: 403 });
   await stop();
   const { DatabaseSync } = await import('node:sqlite');
-  const database = new DatabaseSync(path.join(data, 'yingyan.db'), { readOnly: true });
+  const database = new DatabaseSync(path.join(data, 'whaleops.db'), { readOnly: true });
   try {
     const config = database.prepare('SELECT base_url, api_key_cipher FROM provider_configs WHERE id=1').get();
     check(config?.base_url === 'https://127.0.0.1:1/isolated-runtime-check' && !!config.api_key_cipher, 'Activation configuration did not persist encrypted');

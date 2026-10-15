@@ -17,9 +17,12 @@ const server = http.createServer((req, res) => {
   res.setHeader('content-type', 'application/json');
   res.end(JSON.stringify({ ok: true, requireLicense: process.env.YINGYAN_REQUIRE_APP_LICENSE,
     host: process.env.YINGYAN_API_HOST, origin: process.env.YINGYAN_ALLOWED_ORIGINS,
-    trustProxy: process.env.YINGYAN_TRUST_PROXY, requestHost: req.headers.host }));
+    trustProxy: process.env.YINGYAN_TRUST_PROXY, requestHost: req.headers.host, apiAuthority: '127.0.0.1:' + server.address().port }));
 });
 server.listen(0, '127.0.0.1', () => console.log('YINGYAN_API_READY http://127.0.0.1:' + server.address().port));
+process.on('message', message => {
+  if (message.type === 'whaleops:register-ui-origin') process.send({ type: 'whaleops:ui-origin-ready', origin: message.origin, ok: true });
+});
 process.on('disconnect', () => { server.closeAllConnections(); server.close(() => process.exit(0)); });
 `;
 async function fixture(t, runtime = normalRuntime) {
@@ -55,7 +58,7 @@ test('malformed URL returns 400 and frontend/API remain available with forced lo
   assert.equal(result.status, 200);
   const data = JSON.parse(result.body);
   assert.equal(data.requireLicense, '1'); assert.equal(data.host, '127.0.0.1'); assert.equal(data.origin, ''); assert.equal(data.trustProxy, '0');
-  assert.equal(data.requestHost, new URL(service.url).host);
+  assert.equal(data.requestHost, data.apiAuthority);
   assert.equal((await request(service.url, '/..%2foutside')).status, 403);
 });
 test('concurrent launches reuse one backend and stop releases the control channel before returning', { timeout: 10_000 }, async t => {
@@ -148,6 +151,8 @@ test('packaged CLI starts when invoked through a symlinked parent directory', { 
   const scripts = path.dirname(fileURLToPath(new URL('../scripts/windows-service-launcher.mjs', import.meta.url)));
   await fs.copyFile(path.join(scripts, 'windows-service-launcher.mjs'), path.join(f.packageRoot, 'launcher.mjs'));
   await fs.copyFile(path.join(scripts, 'windows-service-paths.mjs'), path.join(f.packageRoot, 'windows-service-paths.mjs'));
+  await fs.copyFile(path.join(scripts, '../electron/desktop-data.cjs'), path.join(f.packageRoot, 'desktop-data.cjs'));
+  await fs.copyFile(path.join(scripts, 'desktop-data-recovery.mjs'), path.join(f.packageRoot, 'desktop-data-recovery.mjs'));
   const alias = path.join(f.root, 'package-alias'); await fs.symlink(f.packageRoot, alias, 'dir');
   const child = spawn(process.execPath, [path.join(alias, 'launcher.mjs')], { env: f.options.env, stdio: ['ignore', 'pipe', 'pipe'] });
   const exit = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));

@@ -12,10 +12,10 @@ export const NODE_RUNTIME = Object.freeze({
   archiveSha256: '1177b4137ba5adaa56354ae40f1080c7450e8ae09cecb47da459d1c52ac99f97',
   executableSha256: '0d0f5e39f9f3d9587bc19f73eab3c2c9c4903fd02d6dbf9c853dd81b3d95fad4',
 });
-export const LAUNCHER_FILES = ['windows-service-launcher.mjs', 'windows-service-paths.mjs'];
+export const LAUNCHER_FILES = ['windows-service-launcher.mjs', 'windows-service-paths.mjs', 'desktop-data.cjs', 'desktop-data-recovery.mjs'];
 export const MANIFEST_NAME = 'service-manifest.json';
-const SOURCE_INPUTS = ['package.json', 'package-lock.json', 'index.html', 'vite.config.mjs', 'src', 'public', 'server', 'shared', 'scripts', 'build-assets/icon.ico'];
-const ROOT_FILES = new Set(['node.exe', 'launcher.mjs', 'windows-service-paths.mjs', 'start-whaleops.cmd', 'start-whaleops.vbs', 'README.txt', MANIFEST_NAME, 'Whaleops.exe']);
+const SOURCE_INPUTS = ['package.json', 'package-lock.json', 'index.html', 'vite.config.mjs', 'src', 'public', 'server', 'shared', 'electron', 'scripts', 'build-assets/icon.ico'];
+const ROOT_FILES = new Set(['node.exe', 'launcher.mjs', 'windows-service-paths.mjs', 'desktop-data.cjs', 'desktop-data-recovery.mjs', 'start-whaleops.cmd', 'start-whaleops.vbs', 'README.txt', MANIFEST_NAME, 'Whaleops.exe']);
 const SENSITIVE_NAME = /(?:^|\/)(?:\.env(?:\..*)?|\.git|data|\.data|provider-seed\.json|credentials(?:\.[^/]*)?|secrets?(?:\.[^/]*)?|[^/]*\.(?:sqlite|sqlite3|db|pem|key|p12|pfx)(?:-wal|-shm)?)(?:\/|$)/i;
 const SECRET_TEXT = /-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----|\b(?:sk-[a-zA-Z0-9_-]{24,}|AKIA[A-Z0-9]{16})\b/;
 export async function sha256(file) {
@@ -118,13 +118,16 @@ export async function scanPayload(payload, files) {
     const packageName = remaining[0].startsWith('@') ? remaining.slice(0, 2).join('/') : remaining[0];
     if (!locations.has(`${packagePrefix}${packageName}`.slice('runtime/'.length)) || directory === 'runtime/node_modules') throw new Error(`Undeclared runtime package file: ${relative}`);
   }
-  for (const required of ['web/index.html', 'runtime/server/index.mjs', 'browser/chrome.exe', 'node.exe', 'launcher.mjs', 'windows-service-paths.mjs']) {
+  for (const required of ['web/index.html', 'runtime/server/index.mjs', 'browser/chrome.exe', 'node.exe', 'launcher.mjs', 'windows-service-paths.mjs', 'desktop-data.cjs', 'desktop-data-recovery.mjs']) {
     if (!files[required]) throw new Error(`Missing package file: ${required}`);
   }
   for (const [source, destination] of LAUNCHER_FILES.map(name => [name, name === 'windows-service-launcher.mjs' ? 'launcher.mjs' : name])) {
     const text = await fs.readFile(path.join(payload, destination), 'utf8');
     for (const [, specifier] of text.matchAll(/(?:from\s*|import\s*(?:\(\s*)?)\s*['"]([^'"]+)['"]/g)) {
       if (!specifier.startsWith('node:') && !LAUNCHER_FILES.includes(specifier.replace(/^\.\//, ''))) throw new Error(`Launcher import is not in payload allowlist: ${source} -> ${specifier}`);
+    }
+    for (const [, specifier] of text.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+      if (!specifier.startsWith('node:') && !LAUNCHER_FILES.includes(specifier.replace(/^\.\//, ''))) throw new Error(`Launcher require is not in payload allowlist: ${source} -> ${specifier}`);
     }
   }
   return runtimeManifest;
@@ -159,6 +162,6 @@ export async function verifyServicePackage(payload, root) {
   assertInventory(await inventory(path.join(payload, 'browser')), await inventory(path.join(root, 'release/desktop-browser/chrome-win64')), 'Bundled browser');
   assertInventory(await inventory(path.join(payload, 'web')), await inventory(path.join(root, 'dist/client')), 'Bundled web build');
   for (const directory of ['server', 'shared']) assertInventory(await inventory(path.join(payload, 'runtime', directory)), await inventory(path.join(root, directory)), `Bundled ${directory}`);
-  for (const name of LAUNCHER_FILES) await assertChecksum(path.join(payload, name === 'windows-service-launcher.mjs' ? 'launcher.mjs' : name), await sha256(path.join(root, 'scripts', name)));
+  for (const name of LAUNCHER_FILES) await assertChecksum(path.join(payload, name === 'windows-service-launcher.mjs' ? 'launcher.mjs' : name), await sha256(path.join(root, name === 'desktop-data.cjs' ? 'electron' : 'scripts', name)));
   return manifest;
 }

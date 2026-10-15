@@ -5,7 +5,7 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { resolveServiceDataDirectory } from './windows-service-paths.mjs';
+import { resolveServiceDataDirectory, prepareServiceDataDirectory, rollbackServiceDataDirectory } from './windows-service-paths.mjs';
 
 const ownPath = fileURLToPath(import.meta.url);
 const contentTypes = {
@@ -14,6 +14,7 @@ const contentTypes = {
   '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
 };
 function reply(response, status, message) {
   if (response.destroyed) return;
@@ -38,23 +39,49 @@ export function serveStatic(webRoot, request, response, decoded) {
     catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') file = path.join(webRoot, 'index.html'); else throw error; }
     // A bundled symlink must never expose files outside the packaged web directory.
     if (!fs.realpathSync(file).startsWith(`${fs.realpathSync(webRoot)}${path.sep}`)) return reply(response, 403, 'Forbidden');
-    const stream = fs.createReadStream(file);
+    const stat = fs.statSync(file);
+    const headers = { 'cache-control': 'no-cache', 'content-type': contentTypes[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      'x-content-type-options': 'nosniff', 'accept-ranges': 'bytes', 'content-length': stat.size };
+    // If-Range needs a validated representation before partial delivery. Sending
+    // the complete representation is safe when we do not maintain validators.
+    const range = request.method === 'GET' && !request.headers['if-range']
+      ? parseStaticRange(request.headers.range, stat.size) : null;
+    if (range === false) {
+      response.writeHead(416, { ...headers, 'content-range': `bytes */${stat.size}`, 'content-length': 0 });
+      return response.end();
+    }
+    if (range) {
+      headers['content-range'] = `bytes ${range.start}-${range.end}/${stat.size}`;
+      headers['content-length'] = range.end - range.start + 1;
+    }
+    if (request.method === 'HEAD') { response.writeHead(200, headers); return response.end(); }
+    const stream = fs.createReadStream(file, range || {});
     stream.on('error', () => reply(response, 404, 'Not found'));
     stream.on('open', () => {
       if (response.destroyed) return stream.destroy();
-      response.writeHead(200, { 'cache-control': 'no-cache', 'content-type': contentTypes[path.extname(file).toLowerCase()] || 'application/octet-stream', 'x-content-type-options': 'nosniff' });
-      if (request.method === 'HEAD') { stream.destroy(); response.end(); }
-      else stream.pipe(response);
+      response.writeHead(range ? 206 : 200, headers);
+      stream.pipe(response);
     });
     response.on('close', () => stream.destroy());
   } catch (error) { reply(response, error instanceof URIError || error.message === 'Invalid path' ? 400 : 404, 'Invalid request'); }
+}
+function parseStaticRange(value, size) {
+  if (!value) return null;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(value);
+  if (!match || (!match[1] && !match[2]) || size === 0) return false;
+  const first = match[1] ? Number(match[1]) : null;
+  const last = match[2] ? Number(match[2]) : null;
+  if ([first,last].some(number => number !== null && !Number.isSafeInteger(number))) return false;
+  const start = first === null ? Math.max(0, size - last) : first;
+  const end = first === null || last === null ? size - 1 : Math.min(last, size - 1);
+  return start < size && start <= end ? { start, end } : false;
 }
 function proxyApi(apiUrl, request, response, parsed) {
   // Never let a request-target authority change the fixed loopback upstream.
   const target = new URL(apiUrl);
   const proxy = http.request({
     hostname: target.hostname, port: target.port, path: `${parsed.pathname}${parsed.search}`, method: request.method,
-    headers: { ...request.headers, host: `127.0.0.1:${request.socket.localPort}` },
+    headers: { ...request.headers, host: target.host },
   }, upstream => {
     response.writeHead(upstream.statusCode || 502, upstream.headers);
     upstream.on('error', () => response.destroy());
@@ -64,6 +91,23 @@ function proxyApi(apiUrl, request, response, parsed) {
   request.on('aborted', () => proxy.destroy());
   response.on('close', () => proxy.destroy());
   request.pipe(proxy);
+}
+function registerUiOrigin(child, origin, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const finish = error => {
+      clearTimeout(timer); child.off('message', onMessage); child.off('exit', onExit);
+      error ? reject(error) : resolve();
+    };
+    const onMessage = message => {
+      if (message?.type !== 'whaleops:ui-origin-ready' || message.origin !== origin) return;
+      finish(message.ok === true ? null : new Error('本地网页来源注册失败'));
+    };
+    const onExit = () => finish(new Error('本地服务在网页准备过程中退出'));
+    const timer = setTimeout(() => finish(new Error('本地网页来源注册超时')), timeoutMs);
+    child.on('message', onMessage); child.once('exit', onExit);
+    try { child.send({ type: 'whaleops:register-ui-origin', origin }, error => { if (error) finish(error); }); }
+    catch (error) { finish(error); }
+  });
 }
 function waitForApi(child, timeoutMs) {
   return new Promise((resolve, reject) => {
@@ -116,7 +160,17 @@ export async function startWindowsService(options = {}) {
   const packageRoot = options.packageRoot || path.dirname(ownPath);
   const env = options.env || process.env;
   const args = options.args || process.argv.slice(2);
-  const { directory: dataRoot, source } = resolveServiceDataDirectory({ env, packageRoot });
+  if (args.includes('--rollback-data')) {
+    const restored = rollbackServiceDataDirectory({ env });
+    (options.log || console.error)(`已恢复升级前数据；本次新目录完整保留在 ${restored.backupDirectory}。请重新打开程序。`);
+    return { ...restored, restored: true, stopped: true, dataRoot: restored.directory };
+  }
+  const discovery = resolveServiceDataDirectory({ env });
+  // --stop must never copy data or rename a database. A normal launch upgrades
+  // one stopped legacy workspace before any new API/database session starts.
+  const prepared = args.includes('--stop') ? { ...discovery, directory: discovery.migration?.sourceDirectory || discovery.directory } : prepareServiceDataDirectory({ env, onProgress: message => (options.log || console.error)(message) });
+  const { directory: dataRoot, source } = prepared;
+  for (const warning of prepared.warnings || []) (options.log || console.error)(warning);
   const pipeId = crypto.createHash('sha256').update(process.platform === 'win32' ? dataRoot.toLowerCase() : dataRoot).digest('hex').slice(0, 24);
   const pipePath = process.platform === 'win32' ? `\\\\.\\pipe\\whaleops-${pipeId}` : path.join(dataRoot, 'service.sock');
   const stopping = args.includes('--stop');
@@ -237,6 +291,7 @@ export async function startWindowsService(options = {}) {
     const apiUrl = await waitForApi(apiChild, startupTimeoutMs);
     if (closing) return { reused: false, stopped: true, dataRoot, done };
     server = http.createServer((request, response) => {
+      if (request.headers.host !== `127.0.0.1:${server.address().port}`) return reply(response, 403, 'Forbidden request host');
       let parsed, decoded;
       try { ({ parsed, decoded } = parsedRequestPath(request)); }
       catch { return reply(response, 400, 'Invalid request path'); }
@@ -248,6 +303,8 @@ export async function startWindowsService(options = {}) {
     server.on('error', error => { void stop(`网页服务异常：${error.message}`, 1); });
     if (closing) { server.close(); server.closeAllConnections(); return { reused: false, stopped: true, dataRoot, done }; }
     browserUrl = `http://127.0.0.1:${server.address().port}/`;
+    await registerUiOrigin(apiChild, new URL(browserUrl).origin, startupTimeoutMs);
+    if (closing) return { reused: false, stopped: true, dataRoot, done };
     settleReady(browserUrl);
     (options.onReady || (url => process.stdout.write(`WHALEOPS_SERVICE_READY ${url}\n`)))(browserUrl);
     open();
