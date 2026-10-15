@@ -1,5 +1,7 @@
 import { GlassVideo } from "./GlassVideo.jsx";
 import { useEffect, useRef, useState } from "react";
+import { useHomePrefill } from './useHomePrefill.jsx';
+import {VIDEO_RATIO_OPTIONS as RATIO_OPTIONS,VIDEO_RESOLUTION_OPTIONS as RESOLUTION_OPTIONS,normalizeHomeParameters} from './home-creation.mjs';
 import { VideoAudioSetting } from "./VideoAudioSetting.jsx";
 import { ReferenceModeGlyph, TextVideoModeGlyph, FirstFrameModeGlyph, FirstLastModeGlyph } from "./VideoModeGlyph.jsx";
 import { videoRecreationMode } from "./video-recreation-mode.js";
@@ -21,6 +23,7 @@ import { RecordSourceBadge, RecordSourceFilter, matchesRecordSource } from "./Re
 import RecordDeleteDialog from "./RecordDeleteDialog.jsx";
 import { VideoWorkspaceHeading } from "./VideoWorkspaceHeading.jsx";
 import { InputCardHeading } from "./InputCardHeading.jsx";
+import { videoTaskFeedback } from "./video-task-feedback.mjs";
 
 function VideoAssetPreview({ asset, onOpen, notify }) {
   const source = useAssetMediaUrl(asset);
@@ -43,19 +46,6 @@ function VideoAssetPreview({ asset, onOpen, notify }) {
 const MODEL_OPTIONS = [
   { id: "wan3.0-video", label: "Wan 3.0 Video", badge: "标准", hint: "标准版本 · 最长生成 30 秒", maxDuration: 30, maxReferenceDuration: 15 },
   { id: "wan3.0-video-prime", label: "Wan 3.0 Video Prime", badge: "加速", hint: "能力相同 · 生成速度更快", maxDuration: 30, maxReferenceDuration: 15 },
-];
-const RATIO_OPTIONS = [
-  { id: "adaptive", label: "自适应画幅", hint: "跟随参考素材" },
-  { id: "9:16", label: "竖屏短视频", hint: "9:16 · 手机全屏" },
-  { id: "16:9", label: "横屏视频", hint: "16:9 · 电脑与大屏" },
-  { id: "1:1", label: "方形画面", hint: "1:1 · 商品与信息流" },
-  { id: "4:3", label: "经典横向", hint: "4:3 · 横向内容" },
-  { id: "3:4", label: "经典竖向", hint: "3:4 · 竖向内容" },
-];
-const RESOLUTION_OPTIONS = [
-  { id: "480P", label: "快速预览", hint: "480p · 更快验证画面" },
-  { id: "720P", label: "标准画质", hint: "720p · 日常生成推荐" },
-  { id: "1080P", label: "高清输出", hint: "1080p · 优先保留细节" },
 ];
 const DURATION_MARKERS = [0, 5, 10, 15, 20, 25, 30];
 const DURATION_ADJUST_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
@@ -87,7 +77,6 @@ const IMAGE_MEDIA = new Set(["first_frame", "last_frame", "reference_image"]);
 const REFERENCE_LABEL_PREFIX = { reference_image: "图", reference_video: "视频", reference_audio: "音频" };
 const QUICK_PROMPT = "一只青绿色保温杯置于清晨的健身房窗边，镜头缓慢推进并环绕半周，柔和自然光突出杯身金属质感与便携吸管设计，产品广告风格，画面稳定。";
 const RUNNING_STATUSES = new Set(["PENDING", "RUNNING"]);
-const PROBLEM_STATUSES = new Set(["FAILED", "CANCELED", "UNKNOWN", "SUBMIT_FAILED"]);
 
 function modelLimits(modelId) {
   return MODEL_OPTIONS.find((item) => item.id === modelId) || { maxDuration: 30, maxReferenceDuration: 15 };
@@ -165,7 +154,7 @@ function modeLabel(mode) {
 function statusLabel(status) {
   return {
     PENDING: "排队中", RUNNING: "处理中", SUCCEEDED: "已完成", FAILED: "失败",
-    CANCELED: "已取消", UNKNOWN: "已过期 / 未知",
+    CANCELED: "已取消", UNKNOWN: "状态待确认", SUBMITTING: "正在提交", SUBMIT_FAILED: "提交未成功",
   }[status] || status || "未提交";
 }
 
@@ -206,47 +195,47 @@ function DirectMediaTile({ item, index, canRemove, uploading, onRemove, onSelect
 }
 
 function VideoTaskPlaceholder({ run, queryError, refreshing, onRefresh, onEdit, onViewDetails }) {
-  const taskStatus = run.taskStatus || "SUBMITTING";
-  const failed = PROBLEM_STATUSES.has(taskStatus);
-  const missingOutput = taskStatus === "SUCCEEDED";
-  const attention = failed || missingOutput || Boolean(queryError);
-  const stage = {
-    SUBMITTING: "正在创建异步视频任务",
-    PENDING: "任务已进入队列，等待模型处理",
-    RUNNING: "模型正在生成视频画面",
-    SUCCEEDED: "视频已生成，正在写入作品列表",
-    FAILED: "上游模型未返回视频，可在详情中查看完整错误",
-    CANCELED: "本次任务已取消，可在详情中查看调用记录",
-    UNKNOWN: "任务状态无法确认，可在详情中查看上游响应",
-    SUBMIT_FAILED: "任务未成功创建，可在详情中查看具体原因",
-  }[taskStatus] || "正在准备视频结果";
-  const badge = failed ? "未完成" : missingOutput ? "作品加载异常" : queryError ? "状态查询异常" : "生成中";
-  return <article className={`video-asset-card video-pending-card ${failed ? "failed" : ""}`}>
+  const feedback = videoTaskFeedback(run, { queryError });
+  const attention = feedback.state !== "waiting";
+  const failed = feedback.tone === "danger";
+  const canRequery = ["missing_output", "query_error", "unknown"].includes(feedback.state);
+  const badge = attention ? feedback.title : "生成中";
+  return <article className={`video-asset-card video-pending-card ${failed ? "failed" : ""} ${attention ? "needs-attention" : ""}`}>
     <div className="video-asset-preview video-pending-preview" aria-live="polite" aria-label={badge}>
-      <span className={`video-asset-status ${attention ? "failed" : "pending"}`}>{attention ? <CircleHelp/> : <LoaderCircle className="rotating"/>}{badge}</span>
+      <span className={`video-asset-status ${attention ? feedback.tone === "danger" ? "failed" : "warning" : "pending"}`}>{attention ? <CircleHelp aria-hidden="true"/> : <LoaderCircle aria-hidden="true" className="rotating"/>}{badge}</span>
       <div className="video-pending-visual">
         <div className="video-pending-poster" aria-hidden="true"><Film/><i/><i/><i/></div>
-        <b>{attention ? badge : "视频正在生成"}</b>
-        <small>{missingOutput ? "视频已生成成功，但作品未能加载；请刷新查询，不必重新生成" : queryError ? "暂时无法查询上游状态，正在自动重试，不代表生成失败" : stage}</small>
+        <b>{feedback.title}</b>
+        <small>{feedback.summary}</small>
+        {attention && <span className="video-task-advice">{feedback.advice}</span>}
       </div>
       {!attention && <div className="video-pending-progress" aria-hidden="true"><i/></div>}
-      {(missingOutput || queryError) && <button type="button" disabled={refreshing} onClick={() => onRefresh(run.id)}>重新查询</button>}
+      {canRequery && <button type="button" disabled={refreshing} onClick={() => onRefresh(run.id)}>重新查询</button>}
     </div>
     <footer><div><b title={run.prompt || "未填写视频提示词"}>{run.prompt || "未填写视频提示词"}</b><RecordSourceBadge record={run}/><small>创建于 {formatTime(run.createdAt)}</small></div>
-      <button type="button" onClick={() => onEdit(run)}><RefreshCw/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" title="查看详情" onClick={() => onViewDetails(run)}><Maximize2/></button>
+      <button type="button" onClick={() => onEdit(run)}><RefreshCw aria-hidden="true"/>再次创作</button><button type="button" className="video-card-icon-action" aria-label="查看视频详情" title="查看详情" onClick={() => onViewDetails(run)}><Maximize2 aria-hidden="true"/></button>
     </footer>
   </article>;
 }
 
-function VideoFailureDetail({ run, onClose, onDelete, notify }) {
+function VideoFailureDetail({ run, queryError, onClose, onDelete, notify }) {
   const [copied, setCopied] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const dialogRef = useRef(null);
+  const closeButtonRef = useRef(null);
 
   useEffect(() => {
     setCopied(false);
     setConfirmingDelete(false);
     setDeleting(false);
+  }, [run?.id]);
+
+  useEffect(() => {
+    if (!run) return;
+    const previousFocus = document.activeElement;
+    closeButtonRef.current?.focus();
+    return () => { if (previousFocus?.isConnected) previousFocus.focus(); };
   }, [run?.id]);
 
   useEffect(() => {
@@ -258,6 +247,7 @@ function VideoFailureDetail({ run, onClose, onDelete, notify }) {
   }, [onClose, deleting, confirmingDelete]);
 
   if (!run) return null;
+  const feedback = videoTaskFeedback(run, { queryError });
   const errorText = String(run.errorMessage || run.response?.message || "上游服务未返回具体错误信息");
   const responseText = run.response ? JSON.stringify(run.response, null, 2) : "";
   const copyText = [
@@ -277,21 +267,32 @@ function VideoFailureDetail({ run, onClose, onDelete, notify }) {
     }
   }
 
-  return <><div className="video-failure-backdrop" onMouseDown={() => { if (!deleting) onClose(); }}>
-    <section className="video-failure-dialog" role="dialog" aria-modal="true" aria-label="视频任务详情" onMouseDown={(event) => event.stopPropagation()}>
+  function containFocus(event) {
+    if (event.key !== "Tab" || confirmingDelete) return;
+    const controls = [...dialogRef.current.querySelectorAll('button:not([disabled]), summary, [tabindex="0"]')].filter((node) => {
+      const collapsed = node.closest('details:not([open])');
+      return node.getClientRects().length > 0 && (!collapsed || (node.tagName === "SUMMARY" && node.parentElement === collapsed));
+    });
+    const first = controls[0], last = controls.at(-1);
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  }
+
+  return <><div className="video-failure-backdrop" onMouseDown={() => { if (!deleting && !confirmingDelete) onClose(); }}>
+    <section ref={dialogRef} className={`video-failure-dialog feedback-${feedback.tone}`} role="dialog" aria-modal="true" aria-labelledby="video-task-detail-title" onKeyDown={containFocus} onMouseDown={(event) => event.stopPropagation()}>
       <div className="video-failure-media">
-        <div className="video-failure-poster"><span><TriangleAlert/></span><b>本次视频没有生成</b><small>调用记录已保留，不会影响其他历史作品</small></div>
+        <div className="video-failure-poster" aria-hidden="true"><span><TriangleAlert/></span><div><b>{feedback.title}</b><small>{feedback.summary}</small></div></div>
       </div>
       <aside className="video-failure-info">
-        <header><div><h2>视频任务详情</h2><p>{run.model || "未知模型"} · {formatTime(run.createdAt)}</p></div><button type="button" aria-label="关闭详情" disabled={deleting} onClick={onClose}><X/></button></header>
+        <header><div><h2 id="video-task-detail-title">视频任务详情</h2><p>{run.model || "未知模型"} · {formatTime(run.createdAt)}</p></div><button ref={closeButtonRef} type="button" aria-label="关闭详情" disabled={deleting} onClick={onClose}><X aria-hidden="true"/></button></header>
         <RecordSourceBadge record={run} link/>
         <div className="video-failure-delete">
-          <button type="button" disabled={RUNNING_STATUSES.has(run.taskStatus)} onClick={() => setConfirmingDelete(true)}><Trash2/>删除记录</button>
+          <button type="button" disabled={RUNNING_STATUSES.has(run.taskStatus)} onClick={() => setConfirmingDelete(true)}><Trash2 aria-hidden="true"/>删除记录</button>
         </div>
-        <section className="video-failure-error">
-          <header><span><TriangleAlert/>完整错误</span><button type="button" className={copied ? "copied" : ""} onClick={copyFailure}>{copied ? <Check/> : <Copy/>}{copied ? "已复制" : "复制错误"}</button></header>
-          {run.errorCode && <code>{run.errorCode}</code>}
-          <pre>{errorText}</pre>
+        <section className="video-task-explanation" aria-labelledby="video-task-feedback-title">
+          <h3 id="video-task-feedback-title"><TriangleAlert aria-hidden="true"/>{feedback.title}</h3>
+          <p>{feedback.summary}</p>
+          <div><span>建议操作</span><p>{feedback.advice}</p></div>
         </section>
         <dl className="video-failure-facts">
           <div><dt>任务状态</dt><dd>{statusLabel(run.taskStatus)}</dd></div>
@@ -301,14 +302,22 @@ function VideoFailureDetail({ run, onClose, onDelete, notify }) {
           <div><dt>模型</dt><dd>{run.model || "—"}</dd></div>
           <div><dt>请求 ID</dt><dd>{run.requestId || "—"}</dd></div>
         </dl>
-        <section className="video-failure-parameters"><header>本次参数</header><pre>{JSON.stringify(run.parameters || {}, null, 2)}</pre></section>
-        {responseText && <section className="video-failure-parameters"><header>上游响应</header><pre>{responseText}</pre></section>}
+        <details className="video-task-diagnostics" key={run.id}>
+          <summary>查看原始错误与调用信息<ChevronDown aria-hidden="true"/></summary>
+          <section className="video-failure-error">
+            <header><span><TriangleAlert aria-hidden="true"/>原始错误</span><button type="button" className={copied ? "copied" : ""} onClick={copyFailure}>{copied ? <Check aria-hidden="true"/> : <Copy aria-hidden="true"/>}{copied ? "已复制" : "复制错误"}</button></header>
+            {run.errorCode && <code>{run.errorCode}</code>}
+            <pre tabIndex={0} aria-label="原始错误内容">{errorText}</pre>
+          </section>
+          <section className="video-failure-parameters"><header>本次参数</header><pre tabIndex={0} aria-label="本次调用参数">{JSON.stringify(run.parameters || {}, null, 2)}</pre></section>
+          {responseText && <section className="video-failure-parameters"><header>上游响应</header><pre tabIndex={0} aria-label="原始服务响应">{responseText}</pre></section>}
+        </details>
       </aside>
     </section>
   </div><RecordDeleteDialog open={confirmingDelete} type="video_run" recordId={run.id} title={run.prompt || "视频任务记录"} onClose={() => setConfirmingDelete(false)} onConfirm={async (options) => { setDeleting(true); try { await onDelete(run, options); } finally { setDeleting(false); } }}/></>;
 }
 
-export function VideoGeneration({ currentUser, notify, openAssets }) {
+export function VideoGeneration({ homePrefill, currentUser, notify, openAssets }) {
   const [provider, setProvider] = useState(null);
   const [runs, setRuns] = useState([]);
   const deletedRunIds = useRef(new Set());
@@ -351,6 +360,12 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
   const popoverRoots = useRef({});
   const backgroundRefreshActive = useRef(false);
   const [openMenu, setOpenMenu] = useState(null);
+  const homePrefillDialog = useHomePrefill({request:homePrefill,dirty:Boolean(prompt.trim() || selectedRunId || media.some(item=>item.fileId||item.file||item.url||item.previewUrl)),busy:submitting||restoringMedia||uploadingIds.size>0,notify,onApply:(value,parameters)=>{
+    if(typeof value==='string'){setPrompt(value); setMode('text'); setMedia(initialMedia('text'));}
+    const presets=normalizeHomeParameters('generate',parameters);
+    if(presets){setModel('wan3.0-video'); setRatio(presets.ratio); setResolution(presets.resolution); setDuration(String(presets.duration)); setSmartDuration(false);}
+    setSelectedRunId(null); setLastRun(null); setDetailAsset(null); setDetailRun(null); setInputStage('basic');
+  }});
 
   const selectedMode = MODES.find((item) => item.id === mode) || MODES[0];
   const SelectedModeIcon = selectedMode.icon;
@@ -818,9 +833,10 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
   const assetRunIds = new Set(assets.map((asset) => asset.sourceRunId).filter(Boolean));
   const taskEntries = visibleVideoTasks({ pendingSubmission, lastRun, runs, assetRunIds }).filter((run) => matchesRecordSource(run, sourceScope));
   const orderedAssets = newestFirst(assets);
-  const activeTaskCount = taskEntries.filter((run) => !PROBLEM_STATUSES.has(run.taskStatus)).length;
+  const activeTaskCount = taskEntries.filter((run) => RUNNING_STATUSES.has(run.taskStatus)).length;
 
   return <div className="text-tool-layout developer-playground video-playground model-tool-workspace">
+    {homePrefillDialog}
     <div className="model-create-column">
       <VideoWorkspaceHeading as="header" intro icon={Video} title="视频生成" description="描述视频，搭配参考素材开始创作"/>
     <aside className="text-input-panel">
@@ -849,7 +865,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
 
           <section className="text-input-card prompt-card video-prompt-card">
             <InputCardHeading icon={SquarePen} title="视频提示词"/>
-            <PromptEditor label="视频提示词" value={prompt} minHeight={154} maxLength={20000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit(); }} placeholder={`例如：${QUICK_PROMPT}`}/>
+            <PromptEditor label="视频提示词" value={prompt} minHeight={154} maxLength={20000} onChange={(event) => setPrompt(event.target.value)} placeholder={`例如：${QUICK_PROMPT}`}/>
           </section>
 
           <section className="text-input-card video-output-card video-popover-card" ref={(node) => { popoverRoots.current.output = node; }}>
@@ -928,7 +944,7 @@ export function VideoGeneration({ currentUser, notify, openAssets }) {
       <footer className="text-workspace-footer developer-footer video-workspace-footer"><span><Database/>SQLite 已持久化 · video_runs / assets</span><b>{assets.filter((asset) => asset.isLocal).length}/{assets.length} 已保存原始视频</b></footer>
     </section>
     <AssetDetail asset={detailAsset} run={detailRun} notify={notify} onDelete={detailAsset && currentUser ? deleteDetailAsset : null} onRecreate={(asset) => openRun(asset.sourceRunId, { closeDetail: true })} onClose={() => setDetailAsset(null)}/>
-    <VideoFailureDetail run={failureDetailRun} notify={notify} onDelete={deleteFailureRun} onClose={() => setFailureDetailRun(null)}/>
+    <VideoFailureDetail run={failureDetailRun} queryError={queryErrors[failureDetailRun?.id]} notify={notify} onDelete={deleteFailureRun} onClose={() => setFailureDetailRun(null)}/>
   </div>;
 }
 import { SquarePen } from "lucide-react";

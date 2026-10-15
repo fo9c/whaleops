@@ -24,16 +24,28 @@ test("partial completion UI preserves usable saved results; save retry and histo
     analysisStatus: "failed", analysisStage: "failed", analysisErrorCode: "BREAKDOWN_ANALYSIS_INTERRUPTED",
     analysisErrorMessage: "分析执行已中断，已保存内容仍保留。", executionState: "interrupted", updatedAt: new Date().toISOString(),
   });
-  let failSave = true, holdRead = false, deleteDuringSave = false, releaseRead, readEntered, lastModelResult;
+  let failSave = true, expiredSaveLease = false, expiredHeartbeats = 0, holdRead = false, deleteDuringSave = false, releaseRead, readEntered, lastModelResult;
+  let restoreAttempts = 0;
   const reply = (response, value, status = 200) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(value)); };
   const evidenceOf = prompt => JSON.parse(prompt.split("完整证据：")[1].split("\n")[0]);
   const overall = sections => ({ overview: {
-    coreKernel: "对比方法后解释差异，而不是文件名的预设结论", contentMechanism: ["用对比证据改变对效果的判断"],
+    coreKernel: "对比方法后解释差异，而不是文件名的预设结论",
     hook: "开场提出差异问题，为后续方法对比设置悬念", hookEvidence: [{ quote: sentences[0].text, sentenceIds: [sentences[0].id] }], hookEvidenceAbsenceReason: "",
     emotionStages: [{ label: "好奇", description: "差异问题促使观看后续对比", sectionIds: [sections[0].id] }], emotionAbsenceReason: "",
     conversionStages: [], conversionAbsenceReason: "没有行动或购买引导，不能推断转化机制",
   }, narrativeStages: sections.map(section => ({ label: section.title, description: "根据整片上下文推进下一段说明", sectionIds: [section.id] })),
   replication: { mustKeep: ["保留提问与具体方法对比的联系。".repeat(90)], replaceable: ["更换例子但不改变比较条件"], bonus: ["补充相同条件下的演示"], avoid: [] } });
+  const restoredSections = sentences.map((item, index) => ({ id: `restored-section-${index + 1}`, title: ["提出问题", "比较方法", "结尾解释"][index], start: index * 4, end: (index + 1) * 4,
+    sentenceIds: [item.id], shotIds: [`restored-shot-${index + 1}`] }));
+  const restoredReport = { ...overall(restoredSections), schemaVersion: 2, reportStatus: "complete", analysisRunId: "restored-run",
+    coverage: { duration: 12, sectionIds: restoredSections.map(item => item.id), sentenceIds: sentences.map(item => item.id), shotIds: restoredSections.flatMap(item => item.shotIds) },
+    sectionAnalyses: restoredSections.map(item => ({ sectionId: item.id, summary: "原交换中已完成的具体分析", purpose: "解释问题并承接下一段的方法对比",
+      evidence: { sentenceIds: item.sentenceIds, shotIds: item.shotIds }, transition: { fromPrevious: "承接真实前段", whyNow: "先提出再解释", pacing: "按信息内容推进", toNext: "接续实际后段或收束结尾" } })),
+  };
+  records.set("interrupted-restorable", { id: "interrupted-restorable", ownerUserId: "isolated", stableKey: "restore.mp4:1:124", sourceName: "可恢复的已完成解析.mp4",
+    facts: { duration: 12, analysisRunId: "restored-run", breakdownInsights: null }, transcript: sentences.map(item => item.text).join(""), transcriptSegments: sentences, segments: [],
+    analysisStatus: "failed", analysisStage: "failed", analysisErrorCode: "BREAKDOWN_ANALYSIS_INTERRUPTED", analysisErrorMessage: "执行已中断，但原始模型交换仍保留。", executionState: "interrupted", updatedAt: new Date().toISOString(),
+  });
   vite = await createServer({ root: process.cwd(), configFile: false, cacheDir: path.join(scratch, ".vite"), logLevel: "error", plugins: [react(), { name: "isolated-completion-fixture", configureServer(server) {
     server.middlewares.use(async (request, response, next) => {
       const url = new URL(request.url, "http://127.0.0.1"), route = url.pathname;
@@ -49,10 +61,29 @@ test("partial completion UI preserves usable saved results; save retry and histo
       if (route === "/api/video-breakdown/records/interrupted-history" && request.method === "DELETE") { request.resume(); records.delete("interrupted-history"); return reply(response, { deleted: true }); }
       let body = null;
       if (request.method === "POST") { const parts = []; for await (const part of request) parts.push(part); body = JSON.parse(Buffer.concat(parts).toString()); }
-      if (route.endsWith("/execution")) return reply(response, { state: "active" });
+      if (route.endsWith("/execution")) {
+        if (expiredSaveLease) {
+          expiredHeartbeats += 1;
+          return reply(response, { error: "隔离测试：分析执行租约已过期", code: "BREAKDOWN_ANALYSIS_INTERRUPTED" }, 409);
+        }
+        return reply(response, { state: "active" });
+      }
+      if (route === "/api/video-breakdown/records/interrupted-restorable/restore-archive") {
+        assert.deepEqual(body, { analysisRunId: "restored-run" }, "restore sends only the existing task identity, never a client report");
+        restoreAttempts += 1;
+        if (restoreAttempts === 1) return reply(response, { error: "隔离测试：原始证据暂未核验完整", code: "BREAKDOWN_ARCHIVE_RESTORE_EVIDENCE_UNAVAILABLE" }, 422);
+        const previous = records.get("interrupted-restorable");
+        const restored = { ...previous, analysisStatus: "ready", analysisStage: "ready", executionState: "inactive", analysisErrorCode: null, analysisErrorMessage: null,
+          facts: { ...previous.facts, breakdownInsights: restoredReport }, segments: restoredSections, updatedAt: new Date().toISOString() };
+        records.set(restored.id, restored); return reply(response, { record: restored });
+      }
       if (route === "/api/video-breakdown/records" && request.method === "POST") {
         if (body.analysisStatus === "ready" && deleteDuringSave) return reply(response, { error: "隔离测试：记录已删除", code: "BREAKDOWN_RECORD_DELETED" }, 410);
-        if (body.analysisStatus === "ready" && failSave) { failSave = false; return reply(response, { error: "隔离测试：保存失败" }, 503); }
+        if (body.analysisStatus === "ready" && failSave) {
+          failSave = false; expiredSaveLease = true;
+          return reply(response, { error: "隔离测试：report.overview.contentMechanism 缺少有效列表", code: "BREAKDOWN_REPORT_INVALID" }, 422);
+        }
+        if (body.analysisStatus === "ready") expiredSaveLease = false;
         const record = { ...body, createdAt: records.get(body.id)?.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString(), ownerUserId: "isolated", executionState: body.analysisStatus === "draft" ? "active" : "inactive" };
         records.set(record.id, record); return reply(response, { record });
       }
@@ -104,12 +135,31 @@ test("partial completion UI preserves usable saved results; save retry and histo
   await page.waitForFunction(() => !document.querySelector(".record-delete-dialog"));
   assert.equal(records.has("interrupted-history"), false, "explicit deletion of interrupted history works");
   assert.equal(calls.length, 0, "view, status refresh and deletion never invoke a model");
+  await page.click(".breakdown-history-menu summary");
+  await page.click(".breakdown-history-menu nav button");
+  await page.waitForFunction(() => Array.from(document.querySelectorAll(".breakdown-save-retry")).some(button => button.textContent === "恢复已完成解析" && !button.disabled));
+  await page.evaluate(() => Array.from(document.querySelectorAll(".breakdown-save-retry")).find(button => button.textContent === "恢复已完成解析").click());
+  await page.waitForFunction(() => document.querySelector(".breakdown-analysis-stage")?.textContent.includes("原始证据暂未核验完整"));
+  assert.ok(await page.$(".breakdown-recovered-transcript"), "failed archive restoration preserves the original saved transcript");
+  assert.equal(await page.$(".breakdown-report-v2-display"), null, "an unverified proposal never replaces the failed archive");
+  await page.evaluate(() => Array.from(document.querySelectorAll(".breakdown-save-retry")).find(button => button.textContent === "恢复已完成解析").click());
+  await page.waitForSelector(".breakdown-report-v2-display");
+  assert.equal(restoreAttempts, 2);
+  assert.equal(calls.length, 0, "restoring and retrying an already-paid archive cannot call models or ASR");
+  const restoredText = await page.$eval(".breakdown-report-v2-display", node => node.textContent);
+  assert.match(restoredText, /原交换中已完成的具体分析/);
+  await page.click(".breakdown-history-menu summary"); await page.click(".breakdown-history-menu nav button");
+  assert.equal(await page.$eval(".breakdown-report-v2-display", node => node.textContent), restoredText, "restored completion and history use the same archive");
+  assert.equal(calls.length, 0);
   await page.waitForSelector('.video-breakdown-workspace input[type="file"]');
   await (await page.$('.video-breakdown-workspace input[type="file"]')).uploadFile(videoPath);
   await page.waitForFunction(() => !document.querySelector(".breakdown-submit button")?.disabled);
   await page.evaluate(() => { window.originalBreakdownPlayer = document.querySelector(".breakdown-source-video"); });
   await page.click(".breakdown-submit button");
   await page.waitForSelector(".breakdown-save-retry", { timeout: 25000 });
+  await page.waitForFunction(() => document.querySelector(".breakdown-analysis-state")?.textContent.includes("report.overview.contentMechanism 缺少有效列表"));
+  assert.ok(expiredHeartbeats > 0, "expired execution heartbeat must not erase the completed pending report");
+  assert.doesNotMatch(await page.$eval(".breakdown-analysis-state", node => node.textContent), /保存服务未返回拆解记录标识/);
   assert.equal(await page.$(".breakdown-report-v2-display"), null, "save failure cannot publish temporary report");
   const paidCallCount = calls.length;
   assert.ok(calls.some(item => item.stage === "planning"));
@@ -118,7 +168,7 @@ test("partial completion UI preserves usable saved results; save retry and histo
   await page.waitForSelector(".breakdown-report-v2-display");
   assert.equal(calls.length, paidCallCount, "save-only retry makes no model calls");
   assert.equal(await page.evaluate(() => window.originalBreakdownPlayer === document.querySelector(".breakdown-source-video")), true, "completion keeps player mounted");
-  const archived = [...records.values()].find(record => record.analysisStatus === "ready");
+  const archived = [...records.values()].find(record => record.analysisStatus === "ready" && record.id !== "interrupted-restorable");
   assert.ok(archived, "usable partial analysis reaches a terminal archive rather than failed state");
   assert.equal(archived.facts.breakdownInsights.reportStatus, "partial");
   assert.equal(archived.facts.breakdownInsights.completeness.status, "partial");

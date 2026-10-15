@@ -64,7 +64,7 @@ function normalizeProject(value = {}) {
   return next;
 }
 function safePayload(project) {
-  return JSON.parse(JSON.stringify(project, (key, value) => ["previewUrl", "file", "frame", "dataUrl", "viewerReadOnly", "viewerCanDelete", "ownerDisplayName"].includes(key) ? undefined : value));
+  return JSON.parse(JSON.stringify(project, (key, value) => ["previewUrl", "file", "frame", "dataUrl", "viewerReadOnly", "viewerCanDelete", "ownerDisplayName", "finalSubmission"].includes(key) ? undefined : value));
 }
 function statusLabel(project) {
   return ({ draft: "待识别", analyzing: "识别中", review: "待修改", ready: "待生成", submitting: "提交待确认", generating: "生成中", completed: "已完成", failed: "未完成" })[project.status] || "待继续";
@@ -196,7 +196,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
     catch (error) {
       if (alive.current) {
         const value = current.current;
-        if (value && saveError) await persist({ ...value, errorMessage: error.message || "操作未完成，请重试", status: ["submitting", "generating"].includes(value.status) ? value.status : value.analysis ? "review" : "failed" }).catch(() => {});
+        if (value && saveError) await persist({ ...value, errorMessage: error.message || "操作未完成，请重试", status: error.creditRefunded && value.status === "ready" ? "ready" : ["submitting", "generating"].includes(value.status) ? value.status : value.analysis ? "review" : "failed" }).catch(() => {});
         notify?.(error.message || "操作未完成，请重试");
       }
     } finally { taskLock.current = false; if (alive.current) setBusy(""); }
@@ -474,13 +474,19 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
           audio: value.settings.audio, promptExtend: false, watermark: false, seed: "", extraParameters: "",
         }) });
       } catch (error) {
-        if (error.status >= 400 && error.status < 500 && error.status !== 408) {
-          await persist({ ...value, status: "ready", errorMessage: error.message });
+        if (error.creditRefunded === true || (error.status >= 400 && error.status < 500 && error.status !== 408)) {
+          await persist({ ...value, status: "ready", submissionStartedAt: null, errorMessage: error.message });
           throw error;
         }
         throw new Error("提交结果暂时无法确认，已暂停重复生成。请到视频模型调用核对任务，避免重复扣费。");
       }
       if (!response.run?.id) throw new Error("没有取得视频任务编号，请在视频模型调用中核对任务后再重试");
+      if ((response.creditRefunded || response.creditRefundAlreadyApplied) && ["FAILED", "CANCELED"].includes(response.run.taskStatus)) {
+        setRun(null);
+        await persist({ ...value, status: "ready", submissionStartedAt: null, videoRunId: null, videoTaskId: null, videoUrl: "", errorMessage: "视频任务明确失败，积分已退回，可以重新提交。" });
+        notify?.("视频任务明确失败，积分已退回，可以重新提交。");
+        return;
+      }
       setRun(response.run);
       await persist({ ...value, status: "generating", stage: 3, submittedPrompt: prompt, videoRunId: response.run.id,
         videoTaskId: response.run.taskId, videoUrl: "", errorMessage: "", generations: [...(value.generations || []), { runId: response.run.id, prompt, settings: value.settings, createdAt: new Date().toISOString() }] });
@@ -509,6 +515,7 @@ export function OneClickRemakeWorkspace({ notify, openSettings, openVideoGenerat
           if (current.current?.id === item.id) setRun(value);
           let patch;
           if (value.taskStatus === "SUCCEEDED" && (value.archivedVideoUrl || value.videoUrl)) patch = { status: "completed", videoUrl: value.archivedVideoUrl || value.videoUrl, errorMessage: "" };
+          else if (["FAILED", "CANCELED"].includes(value.taskStatus) && (value.creditRefunded || value.creditRefundAlreadyApplied)) patch = { status: "ready", submissionStartedAt: null, videoRunId: null, videoTaskId: null, videoUrl: "", errorMessage: "视频任务明确失败，积分已退回，可以重新提交。" };
           else if (["FAILED", "CANCELED", "UNKNOWN", "SUBMIT_FAILED"].includes(value.taskStatus)) patch = { status: "failed", errorMessage: value.errorMessage || "视频任务未完成" };
           if (patch) {
             const latest = current.current?.id === item.id ? current.current : recordsRef.current.find(entry => entry.id === item.id);

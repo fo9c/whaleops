@@ -4,6 +4,15 @@ import { readFileSync } from "node:fs";
 
 const read = (name) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
 
+test("text assistant header uses the requested product name without changing message roles or avatar", () => {
+  const text = read("TextWorkspace.jsx");
+  assert.match(text, /const assistant = message\.role === "assistant"/);
+  assert.match(text, /assistant \? "鲸鱼AI智能助手" : "User"/);
+  assert.match(text, /assistant \? <Bot\/> : <UserRound\/>/);
+  assert.doesNotMatch(text, /assistant \? "Assistant"/);
+  assert.doesNotMatch(text, /assistant \? "金鱼AI"/);
+});
+
 test("model history defaults to user grouping and text does not show source badges", () => {
   for (const file of ["TextWorkspace.jsx", "ImageWorkspace.jsx", "VideoGeneration.jsx"]) {
     assert.match(read(file), /\[sourceScope, setSourceScope\] = useState\("user"\)/);

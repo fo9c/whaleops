@@ -65,3 +65,41 @@ export async function saveCanonicalBreakdownReport({ record, saveRecord, readRec
     throw Object.assign(error, { publicationStage: "read", savedRecordId: savedId });
   }
 }
+
+/** Restore an interrupted archive from server-owned exchanges only. The
+ * browser sends an identity, never report data, and publishes only a verified
+ * read-back of the same record/run. Retrying cannot launch analysis work. */
+export async function restoreCanonicalBreakdownArchive({ recordId, analysisRunId, restoreArchive, readRecord, isCurrent = () => true }) {
+  const check = () => {
+    if (!isCurrent()) throw publicationError("STALE_ANALYSIS", "记录已切换，本次恢复结果未发布");
+  };
+  const validate = value => {
+    const record = unwrapRecord(value);
+    if (record?.id !== recordId) throw publicationError("BREAKDOWN_ARCHIVE_INCOMPLETE", "尚未读取到本次恢复的记录，请重试恢复");
+    validateReadyRecord(record, analysisRunId);
+    if (record.facts.breakdownInsights.reportStatus !== "complete") {
+      throw publicationError("BREAKDOWN_ARCHIVE_INCOMPLETE", "原始分析尚不能恢复为完整报告，未采用推测内容");
+    }
+    return record;
+  };
+  check();
+  if (!recordId || !analysisRunId || typeof restoreArchive !== "function" || typeof readRecord !== "function") {
+    throw publicationError("BREAKDOWN_PUBLICATION_UNAVAILABLE", "此记录缺少可验证的归档恢复入口");
+  }
+  try {
+    const restored = await restoreArchive({ recordId, analysisRunId });
+    check();
+    validate(restored);
+  } catch (error) {
+    check();
+    throw Object.assign(error, { publicationStage: "restore" });
+  }
+  try {
+    const canonical = await readRecord(recordId);
+    check();
+    return validate(canonical);
+  } catch (error) {
+    check();
+    throw Object.assign(error, { publicationStage: "read", savedRecordId: recordId });
+  }
+}

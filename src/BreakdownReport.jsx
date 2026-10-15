@@ -74,13 +74,14 @@ function NumberedAdvice({ title, items, partial }) {
 }
 
 function SectionContext({ transition }) {
-  const entries = [["fromPrevious", "承接前文"], ["whyNow", "此处作用"], ["pacing", "节奏变化"], ["toNext", "引出后文"]]
-    .filter(([key]) => text(transition?.[key]));
+  const entries = ["fromPrevious", "whyNow", "pacing", "toNext"]
+    .map(key => text(transition?.[key]).replace(/\s+/gu, " "))
+    .filter(Boolean);
   if (!entries.length) return null;
-  return <details className="breakdown-section-context" open>
-    <summary>前后承接与节奏</summary>
-    <dl>{entries.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{transition[key]}</dd></div>)}</dl>
-  </details>;
+  return <div className="breakdown-segment-purpose breakdown-section-context">
+    <span>前后承接与节奏</span>
+    <p>{entries.join(" ")}</p>
+  </div>;
 }
 
 function SavedVisualEvidence({ frames }) {
