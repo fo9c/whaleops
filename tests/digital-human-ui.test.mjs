@@ -98,7 +98,7 @@ test('the rendered workflow removes internal technical copy while preserving use
   }
   for (const stage of [0, 1, 2]) assert.ok(detail.includes(`selectedStage === ${stage}`), 'only the chosen stage is rendered');
   assert.match(rendering, /PNG、JPG、WebP · 最大 10MB/);
-  assert.match(detail, /role="alert"/);
+  assert.match(detail, /className="dh-save-notice" role="status" aria-live="polite"/);
 });
 
 test('history actions reuse the fixed-width count and do not reset list filters on detail return', () => {
@@ -119,11 +119,20 @@ test('history actions reuse the fixed-width count and do not reset list filters 
 
 test('history thumbnails and completed previews share the glass video player', () => {
   const poster = section('function RecordPoster(', 'function RecordsList(');
-  assert.match(source, /import \{ GlassVideo \} from "\.\/GlassVideo\.jsx"/);
-  assert.match(poster, /<GlassVideo src=\{record\.videoUrl\} muted preload="metadata" disablePictureInPicture/);
+  const media = readFileSync(new URL('../src/DigitalHumanMedia.jsx', import.meta.url), 'utf8');
+  assert.match(source, /import \{ DigitalHumanVideo as GlassVideo, DigitalHumanImage \} from "\.\/DigitalHumanMedia\.jsx"/);
+  assert.match(poster, /<GlassVideo compact src=\{record\.videoUrl\} muted preload="metadata" disablePictureInPicture/);
   assert.match(detail, /<GlassVideo src=\{record\.videoUrl\} controls playsInline disablePictureInPicture/);
+  assert.match(media, /import \{ GlassVideo \} from "\.\/GlassVideo\.jsx"/);
+  assert.match(media, /protectedSource && usesHeaderAuthTransport\(\)/);
+  assert.match(media, /fetchMedia: fetchAuthenticatedMedia/);
+  assert.match(media, /return <GlassVideo [^>]*src=\{media\.url \|\| undefined\}/);
+  assert.equal((media.match(/<GlassVideo\b/g) || []).length, 1, 'each wrapper renders a single native player through GlassVideo');
+  assert.match(media, /aria-label=\{`重新读取\$\{label\}`\}/);
+  assert.match(media, /onError=\{event => \{ media\.onError\(\); onError\?\.\(event\); \}\}/);
   assert.doesNotMatch(poster + detail, /<video\b|\bautoPlay\b/);
-  assert.match(detail, /onError=\{\(\) => setMediaError\(true\)\}/);
+  assert.doesNotMatch(media, /<video\b|\bautoPlay\b/);
+  assert.doesNotMatch(detail, /setMediaError|dh-video-unavailable/);
 });
 
 test('portrait upload reserves the same height before and after selection without cropping', () => {

@@ -115,7 +115,7 @@
 .dh-storyboard-layout li b { color: #475467; font-size: 14px; font-weight: 500; }
 .dh-storyboard-layout li p { margin: 5px 0 0; color: #7b8594; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
 .dh-final-video { position: relative; overflow: hidden; background: #eef1f6; border: 1px solid var(--border); border-radius: var(--surface-card-radius, 14px); }
-.dh-final-video > video { width: 100%; height: min(60vh, 560px); min-height: 260px; display: block; object-fit: contain; }
+.dh-final-video > video, .dh-final-video > .dh-media-load-state { width: 100%; height: min(60vh, 560px); min-height: 260px; display: block; object-fit: contain; }
 .dh-final-video.is-unavailable > video { visibility: hidden; }
 .dh-video-unavailable { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; color: #7b8594; text-align: center; }
 .dh-video-unavailable > svg { width: 32px; height: 32px; color: #8b99b1; }
@@ -135,6 +135,14 @@
 .dh-workspace button:focus-visible, .dh-workspace .dh-saved-script:focus-visible { outline: 2px solid var(--brand-600); outline-offset: 3px; }
 .dh-workspace button:disabled { cursor: not-allowed; }
 .dh-workspace button { touch-action: manipulation; }
+.dh-save-notice { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; padding: 12px 14px; border: 1px solid #d5e0ed; border-radius: 11px; background: #f5f8fc; color: #475467; }
+.dh-save-notice > svg { width: 18px; height: 18px; flex: 0 0 18px; margin-top: 2px; }
+.dh-save-notice > div { flex: 1 1 180px; min-width: 0; }
+.dh-save-notice b { font-size: 13px; font-weight: 500; }
+.dh-save-notice p { margin: 4px 0 0; font-size: 13px; line-height: 22px; overflow-wrap: anywhere; }
+.dh-save-notice button { min-height: 34px; padding: 6px 12px; border: 1px solid #cad7e8; border-radius: 8px; background: #fff; color: #42658b; font: inherit; font-size: 13px; cursor: pointer; }
+.dh-save-notice button:hover { border-color: #a9c3e3; background: #edf5ff; }
+.dh-save-pending { margin: 0; color: #667085; font-size: 12px; line-height: 20px; }
 .dh-inspiration-flow h3 { text-wrap: balance; }
 @keyframes dh-stage-enter { from { opacity: .65; } to { opacity: 1; } }
 

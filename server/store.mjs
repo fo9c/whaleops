@@ -3354,6 +3354,113 @@ export function getVideoRun(id) {
   `).get(id));
 }
 
+// Only explicit archived links may recover a workflow task. Do not infer a
+// relationship from similar prompts, timestamps or the current operator.
+export function getDigitalHumanVideoRun(record) {
+  if (!record) return null;
+  if (record.videoRunId) return getVideoRun(record.videoRunId);
+  const matches = database.prepare(`
+    SELECT video_runs.id FROM video_runs
+    JOIN record_visibility v ON v.record_type = 'video_run' AND v.record_id = video_runs.id
+    WHERE v.workflow_type = 'digital-human' AND v.parent_record_id = ?
+  `).all(record.id);
+  return matches.length === 1 ? getVideoRun(matches[0].id) : null;
+}
+
+export function listDigitalHumanImageRuns(parentId) {
+  return database.prepare(`
+    SELECT image_runs.id FROM image_runs
+    JOIN record_visibility v ON v.record_type = 'image_run' AND v.record_id = image_runs.id
+    WHERE v.workflow_type = 'digital-human' AND v.parent_record_id = ?
+  `).all(parentId).map(row => getImageRun(row.id)).filter(Boolean);
+}
+
+export function reserveDigitalHumanVideoSubmission(parentId, submissionId, run, classification = {}) {
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const parent = getDigitalHumanRecord(parentId);
+    if (!parent || recordLifecycle.isDeleted("digital_human_record", parentId)) {
+      throw Object.assign(new Error("口播记录已删除或不存在"), { statusCode: 410, code: "RECORD_DELETED" });
+    }
+    const previous = database.prepare(`
+      SELECT id FROM video_runs
+      WHERE json_extract(request_json, '$.digitalHumanRecordId') = ?
+        AND json_extract(request_json, '$.videoSubmissionId') = ?
+      LIMIT 1
+    `).get(parentId, submissionId);
+    const currentRun = previous ? getVideoRun(previous.id) : getDigitalHumanVideoRun(parent);
+    if (previous || (currentRun && !["FAILED", "CANCELED"].includes(currentRun.taskStatus))) {
+      database.exec("COMMIT");
+      return { acquired: false, run: currentRun, parent };
+    }
+    if (!currentRun && (parent.videoSubmissionId || parent.videoRunId)
+      && parent.videoSubmissionState !== "rejected") {
+      database.exec("COMMIT");
+      return { acquired: false, run: null, parent };
+    }
+    const saved = saveVideoRun({
+      ...run,
+      taskId: "",
+      taskStatus: "UNKNOWN",
+      request: { ...run.request, digitalHumanRecordId: parentId, videoSubmissionId: submissionId, submissionState: "submitting" },
+    });
+    // Same SQLite connection as the task and parent; an independent metadata
+    // connection cannot participate in this transaction.
+    database.prepare(`INSERT OR IGNORE INTO record_visibility
+      (record_type, record_id, visibility, workflow_type, parent_record_id, origin_type, source_feature, workflow_stage)
+      VALUES ('video_run', ?, ?, 'digital-human', ?, 'workflow', ?, ?)`)
+      .run(saved.id, classification.recordVisibility === "internal" ? "internal" : "workspace", parentId,
+        classification.sourceFeature || "digital-human", classification.workflowStage || "口播成片");
+    const updatedParent = updateDigitalHumanRecord(parentId, {
+      ...parent, status: "video-generating", stage: 2,
+      videoSubmissionId: submissionId, videoSubmissionState: "submitting",
+      videoRunId: saved.id, videoTaskId: "", videoTaskStatus: "UNKNOWN",
+      videoUrl: "", error: "", errorStage: "",
+    });
+    database.exec("COMMIT");
+    return { acquired: true, run: saved, parent: updatedParent };
+  } catch (error) {
+    try { database.exec("ROLLBACK"); } catch {}
+    throw error;
+  }
+}
+
+export function completeDigitalHumanVideoSubmission(runId, updates = {}) {
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const current = getVideoRun(runId);
+    if (!current?.request?.digitalHumanRecordId) throw new Error("口播任务关联不存在");
+    const next = { ...current, ...updates, request: { ...current.request, ...updates.request } };
+    database.prepare(`UPDATE video_runs SET
+      task_id=?, task_status=?, query_endpoint=?, request_json=?, response_json=?,
+      input_media_json=?, latency_ms=?, request_id=?, error_code=?, error_message=?, updated_at=?
+      WHERE id=?`).run(
+        next.taskId || "", next.taskStatus, next.queryEndpoint || "",
+        JSON.stringify(next.request), next.response ? JSON.stringify(next.response) : null,
+        JSON.stringify(next.inputMedia || []), next.latencyMs, next.requestId,
+        next.errorCode, next.errorMessage, new Date().toISOString(), runId,
+      );
+    const parent = getDigitalHumanRecord(current.request.digitalHumanRecordId);
+    // A late response is still diagnostic evidence for the original call,
+    // but must never recreate a deleted work or replace a newer attempt.
+    if (parent && !recordLifecycle.isDeleted("digital_human_record", parent.id)
+      && parent.videoRunId === runId && parent.videoSubmissionId === current.request.videoSubmissionId) {
+      const rejected = next.request.submissionState === "rejected";
+      updateDigitalHumanRecord(parent.id, {
+        ...parent, status: rejected ? "failed" : "video-generating", stage: 2,
+        videoSubmissionState: next.request.submissionState,
+        videoTaskId: next.taskId || "", videoTaskStatus: next.taskStatus,
+        error: next.errorMessage || "", errorStage: rejected ? "video" : "",
+      });
+    }
+    database.exec("COMMIT");
+    return getVideoRun(runId);
+  } catch (error) {
+    try { database.exec("ROLLBACK"); } catch {}
+    throw error;
+  }
+}
+
 export function saveVideoRun({
   id = crypto.randomUUID(),
   prompt = "",

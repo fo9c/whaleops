@@ -252,14 +252,14 @@ const REPLACEMENT_TERMINAL_STATUSES = new Set(["SUCCEEDED", "FAILED", "CANCELED"
 
 function replacementVisualStatus(run) {
   if (!run) return "ready";
-  if (run.taskStatus === "SUCCEEDED" && run.videoUrl) return "completed";
+  if (run.taskStatus === "SUCCEEDED" && (run.archivedVideoUrl || run.videoUrl)) return "completed";
   if (REPLACEMENT_TERMINAL_STATUSES.has(run.taskStatus)) return "failed";
   return "queued";
 }
 
 function replacementStatusLabel(run) {
   if (!run) return "未提交";
-  if (run.taskStatus === "SUCCEEDED" && run.videoUrl) return "已完成";
+  if (run.taskStatus === "SUCCEEDED" && (run.archivedVideoUrl || run.videoUrl)) return "已完成";
   if (run.taskStatus === "FAILED" || run.taskStatus === "SUBMIT_FAILED") return "未完成";
   if (run.taskStatus === "CANCELED") return "已取消";
   if (run.taskStatus === "UNKNOWN") return "状态未知";

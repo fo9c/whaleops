@@ -44,6 +44,8 @@ import {
   createAuthSession,
   createCharacter,
   createDigitalHumanRecord,
+  reserveDigitalHumanVideoSubmission,
+  completeDigitalHumanVideoSubmission,
   createLongVideoProject,
   createDeviceBoundUser,
   bindDeviceIdentity,
@@ -61,6 +63,8 @@ import {
   getDatabaseStats,
   getDeviceBinding,
   getDigitalHumanRecord,
+  getDigitalHumanVideoRun,
+  listDigitalHumanImageRuns,
   getLongVideoProject,
   hasBoundAdminIdentity,
   getImageRun,
@@ -939,6 +943,27 @@ function sanitizeDigitalHumanRecord(input, id) {
 
 function publicDigitalHumanRecord(record) {
   if (!record) return null;
+  const run = getDigitalHumanVideoRun(record);
+  if (run) {
+    const visibleRun = publicVideoRun(run);
+    const videoUrl = visibleRun.archivedVideoUrl || run.videoUrl || "";
+    const rejected = ["FAILED", "CANCELED"].includes(run.taskStatus);
+    record = {
+      ...record,
+      videoRunId: run.id, videoTaskId: run.taskId || "", videoTaskStatus: run.taskStatus,
+      ...(run.request?.videoSubmissionId ? {
+        videoSubmissionId: run.request.videoSubmissionId,
+        videoSubmissionState: run.request.submissionState || (run.taskId ? "submitted" : "uncertain"),
+      } : {}),
+      videoUrl, archivedVideoUrl: visibleRun.archivedVideoUrl || "",
+      upstreamVideoUrl: run.videoUrl || "",
+      videoMediaMissing: run.taskStatus === "SUCCEEDED" && !videoUrl,
+      status: run.taskStatus === "SUCCEEDED" ? "completed" : rejected ? "failed" : "video-generating",
+      stage: 2,
+      error: rejected ? (run.errorMessage || "视频任务未完成，请检查任务详情后重试") : "",
+      errorStage: rejected ? "video" : "",
+    };
+  }
   const {
     avatarLocalFile,
     avatarMimeType,
@@ -959,6 +984,35 @@ function publicDigitalHumanRecord(record) {
   };
 }
 
+function mergeDigitalHumanClientRecord(before, input, id) {
+  const next = sanitizeDigitalHumanRecord(input, id);
+  const authoritative = publicDigitalHumanRecord(before);
+  const startingStoryboard = next.status === "storyboarding"
+    && Number.isFinite(Date.parse(next.storyboardStartedAt))
+    && (!before.storyboardStartedAt || Date.parse(next.storyboardStartedAt) > Date.parse(before.storyboardStartedAt));
+  const staleStoryboard = before.storyboardStartedAt && !startingStoryboard
+    && ((next.storyboardStartedAt && next.storyboardStartedAt !== before.storyboardStartedAt)
+      || next.status === "storyboard-review" && (!["storyboarding", "storyboard-review"].includes(before.status)
+        || next.storyboardStartedAt !== before.storyboardStartedAt));
+  if (staleStoryboard) {
+    for (const field of ["status", "stage", "error", "errorStage", "storyboardStartedAt", "storyboardPrompt", "storyboardUrl", "imageRunId", "actionScript", "actionConversationId"]) {
+      if (Object.hasOwn(before, field)) next[field] = before[field]; else delete next[field];
+    }
+  }
+  const taskFields = [
+    "videoSubmissionId", "videoSubmissionState", "videoRunId", "videoTaskId", "videoTaskStatus",
+    "videoUrl", "archivedVideoUrl", "upstreamVideoUrl", "videoMediaMissing",
+  ];
+  for (const field of taskFields) {
+    if (Object.hasOwn(authoritative, field)) next[field] = authoritative[field];
+    else delete next[field];
+  }
+  if (authoritative.videoRunId || authoritative.videoSubmissionId) {
+    for (const field of ["status", "stage", "error", "errorStage"]) next[field] = authoritative[field];
+  }
+  return next;
+}
+
 function digitalHumanStoryboardUrl(asset) {
   if (!asset) return "";
   return asset.localFile
@@ -969,11 +1023,14 @@ function digitalHumanStoryboardUrl(asset) {
 function reconcileDigitalHumanStoryboards(ownerUserId, records) {
   const pending = records.filter((record) => record.status === "storyboarding" && record.storyboardPrompt);
   if (!pending.length) return records;
-  const imageRuns = listImageRuns(null, { includeInternal: true });
   return records.map((record) => {
-    if (!pending.includes(record)) return record;
-    const run = imageRuns.find((candidate) => recordVisibility.get("image_run", candidate.id).parentRecordId === record.id)
-      || imageRuns.find((candidate) => candidate.ownerUserId === record.ownerUserId && candidate.prompt === record.storyboardPrompt);
+    if (!pending.includes(record) || recordLifecycle.isDeleted("digital_human_record", record.id)) return record;
+    const startedAt = Date.parse(record.storyboardStartedAt || "");
+    const matches = candidate => candidate && candidate.prompt === record.storyboardPrompt
+      && (!Number.isFinite(startedAt) || candidate.request?.digitalHumanStoryboardStartedAt === record.storyboardStartedAt);
+    const bound = record.imageRunId ? getImageRun(record.imageRunId) : null;
+    const candidates = Number.isFinite(startedAt) ? listDigitalHumanImageRuns(record.id).filter(matches) : [];
+    const run = matches(bound) ? bound : candidates.length === 1 ? candidates[0] : null;
     const asset = run ? listAssetsBySource("image", run.id)[0] : null;
     const storyboardUrl = digitalHumanStoryboardUrl(asset);
     if (!run || !storyboardUrl) return record;
@@ -1297,6 +1354,10 @@ async function completeImage(input, ownerUserId = null, { onCallStart = null } =
         url: request.endpoint,
         headers: { Authorization: "Bearer <saved API key>", "Content-Type": headers["Content-Type"] || "multipart/form-data" },
         body: request.inspectedPayload,
+        ...(input.digitalHumanRecordId ? {
+          digitalHumanRecordId: input.digitalHumanRecordId,
+          digitalHumanStoryboardStartedAt: input.digitalHumanStoryboardStartedAt || null,
+        } : {}),
       },
       parameters: request.parameters,
       response: payload,
@@ -2595,6 +2656,9 @@ async function createVideoTask(input, ownerUserId = null, { onCallStart = null, 
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
   const request = buildVideoRequest(input, provider);
+  if (recordClassification(input).workflowType === "digital-human") {
+    return createDigitalHumanVideoTask(input, request, provider, ownerUserId, { onCallStart, billingReference, getBillingReference });
+  }
   const runId = crypto.randomUUID();
   recordVisibility.set("video_run", runId, { ...input, parentRecordId: input.parentRecordId || (input.workflowType ? runId : "") });
   const headers = {
@@ -2651,12 +2715,105 @@ async function createVideoTask(input, ownerUserId = null, { onCallStart = null, 
   return { run: recordVisibility.annotate("video_run", publicVideoRun(run)) };
 }
 
+async function createDigitalHumanVideoTask(input, request, provider, ownerUserId, { onCallStart, billingReference, getBillingReference }) {
+  const classification = recordClassification(input);
+  const parentId = classification.parentRecordId;
+  const submissionId = String(input.videoSubmissionId || "").trim();
+  if (!parentId || !/^[A-Za-z0-9_-]{8,100}$/.test(submissionId)) {
+    throw apiError("口播视频提交标识无效，请重新加载记录后再试", 400, "DIGITAL_HUMAN_SUBMISSION_ID_REQUIRED");
+  }
+  const headers = {
+    Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json",
+    "X-DashScope-Async": "enable",
+    ...(request.hasOssMedia ? { "X-DashScope-OssResourceResolve": "enable" } : {}),
+  };
+  const reserved = reserveDigitalHumanVideoSubmission(parentId, submissionId, {
+    id: crypto.randomUUID(), prompt: request.prompt, model: request.model, mode: request.mode,
+    region: request.region, ownerUserId, inputMedia: summarizeVideoMedia(request.media),
+    request: { method: "POST", url: request.createEndpoint, headers: { ...headers, Authorization: "Bearer <saved API key>" }, body: request.inspectedPayload },
+    parameters: request.parameters, createEndpoint: request.createEndpoint, queryEndpoint: "",
+  }, classification);
+  if (!reserved.acquired) {
+    if (reserved.run?.taskId || ["FAILED", "CANCELED"].includes(reserved.run?.taskStatus)) {
+      return { run: recordVisibility.annotate("video_run", publicVideoRun(reserved.run)), reusedSubmission: true };
+    }
+    throw apiError("视频提交结果尚未确认，请重新查询已有任务；暂时不能重复生成", 409, "DIGITAL_HUMAN_SUBMISSION_UNCERTAIN");
+  }
+  const runId = reserved.run.id;
+  const startedAt = Date.now();
+  let providerCallAttempted = false;
+  let taskId = "";
+  let payload = null;
+  let requestId = null;
+  let chargeReference = billingReference;
+  try {
+    onCallStart?.();
+    chargeReference = billingReference || getBillingReference?.();
+    completeDigitalHumanVideoSubmission(runId, { request: { ...(chargeReference ? { billingReference: chargeReference } : {}), submissionState: "submitting" } });
+    providerCallAttempted = true;
+    const upstream = await fetch(request.createEndpoint, {
+      method: "POST", headers, body: JSON.stringify(request.payload), signal: AbortSignal.timeout(120_000),
+    });
+    payload = await upstream.json().catch(() => ({}));
+    requestId = payload.request_id || requestIdFrom(upstream);
+    if (!upstream.ok) throw upstreamError(payload, upstream.status);
+    taskId = String(payload.output?.task_id || "").trim();
+    if (!taskId) throw new Error("服务商未返回任务编号，暂时无法确认视频提交结果");
+    // Commit the provider identity and parent link before optional input
+    // archival or response delivery can fail.
+    let run = completeDigitalHumanVideoSubmission(runId, {
+      taskId, taskStatus: payload.output?.task_status || "PENDING",
+      queryEndpoint: `${request.queryEndpoint}/${taskId}`,
+      request: { submissionState: "submitted" },
+      response: { creation: payload, latest: payload }, latencyMs: Date.now() - startedAt, requestId,
+      errorCode: null, errorMessage: null,
+    });
+    try {
+      const inputMedia = archiveVideoInputs(request.media, runId);
+      run = completeDigitalHumanVideoSubmission(runId, { inputMedia });
+    } catch (error) {
+      console.warn(`[digital-human] input archive retained task ${runId}: ${error.message}`);
+    }
+    return { run: recordVisibility.annotate("video_run", publicVideoRun(run)) };
+  } catch (error) {
+    const rejected = !providerCallAttempted || Boolean(error.providerResponse);
+    try {
+      completeDigitalHumanVideoSubmission(runId, {
+        taskId, taskStatus: rejected ? "FAILED" : "UNKNOWN",
+        queryEndpoint: taskId ? `${request.queryEndpoint}/${taskId}` : "",
+        request: { submissionState: rejected ? "rejected" : "uncertain" },
+        response: payload ? { creation: payload, latest: payload } : null,
+        latencyMs: Date.now() - startedAt, requestId,
+        errorCode: rejected ? (error.code || "DIGITAL_HUMAN_SUBMISSION_REJECTED") : "DIGITAL_HUMAN_SUBMISSION_UNCERTAIN",
+        errorMessage: error.message,
+      });
+    } catch (saveError) {
+      console.warn(`[digital-human] submission ${runId} save: ${saveError.message}`);
+    }
+    if (!providerCallAttempted && chargeReference) {
+      // The charge hook succeeded but local persistence prevented the HTTP
+      // request. There cannot be an upstream task in this particular branch.
+      refundCreditCharge(ownerUserId, chargeReference, {
+        reason: "视频任务尚未提交，积分已退回",
+        metadata: { action: "model.video.generate", runId, failureCode: error.code || "DIGITAL_HUMAN_SUBMISSION_NOT_SENT" },
+      });
+    }
+    if (!rejected) {
+      throw apiError("视频提交结果尚未确认，请重新查询已有任务；暂时不能重复生成", 409, "DIGITAL_HUMAN_SUBMISSION_UNCERTAIN");
+    }
+    throw error;
+  }
+}
+
 async function refreshVideoTask(id) {
   if (recordLifecycle.isDeleted("video_run", id)) return requireExistingRecord(getVideoRun(id), "视频调用记录");
   const provider = getProvider({ includeSecret: true });
   if (!provider.apiKey) throw new Error("服务商 API Key 尚未配置");
   const run = getVideoRun(id);
   if (!run) throw new Error("视频调用记录不存在");
+  if (!run.taskId || !run.queryEndpoint) {
+    throw apiError("视频提交结果尚未确认，暂时没有可查询的任务编号；请保留记录并联系管理员核对", 409, "DIGITAL_HUMAN_SUBMISSION_UNCERTAIN");
+  }
   const upstream = await fetch(run.queryEndpoint, {
     headers: { Authorization: `Bearer ${provider.apiKey}` },
   });
@@ -5008,7 +5165,8 @@ async function handleApiRequest(request, response) {
     const digitalHumanRead = request.method === "GET" && url.pathname.match(/^\/api\/digital-human-records\/([^/]+)$/);
     if (digitalHumanRead) {
       const record = requireExistingRecord(getDigitalHumanRecord(decodeURIComponent(digitalHumanRead[1]), null), "口播记录");
-      return json(response, 200, { record: { ...historyRecordView(context, publicDigitalHumanRecord(record)), recordDeleted: recordLifecycle.isDeleted("digital_human_record", record.id) } });
+      const reconciled = reconcileDigitalHumanStoryboards(null, [record])[0];
+      return json(response, 200, { record: { ...historyRecordView(context, publicDigitalHumanRecord(reconciled)), recordDeleted: recordLifecycle.isDeleted("digital_human_record", record.id) } });
     }
     if (request.method === "GET" && url.pathname === "/api/assets") {
       const modelHistory = url.searchParams.get("modelHistory") === "1" && ["image", "video"].includes(url.searchParams.get("kind"));
@@ -5284,7 +5442,7 @@ async function handleApiRequest(request, response) {
         const updated = await audited(context, {
           action: "digital_human_record.update", targetType: "digital_human_record", targetId: id,
           details: { ownerUserId: existing.ownerUserId, billableCall: false },
-        }, async () => updateDigitalHumanRecord(id, sanitizeDigitalHumanRecord(body, id)));
+        }, async () => updateDigitalHumanRecord(id, mergeDigitalHumanClientRecord(getDigitalHumanRecord(id), body, id)));
         return json(response, 200, { record: publicDigitalHumanRecord(updated) });
       }
       const created = await audited(context, {
@@ -5332,7 +5490,7 @@ async function handleApiRequest(request, response) {
       const updated = await audited(context, {
         action: "digital_human_record.update", targetType: "digital_human_record", targetId: id,
         details: { ownerUserId: before.ownerUserId, billableCall: false },
-      }, async () => updateDigitalHumanRecord(id, sanitizeDigitalHumanRecord(body, id)));
+      }, async () => updateDigitalHumanRecord(id, mergeDigitalHumanClientRecord(getDigitalHumanRecord(id), body, id)));
       return json(response, 200, { record: publicDigitalHumanRecord(updated) });
     }
     if (request.method === "POST" && url.pathname === "/api/audio/transcriptions") {
@@ -5957,7 +6115,10 @@ async function handleApiRequest(request, response) {
       if (workflowRecordId && result.run?.id) {
         const workflowRecord = requireOwnedRecord(context, getDigitalHumanRecord(workflowRecordId), "口播生产记录");
         const storyboardUrl = digitalHumanStoryboardUrl(result.assets?.[0]);
-        if (storyboardUrl) {
+        const matchingAttempt = workflowRecord.status === "storyboarding"
+          && workflowRecord.storyboardPrompt === body.prompt
+          && (!workflowRecord.storyboardStartedAt || workflowRecord.storyboardStartedAt === body.digitalHumanStoryboardStartedAt);
+        if (storyboardUrl && matchingAttempt && !recordLifecycle.isDeleted("digital_human_record", workflowRecordId)) {
           updateDigitalHumanRecord(workflowRecordId, sanitizeDigitalHumanRecord({
             ...workflowRecord,
             status: "storyboard-review",
