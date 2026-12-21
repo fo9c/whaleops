@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createConnection } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
 import electron from 'electron';
 import puppeteer from 'puppeteer-core';
 
@@ -105,8 +106,10 @@ async function launch(f, args = []) {
       if (Date.now() > deadline) throw new Error('isolated file renderer not available');
       if (!page) await pause(50);
     }
-    await page.waitForSelector('.auth-account-panel');
-    await page.waitForFunction(() => document.querySelector('.auth-data-entry') && !document.body.textContent.includes('正在连接本机服务'));
+    await page.waitForFunction(() => {
+      const panel = document.querySelector('.desktop-startup-panel, .license-panel, .auth-account-panel');
+      return panel && panel.getAttribute('aria-busy') !== 'true' && !document.body.textContent.includes('正在连接本机服务');
+    });
     const instance = { child, browser, page, output: () => output, stop: async () => {
       if (child.exitCode === null && child.signalCode === null) {
         const apiUrl = await page.evaluate(async () => {
@@ -159,13 +162,71 @@ async function waitForLogin(instance, timeout = 20000) {
   }
 }
 
-test('conflict opens login, cancelling keeps data intact, and selecting old data works without migration', async t => {
+async function waitForActivation(instance, timeout = 20000) {
+  await instance.page.waitForSelector('.license-panel #software-license-code', { timeout });
+  assert.equal(await instance.page.$('input[autocomplete="current-password"]'), null, 'first activation must not be preceded by a password form');
+}
+
+async function checkNarrowGate(instance, name, actionSelector) {
+  const { page } = instance;
+  const original = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, deviceScaleFactor: devicePixelRatio }));
+  try {
+    for (const height of [640, 480]) {
+      await page.setViewport({ width: 390, height });
+      const layout = await page.evaluate(selector => {
+        const button = document.querySelector(selector);
+        button.focus({ preventScroll: true });
+        button.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        const rect = button.getBoundingClientRect();
+        return {
+          documentFits: document.documentElement.scrollWidth <= innerWidth + 1,
+          bodyFits: document.body.scrollWidth <= innerWidth + 1,
+          labelFits: button.scrollWidth <= button.clientWidth + 1,
+          actionReachable: rect.top >= 0 && rect.bottom <= innerHeight + 1 && rect.left >= 0 && rect.right <= innerWidth + 1,
+          actionEnabled: !button.disabled,
+        };
+      }, actionSelector);
+      assert.deepEqual(layout, { documentFits: true, bodyFits: true, labelFits: true, actionReachable: true, actionEnabled: true }, `${name} must remain usable at 390×${height}`);
+      await screenshot(instance, `${name}-narrow${height === 480 ? '-short' : ''}`);
+    }
+  } finally {
+    await page.setViewport(original);
+    await page.evaluate(() => { window.scrollTo(0, 0); document.querySelector('.auth-screen')?.scrollTo(0, 0); });
+  }
+}
+
+async function activateFixture(instance) {
+  await waitForActivation(instance);
+  const info = await instance.page.evaluate(() => window.desktopApp.storage.getInfo());
+  const pair = crypto.generateKeyPairSync('ed25519');
+  // Trust only this isolated test issuer. Never use or distribute a real signing
+  // key; the private key stays in this process and all files live under fixture().
+  fs.writeFileSync(path.join(info.dataDirectory, 'license-signing-public.pem'), pair.publicKey.export({ type: 'spki', format: 'pem' }));
+  const deviceId = await instance.page.$eval('.license-device code', element => element.textContent.trim());
+  assert.match(deviceId, /^WO-(MAC|WIN)-1-[A-F0-9]{64}$/);
+  const now = Date.now();
+  const bytes = Buffer.from(JSON.stringify({ v: 1, kind: 'software', iss: 'jingyu-ai', jti: crypto.randomUUID(), iat: now, exp: now + 3600000, days: 1, deviceId }));
+  const code = `WHALE-A1.${bytes.toString('base64url')}.${crypto.sign(null, bytes, pair.privateKey).toString('base64url')}`;
+  await instance.page.type('#software-license-code', code);
+  await instance.page.click('.license-primary');
+  await waitForLogin(instance);
+  assert.equal(await instance.page.$('.license-panel'), null);
+  assert.equal(await instance.page.$eval('input[type=password]', element => element.value), '');
+  assert.equal(await instance.page.$eval('h1', element => element.textContent), '工作台登录');
+  const db = new DatabaseSync(path.join(info.dataDirectory, info.databaseName), { readOnly: true });
+  try {
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM software_license_redemptions').get().count, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM auth_sessions').get().count, 0, 'activation must not create or reuse an authenticated session');
+  } finally { db.close(); }
+}
+
+test('conflict opens setup, cancelling keeps data intact, and selecting old data works without migration', async t => {
   const f = fixture(t), first = f.create('影研 AI'), second = f.create('鲸鱼 AI');
   const before = fs.readFileSync(path.join(first, 'yingyan.db'));
   const instance = await launch(f); t.after(() => instance.stop());
   const { page } = instance;
-  assert.equal(await page.$eval('h1', el => el.textContent), '工作台登录');
-  assert.equal(await page.$eval('.auth-submit', el => el.disabled), true);
+  assert.equal(await page.$('input[type=password]'), null);
+  assert.equal(await page.$('.auth-submit'), null);
   let info = await page.evaluate(() => window.desktopApp.storage.getInfo());
   assert.equal(info.status, 'needs-selection'); assert.equal(info.running, false);
   assert.equal(fs.existsSync(path.join(f.appData, 'whaleops')), false);
@@ -179,7 +240,7 @@ test('conflict opens login, cancelling keeps data intact, and selecting old data
   await clickText(page, '管理数据目录'); await page.waitForSelector('.desktop-data-candidates');
   await page.click('.desktop-data-candidate input');
   await clickText(page, '使用这份数据（不迁移）'); await clickText(page, '确认使用');
-  await waitForLogin(instance);
+  await waitForActivation(instance);
   info = await page.evaluate(() => window.desktopApp.storage.getInfo());
   assert.equal(info.dataDirectory, first); assert.equal(info.databaseName, 'yingyan.db'); assert.equal(info.running, true);
   assert.equal(fs.existsSync(path.join(f.appData, 'whaleops')), false);
@@ -187,13 +248,10 @@ test('conflict opens login, cancelling keeps data intact, and selecting old data
   assert.equal(dbValue(path.join(second, 'yingyan.db')), 'retained-鲸鱼 AI');
   assert.equal(fs.existsSync(path.join(first, 'whaleops.db')), false);
   await screenshot(instance, 'storage-use-existing-success');
-  await page.type('input[type=password]', 'jingyu123'); await clickText(page, '登录');
-  await page.waitForFunction(() => !document.querySelector('.password-field'), { timeout: 15000 });
-  assert.match(await page.$eval('body', el => el.textContent), /激活|授权/);
-  await page.waitForSelector('.license-actions');
-  await clickText(page, '退出登录'); await waitForLogin(instance);
+  await activateFixture(instance);
   await instance.stop();
   const restarted = await launch(f); t.after(() => restarted.stop());
+  await waitForLogin(restarted);
   const retained = await restarted.page.evaluate(() => window.desktopApp.storage.getInfo());
   assert.equal(retained.dataDirectory, first); assert.equal(retained.running, true);
   assert.equal(dbValue(path.join(first, 'yingyan.db')), 'retained-影研 AI');
@@ -205,22 +263,38 @@ test('conflict opens login, cancelling keeps data intact, and selecting old data
   assert.equal(fs.existsSync(path.join(f.appData, 'whaleops')), false);
 });
 
-test('a clean install opens login without creating data until explicit confirmation', async t => {
+test('a clean install explicitly creates data, activates before login and retains activation after restart', async t => {
   const f = fixture(t), instance = await launch(f); t.after(() => instance.stop());
   const { page } = instance;
   assert.equal(fs.existsSync(path.join(f.appData, 'whaleops')), false);
-  await clickText(page, '管理数据目录'); await page.waitForSelector('.desktop-data-tools');
+  assert.equal(await page.$eval('.desktop-startup-panel h1', element => element.textContent), '首次设置');
+  assert.equal(await page.$('input[type=password]'), null);
+  assert.equal(await page.$('.auth-submit'), null);
+  assert.equal(await page.$eval('[data-action="create-workspace"]', element => element.disabled), false);
+  await screenshot(instance, 'storage-first-run');
+  await checkNarrowGate(instance, 'storage-first-run', '[data-action="create-workspace"]');
+  await clickText(page, '选择已有工作台'); await page.waitForSelector('.desktop-data-tools');
   await page.waitForFunction(() => document.body.textContent.includes('尚未发现已有工作台'));
   await screenshot(instance, 'storage-clean-install-options');
   await clickText(page, '创建新工作台'); await clickText(page, '取消');
   assert.equal(fs.existsSync(path.join(f.appData, 'whaleops')), false);
-  await clickText(page, '创建新工作台'); await clickText(page, '确认创建');
-  await waitForLogin(instance);
+  await clickText(page, '返回');
+  await clickText(page, '创建工作台并继续');
+  await waitForActivation(instance);
   const info = await page.evaluate(() => window.desktopApp.storage.getInfo());
   assert.equal(info.databaseName, 'whaleops.db'); assert.equal(info.running, true);
   assert.equal(fs.existsSync(path.join(f.appData, '.whaleops-desktop/desktop-api.log')), true);
   assert.equal(fs.existsSync(path.join(f.appData, 'whaleops/desktop-api.log')), false);
+  assert.equal(fs.existsSync(path.join(info.dataDirectory, 'license-signing-private.pem')), false, 'checking a fresh license must not generate a signing private key');
+  await screenshot(instance, 'storage-create-activation');
+  await checkNarrowGate(instance, 'storage-create-activation', '.license-primary');
+  await activateFixture(instance);
   await screenshot(instance, 'storage-create-success');
+  await instance.stop();
+  const restarted = await launch(f);
+  await waitForLogin(restarted);
+  assert.equal(await restarted.page.$('.license-panel'), null);
+  assert.equal((await restarted.page.evaluate(() => window.desktopApp.storage.getInfo())).dataDirectory, info.dataDirectory);
 });
 
 test('explicit migration from optional login panel preserves original and media', async t => {
@@ -232,7 +306,7 @@ test('explicit migration from optional login panel preserves original and media'
   await clickText(page, '备份并迁移到默认目录');
   await screenshot(instance, 'storage-migration-confirmation');
   await clickText(page, '确认备份并迁移');
-  await waitForLogin(instance, 25000);
+  await waitForActivation(instance, 25000);
   const info = await page.evaluate(() => window.desktopApp.storage.getInfo());
   assert.equal(info.dataDirectory, path.join(f.appData, 'whaleops'));
   assert.equal(info.databaseName, 'whaleops.db');

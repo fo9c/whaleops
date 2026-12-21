@@ -43,10 +43,12 @@ module.exports = {
     artifactName: "WhaleAI-Electron-Setup-${version}.${ext}",
   },
   nsis: {
-    oneClick: true,
+    // Keep installation separate from workspace data setup and let users
+    // choose where the program files are installed on a fresh Windows PC.
+    oneClick: false,
     perMachine: false,
     allowElevation: false,
-    allowToChangeInstallationDirectory: false,
+    allowToChangeInstallationDirectory: true,
     createDesktopShortcut: true,
     createStartMenuShortcut: true,
     shortcutName: "鲸鱼 AI",

@@ -1,5 +1,8 @@
 // Homepage editorial content is independent of workspace histories.
 // Replace these entries with approved showcase media; never auto-publish user assets.
+import accioCatalog from '../public/assets/home-examples/accio/catalog.local.json' with {type:'json'};
+
+export const HOME_ACCIO_EXAMPLES = accioCatalog.examples;
 export const HOME_MODES = [
   {id:'generate',label:'视频',placeholder:'例如：制作一支咖啡新品广告，暖色光线，突出产品细节…'},
   {id:'image-call',label:'图像',placeholder:'例如：一张极简风格的咖啡产品海报，柔和自然光…'},
@@ -27,12 +30,30 @@ export const HOME_MEDIA_LIBRARY = [
   image('sport-portrait','运动的张力','characters/lu-cheng-sport-presenter.png',887,1774,'创作运动人物肖像，自然动作，真实肤质，清晰的光影层次。'),
   image('ecommerce-portrait','人物故事','characters/lin-lan-ecommerce-presenter.png',931,1690,'创作亲切专业的品牌讲述者肖像，主体突出，光线自然。'),
   image('ai-portrait','新的表达','characters/zhou-yu-geo-ai-presenter.png',1024,1536,'创作科技行业讲述者肖像，简洁背景，自然光影，真实人物细节。'),
+  ...HOME_ACCIO_EXAMPLES,
 ];
 const mediaById = new Map(HOME_MEDIA_LIBRARY.map(asset=>[asset.id,asset]));
-// Product images and use scenes lead the curated selection. Portrait assets
-// stay in the library for later editorial choices, without using live records.
-export const HOME_SHOWCASE = ['product-still','product-film','product-lifestyle','reference-film',
-  'product-reference','character-film','presenter','motion-reference'].map(id=>mediaById.get(id));
+// Explicit editorial order: 15 imported images and the two approved videos.
+// Other packaged assets remain available to the feature rail and workflows.
+export const HOME_SHOWCASE = [
+  'accio-buyer-agent-main-product-image-052',
+  'product-film',
+  'accio-buyer-agent-main-product-image-064',
+  'accio-buyer-agent-product-detail-assets-001',
+  'accio-buyer-agent-product-detail-assets-008',
+  'accio-buyer-agent-main-product-image-107',
+  'character-film',
+  'accio-buyer-agent-posters-advertisements-001',
+  'accio-agent-design-tab-techpack-002',
+  'accio-agent-design-tab-branding-002',
+  'accio-buyer-agent-product-detail-assets-020',
+  'accio-buyer-agent-posters-advertisements-004',
+  'accio-agent-design-tab-techpack-003',
+  'accio-agent-design-tab-branding-008',
+  'accio-buyer-agent-posters-advertisements-016',
+  'accio-agent-design-tab-branding-004',
+  'accio-agent-design-tab-techpack-007',
+].map(id=>mediaById.get(id));
 export const HOME_FEATURES = [
   {...mediaById.get('product-still'),id:'feature-image',tool:'image-call',title:'让产品成为画面的主角',description:'图像创作 · 从一个想法开始'},
   {...mediaById.get('character-film'),id:'feature-character',tool:'replicate',title:'人物与动作，换一种表达',description:'内容替换 · 探索新的画面'},

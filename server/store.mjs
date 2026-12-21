@@ -1,4 +1,5 @@
 import {createAppLicenseStore} from './app-license-store.mjs';
+import { migrateSignedCreditCodes } from './credit-code-migration.mjs';
 import crypto from "node:crypto";
 import { verifyLicenseSignature, decodeCanonicalBase64Url, RELEASE_LICENSE_PUBLIC_KEY } from './license-trust.mjs';
 import fs from "node:fs";
@@ -258,7 +259,7 @@ database.exec(`
     id TEXT PRIMARY KEY,
     code_hash TEXT NOT NULL UNIQUE,
     code_hint TEXT NOT NULL DEFAULT '',
-    amount_micros INTEGER NOT NULL CHECK (amount_micros > 0),
+    amount_micros INTEGER NOT NULL CHECK (amount_micros != 0),
     max_redemptions INTEGER NOT NULL DEFAULT 1 CHECK (max_redemptions > 0),
     redeemed_count INTEGER NOT NULL DEFAULT 0 CHECK (redeemed_count >= 0),
     expires_at TEXT,
@@ -271,7 +272,7 @@ database.exec(`
     id TEXT PRIMARY KEY,
     code_id TEXT NOT NULL REFERENCES credit_activation_codes(id),
     user_id TEXT NOT NULL REFERENCES app_users(id),
-    amount_micros INTEGER NOT NULL CHECK (amount_micros > 0),
+    amount_micros INTEGER NOT NULL CHECK (amount_micros != 0),
     redeemed_at TEXT NOT NULL,
     UNIQUE(code_id, user_id)
   );
@@ -487,6 +488,7 @@ database.exec(`
   PRAGMA optimize;
 `);
 
+migrateSignedCreditCodes(database, databasePath);
 initializeRecordVisibility(database);
 export const recordLifecycle = createRecordLifecycleStore({ database, dataDirectory, beforePreview(type, id) {
   if (type !== "video_breakdown_record") return;
@@ -727,6 +729,16 @@ function parseCreditAmount(value) {
   const micros = Math.round(Number(raw) * CREDIT_SCALE);
   if (!Number.isSafeInteger(micros) || micros <= 0) throw creditError("积分数量必须大于 0", "CREDIT_AMOUNT_INVALID", 400);
   return micros;
+}
+
+function parseCreditCodeAmount(value) {
+  const raw = String(value ?? '').trim();
+  const negative = raw.startsWith('-');
+  try {
+    return parseCreditAmount(negative ? raw.slice(1) : raw) * (negative ? -1 : 1);
+  } catch {
+    throw creditError('积分额度必须为非零数，最多 6 位小数；正数充值，负数扣减', 'CREDIT_AMOUNT_INVALID', 400);
+  }
 }
 
 function creditError(message, code = "CREDIT_ERROR", statusCode = 400, details = {}) {
@@ -1187,7 +1199,7 @@ function decodeSignedLicense(code) {
     throw creditError("许可证签名无效或内容已被修改", "CREDIT_LICENSE_SIGNATURE_INVALID", 400);
   }
   if (payload?.v !== 1 || !ACCEPTED_LICENSE_ISSUERS.has(payload?.iss) || typeof payload?.jti !== "string"
-    || !Number.isSafeInteger(payload?.amt) || payload.amt <= 0 || !Number.isSafeInteger(payload?.iat)
+    || !Number.isSafeInteger(payload?.amt) || payload.amt === 0 || !Number.isSafeInteger(payload?.iat)
     || !Number.isSafeInteger(payload?.exp) || !Number.isSafeInteger(payload?.max) || payload.max < 1) {
     throw creditError("许可证载荷无效", "CREDIT_LICENSE_PAYLOAD_INVALID", 400);
   }
@@ -1208,7 +1220,7 @@ export function verifyCreditLicense(code) {
 }
 
 export function createCreditActivationCode({ amount, maxRedemptions = 1, expiresAt = null, createdByUserId = null } = {}) {
-  const amountMicros = parseCreditAmount(amount);
+  const amountMicros = parseCreditCodeAmount(amount);
   const max = Math.min(100000, Math.max(1, Math.floor(Number(maxRedemptions) || 1)));
   const issuedAt = new Date();
   const expiryDate = expiresAt ? new Date(expiresAt) : new Date(issuedAt.getTime() + DEFAULT_LICENSE_HOURS * 60 * 60 * 1000);
@@ -1261,11 +1273,15 @@ export function redeemCreditActivationCode(userId, code) {
     const duplicate = database.prepare("SELECT 1 FROM credit_redemptions WHERE code_id = ?").get(activation.id);
     if (duplicate) throw creditError("当前工作台已经兑换过这个激活码", "CREDIT_CODE_ALREADY_REDEEMED", 409);
     const current = ensureCreditAccount(user.id);
+    if (Number(current.balanceMicros || 0) + Number(activation.amountMicros) < 0) {
+      throw creditError('共享积分余额不足，无法兑换此扣减码；本次未扣减，兑换码仍可使用', 'CREDIT_INSUFFICIENT_BALANCE', 402);
+    }
     const nextBalance = assertCreditBalance(Number(current.balanceMicros || 0) + Number(activation.amountMicros || 0));
     database.prepare("UPDATE workspace_credit_account SET balance_micros = ?, updated_at = ? WHERE id = 1").run(nextBalance, now);
     database.prepare("UPDATE credit_activation_codes SET redeemed_count = redeemed_count + 1 WHERE id = ?").run(activation.id);
     database.prepare("INSERT INTO credit_redemptions (id, code_id, user_id, amount_micros, redeemed_at) VALUES (?, ?, ?, ?, ?)").run(crypto.randomUUID(), activation.id, user.id, activation.amountMicros, now);
-    insertCreditLedger({ userId: user.id, deltaMicros: activation.amountMicros, balanceAfterMicros: nextBalance, entryType: "grant", referenceId: activation.id, description: "兑换激活码", metadata: { codeHint: `••••${activation.codeHint || ""}` } });
+    const deduction = activation.amountMicros < 0;
+    insertCreditLedger({ userId: user.id, deltaMicros: activation.amountMicros, balanceAfterMicros: nextBalance, entryType: deduction ? "adjustment" : "grant", referenceId: activation.id, description: deduction ? "兑换扣减码" : "兑换激活码", metadata: { codeHint: `••••${activation.codeHint || ""}`, ...(deduction ? { source: 'credit_code_deduction' } : {}) } });
     database.exec("COMMIT");
     return { amount: creditsToNumber(activation.amountMicros), account: getCreditAccount(user.id) };
   } catch (error) {

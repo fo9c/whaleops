@@ -1,4 +1,4 @@
-import {AppLicenseGate} from "./AppLicenseGate.jsx";
+import {AppLicenseGate, SoftwareActivationForm} from "./AppLicenseGate.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronLeft, ChevronRight, FolderOpen,
@@ -9,6 +9,7 @@ import {
 import { apiRequest, getAuthSession, logoutAuthSession, loginWithPassword, AUTH_SESSION_INVALID_EVENT } from "./api.js";
 import { ProviderAdminPanel } from "./SettingsPage.jsx";
 import { DesktopDataManager } from "./DesktopDataManager.jsx";
+import { DesktopStartupPanel } from "./DesktopStartupPanel.jsx";
 
 const STATUS_META = {
   admin: ["管理员", "admin"],
@@ -30,7 +31,7 @@ function defaultLicenseExpiry() {
   return date.toISOString().slice(0, 16);
 }
 
-function AuthForm({ mode, setMode, password, setPassword, message, busy, submit, onAdminShortcut, dataInfo, openDataManager, connectionPending, loginUnavailable, continueCurrentData, focusDataEntry }) {
+function AuthForm({ mode, setMode, password, setPassword, message, busy, submit, onAdminShortcut, dataInfo, openDataManager, connectionPending, loginUnavailable, continueCurrentData, focusDataEntry, retryConnection }) {
   const messageRef = useRef(null), dataEntryRef = useRef(null);
   useEffect(() => {
     if (focusDataEntry) dataEntryRef.current?.focus();
@@ -45,6 +46,7 @@ function AuthForm({ mode, setMode, password, setPassword, message, busy, submit,
       <label className="password-field"><span>{mode === "admin" ? "管理员密码" : "工作台密码"}</span><div><KeyRound aria-hidden="true"/><input required autoFocus={window.matchMedia('(min-width: 721px)').matches} name={mode === "admin" ? "administrator-password" : "workspace-password"} type="password" autoComplete="current-password" aria-describedby={message ? 'auth-login-feedback' : undefined} placeholder="请输入密码…" value={password} onChange={(event) => setPassword(event.target.value)}/></div></label>
       {message && <div id="auth-login-feedback" ref={messageRef} tabIndex={-1} className={`auth-message ${/成功|联系管理员/.test(message) ? "success" : "error"}`} role="status" aria-live="polite">{/成功|联系管理员/.test(message) ? <CheckCircle2 aria-hidden="true"/> : <CircleAlert aria-hidden="true"/>}<span>{message}</span></div>}
       <button className="auth-submit" disabled={busy || loginUnavailable}>{busy ? <><LoaderCircle aria-hidden="true" className="auth-spin"/>正在处理…</> : <>登录<ArrowRight aria-hidden="true"/></>}</button>
+      {retryConnection && <button type="button" className="storage-continue" disabled={busy || connectionPending} onClick={retryConnection}><RefreshCw aria-hidden="true"/>重新检查连接</button>}
       {openDataManager && <div className="auth-data-entry">
         <p role="status">{connectionPending ? '正在连接本机服务，数据迁移可稍后处理。' : dataInfo?.status === 'needs-selection' ? '发现多份历史数据。请选择要使用的一份，无需先迁移。' : dataInfo?.status === 'new' ? '尚未建立工作台。可选择旧数据，或确认创建新工作台。' : loginUnavailable ? '本机服务尚未就绪，可以先查看和选择数据目录。' : '继续使用现有数据；迁移可在设置中稍后处理。'}</p>
         <div><button type="button" ref={dataEntryRef} onClick={openDataManager}><FolderOpen aria-hidden="true"/>管理数据目录</button>{continueCurrentData && <button type="button" disabled={busy || connectionPending} onClick={continueCurrentData}>继续使用当前数据</button>}</div>
@@ -75,33 +77,54 @@ export function AuthGate({ children }) {
   const [busy, setBusy] = useState(false), [adminView, setAdminView] = useState(false), [storageReady, setStorageReady] = useState(null), [storageInfo, setStorageInfo] = useState(null), [startupError, setStartupError] = useState("");
   const [showDataManager, setShowDataManager] = useState(false);
   const [focusDataEntry, setFocusDataEntry] = useState(false);
+  const [desktopLicense, setDesktopLicense] = useState(null);
+  const refreshEpoch = useRef(0), storageAction = useRef(false);
   const desktopStorage = window.location.protocol === 'file:' && window.desktopApp?.storage;
   const shortcutClicks = useRef(0), shortcutTimer = useRef(null);
   const resetShortcut = () => { shortcutClicks.current = 0; if (shortcutTimer.current) clearTimeout(shortcutTimer.current); shortcutTimer.current = null; };
   const setMode = (next) => { resetShortcut(); setModeState(next); setMessage(""); setPassword(""); setFocusDataEntry(false); };
 
-  async function refreshSession(info) {
+  async function refreshSession(info, signedOut = false) {
+    const epoch = ++refreshEpoch.current;
     setStartupError(''); setLoading(true);
     if (info) setStorageInfo(info);
     if (info?.canManage && !info.running) {
-      setStorageReady(false); setUser(null); setLoading(false);
+      setStorageReady(false); setUser(null); setDesktopLicense(null); setLoading(false);
       if (info.error) setStartupError(info.error);
       return;
     }
     setStorageReady(true);
-    return getAuthSession()
-      .then((payload) => setUser(payload.authenticated ? payload.user : null))
-      .catch((error) => {
-        setUser(null);
-        if (error.status !== 401) setStartupError(error.message || "无法连接本地服务");
-      })
-      .finally(() => setLoading(false));
+    try {
+      if (desktopStorage && info?.canManage) {
+        const license = await apiRequest('/api/desktop-setup/software-license', { timeoutMs: 12000 });
+        if (epoch !== refreshEpoch.current) return;
+        setDesktopLicense(license);
+        if (license.required && !license.active && license.setupAllowed) { setUser(null); return; }
+      }
+      const payload = signedOut ? { authenticated: false } : await getAuthSession();
+      if (epoch === refreshEpoch.current) setUser(payload.authenticated ? payload.user : null);
+    } catch (error) {
+      if (epoch !== refreshEpoch.current) return;
+      setUser(null);
+      if (error.status !== 401) setStartupError(error.message || "无法连接本地服务");
+    } finally { if (epoch === refreshEpoch.current) setLoading(false); }
+  }
+  async function retryStartup() {
+    const epoch = ++refreshEpoch.current;
+    setLoading(true); setStartupError('');
+    let timeout;
+    try {
+      const info = desktopStorage ? await Promise.race([
+        desktopStorage.getInfo(),
+        new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('读取本机数据状态超时，请重试或重新启动程序。')), 15000); }),
+      ]) : undefined;
+      if (epoch === refreshEpoch.current) await refreshSession(info);
+    } catch (error) {
+      if (epoch === refreshEpoch.current) { setStorageReady(false); setLoading(false); setStartupError(error.message || '无法读取本地数据目录'); }
+    } finally { clearTimeout(timeout); }
   }
   useEffect(() => {
-    if (desktopStorage) desktopStorage.getInfo().then(refreshSession).catch(error => {
-      setStorageReady(false); setLoading(false); setStartupError(error.message || '无法读取本地数据目录');
-    });
-    else refreshSession();
+    retryStartup();
     const invalid = () => {
       setUser(null);
       setAdminView(false);
@@ -112,7 +135,7 @@ export function AuthGate({ children }) {
     const admin = () => { setMode("admin"); setAdminView(true); };
     window.addEventListener(AUTH_SESSION_INVALID_EVENT, invalid);
     window.addEventListener("yingyan:admin", admin);
-    return () => { window.removeEventListener(AUTH_SESSION_INVALID_EVENT, invalid); window.removeEventListener("yingyan:admin", admin); };
+    return () => { refreshEpoch.current += 1; window.removeEventListener(AUTH_SESSION_INVALID_EVENT, invalid); window.removeEventListener("yingyan:admin", admin); };
   }, []);
 
   async function submit(event) {
@@ -148,16 +171,37 @@ export function AuthGate({ children }) {
   }
   const canManageData = Boolean(desktopStorage?.apply && storageInfo?.canManage !== false);
   async function dataChanged(info) { setFocusDataEntry(false); setShowDataManager(false); setUser(null); setPassword(''); setMessage(''); await refreshSession(info); }
+  async function createWorkspace() {
+    if (storageAction.current || loading || !storageInfo?.canApply || storageInfo.status !== 'new') return;
+    storageAction.current = true; setBusy(true); setStartupError('');
+    try { await dataChanged(await desktopStorage.apply({ action: 'create' })); }
+    catch (error) { setStartupError(error.message || '创建工作台失败，请重新检查数据目录。'); }
+    finally { storageAction.current = false; setBusy(false); }
+  }
+  async function desktopActivated() {
+    // Redemption never authenticates a user. Discard any stale file-session
+    // token as well, then explicitly show the password form.
+    try { await logoutAuthSession(); } catch { /* Local session token is cleared in finally by the API helper. */ }
+    setUser(null); setAdminView(false); setModeState('login'); setPassword('');
+    setMessage('软件激活成功，请输入工作台密码登录。');
+    await refreshSession(storageInfo, true);
+  }
   async function continueCurrentData() {
+    if (storageAction.current) return;
     const candidate = storageInfo?.candidates?.find(item => item.directory === storageInfo.dataDirectory && !item.problem);
     if (!candidate) return setShowDataManager(true);
     setFocusDataEntry(false);
-    setBusy(true); setMessage('');
+    storageAction.current = true; setBusy(true); setMessage('');
     try { await dataChanged(await desktopStorage.apply({ id: candidate.id, action: 'use' })); }
-    catch (error) { setMessage(error.message); }
-    finally { setBusy(false); }
+    catch (error) { setStartupError(error.message); }
+    finally { storageAction.current = false; setBusy(false); }
   }
   if (showDataManager && canManageData) return <DesktopStoragePanel onClose={() => { setFocusDataEntry(true); setShowDataManager(false); }} onChanged={dataChanged}/>;
+  if (desktopStorage && (loading || !storageReady || startupError)) return <DesktopStartupPanel info={storageInfo} loading={loading} busy={busy} error={startupError}
+    onCreate={createWorkspace} onRetry={retryStartup}
+    onContinue={!storageInfo?.running && storageInfo?.status === 'ready' ? continueCurrentData : undefined}
+    onManage={canManageData ? () => setShowDataManager(true) : undefined}/>;
+  if (desktopStorage && desktopLicense?.required && !desktopLicense.active && desktopLicense.setupAllowed) return <SoftwareActivationForm status={desktopLicense} desktopSetup onActivated={desktopActivated} onSecondary={() => setShowDataManager(true)}/>;
   if ((loading || storageReady === null) && !desktopStorage) return <div className="auth-screen auth-loading"><div><Brand/><LoaderCircle className="auth-spin"/><span>正在检查本地运行环境…</span></div></div>;
   if (user && adminView && user.role === "admin") return <AdminView currentUser={user} exit={() => setAdminView(false)} logout={logout}/>;
   if (user && !adminView) return <AppLicenseGate user={user} logout={logout}>{children({ currentUser: user, logout, switchIdentity: logout })}</AppLicenseGate>;
@@ -165,6 +209,7 @@ export function AuthGate({ children }) {
     message={message || startupError} dataInfo={storageInfo}
     focusDataEntry={focusDataEntry}
     connectionPending={loading} loginUnavailable={loading || !storageReady || Boolean(startupError)}
+    retryConnection={startupError ? retryStartup : undefined}
     openDataManager={canManageData ? () => { setFocusDataEntry(false); setShowDataManager(true); } : undefined}
     continueCurrentData={canManageData && !loading && !storageInfo?.running && storageInfo?.status === 'ready' ? continueCurrentData : undefined}/>;
 }
@@ -272,7 +317,7 @@ function AdminCredits({ data, accounts, query, setQuery, loading }) {
 }
 
 function ActivationCodes({ codes, form, setForm, creating, createActivation, newCode }) {
-  return <><PageHeading eyebrow="SIGNED LICENSES" title="激活码管理" description="生成带数字签名的积分许可证；客户端可在本地验签，无需查询签发数据库"/><form className="admin-activation-builder" onSubmit={createActivation}><header><span><ShieldCheck/></span><div><h2>签发积分许可证</h2><p>默认有效 10 小时。私钥只保存在后端，完整许可证仅在生成后展示一次。</p></div></header><div><label>积分数量<input required inputMode="decimal" value={form.amount} onChange={(event) => setForm((current) => ({ ...current, amount: event.target.value }))} placeholder="例如 100"/></label><label>可兑换次数<input required type="number" min="1" max="100000" value={form.maxRedemptions} onChange={(event) => setForm((current) => ({ ...current, maxRedemptions: event.target.value }))}/></label><label>有效期<input required type="datetime-local" value={form.expiresAt} onChange={(event) => setForm((current) => ({ ...current, expiresAt: event.target.value }))}/></label><label>签发密码<input required type="password" autoComplete="current-password" value={form.password} onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))} placeholder="每次签发均需验证"/></label><button className="admin-primary" disabled={creating}>{creating ? <LoaderCircle className="auth-spin"/> : <ShieldCheck/>}签发许可证</button></div></form>{newCode && <section className="admin-new-code"><div><CheckCircle2/><span><b>签名许可证已生成</b><small>请立即复制保存；关闭或刷新后无法再次查看完整内容。</small></span></div><code title={newCode.code}>{newCode.code}</code><button type="button" onClick={() => navigator.clipboard?.writeText(newCode.code)}><Copy/>复制</button><em>{formatCredits(newCode.amount)} 积分 · 最多 {newCode.maxRedemptions} 次 · 有效至 {formatDate(newCode.expiresAt)}</em></section>}<section className="admin-table-shell admin-code-table"><div className="admin-table-scroll"><table className="admin-table"><thead><tr><th>许可证</th><th>积分额度</th><th>本机兑换进度</th><th>有效期</th><th>状态</th><th>签发时间</th></tr></thead><tbody>{codes.map((code) => { const expired = code.expiresAt && new Date(code.expiresAt) <= new Date(), exhausted = code.redeemedCount >= code.maxRedemptions, active = code.active && !expired && !exhausted, signed = String(code.codeHint || "").length > 4; return <tr key={code.id}><td><code>{signed ? "WHALE-L1.••••." : "WHALE-••••-"}{code.codeHint}</code></td><td><strong className="admin-credit-balance">{formatCredits(code.amount)}</strong></td><td>{code.redeemedCount} / {code.maxRedemptions}</td><td>{code.expiresAt ? formatDate(code.expiresAt) : "长期有效"}</td><td><span className={`admin-status ${active ? "success" : "muted"}`}><i/>{active ? "可兑换" : expired ? "已过期" : exhausted ? "已兑完" : "已停用"}</span></td><td>{formatDate(code.createdAt)}</td></tr>; })}</tbody></table></div>{!codes.length && <EmptyState title="暂无许可证" description="签发记录会显示在这里"/>}</section></>;
+  return <><PageHeading eyebrow="SIGNED LICENSES" title="激活码管理" description="生成带数字签名的积分许可证；客户端可在本地验签，无需查询签发数据库"/><form className="admin-activation-builder" onSubmit={createActivation}><header><span><ShieldCheck/></span><div><h2>签发积分许可证</h2><p>正数充值，负数扣减（如 -2000）；余额不足时不扣减。旧版客户端须更新后才能兑换负数码。</p></div></header><div><label>积分数量<input required type="text" name="credit-amount" autoComplete="off" spellCheck={false} aria-describedby="credit-amount-help" value={form.amount} onChange={(event) => setForm((current) => ({ ...current, amount: event.target.value }))} placeholder="例如 100 或 -2000…"/><small id="credit-amount-help" role="status">{Number(form.amount) < 0 ? `兑换后扣减 ${formatCredits(Math.abs(Number(form.amount)))} 积分` : "正数增加积分，负数扣回积分"}</small></label><label>可兑换次数<input required type="number" min="1" max="100000" value={form.maxRedemptions} onChange={(event) => setForm((current) => ({ ...current, maxRedemptions: event.target.value }))}/></label><label>有效期<input required type="datetime-local" value={form.expiresAt} onChange={(event) => setForm((current) => ({ ...current, expiresAt: event.target.value }))}/></label><label>签发密码<input required type="password" autoComplete="current-password" value={form.password} onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))} placeholder="每次签发均需验证"/></label><button className="admin-primary" disabled={creating}>{creating ? <LoaderCircle className="auth-spin"/> : <ShieldCheck/>}签发许可证</button></div></form>{newCode && <section className="admin-new-code"><div><CheckCircle2/><span><b>签名许可证已生成</b><small>请立即复制保存；关闭或刷新后无法再次查看完整内容。</small></span></div><code title={newCode.code}>{newCode.code}</code><button type="button" onClick={() => navigator.clipboard?.writeText(newCode.code)}><Copy/>复制</button><em>{newCode.amount < 0 ? "扣减 " : "增加 "}{formatCredits(Math.abs(newCode.amount))} 积分 · 最多 {newCode.maxRedemptions} 次 · 有效至 {formatDate(newCode.expiresAt)}</em></section>}<section className="admin-table-shell admin-code-table"><div className="admin-table-scroll"><table className="admin-table"><thead><tr><th>许可证</th><th>积分额度</th><th>本机兑换进度</th><th>有效期</th><th>状态</th><th>签发时间</th></tr></thead><tbody>{codes.map((code) => { const expired = code.expiresAt && new Date(code.expiresAt) <= new Date(), exhausted = code.redeemedCount >= code.maxRedemptions, active = code.active && !expired && !exhausted, signed = String(code.codeHint || "").length > 4; return <tr key={code.id}><td><code>{signed ? "WHALE-L1.••••." : "WHALE-••••-"}{code.codeHint}</code></td><td><strong className={code.amount < 0 ? "admin-credit-negative" : "admin-credit-balance"}>{code.amount < 0 ? "扣减 " : "+"}{formatCredits(Math.abs(code.amount))}</strong></td><td>{code.redeemedCount} / {code.maxRedemptions}</td><td>{code.expiresAt ? formatDate(code.expiresAt) : "长期有效"}</td><td><span className={`admin-status ${active ? "success" : "muted"}`}><i/>{active ? "可兑换" : expired ? "已过期" : exhausted ? "已兑完" : "已停用"}</span></td><td>{formatDate(code.createdAt)}</td></tr>; })}</tbody></table></div>{!codes.length && <EmptyState title="暂无许可证" description="签发记录会显示在这里"/>}</section></>;
 }
 
 function AuditDetail({ detail, close }) {

@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
+import { migrateSignedCreditCodes } from '../server/credit-code-migration.mjs';
+import { DESKTOP_ORIGIN_HEADERS, enableDesktopOriginFixture } from './helpers/desktop-origin-fixture.mjs';
+
+test('legacy code and redemption migration preserves rows and foreign keys, is idempotent', () => {
+  const db = new DatabaseSync(':memory:');
+  const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'credit-migration-backup-'));
+  try {
+    db.exec("PRAGMA foreign_keys=ON; CREATE TABLE app_users(id TEXT PRIMARY KEY); INSERT INTO app_users VALUES ('admin');");
+    const source = fs.readFileSync(new URL('../server/store.mjs', import.meta.url), 'utf8');
+    const schema = source.slice(source.indexOf('  CREATE TABLE IF NOT EXISTS credit_activation_codes ('), source.indexOf('  CREATE TABLE IF NOT EXISTS auth_sessions ('));
+    db.exec(schema.replaceAll('amount_micros != 0', 'amount_micros > 0'));
+    db.exec("INSERT INTO credit_activation_codes VALUES ('old','hash','hint',6000000000,1,1,NULL,'admin','old-time',1); INSERT INTO credit_redemptions VALUES ('redeemed','old','admin',6000000000,'old-time');");
+    const before = db.prepare('SELECT * FROM credit_activation_codes').all();
+    const redemptions = db.prepare('SELECT * FROM credit_redemptions').all();
+    assert.equal(migrateSignedCreditCodes(db, path.join(backupDir, 'whaleops.db')), true);
+    const backupPath = path.join(backupDir, fs.readdirSync(backupDir)[0]);
+    assert.equal(fs.statSync(backupPath).mode & 0o777, 0o600);
+    const backup = new DatabaseSync(backupPath, { readOnly: true });
+    assert.deepEqual(backup.prepare('SELECT * FROM credit_activation_codes').all(), before);
+    backup.close();
+    assert.deepEqual(db.prepare('SELECT * FROM credit_activation_codes').all(), before);
+    assert.deepEqual(db.prepare('SELECT * FROM credit_redemptions').all(), redemptions);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+    assert.equal(migrateSignedCreditCodes(db), false);
+    db.exec("INSERT INTO credit_activation_codes VALUES ('negative','negative-hash','hint',-2000000000,1,0,NULL,'admin','new-time',1)");
+  } finally { db.close(); fs.rmSync(backupDir, { recursive: true, force: true }); }
+});
+
+test('negative codes: atomic debit, rejection rollback, replay, tampering and positive compatibility', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-signed-credits-'));
+  process.env.YINGYAN_DATA_DIR = dir;
+  process.env.YINGYAN_LICENSE_ISSUANCE_PASSWORD = 'test-issuer';
+  delete process.env.YINGYAN_ADMIN_PASSWORD;
+  enableDesktopOriginFixture(t);
+  const { handleApi, closeApiResources } = await import('../server/app.mjs');
+  const store = await import('../server/store.mjs');
+  const api = http.createServer(handleApi);
+  await new Promise(r => api.listen(0, '127.0.0.1', r));
+  t.after(async () => {
+    await new Promise(r => api.close(r));
+    await closeApiResources();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  let headers = { ...DESKTOP_ORIGIN_HEADERS, 'user-agent': 'Mozilla/5.0 Electron/44.0.0', 'x-auth-transport': 'header', 'x-device-id': 'signed-credits-test', 'content-type': 'application/json' };
+  async function post(route, body) {
+    const response = await fetch(`http://127.0.0.1:${api.address().port}${route}`, { method: 'POST', headers, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  }
+  const login = await post('/api/auth/login', { admin: true, password: ['fo9c', 'ai'].join('') });
+  assert.equal(login.status, 200);
+  headers['x-session-token'] = login.body.sessionToken;
+  assert.equal((await post('/api/auth/login', { admin: true, password: 'wrong' })).status, 401);
+  const issue = amount => post('/api/admin/activation-codes', { amount, password: 'test-issuer' });
+  const redeem = code => post('/api/credits/redeem', { code });
+  const topup = await issue('6000');
+  assert.equal(topup.status, 201);
+  assert.equal((await redeem(topup.body.code)).body.account.balance, 6050);
+  const debit = await issue('-2000');
+  assert.equal(debit.status, 201);
+  assert.equal(store.verifyCreditLicense(debit.body.code).amount, -2000);
+  const result = await redeem(debit.body.code);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.account.balance, 4050);
+  assert.notEqual((await redeem(debit.body.code)).status, 200);
+  assert.throws(() => store.redeemCreditActivationCode('workspace-user', debit.body.code));
+  const large = await issue('-5000');
+  assert.equal((await redeem(large.body.code)).status, 402);
+  assert.equal(store.getCreditAccount('admin').balance, 4050);
+  assert.equal(store.listCreditActivationCodes().find(x => x.id === large.body.id).redeemedCount, 0);
+  const refill = await issue('1000');
+  await redeem(refill.body.code);
+  assert.equal((await redeem(large.body.code)).body.account.balance, 50);
+  const fraction = await issue('-0.000001');
+  assert.equal((await redeem(fraction.body.code)).body.account.balance, 49.999999);
+  for (const amount of ['0', '-0', '-1.0000001', '-9007199254740992', 'nope']) assert.equal((await issue(amount)).status, 400);
+  assert.throws(() => store.consumeCredits('admin', -1));
+  assert.throws(() => store.grantCredits('admin', -1));
+  const fresh = await issue('-1');
+  const parts = fresh.body.code.split('.');
+  const payload = JSON.parse(Buffer.from(parts[1], 'base64url'));
+  payload.amt = -2000000;
+  parts[1] = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  assert.equal((await redeem(parts.join('.'))).status, 400);
+  const key = crypto.createPrivateKey(fs.readFileSync(path.join(dir, 'license-signing-private.pem')));
+  payload.exp = Date.now() - 1000;
+  const bytes = Buffer.from(JSON.stringify(payload));
+  const expired = `WHALE-L1.${bytes.toString('base64url')}.${crypto.sign(null, bytes, key).toString('base64url')}`;
+  assert.equal((await redeem(expired)).status, 400);
+  assert.equal(store.getCreditAccount('admin').balance, 49.999999);
+  const ledgerResponse = await fetch(`http://127.0.0.1:${api.address().port}/api/credits/ledger`, { headers });
+  const ledger = (await ledgerResponse.json()).ledger;
+  assert.ok(ledger.some(x => x.delta === -2000 && x.entryType === 'adjustment' && x.metadata.source === 'credit_code_deduction'));
+});

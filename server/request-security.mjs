@@ -64,6 +64,18 @@ function fileOriginCapability(request, env) {
   return timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
 }
 
+// Initial activation is available before workspace login only to the owning
+// native file frame. Same-origin web access, a spoofed Electron User-Agent or
+// a forwarded loopback address are not substitutes for the instance secret.
+export function desktopSetupAuthorized(request, env = process.env) {
+  return request.method !== "OPTIONS"
+    && env.YINGYAN_ALLOW_FILE_ORIGIN === "1"
+    && loopbackAddress(remoteAddress(request))
+    && [undefined, "null"].includes(request.headers.origin)
+    && fileOriginCapability(request, env)
+    && requestOriginPolicy(request, env).allowed;
+}
+
 // Only the API's trusted parent IPC channel registers a randomly assigned UI
 // port. There is deliberately no HTTP endpoint that can change this list.
 export function registerLocalUiOrigin(value) {

@@ -1,9 +1,10 @@
 {
   "title": "鲸鱼 AI",
-  "workspaceReady": true,
+  "activationReady": true,
+  "heading": "激活鲸鱼 AI",
+  "activationCodeFieldVisible": true,
+  "optionalProviderSetupAvailable": true,
   "rendererProtocol": "file:",
-  "apiBaseUrl": "http://127.0.0.1:56077",
-  "imageCount": 1,
-  "loadedImages": 1,
+  "apiBaseUrl": "http://127.0.0.1:49928",
   "authenticatedVia": "workspace-password"
 }

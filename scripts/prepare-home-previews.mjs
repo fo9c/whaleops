@@ -2,12 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {HOME_MEDIA_LIBRARY as HOME_SHOWCASE} from '../src/home-content.mjs';
+import {HOME_MEDIA_LIBRARY} from '../src/home-content.mjs';
 
 // Optional authoring utility. Installers consume the committed derivatives;
 // customers never need ffmpeg or cwebp. Original detail media remains untouched.
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const output=path.join(root,'public/assets/home-previews');
+// Imported examples have their own originals/attachments/derivatives manifest.
+const HOME_SHOWCASE=HOME_MEDIA_LIBRARY.filter(asset=>asset.promptKind!=='original');
 fs.mkdirSync(output,{recursive:true});
 function run(command,args) {
   const result=spawnSync(command,args,{encoding:'utf8'});

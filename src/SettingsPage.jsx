@@ -161,7 +161,7 @@ export function SettingsPage({ notify }) {
         ...(current?.ledger || []),
       ] }));
       await refreshCredits(false);
-      notify(`兑换成功，到账 ${result.amount} 积分`);
+      notify(result.amount < 0 ? `兑换成功，扣减 ${Math.abs(result.amount)} 积分` : `兑换成功，到账 ${result.amount} 积分`);
     } catch (error) {
       notify(error.message);
     } finally {

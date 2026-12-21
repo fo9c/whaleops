@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {ArrowUpRight,X,Play} from 'lucide-react';
+import {ArrowUpRight,Download,X,Play} from 'lucide-react';
 import {HOME_FEATURES,HOME_SHOWCASE} from './home-content.mjs';
 import {HomeCreator} from './HomeCreator.jsx';
 import {homePreviewRuns,pointOutsideRect,useHomeMediaEnvironment} from './home-media.mjs';
@@ -37,7 +37,7 @@ function HomeMedia({asset,detail=false,active=true,previewRequested=false,enviro
   return <div ref={holder} className={'home-media '+(detail?'home-media-detail':'')}
     style={{'--media-ratio':asset.width+' / '+asset.height}}>
     {failed?<div className="home-media-fallback" role="status" aria-live="polite">
-      <span>预览暂不可用，仍可查看创作描述</span>
+      <span>预览暂不可用，仍可查看{asset.promptKind==='original'?'原始提示词':'创作描述'}</span>
       {detail&&<button type="button" onClick={()=>{setFailed(false);setRetry(value=>value+1);}}>重新加载预览</button>}
     </div>:visible&&(
       asset.kind==='video'
@@ -61,6 +61,23 @@ function HomeMediaCard({asset,active,environment,className,label,onClick,childre
     <HomeMedia asset={asset} active={active} environment={environment} previewRequested={hovered||focused}/>
     {children}
   </button>;
+}
+
+function HomeReferenceCard({attachment,index}) {
+  const [failed,setFailed]=useState(false);
+  const name=attachment.name||`参考素材 ${index+1}`;
+  return <li className="home-reference">
+    <a className="home-reference-preview" href={attachment.mediaUrl} target="_blank" rel="noopener noreferrer"
+      aria-label={`查看${name}原图（在新窗口打开）`}>
+      {failed?<span>预览暂不可用</span>:<img src={attachment.previewSrc||attachment.mediaUrl} alt={name}
+        width={attachment.width} height={attachment.height} loading="lazy" decoding="async" onError={()=>setFailed(true)}/>}
+    </a>
+    <div className="home-reference-caption"><span>{name}</span>
+      <a className="home-reference-download" href={attachment.mediaUrl} download aria-label={`下载${name}`} title={`下载${name}`}>
+        <Download aria-hidden="true"/>
+      </a>
+    </div>
+  </li>;
 }
 
 function FeatureRail({active,environment,onNavigate}) {
@@ -100,6 +117,8 @@ export function Homepage({active,onNavigate,onPrefill}) {
   const [selected,setSelected]=useState(null);
   const dialog=useRef(null),backdropPress=useRef(false),opener=useRef(null);
   const environment=useHomeMediaEnvironment();
+  const originalPrompt=selected?.promptKind==='original';
+  const references=selected?.attachments||[];
   useEffect(()=>{if(!active)setSelected(null);},[active]);
   useEffect(()=>{
     if(selected&&!dialog.current?.open)dialog.current?.showModal();
@@ -127,9 +146,21 @@ export function Homepage({active,onNavigate,onPrefill}) {
     }} aria-labelledby="home-detail-title" aria-describedby={selected?'home-detail-description':undefined}>
       {selected&&<>
         <header><h2 id="home-detail-title">{selected.title}</h2><button type="button" aria-label="关闭作品详情" onClick={()=>setSelected(null)}><X aria-hidden="true"/></button></header>
-        <div className="home-detail-body"><HomeMedia key={selected.id} asset={selected} detail active={active} environment={environment}/>
-          <div className="home-detail-copy"><span>内置{selected.displayRole || '展示素材'} · 创意起点</span><h3>创作描述</h3><p>{selected.prompt}</p>
-            <small id="home-detail-description">展示素材不代表你的生成记录，创作描述仅作创意起点，不是原始生成参数。使用此创意只预填描述，参考素材与参数可在工作台继续设置。</small>
+        <div className="home-detail-body">
+          <div className="home-detail-media"><HomeMedia key={selected.id} asset={selected} detail active={active} environment={environment}/>
+            {references.length>0&&<section className="home-references" aria-labelledby="home-references-title">
+              <h3 id="home-references-title">参考素材</h3>
+              <ul>{references.map((attachment,index)=><HomeReferenceCard key={attachment.id||attachment.mediaUrl} attachment={attachment} index={index}/>)}</ul>
+            </section>}
+          </div>
+          <div className="home-detail-copy"><span>内置{selected.displayRole || '展示素材'}{!originalPrompt&&' · 创意起点'}</span>
+            <h3 id="home-prompt-title">{originalPrompt?'原始提示词':'创作描述'}</h3>
+            <p tabIndex={0} aria-labelledby="home-prompt-title">{selected.prompt}</p>
+            <small id="home-detail-description">{originalPrompt
+              ?'提示词按示例原文保留，展示素材不代表你的生成记录，也不保证复现效果。使用此创意只预填提示词，参数可在工作台继续设置。'
+              :'展示素材不代表你的生成记录，创作描述仅作创意起点，不是原始生成参数。使用此创意只预填描述，参考素材与参数可在工作台继续设置。'}
+              {references.length>0&&<span className="home-reference-note">参考素材已保存在本地，可下载后在图像生成中上传，不会自动带入。</span>}
+            </small>
             <button type="button" className="home-enter" onClick={()=>{
               // Close first so native dialog focus restoration precedes route focus.
               dialog.current?.close();

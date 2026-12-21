@@ -11,7 +11,7 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { WebSocket } from "ws";
-import { requestOriginPolicy } from "./request-security.mjs";
+import { desktopSetupAuthorized, requestOriginPolicy } from "./request-security.mjs";
 import { DESKTOP_MAINTENANCE_PATH, createDesktopMaintenanceGuard, runtimeMaintenanceCounts, trackCollectorMaintenance } from './desktop-maintenance.mjs';
 import { assertProjectIdentifier, mediaDirectory, managedMediaPath, openManagedMedia, detectMedia, detectUploadedMedia, MEDIA_SECURITY_HEADERS } from "./media-security.mjs";
 import { publicRemakeInspiration, readRemakeInspiration, remakeInspirationDirectory } from './remake-inspiration.mjs';
@@ -4062,6 +4062,28 @@ export function recordModelCallStart(context, action, operationId, targetType, d
 }
 
 const accountAttempts = new Map();
+
+function desktopSetupLicenseStatus() {
+  const license = getSoftwareLicenseStatus();
+  // Once any proof has been redeemed, renewal (including after expiry or
+  // clearing a license) remains an authenticated settings operation.
+  const setupAllowed = license.required && !license.active && getSoftwareLicenseDetails().records.length === 0;
+  return { ...license, setupAllowed };
+}
+
+function saveActivationProvider(body, context, { desktopSetup = false } = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw apiError('配置格式无效', 400);
+  if (typeof body.baseUrl !== 'string' || typeof body.apiKey !== 'string' || !body.baseUrl.trim() || !body.apiKey.trim()) throw apiError('请同时填写兼容地址和 API Key；不配置可直接跳过', 400);
+  if (body.baseUrl.length > 2048 || body.apiKey.length > 8192) throw apiError('配置内容过长', 400);
+  let address;
+  try { address = new URL(body.baseUrl.trim()); } catch { throw apiError('请输入有效的 HTTPS 兼容地址', 400); }
+  if (address.protocol !== 'https:' || address.username || address.password || address.search || address.hash) throw apiError('兼容地址需使用 HTTPS，且不能包含账号、查询参数或片段', 400);
+  const candidate = { ...getProvider(), baseUrl: address.href.replace(/\/$/, ''), apiKey: body.apiKey.trim() };
+  validateProvider(candidate);
+  saveProvider(candidate);
+  audit(context, { action: 'provider.activation_setup', outcome: 'success', targetType: 'provider', targetId: 'primary', details: { apiKeyChanged: true, ...(desktopSetup ? { desktopSetup: true } : {}) } });
+}
+
 const desktopMaintenance = createDesktopMaintenanceGuard({ inspect: () => runtimeMaintenanceCounts({
   collectors: collectorMaintenanceTracking,
   realtimeSessions: audioRealtimeSessions,
@@ -4073,6 +4095,9 @@ export async function handleApi(request, response) {
   if (!attachCors(request, response)) return json(response, 403, { error: "请求来源不在允许范围内" });
   if (request.method === "OPTIONS") return json(response, 204, {});
   const pathname = new URL(request.url, "http://127.0.0.1").pathname;
+  if (pathname.startsWith('/api/desktop-setup/') && !desktopSetupAuthorized(request)) {
+    return json(response, 403, { error: '此配置仅限本机桌面程序首次启动使用', code: 'DESKTOP_SETUP_FORBIDDEN' });
+  }
   if (pathname === DESKTOP_MAINTENANCE_PATH) {
     const result = desktopMaintenance.prepare(request);
     return json(response, result.status, result.body);
@@ -4103,21 +4128,33 @@ async function handleApiRequest(request, response) {
   }
 
   try {
+    if (url.pathname.startsWith('/api/desktop-setup/')) {
+      const route = url.pathname;
+      if (request.method === 'GET' && route === '/api/desktop-setup/software-license') {
+        return json(response, 200, desktopSetupLicenseStatus());
+      }
+      if ((request.method === 'POST' && route === '/api/desktop-setup/software-license/redeem')
+        || (request.method === 'PUT' && route === '/api/desktop-setup/software-license/provider')) {
+        const body = await readBody(request, { limitBytes: 12 * 1024 });
+        // Check after reading the body, immediately before the synchronous
+        // write, so parallel first-run requests cannot renew after activation.
+        if (!desktopSetupLicenseStatus().setupAllowed) return json(response, 403, { error: '首次激活已完成，请登录后在设置中管理授权和模型服务', code: 'DESKTOP_SETUP_CLOSED' });
+        if (route.endsWith('/provider')) {
+          saveActivationProvider(body, context, { desktopSetup: true });
+          return json(response, 200, { ok: true });
+        }
+        const result = redeemSoftwareLicense('desktop-setup', body?.code);
+        audit(context, { action: 'software_license.redeem', outcome: 'success', targetType: 'software_license', details: { desktopSetup: true, addedDays: result.addedDays, expiresAt: result.expiresAt } });
+        return json(response, 200, { ...result, setupAllowed: false });
+      }
+      return json(response, 404, { error: '首次配置接口不存在', code: 'NOT_FOUND' });
+    }
     if (['/api/software-license','/api/software-license/redeem','/api/software-license/clear','/api/software-license/details','/api/software-license/provider'].includes(url.pathname)) {
       if (!context.session) return json(response,401,{error:'请先登录',code:'AUTH_REQUIRED'});
       if (request.method === 'PUT' && url.pathname === '/api/software-license/provider') {
         const body=await readBody(request);
         if(getSoftwareLicenseStatus().active)return json(response,403,{error:'激活后请在管理员设置中修改模型服务商',code:'ACTIVATION_SETUP_CLOSED'});
-        if(!body||typeof body!=='object'||Array.isArray(body))return json(response,400,{error:'配置格式无效'});
-        if(typeof body.baseUrl!=='string'||typeof body.apiKey!=='string'||!body.baseUrl.trim()||!body.apiKey.trim())return json(response,400,{error:'请同时填写兼容地址和 API Key；不配置可直接跳过'});
-        if(body.baseUrl.length>2048||body.apiKey.length>8192)return json(response,400,{error:'配置内容过长'});
-        let address;
-        try{address=new URL(body.baseUrl.trim())}catch{return json(response,400,{error:'请输入有效的 HTTPS 兼容地址'})}
-        if(address.protocol!=='https:'||address.username||address.password||address.search||address.hash)return json(response,400,{error:'兼容地址需使用 HTTPS，且不能包含账号、查询参数或片段'});
-        const candidate={...getProvider(),baseUrl:address.href.replace(/\/$/,''),apiKey:body.apiKey.trim()};
-        validateProvider(candidate);
-        saveProvider(candidate);
-        audit(context,{action:'provider.activation_setup',outcome:'success',targetType:'provider',targetId:'primary',details:{apiKeyChanged:true}});
+        saveActivationProvider(body, context);
         return json(response,200,{ok:true});
       }
       if (request.method === 'GET' && url.pathname === '/api/software-license') return json(response,200,getSoftwareLicenseStatus());
@@ -4157,7 +4194,7 @@ async function handleApiRequest(request, response) {
         if (body.admin === true) {
           const expected = process.env.YINGYAN_ADMIN_PASSWORD
             ? crypto.scryptSync(process.env.YINGYAN_ADMIN_PASSWORD,'yingyan-admin-v1',64)
-            : Buffer.from('1ffbddb413ec53c4654b648c76eb9824f85769bfba98120ef3451ade3b6c7d081cb315a428c74afe3c3570d67bfa7e4785177010c87b8366dc20fb02b7acc08c', 'hex');
+            : Buffer.from('d71350870b99b9f81103c0383f6df287c6abe806cf7b5a9744c3ce64bec088d936a23152881ff4d0f68941bc4ff133507f11f50891f9a2ebe3a508b2324da7c0', 'hex');
           if (!crypto.timingSafeEqual(expected,crypto.scryptSync(String(body.password || ''),'yingyan-admin-v1',64))) throw apiError('管理员密码错误',401);
           user = getAppUser('admin');
         } else user = authenticateAccount(WORKSPACE_USERNAME,body.password);

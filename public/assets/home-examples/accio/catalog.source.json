@@ -1,0 +1,377 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "name": "Accio Design examples",
+    "packageVersion": "0.35.2",
+    "apiBase": "https://phoenix-gw.alibaba.com",
+    "endpoint": "/api/agent/sample-query",
+    "agentId": "design_expert",
+    "locale": "zh-CN",
+    "collectedAt": "2026-10-20T16:09:13.446Z",
+    "authentication": "anonymous-no-credentials",
+    "anchorMatch": {
+      "sourceId": "buyer.agent.Main.Product.Image_052",
+      "promptPrefix": "一张极简主义风格的科技产品海报"
+    }
+  },
+  "categories": [
+    {
+      "id": "buyer.agent.Main.Product.Image.domestic",
+      "title": "商品主图",
+      "total": 122,
+      "publishVersion": 9,
+      "sourceUrl": "https://phoenix-gw.alibaba.com/api/agent/sample-query?agentId=design_expert&pageNo=1&pageSize=20&locale=zh-CN&sampleQueryId=buyer.agent.Main.Product.Image.domestic"
+    },
+    {
+      "id": "buyer.agent.Product.Detail.Assets.domestic",
+      "title": "商品详情图",
+      "total": 54,
+      "publishVersion": 9,
+      "sourceUrl": "https://phoenix-gw.alibaba.com/api/agent/sample-query?agentId=design_expert&pageNo=1&pageSize=20&locale=zh-CN&sampleQueryId=buyer.agent.Product.Detail.Assets.domestic"
+    },
+    {
+      "id": "buyer.agent.Posters.Advertisements.domestic",
+      "title": "海报与广告",
+      "total": 67,
+      "publishVersion": 9,
+      "sourceUrl": "https://phoenix-gw.alibaba.com/api/agent/sample-query?agentId=design_expert&pageNo=1&pageSize=20&locale=zh-CN&sampleQueryId=buyer.agent.Posters.Advertisements.domestic"
+    },
+    {
+      "id": "agent.design.tab.Branding.domestic",
+      "title": "品牌设计",
+      "total": 12,
+      "publishVersion": 9,
+      "sourceUrl": "https://phoenix-gw.alibaba.com/api/agent/sample-query?agentId=design_expert&pageNo=1&pageSize=20&locale=zh-CN&sampleQueryId=agent.design.tab.Branding.domestic"
+    },
+    {
+      "id": "agent.design.tab.Techpack.domestic",
+      "title": "商品参数图",
+      "total": 10,
+      "publishVersion": 9,
+      "sourceUrl": "https://phoenix-gw.alibaba.com/api/agent/sample-query?agentId=design_expert&pageNo=1&pageSize=20&locale=zh-CN&sampleQueryId=agent.design.tab.Techpack.domestic"
+    }
+  ],
+  "examples": [
+    {
+      "title": "极简耳机产品海报",
+      "category": "商品主图",
+      "categoryId": "buyer.agent.Main.Product.Image.domestic",
+      "sourceId": "buyer.agent.Main.Product.Image_052",
+      "prompt": "一张极简主义风格的科技产品海报，画幅比例为1:1。画面中央悬浮着一副米白色与黑色拼接的头戴式无线耳机，耳罩外壳呈现细腻的哑光质感，头梁内侧为黑色柔软皮革，金属连接杆具有精致的银色光泽，耳机表面干净无品牌Logo或文字标识。背景为柔和的浅米灰色渐变，营造出高级且纯净的视觉氛围。顶部排列着巨大的白色粗体无衬线英文标题“PREMIUM HYBRID ANC HEADPHONES”，右下方紧随较小的白色副标题“EXPERIENCE PURE AUDIO. ANYTIME.”。底部水平整齐排列着六个黑色细线条圆形功能图标，分别代表降噪、电池续航、佩戴舒适度、高解析音质、麦克风通话及快充技术，每个图标正下方对应一行清晰的小号黑色英文说明文字，如“HYBRID ACTIVE NOISE CANCELLATION”、“UP TO 40 HOURS PLAYTIME”等。整体光影柔和均匀，采用商业摄影布光，突出产品的材质细节与现代设计感，版面整洁，无任何水印或多余装饰。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i3/O1CN01xoXUJKrRAJK24uCu_!!6000000006632-0-tps-1024-1024.jpg",
+      "attachments": [
+        "https://img.alicdn.com/imgextra/i2/O1CN010rXoVF8JUgE1onFn_!!6000000002111-0-tps-896-1175.jpg"
+      ],
+      "sourceRecord": {
+        "imageWidth": 1024,
+        "skillId": "image-prompt-guide",
+        "attachments": [
+          "https://img.alicdn.com/imgextra/i2/O1CN010rXoVF8JUgE1onFn_!!6000000002111-0-tps-896-1175.jpg"
+        ],
+        "displayImage": "https://img.alicdn.com/imgextra/i3/O1CN01xoXUJKrRAJK24uCu_!!6000000006632-0-tps-1024-1024.jpg",
+        "id": "buyer.agent.Main.Product.Image_052",
+        "text": "一张极简主义风格的科技产品海报，画幅比例为1:1。画面中央悬浮着一副米白色与黑色拼接的头戴式无线耳机，耳罩外壳呈现细腻的哑光质感，头梁内侧为黑色柔软皮革，金属连接杆具有精致的银色光泽，耳机表面干净无品牌Logo或文字标识。背景为柔和的浅米灰色渐变，营造出高级且纯净的视觉氛围。顶部排列着巨大的白色粗体无衬线英文标题“PREMIUM HYBRID ANC HEADPHONES”，右下方紧随较小的白色副标题“EXPERIENCE PURE AUDIO. ANYTIME.”。底部水平整齐排列着六个黑色细线条圆形功能图标，分别代表降噪、电池续航、佩戴舒适度、高解析音质、麦克风通话及快充技术，每个图标正下方对应一行清晰的小号黑色英文说明文字，如“HYBRID ACTIVE NOISE CANCELLATION”、“UP TO 40 HOURS PLAYTIME”等。整体光影柔和均匀，采用商业摄影布光，突出产品的材质细节与现代设计感，版面整洁，无任何水印或多余装饰。",
+        "type": "masonry",
+        "imageHeight": 1024
+      }
+    },
+    {
+      "title": "户外冲锋衣性能海报",
+      "category": "商品主图",
+      "categoryId": "buyer.agent.Main.Product.Image.domestic",
+      "sourceId": "buyer.agent.Main.Product.Image_107",
+      "prompt": "一张垂直构图的户外装备商业海报，画面主体为一名身着棕黑拼色硬壳冲锋衣的登山者，佩戴黑色护目镜与面罩，背着大型黑色登山包，伫立在灰白色岩石与荒凉山地背景中。右侧留白区域上方排列着黑色粗体无衬线文字“Waterproof & Breathable Index”，其下紧跟参数“20,000mm/20,000g”，中部悬浮一颗晶莹剔透的蓝色水滴图标，下方重复排列相同的英文标题与参数文字，所有文案清晰锐利且层级分明。整体色调以大地棕、岩石灰与纯白为主，呈现高对比度的专业户外摄影风格，光影自然柔和，突显面料质感与极端环境氛围，右下角区域保持干净的岩石纹理延伸，无任何水印或多余标识。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i3/O1CN015RNcbgIDjDH1ikee_!!6000000006552-0-tps-848-1264.jpg",
+      "attachments": [
+        "https://img.alicdn.com/imgextra/i2/O1CN01Cy2aMxOwKvD2GzR1_!!6000000004221-0-tps-1120-959.jpg"
+      ],
+      "sourceRecord": {
+        "imageWidth": 1056,
+        "skillId": "image-prompt-guide",
+        "attachments": [
+          "https://img.alicdn.com/imgextra/i2/O1CN01Cy2aMxOwKvD2GzR1_!!6000000004221-0-tps-1120-959.jpg"
+        ],
+        "displayImage": "https://img.alicdn.com/imgextra/i3/O1CN015RNcbgIDjDH1ikee_!!6000000006552-0-tps-848-1264.jpg",
+        "id": "buyer.agent.Main.Product.Image_107",
+        "text": "一张垂直构图的户外装备商业海报，画面主体为一名身着棕黑拼色硬壳冲锋衣的登山者，佩戴黑色护目镜与面罩，背着大型黑色登山包，伫立在灰白色岩石与荒凉山地背景中。右侧留白区域上方排列着黑色粗体无衬线文字“Waterproof & Breathable Index”，其下紧跟参数“20,000mm/20,000g”，中部悬浮一颗晶莹剔透的蓝色水滴图标，下方重复排列相同的英文标题与参数文字，所有文案清晰锐利且层级分明。整体色调以大地棕、岩石灰与纯白为主，呈现高对比度的专业户外摄影风格，光影自然柔和，突显面料质感与极端环境氛围，右下角区域保持干净的岩石纹理延伸，无任何水印或多余标识。",
+        "type": "masonry",
+        "imageHeight": 1584
+      }
+    },
+    {
+      "title": "泳池防晒产品海报",
+      "category": "商品主图",
+      "categoryId": "buyer.agent.Main.Product.Image.domestic",
+      "sourceId": "buyer.agent.Main.Product.Image_064",
+      "prompt": "一张充满夏日度假氛围的商业广告海报，画面中央是一个漂浮在清澈碧蓝泳池水面上的亮黄色充气游泳圈，圈中直立放置着一支紫色的防晒精华软管。软管瓶身印有清晰的白色和黄色文字“UV SUNSCREEN ESSENCE”、“7-in-1”、“SPF 50+”及“PA++++”，瓶身表面光滑且具有塑料反光质感。背景是阳光明媚的热带海滨度假村，可见高大的椰子树、白色的遮阳伞、木质躺椅以及远处的茅草屋顶别墅，天空呈现高饱和度的蔚蓝色并点缀着白云。画面上方悬浮着巨大的手写风格标题文字，第一行“SUMMER PARADISE”为鲜艳的柠檬黄，第二行“ESSENTIALS”为纯白色，字体粗犷有力。产品周围分布着黑色的手写体卖点说明：“LIGHTWEIGHT & FEATHERLIGHT”位于左上方，“OIL-FREE FORMULA”位于左侧并通过黑色箭头指向瓶身，“ULTRA PROTECTION SPF 50+ / PA++++”位于右侧。左上角有一个由太阳图形和文字组成的品牌标识区域。整体光影明亮强烈，模拟正午阳光下的硬光效果，水面波光粼粼，色彩以天蓝、明黄和紫色为主调，呈现出高清晰度、高对比度的热带风情视觉风格。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i2/O1CN01rxbXXaVN9oE24uCu_!!6000000007945-0-tps-1024-1024.jpg",
+      "attachments": [
+        "https://img.alicdn.com/imgextra/i4/O1CN01MUzRj11r0tE1eiuK_!!6000000001384-2-tps-816-1268.png"
+      ],
+      "sourceRecord": {
+        "imageWidth": 1024,
+        "skillId": "image-prompt-guide",
+        "attachments": [
+          "https://img.alicdn.com/imgextra/i4/O1CN01MUzRj11r0tE1eiuK_!!6000000001384-2-tps-816-1268.png"
+        ],
+        "displayImage": "https://img.alicdn.com/imgextra/i2/O1CN01rxbXXaVN9oE24uCu_!!6000000007945-0-tps-1024-1024.jpg",
+        "id": "buyer.agent.Main.Product.Image_064",
+        "text": "一张充满夏日度假氛围的商业广告海报，画面中央是一个漂浮在清澈碧蓝泳池水面上的亮黄色充气游泳圈，圈中直立放置着一支紫色的防晒精华软管。软管瓶身印有清晰的白色和黄色文字“UV SUNSCREEN ESSENCE”、“7-in-1”、“SPF 50+”及“PA++++”，瓶身表面光滑且具有塑料反光质感。背景是阳光明媚的热带海滨度假村，可见高大的椰子树、白色的遮阳伞、木质躺椅以及远处的茅草屋顶别墅，天空呈现高饱和度的蔚蓝色并点缀着白云。画面上方悬浮着巨大的手写风格标题文字，第一行“SUMMER PARADISE”为鲜艳的柠檬黄，第二行“ESSENTIALS”为纯白色，字体粗犷有力。产品周围分布着黑色的手写体卖点说明：“LIGHTWEIGHT & FEATHERLIGHT”位于左上方，“OIL-FREE FORMULA”位于左侧并通过黑色箭头指向瓶身，“ULTRA PROTECTION SPF 50+ / PA++++”位于右侧。左上角有一个由太阳图形和文字组成的品牌标识区域。整体光影明亮强烈，模拟正午阳光下的硬光效果，水面波光粼粼，色彩以天蓝、明黄和紫色为主调，呈现出高清晰度、高对比度的热带风情视觉风格。",
+        "type": "masonry",
+        "imageHeight": 1024
+      }
+    },
+    {
+      "title": "中式春茶详情海报",
+      "category": "商品详情图",
+      "categoryId": "buyer.agent.Product.Detail.Assets.domestic",
+      "sourceId": "buyer.agent.Product.Detail.Assets_001",
+      "prompt": "一幅竖构图商业海报，展现中式春日新茶主题。画面主体为置于深色木质托盘上的白色圆柱形绿茶罐与一只盛有金黄茶汤的粗陶茶碗，罐身印有“绿茶”竖排书法字及茶园插画，顶部为绿色盖子。托盘周围散落着几枝鲜嫩翠绿的茶叶枝条，增添生机。背景透过两侧传统木格窗棂，呈现远处层叠起伏、绿意盎然的梯田式茶园景观，天空湛蓝明亮，自然光从窗外柔和射入，在木纹桌面投下清晰光影。画面上方居中排列深绿色大字标题“春日新茶 | 明前鲜叶臻品”，其下为圆角矩形框内小字“传统制茶技艺，茶汤清澈鲜润”。整体色调以#2E5C31深绿、#F5F0E8米白与#8B5A2B原木色为主，辅以茶汤的琥珀黄点缀，风格清新雅致，融合传统水墨意境与现代产品摄影质感，文字排版工整锐利，底部区域保持干净留白或延续木质纹理，无水印或外部标识。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i1/O1CN01vSxCwMmqHED1ikee_!!6000000006586-0-tps-848-1264.jpg",
+      "attachments": [
+        "https://img.alicdn.com/imgextra/i1/O1CN014vdqYv1gRFI1Obpo_!!6000000004080-2-tps-688-960.png"
+      ],
+      "sourceRecord": {
+        "imageWidth": 848,
+        "skillId": "image-prompt-guide",
+        "attachments": [
+          "https://img.alicdn.com/imgextra/i1/O1CN014vdqYv1gRFI1Obpo_!!6000000004080-2-tps-688-960.png"
+        ],
+        "displayImage": "https://img.alicdn.com/imgextra/i1/O1CN01vSxCwMmqHED1ikee_!!6000000006586-0-tps-848-1264.jpg",
+        "id": "buyer.agent.Product.Detail.Assets_001",
+        "text": "一幅竖构图商业海报，展现中式春日新茶主题。画面主体为置于深色木质托盘上的白色圆柱形绿茶罐与一只盛有金黄茶汤的粗陶茶碗，罐身印有“绿茶”竖排书法字及茶园插画，顶部为绿色盖子。托盘周围散落着几枝鲜嫩翠绿的茶叶枝条，增添生机。背景透过两侧传统木格窗棂，呈现远处层叠起伏、绿意盎然的梯田式茶园景观，天空湛蓝明亮，自然光从窗外柔和射入，在木纹桌面投下清晰光影。画面上方居中排列深绿色大字标题“春日新茶 | 明前鲜叶臻品”，其下为圆角矩形框内小字“传统制茶技艺，茶汤清澈鲜润”。整体色调以#2E5C31深绿、#F5F0E8米白与#8B5A2B原木色为主，辅以茶汤的琥珀黄点缀，风格清新雅致，融合传统水墨意境与现代产品摄影质感，文字排版工整锐利，底部区域保持干净留白或延续木质纹理，无水印或外部标识。",
+        "type": "masonry",
+        "imageHeight": 1264
+      }
+    },
+    {
+      "title": "桌面风扇功能详情",
+      "category": "商品详情图",
+      "categoryId": "buyer.agent.Product.Detail.Assets.domestic",
+      "sourceId": "buyer.agent.Product.Detail.Assets_008",
+      "prompt": "一张极简主义风格的电商产品详情海报，展示一款雾霾蓝配色的“012 静音桌面小风扇”。画面采用干净的浅灰白色调背景，主色调为柔和的雾霾蓝（#AEC6CF）搭配纯白与深灰文字。左上角为主视觉区，风扇置于白色桌面上，旁边摆放着白色陶瓷杯和两本叠放的书籍（书脊印有“The art of”和“ARTS THE”字样），上方醒目展示标题“轻音柔风 陪伴每一刻”及副标题“—— 小身材·大风力·很安静 ——”，顶部标注“012 静音桌面小风扇”。右侧垂直排列三个功能特写板块：第一块展示风扇侧面与笔记本一角，配文“轻音低噪 专注不打扰”及“30dB 轻音运行”图标；第二块特写底座旋钮，配文“三档风力 清凉随心选”及一二三档风力示意图标；第三块为四宫格场景图，分别展示办公桌、床头柜、户外露营、书架书房的使用情境，配文“小巧便携 随处带来清凉”。左下角展示风扇调节角度示意，配有虚线箭头标注“上下调节 90°”和“左右摇头 120°”，配文“广角送风 清凉无死角”。底部横通栏分为左右两部分：左侧为“产品参数”表格，包含产品名称、尺寸、功率等信息；右侧为“包装清单”图示，列出风扇主机、Type-C数据线和说明书。整体光影柔和均匀，呈现高质感哑光塑料材质，排版严谨有序，字体清晰锐利，无水印干扰。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i4/O1CN014sAmmp6sLPF37MRc_!!6000000004327-2-tps-1536-2048.png",
+      "attachments": [
+        "https://img.alicdn.com/imgextra/i1/O1CN01egciKbZSKkG1onG7_!!6000000001652-0-tps-896-1195.jpg"
+      ],
+      "sourceRecord": {
+        "imageWidth": 1728,
+        "skillId": "image-prompt-guide",
+        "attachments": [
+          "https://img.alicdn.com/imgextra/i1/O1CN01egciKbZSKkG1onG7_!!6000000001652-0-tps-896-1195.jpg"
+        ],
+        "displayImage": "https://img.alicdn.com/imgextra/i4/O1CN014sAmmp6sLPF37MRc_!!6000000004327-2-tps-1536-2048.png",
+        "id": "buyer.agent.Product.Detail.Assets_008",
+        "text": "一张极简主义风格的电商产品详情海报，展示一款雾霾蓝配色的“012 静音桌面小风扇”。画面采用干净的浅灰白色调背景，主色调为柔和的雾霾蓝（#AEC6CF）搭配纯白与深灰文字。左上角为主视觉区，风扇置于白色桌面上，旁边摆放着白色陶瓷杯和两本叠放的书籍（书脊印有“The art of”和“ARTS THE”字样），上方醒目展示标题“轻音柔风 陪伴每一刻”及副标题“—— 小身材·大风力·很安静 ——”，顶部标注“012 静音桌面小风扇”。右侧垂直排列三个功能特写板块：第一块展示风扇侧面与笔记本一角，配文“轻音低噪 专注不打扰”及“30dB 轻音运行”图标；第二块特写底座旋钮，配文“三档风力 清凉随心选”及一二三档风力示意图标；第三块为四宫格场景图，分别展示办公桌、床头柜、户外露营、书架书房的使用情境，配文“小巧便携 随处带来清凉”。左下角展示风扇调节角度示意，配有虚线箭头标注“上下调节 90°”和“左右摇头 120°”，配文“广角送风 清凉无死角”。底部横通栏分为左右两部分：左侧为“产品参数”表格，包含产品名称、尺寸、功率等信息；右侧为“包装清单”图示，列出风扇主机、Type-C数据线和说明书。整体光影柔和均匀，呈现高质感哑光塑料材质，排版严谨有序，字体清晰锐利，无水印干扰。",
+        "type": "masonry",
+        "imageHeight": 2304
+      }
+    },
+    {
+      "title": "人体工学椅功能解析",
+      "category": "商品详情图",
+      "categoryId": "buyer.agent.Product.Detail.Assets.domestic",
+      "sourceId": "buyer.agent.Product.Detail.Assets_020",
+      "prompt": "一张竖构图的人体工学办公椅产品功能解析海报，背景为干净的浅灰白色渐变。顶部居中排列主标题“人体工学产品核心功能”，采用黑色粗黑体，下方紧跟一行较小的橙色英文副标题“Ergonomic Product Core Features”。画面主体由四个圆角矩形卡片呈2x2网格整齐排列，每个卡片拥有极细的浅橙色边框和白色底色。左上角卡片展示椅子背部特写，配有橙色线条指示头枕与腰靠调节点，上方文字为“智能调节支撑”及英文“Intelligent Adjustment Support”，右下角叠加齿轮图标；右上角卡片展示椅子整体旋转动态，环绕橙色弧形箭头，上方文字为“多角度灵活转向”及英文“Multi-angle Flexible Rotation”；左下角卡片聚焦座椅网布材质与扶手细节，配有橙色水滴图标，上方文字为“透气亲肤材质”及英文“Breathable & Skin-friendly Material”；右下角卡片特写银色金属五星脚与气压杆结构，配有向下箭头与盾牌图标，上方文字为“安全稳固结构”及英文“Safe & Stable Structure”。所有中文标题使用清晰有力的黑体，英文说明使用简洁无衬线体，排版严谨对齐。底部中央预留品牌标识区域，显示文字“品牌仿位”，上方有一个极简的橙色几何图形装饰。整体风格为现代简约商业 infographic 设计，光影柔和均匀，突出产品的科技感与舒适度，色彩以白色、浅灰为主，点缀活力橙色。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i1/O1CN01F911iORXK1B37Mcy_!!6000000006273-0-tps-1536-2752.jpg",
+      "attachments": [
+        "https://img.alicdn.com/imgextra/i2/O1CN019E6PijFXoxG1YgJJ_!!6000000000359-0-tps-768-1365.jpg"
+      ],
+      "sourceRecord": {
+        "imageWidth": 1440,
+        "skillId": "image-prompt-guide",
+        "attachments": [
+          "https://img.alicdn.com/imgextra/i2/O1CN019E6PijFXoxG1YgJJ_!!6000000000359-0-tps-768-1365.jpg"
+        ],
+        "displayImage": "https://img.alicdn.com/imgextra/i1/O1CN01F911iORXK1B37Mcy_!!6000000006273-0-tps-1536-2752.jpg",
+        "id": "buyer.agent.Product.Detail.Assets_020",
+        "text": "一张竖构图的人体工学办公椅产品功能解析海报，背景为干净的浅灰白色渐变。顶部居中排列主标题“人体工学产品核心功能”，采用黑色粗黑体，下方紧跟一行较小的橙色英文副标题“Ergonomic Product Core Features”。画面主体由四个圆角矩形卡片呈2x2网格整齐排列，每个卡片拥有极细的浅橙色边框和白色底色。左上角卡片展示椅子背部特写，配有橙色线条指示头枕与腰靠调节点，上方文字为“智能调节支撑”及英文“Intelligent Adjustment Support”，右下角叠加齿轮图标；右上角卡片展示椅子整体旋转动态，环绕橙色弧形箭头，上方文字为“多角度灵活转向”及英文“Multi-angle Flexible Rotation”；左下角卡片聚焦座椅网布材质与扶手细节，配有橙色水滴图标，上方文字为“透气亲肤材质”及英文“Breathable & Skin-friendly Material”；右下角卡片特写银色金属五星脚与气压杆结构，配有向下箭头与盾牌图标，上方文字为“安全稳固结构”及英文“Safe & Stable Structure”。所有中文标题使用清晰有力的黑体，英文说明使用简洁无衬线体，排版严谨对齐。底部中央预留品牌标识区域，显示文字“品牌仿位”，上方有一个极简的橙色几何图形装饰。整体风格为现代简约商业 infographic 设计，光影柔和均匀，突出产品的科技感与舒适度，色彩以白色、浅灰为主，点缀活力橙色。",
+        "type": "masonry",
+        "imageHeight": 2560
+      }
+    },
+    {
+      "title": "招财猫3D促销海报",
+      "category": "海报与广告",
+      "categoryId": "buyer.agent.Posters.Advertisements.domestic",
+      "sourceId": "buyer.agent.Posters.Advertisements_001",
+      "prompt": "一张竖版3D C4D渲染风格的商业海报，画面中心是一只圆润可爱的白色招财猫，面带微笑，举起一只粉嫩的猫爪做出招手动作，坐在一朵蓬松柔软的淡粉色云朵上。背景是梦幻的粉紫色渐变，环绕着发光的金色同心圆光环，空中漂浮着大量动态飞舞的金币和金色碎屑，营造出财富涌动的氛围。画面正中央叠加巨大的立体金属质感标题“金爪一挥 财运全开！”，字体厚重且带有金色光泽，下方紧接着一个红底白字的横幅标签写着“自动吸金模式已启动”。画面底部是一个发光的圆形科技底座，正中间放置着一个精致的金元宝，底座前方有发光的英文文字“GOOD LUCK”。整体色调以暖粉色、香槟金和亮白色为主，光影柔和明亮，材质呈现细腻的磨砂与高光对比，视觉焦点集中在招财猫与立体标题上，底部水印区域处理为干净的粉色光晕背景。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i2/O1CN01aw0gIzgGq2I37Mcy_!!6000000004025-0-tps-1536-2752.jpg",
+      "attachments": [],
+      "sourceRecord": {
+        "imageWidth": 648,
+        "skillId": "image-prompt-guide",
+        "attachments": [],
+        "displayImage": "https://img.alicdn.com/imgextra/i2/O1CN01aw0gIzgGq2I37Mcy_!!6000000004025-0-tps-1536-2752.jpg",
+        "id": "buyer.agent.Posters.Advertisements_001",
+        "text": "一张竖版3D C4D渲染风格的商业海报，画面中心是一只圆润可爱的白色招财猫，面带微笑，举起一只粉嫩的猫爪做出招手动作，坐在一朵蓬松柔软的淡粉色云朵上。背景是梦幻的粉紫色渐变，环绕着发光的金色同心圆光环，空中漂浮着大量动态飞舞的金币和金色碎屑，营造出财富涌动的氛围。画面正中央叠加巨大的立体金属质感标题“金爪一挥 财运全开！”，字体厚重且带有金色光泽，下方紧接着一个红底白字的横幅标签写着“自动吸金模式已启动”。画面底部是一个发光的圆形科技底座，正中间放置着一个精致的金元宝，底座前方有发光的英文文字“GOOD LUCK”。整体色调以暖粉色、香槟金和亮白色为主，光影柔和明亮，材质呈现细腻的磨砂与高光对比，视觉焦点集中在招财猫与立体标题上，底部水印区域处理为干净的粉色光晕背景。",
+        "type": "masonry",
+        "imageHeight": 1152
+      }
+    },
+    {
+      "title": "赛博朋克折扣海报",
+      "category": "海报与广告",
+      "categoryId": "buyer.agent.Posters.Advertisements.domestic",
+      "sourceId": "buyer.agent.Posters.Advertisements_004",
+      "prompt": "一张垂直构图的赛博朋克风格促销海报，背景为深邃的紫色宇宙星空，点缀着闪烁的星星、流星轨迹以及左侧带有光环的行星和底部的星球弧线。画面中央悬浮着一个巨大的透明发光立方体框架，内部呈现高亮霓虹粉色光效，正中心展示着醒目的红色粗体无衬线文字“50% OFF”。立方体前方是一个黑色的质感购物纸袋，袋身挂着一个红色的标签，上面印有白色文字“50% OFF”。围绕着中心主体，多种商品呈爆炸式漂浮散开，包括黑色的智能手机、头戴式耳机、白色的无线耳塞、粉色的口红、指甲油瓶以及眼影盘等。画面底部排列着两行清晰的白色中文文案，第一行为较大字号的“感恩钜惠,限时开启”，第二行为较小字号的辅助说明文字。整体色调以深紫（#2E004F）和霓虹粉（#FF00FF）为主，辅以鲜红（#FF0000）作为视觉焦点，光影效果强烈，具有3D渲染的通透感和商业广告的精致度。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i4/O1CN01TsHcAJ9ijCE1onGC_!!6000000002145-0-tps-896-1200.jpg",
+      "attachments": [],
+      "sourceRecord": {
+        "imageWidth": 1104,
+        "skillId": "image-prompt-guide",
+        "attachments": [],
+        "displayImage": "https://img.alicdn.com/imgextra/i4/O1CN01TsHcAJ9ijCE1onGC_!!6000000002145-0-tps-896-1200.jpg",
+        "id": "buyer.agent.Posters.Advertisements_004",
+        "text": "一张垂直构图的赛博朋克风格促销海报，背景为深邃的紫色宇宙星空，点缀着闪烁的星星、流星轨迹以及左侧带有光环的行星和底部的星球弧线。画面中央悬浮着一个巨大的透明发光立方体框架，内部呈现高亮霓虹粉色光效，正中心展示着醒目的红色粗体无衬线文字“50% OFF”。立方体前方是一个黑色的质感购物纸袋，袋身挂着一个红色的标签，上面印有白色文字“50% OFF”。围绕着中心主体，多种商品呈爆炸式漂浮散开，包括黑色的智能手机、头戴式耳机、白色的无线耳塞、粉色的口红、指甲油瓶以及眼影盘等。画面底部排列着两行清晰的白色中文文案，第一行为较大字号的“感恩钜惠,限时开启”，第二行为较小字号的辅助说明文字。整体色调以深紫（#2E004F）和霓虹粉（#FF00FF）为主，辅以鲜红（#FF0000）作为视觉焦点，光影效果强烈，具有3D渲染的通透感和商业广告的精致度。",
+        "type": "masonry",
+        "imageHeight": 1472
+      }
+    },
+    {
+      "title": "国潮购物节海报",
+      "category": "海报与广告",
+      "categoryId": "buyer.agent.Posters.Advertisements.domestic",
+      "sourceId": "buyer.agent.Posters.Advertisements_016",
+      "prompt": "一张竖版国潮风格电商促销海报，背景为纯正的中国红（#C91F28），底部衬托着淡米色的传统祥云与山峦剪影纹理。画面正中央放置一辆精致的复古迷你购物车，车身框架呈现做旧的青绿色金属质感，车篮部分采用镂空雕花的金色工艺，车轮稳固地停在红色圆形展台上。购物车内满载美妆与国货元素：一支打开盖子的正红色口红直立其中，旁边斜靠着一本印有“双十一”字样的红色折页宣传册，一条绣有金色纹样的红色丝绸飘带从车篮中自然垂落并延伸至两侧，营造出流动的视觉张力。海报上方显著位置排列着巨大的金色毛笔书法标题“双十一·国潮狂欢季”，笔触苍劲有力且带有金箔光泽，右侧配有一枚红色印章；标题下方居中排列两行白色无衬线字体说明文字：“全场满300减80”与“美妆/服饰买一送一”。整体光影柔和明亮，突出商品的立体感与材质细节，画面右下角保持干净的红色背景延伸，无多余水印或标识，呈现出喜庆、高端且富有传统文化韵味的商业视觉效果。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i1/O1CN01FBSbV6uFMWJ3RVJI_!!6000000002324-0-tps-1696-2528.jpg",
+      "attachments": [],
+      "sourceRecord": {
+        "imageWidth": 768,
+        "skillId": "image-prompt-guide",
+        "attachments": [],
+        "displayImage": "https://img.alicdn.com/imgextra/i1/O1CN01FBSbV6uFMWJ3RVJI_!!6000000002324-0-tps-1696-2528.jpg",
+        "id": "buyer.agent.Posters.Advertisements_016",
+        "text": "一张竖版国潮风格电商促销海报，背景为纯正的中国红（#C91F28），底部衬托着淡米色的传统祥云与山峦剪影纹理。画面正中央放置一辆精致的复古迷你购物车，车身框架呈现做旧的青绿色金属质感，车篮部分采用镂空雕花的金色工艺，车轮稳固地停在红色圆形展台上。购物车内满载美妆与国货元素：一支打开盖子的正红色口红直立其中，旁边斜靠着一本印有“双十一”字样的红色折页宣传册，一条绣有金色纹样的红色丝绸飘带从车篮中自然垂落并延伸至两侧，营造出流动的视觉张力。海报上方显著位置排列着巨大的金色毛笔书法标题“双十一·国潮狂欢季”，笔触苍劲有力且带有金箔光泽，右侧配有一枚红色印章；标题下方居中排列两行白色无衬线字体说明文字：“全场满300减80”与“美妆/服饰买一送一”。整体光影柔和明亮，突出商品的立体感与材质细节，画面右下角保持干净的红色背景延伸，无多余水印或标识，呈现出喜庆、高端且富有传统文化韵味的商业视觉效果。",
+        "type": "masonry",
+        "imageHeight": 1152
+      }
+    },
+    {
+      "title": "山隐茶饮品牌标志",
+      "category": "品牌设计",
+      "categoryId": "agent.design.tab.Branding.domestic",
+      "sourceId": "agent.design.tab.Branding_002",
+      "prompt": "为我的新中式茶饮品牌「山隐 SHĀNYǏN」设计一个Logo——主打高山有机茶叶，面向注重生活品质的都市年轻消费者。风格：东方禅意与现代极简融合，留白感强，带有山峦或茶叶的抽象图形元素。配色以墨绿、米白为主。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i2/O1CN014rViL0g5pEG241Zb_!!6000000004864-2-tps-1017-1018.png",
+      "attachments": [],
+      "sourceRecord": {
+        "imageWidth": 1017,
+        "skillId": "image-prompt-guide",
+        "attachments": [],
+        "displayImage": "https://img.alicdn.com/imgextra/i2/O1CN014rViL0g5pEG241Zb_!!6000000004864-2-tps-1017-1018.png",
+        "id": "agent.design.tab.Branding_002",
+        "text": "为我的新中式茶饮品牌「山隐 SHĀNYǏN」设计一个Logo——主打高山有机茶叶，面向注重生活品质的都市年轻消费者。风格：东方禅意与现代极简融合，留白感强，带有山峦或茶叶的抽象图形元素。配色以墨绿、米白为主。",
+        "type": "masonry",
+        "imageHeight": 1018
+      }
+    },
+    {
+      "title": "STRIDE运动鞋品牌标志",
+      "category": "品牌设计",
+      "categoryId": "agent.design.tab.Branding.domestic",
+      "sourceId": "agent.design.tab.Branding_004",
+      "prompt": "为我的街头球鞋品牌 STRIDE 设计一个标志——这是一个面向Z世代的潮流运动鞋品牌，主打限量联名与解构设计。风格：未来感工业风，线条硬朗利落，带有速度感和速度线的抽象图形，字体偏几何无衬线。配色以黑、电光蓝、荧光绿为主。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i3/O1CN01MYDY7bgEcZJ249NU_!!6000000005821-2-tps-1018-1018.png",
+      "attachments": [],
+      "sourceRecord": {
+        "imageWidth": 1018,
+        "skillId": "image-prompt-guide",
+        "attachments": [],
+        "displayImage": "https://img.alicdn.com/imgextra/i3/O1CN01MYDY7bgEcZJ249NU_!!6000000005821-2-tps-1018-1018.png",
+        "id": "agent.design.tab.Branding_004",
+        "text": "为我的街头球鞋品牌 STRIDE 设计一个标志——这是一个面向Z世代的潮流运动鞋品牌，主打限量联名与解构设计。风格：未来感工业风，线条硬朗利落，带有速度感和速度线的抽象图形，字体偏几何无衬线。配色以黑、电光蓝、荧光绿为主。",
+        "type": "masonry",
+        "imageHeight": 1018
+      }
+    },
+    {
+      "title": "ATELIER MOOD服饰标志",
+      "category": "品牌设计",
+      "categoryId": "agent.design.tab.Branding.domestic",
+      "sourceId": "agent.design.tab.Branding_008",
+      "prompt": "为我的都市休闲服饰品牌 ATELIER MOOD 设计一个标志——这是一个强调剪裁与面料质感的无性别服饰品牌，面向 20–35 岁的城市创意人群。风格：高级简约、排版感强，以字体本身作为主体，可加入极简的缝线或布纹细节，配色以炭黑、燕麦色与雾灰为主。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i1/O1CN01agWZqbVNPqL2XrKe_!!6000000004510-2-tps-1254-1254.png",
+      "attachments": [],
+      "sourceRecord": {
+        "imageWidth": 1254,
+        "skillId": "image-prompt-guide",
+        "attachments": [],
+        "displayImage": "https://img.alicdn.com/imgextra/i1/O1CN01agWZqbVNPqL2XrKe_!!6000000004510-2-tps-1254-1254.png",
+        "id": "agent.design.tab.Branding_008",
+        "text": "为我的都市休闲服饰品牌 ATELIER MOOD 设计一个标志——这是一个强调剪裁与面料质感的无性别服饰品牌，面向 20–35 岁的城市创意人群。风格：高级简约、排版感强，以字体本身作为主体，可加入极简的缝线或布纹细节，配色以炭黑、燕麦色与雾灰为主。",
+        "type": "masonry",
+        "imageHeight": 1254
+      }
+    },
+    {
+      "title": "水杯组件爆炸图",
+      "category": "商品参数图",
+      "categoryId": "agent.design.tab.Techpack.domestic",
+      "sourceId": "agent.design.tab.Techpack_002",
+      "prompt": "请生成一个杯子的爆炸/分解视图，包含以下组件：吸管、吸管盖、盖子、密封环和内衬。\n",
+      "imageUrl": "https://img.alicdn.com/imgextra/i4/O1CN01QKYvEyaudTL1sRa4_!!6000000003657-2-tps-925-1147.png",
+      "attachments": [
+        "https://sc04.alicdn.com/kf/H0bf35c09efda4b4ab28dd568016d8f10o.png"
+      ],
+      "sourceRecord": {
+        "imageWidth": 925,
+        "skillId": "image-prompt-guide",
+        "attachments": [
+          "https://sc04.alicdn.com/kf/H0bf35c09efda4b4ab28dd568016d8f10o.png"
+        ],
+        "displayImage": "https://img.alicdn.com/imgextra/i4/O1CN01QKYvEyaudTL1sRa4_!!6000000003657-2-tps-925-1147.png",
+        "id": "agent.design.tab.Techpack_002",
+        "text": "请生成一个杯子的爆炸/分解视图，包含以下组件：吸管、吸管盖、盖子、密封环和内衬。\n",
+        "type": "masonry",
+        "imageHeight": 1147
+      }
+    },
+    {
+      "title": "银珍珠耳环技术包",
+      "category": "商品参数图",
+      "categoryId": "agent.design.tab.Techpack.domestic",
+      "sourceId": "agent.design.tab.Techpack_003",
+      "prompt": "这是我的耳环设计草图。请为其生成技术包。材料要求：925 纯银 + 天然珍珠。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i4/O1CN01z5ywxaTna0F21sxI_!!6000000001437-2-tps-1000-1252.png",
+      "attachments": [
+        "https://img.alicdn.com/imgextra/i3/O1CN01CLzwXj1tjezCtCt9l_!!6000000005938-0-tps-1696-2528.jpg"
+      ],
+      "sourceRecord": {
+        "imageWidth": 1000,
+        "skillId": "image-prompt-guide",
+        "attachments": [
+          "https://img.alicdn.com/imgextra/i3/O1CN01CLzwXj1tjezCtCt9l_!!6000000005938-0-tps-1696-2528.jpg"
+        ],
+        "displayImage": "https://img.alicdn.com/imgextra/i4/O1CN01z5ywxaTna0F21sxI_!!6000000001437-2-tps-1000-1252.png",
+        "id": "agent.design.tab.Techpack_003",
+        "text": "这是我的耳环设计草图。请为其生成技术包。材料要求：925 纯银 + 天然珍珠。",
+        "type": "masonry",
+        "imageHeight": 1252
+      }
+    },
+    {
+      "title": "实木餐椅结构分解图",
+      "category": "商品参数图",
+      "categoryId": "agent.design.tab.Techpack.domestic",
+      "sourceId": "agent.design.tab.Techpack_007",
+      "prompt": "请生成一只实木餐椅的爆炸/分解视图，包含以下组件：椅背板（靠背横档）、后椅腿、坐面板、牙板边框（围枨）、前椅腿、底部横撑（拉档）、榫卯/螺栓连接件。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i3/O1CN01d7VS7RVApXK24uCu_!!6000000000716-2-tps-1024-1024.png",
+      "attachments": [
+        "https://img.alicdn.com/imgextra/i4/O1CN01ngBvwo6PZVF1aRQE_!!6000000003425-2-tps-782-776.png"
+      ],
+      "sourceRecord": {
+        "imageWidth": 1024,
+        "skillId": "image-prompt-guide",
+        "attachments": [
+          "https://img.alicdn.com/imgextra/i4/O1CN01ngBvwo6PZVF1aRQE_!!6000000003425-2-tps-782-776.png"
+        ],
+        "displayImage": "https://img.alicdn.com/imgextra/i3/O1CN01d7VS7RVApXK24uCu_!!6000000000716-2-tps-1024-1024.png",
+        "id": "agent.design.tab.Techpack_007",
+        "text": "请生成一只实木餐椅的爆炸/分解视图，包含以下组件：椅背板（靠背横档）、后椅腿、坐面板、牙板边框（围枨）、前椅腿、底部横撑（拉档）、榫卯/螺栓连接件。",
+        "type": "masonry",
+        "imageHeight": 1024
+      }
+    }
+  ]
+}

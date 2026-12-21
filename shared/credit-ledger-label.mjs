@@ -16,6 +16,7 @@ const LABELS = {
 // Presentation only: never expose raw billing explanations or alter the ledger.
 export function creditLedgerLabel(entry) {
   const meta = entry.metadata || {};
+  if (meta.source === 'credit_code_deduction') return '扣减码兑换 · 积分扣回';
   if (entry.entryType === 'refund') return '调用退款 · 积分退回';
   if (entry.entryType === 'adjustment' || entry.entryType === 'adjust') return '工作台积分调整';
   if (entry.delta >= 0) {

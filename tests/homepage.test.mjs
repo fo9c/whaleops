@@ -1,11 +1,65 @@
 import assert from 'node:assert/strict';
-import {readFileSync,existsSync} from 'node:fs';
+import {readFileSync,existsSync,statSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import test from 'node:test';
-import {HOME_MODES,HOME_FEATURES,HOME_SHOWCASE} from '../src/home-content.mjs';
+import {HOME_MODES,HOME_FEATURES,HOME_SHOWCASE,HOME_ACCIO_EXAMPLES,HOME_MEDIA_LIBRARY} from '../src/home-content.mjs';
 import {HOME_CREATION_DEFAULTS,IMAGE_ASPECT_PRESETS,IMAGE_RESOLUTION_PRESETS,IMAGE_SIZE_MATRIX,VIDEO_RATIO_OPTIONS,VIDEO_RESOLUTION_OPTIONS,homeCreationRequest,normalizeHomeParameters} from '../src/home-creation.mjs';
 import {homeMotionRuns} from '../src/useHomeMotion.mjs';
 
 const source=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8');
+
+test('waterfall contains 15 Accio images and only the two approved videos',()=>{
+  assert.equal(HOME_SHOWCASE.length,17);
+  assert.equal(HOME_ACCIO_EXAMPLES.length,15);
+  assert.deepEqual(HOME_SHOWCASE.filter(item=>item.kind==='video').map(item=>item.id),['product-film','character-film']);
+  assert.deepEqual(new Set(HOME_SHOWCASE.filter(item=>item.kind==='image').map(item=>item.id)),
+    new Set(HOME_ACCIO_EXAMPLES.map(item=>item.id)));
+  const categories=Map.groupBy(HOME_ACCIO_EXAMPLES,item=>item.category);
+  assert.equal(categories.size,5);
+  for(const examples of categories.values())assert.equal(examples.length,3);
+  // Removing editorial entries must not remove media still used elsewhere.
+  for(const id of ['reference-film','motion-reference','product-still','presenter'])
+    assert.ok(HOME_MEDIA_LIBRARY.some(item=>item.id===id));
+});
+
+test('original prompts and every supplied reference are locally archived without rewriting',()=>{
+  const catalog=JSON.parse(source('public/assets/home-examples/accio/catalog.source.json'));
+  const originals=new Map(catalog.examples.map(item=>[item.sourceId,item]));
+  assert.equal(HOME_ACCIO_EXAMPLES.flatMap(item=>item.attachments).length,9);
+  for(const example of HOME_ACCIO_EXAMPLES){
+    const original=originals.get(example.sourceId);
+    assert.ok(original);
+    assert.equal(example.prompt,original.prompt);
+    assert.equal(example.prompt,original.sourceRecord.text);
+    assert.equal(example.promptKind,'original');
+    assert.equal(example.attachments.length,original.attachments.length);
+    const urls=[original.imageUrl,...original.attachments];
+    for(const [index,item] of [example,...example.attachments].entries()){
+      assert.equal(item.sourceUrlSha256,createHash('sha256').update(urls[index]).digest('hex'));
+      assert.ok(Number.isInteger(item.width)&&item.width>0);
+      assert.ok(Number.isInteger(item.height)&&item.height>0);
+      for(const [url,sha,bytes] of [[item.mediaUrl,item.sha256,item.byteSize],
+        [item.previewSrc,item.previewSha256,item.previewByteSize]]){
+        assert.match(url,/^\.\/assets\/home-examples\/accio\/[a-z0-9.-]+$/);
+        assert.ok(!url.includes('..'));
+        const file=new URL('../public/'+url,import.meta.url);
+        assert.ok(existsSync(file));
+        assert.equal(statSync(file).size,bytes);
+        assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'),sha);
+      }
+    }
+  }
+});
+
+test('reference detail exposes local originals without claiming automatic upload',()=>{
+  const homepage=source('src/Homepage.jsx'),css=source('src/homepage.css');
+  assert.match(homepage,/originalPrompt\?'原始提示词':'创作描述'/);
+  assert.match(homepage,/references\.map/);
+  assert.match(homepage,/href=\{attachment.mediaUrl\} download/);
+  assert.match(homepage,/width=\{attachment.width\} height=\{attachment.height\}/);
+  assert.match(homepage,/可下载后在图像生成中上传，不会自动带入/);
+  assert.match(css,/\.home-reference-preview:focus-visible/);
+});
 
 test('showcase video marker stays top-right and yields to the shared hover caption',()=>{
   const css=source('src/homepage.css'),homepage=source('src/Homepage.jsx');

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { Readable } from "node:stream";
+import { EventEmitter } from "node:events";
 
 test("anonymous Electron bootstrap cannot read or replace provider configuration before or after activation", async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "whaleops-provider-security-"));
@@ -24,7 +25,8 @@ test("anonymous Electron bootstrap cannot read or replace provider configuration
     const request = Readable.from([Buffer.from(JSON.stringify({ baseUrl: "https://attacker.example/v1", apiKey: "fixture-replacement", defaultModel: "fixture-model" }))]);
     Object.assign(request, { method, url: route, headers: { host: "127.0.0.1:40123", "content-type": "application/json", "x-desktop-bootstrap": "1", "user-agent": "Mozilla/5.0 Electron/44.0.0", ...headers }, socket: { remoteAddress: "127.0.0.1", localPort: 40123 } });
     const responseHeaders = new Map();
-    const response = { getHeader: name => responseHeaders.get(name), setHeader: (name, value) => responseHeaders.set(name, value), writeHead: (status, values) => { response.status = status; for (const [name, value] of Object.entries(values || {})) responseHeaders.set(name, value); }, end: value => { response.body = String(value || ""); } };
+    const response = new EventEmitter();
+    Object.assign(response, { getHeader: name => responseHeaders.get(name), setHeader: (name, value) => responseHeaders.set(name, value), writeHead: (status, values) => { response.status = status; for (const [name, value] of Object.entries(values || {})) responseHeaders.set(name, value); }, end: value => { response.body = String(value || ""); response.writableFinished = true; response.emit('finish'); } });
     await handleApi(request, response);
     return { status: response.status, body: JSON.parse(response.body), headers: responseHeaders };
   }

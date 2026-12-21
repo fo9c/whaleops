@@ -1,4 +1,23 @@
 .license-screen { padding: 24px; }
+.desktop-startup-panel { width: min(100%, 540px); }
+.desktop-startup-brand { display: block; width: 134px; height: auto; margin-bottom: 28px; }
+.desktop-startup-heading { display: flex; align-items: flex-start; gap: 12px; }
+.desktop-startup-heading > svg { flex: 0 0 40px; width: 40px; height: 40px; padding: 9px; box-sizing: border-box; color: #416fe3; background: #eff4ff; border: 1px solid #e0e8fb; border-radius: 10px; }
+.desktop-startup-heading > div { min-width: 0; }
+.desktop-startup-heading h1 { margin: 0; font-size: 22px; line-height: 1.4; text-wrap: balance; }
+.desktop-startup-heading p { margin: 5px 0 0; color: #56677e; }
+.desktop-startup-directory { display: grid; gap: 10px; margin: 24px 0 18px; padding: 14px; border: 1px solid #e4e8ef; border-radius: 8px; background: #f7f9fc; }
+.desktop-startup-directory span { color: #404b60; font-size: 13px; }
+.desktop-startup-directory code { font-size: 12px; line-height: 1.7; color: #53617a; overflow-wrap: anywhere; }
+.desktop-startup-actions { display: grid; gap: 10px; margin-top: 20px; }
+.desktop-startup-actions button { width: 100%; min-width: 0; }
+.desktop-startup-actions svg { width: 16px; height: 16px; }
+.license-panel .desktop-startup-notice { margin: 14px 0 0; color: #56677e; font-size: 12px; }
+.desktop-startup-panel footer { display: flex; align-items: flex-start; gap: 7px; margin-top: 24px; padding-top: 16px; border-top: 1px solid #e4e8ef; color: #56677e; font-size: 12px; line-height: 1.65; }
+.desktop-startup-panel footer svg { width: 15px; height: 15px; flex: 0 0 15px; margin-top: 2px; }
+.license-panel .desktop-startup-error { color: #9e3342; background: #fff3f4; overflow-wrap: anywhere; }
+.desktop-startup-panel h1:focus-visible, .license-feedback:focus-visible { outline: 2px solid #416fe3; outline-offset: 4px; }
+.license-panel button, .license-panel a, .license-panel summary { touch-action: manipulation; }
 .license-provider-setup{margin-top:20px;border-top:1px solid #e4e8f0;padding-top:16px}.license-provider-setup summary{display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;color:#516386;font-size:13px;min-height:32px}.license-provider-setup summary::-webkit-details-marker{display:none}.license-provider-setup summary small{color:#8b95a6;font-size:12px}.license-provider-setup summary>svg:last-child{margin-left:auto}.license-provider-setup[open] summary>svg:last-child{transform:rotate(180deg)}.license-provider-fields{display:grid;gap:8px;margin-top:14px}.license-provider-fields input{box-sizing:border-box;width:100%;min-width:0;height:42px;padding:0 12px;border:1px solid #dce3ee;border-radius:8px;font:inherit;font-size:13px;background:#fff;color:#404b60}.license-provider-fields input+label{margin-top:6px}.license-provider-fields input:focus,.license-provider-setup summary:focus-visible{outline:2px solid #416fe333;border-color:#416fe3}.license-provider-save{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:6px}.license-panel .license-provider-save p{margin:0;font-size:12px}.license-provider-save button{flex-shrink:0}.license-provider-fields .license-feedback{margin:0}@media(max-width:400px){.license-provider-save{align-items:flex-start;flex-direction:column}}
 .license-contact-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;height:42px;padding:0 14px;border:1px solid #dce3ee;border-radius:8px;background:#fff;color:#516386;font-size:13px;font-weight:500;text-decoration:none}.license-contact-button:hover{background:#f4f7fc;border-color:#a9bcde}.license-contact-button:focus-visible{outline:2px solid #416fe3;outline-offset:3px}
 .license-panel { box-sizing:border-box; width:min(100%,540px); padding:32px; background:#fff; border:1px solid #e4e8f0; border-radius:16px; box-shadow:0 12px 40px #24365c08; }
@@ -39,3 +58,7 @@
   .license-heading > span { display: none; }
   .license-heading-copy h1 { font-size: 20px; }
 }
+.license-panel p { color: #56677e; }
+.license-provider-setup summary small { color: #64748b; }
+.license-panel textarea::placeholder, .license-provider-fields input::placeholder { color: #64748b; opacity: 1; }
+.license-panel .license-check-status { width: 100%; margin-top: 12px; }
