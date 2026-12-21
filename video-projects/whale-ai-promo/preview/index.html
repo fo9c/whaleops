@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f6f8fb" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#111822" media="(prefers-color-scheme: dark)">
+    <meta name="description" content="鲸鱼 AI 企业宣传片：多样的创作选择与便捷的复合制作流程。">
+    <title>鲸鱼 AI · 企业宣传片</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/player.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">跳到宣传片</a>
+    <header class="page-header">
+      <a class="brand" href="/" aria-label="鲸鱼 AI 宣传片首页">
+        <img src="/assets/whale-ai-logo.png" width="40" height="40" alt="" fetchpriority="high">
+        <span translate="no">鲸鱼 AI</span>
+      </a>
+      <span class="film-meta">企业宣传片 <span>60 秒 / 1080p</span></span>
+    </header>
+    <main id="main" tabindex="-1">
+      <div class="intro">
+        <h1>多样选择，复合创作</h1>
+        <p>从想法、参考与素材，到清晰可控的制作流程。</p>
+      </div>
+
+      <section class="screening" aria-label="宣传片播放器">
+        <video id="film" controls playsinline preload="metadata" poster="/assets/poster.png" width="1920" height="1080" aria-label="鲸鱼 AI 企业宣传片" aria-describedby="media-description">
+          <track kind="captions" srclang="zh" label="中文说明字幕" src="/captions.vtt">
+          您的浏览器无法播放此视频，请使用下方的下载链接。
+        </video>
+        <div class="player-bottom">
+          <div class="version-switch" role="group" aria-label="选择视频版本">
+            <button type="button" data-version="music" aria-pressed="true">配乐版</button>
+            <button type="button" data-version="silent" aria-pressed="false">无配乐版</button>
+          </div>
+          <p id="playback-status" role="status">正在准备视频…</p>
+        </div>
+      </section>
+
+      <div class="below-film">
+        <section class="chapters" aria-labelledby="chapters-title">
+          <h2 id="chapters-title">查看片段</h2>
+          <ol>
+            <li><button type="button" data-time="0"><span class="time">00:00</span><span>创作工作台</span></button></li>
+            <li><button type="button" data-time="5"><span class="time">00:05</span><span>文字、图像与视频</span></button></li>
+            <li><button type="button" data-time="13"><span class="time">00:13</span><span>理解画面与镜头</span></button></li>
+            <li><button type="button" data-time="18.5"><span class="time">00:18</span><span>一键做同款</span></button></li>
+            <li><button type="button" data-time="32.2"><span class="time">00:32</span><span>数字人口播</span></button></li>
+            <li><button type="button" data-time="38"><span class="time">00:38</span><span>内容替换与创作资料</span></button></li>
+            <li><button type="button" data-time="45.5"><span class="time">00:45</span><span>素材管理与作品示例</span></button></li>
+            <li><button type="button" data-time="55"><span class="time">00:55</span><span>鲸鱼 AI</span></button></li>
+          </ol>
+        </section>
+
+        <section class="downloads" aria-labelledby="downloads-title">
+          <h2 id="downloads-title">保存文件</h2>
+          <div class="download-links">
+            <a class="primary-link" data-file="music" href="/out/whale-ai-company-film-60s.mp4" download hidden>下载配乐版 <span>MP4</span></a>
+            <a data-file="silent" href="/out/whale-ai-company-film-60s-silent.mp4" download hidden>下载无配乐版 <span>MP4</span></a>
+            <a data-file="source" href="/out/whale-ai-promo-source.zip" download hidden>下载可编辑源码 <span>ZIP</span></a>
+            <a href="/out/whale-ai-company-film.srt" download>下载中文说明字幕 <span>SRT</span></a>
+          </div>
+          <p id="download-status" role="status">文件完成后，下载入口将在这里显示。</p>
+          <p class="format-note">1920 × 1080 / 30 fps<br>中文画面说明与原创轻电子配乐</p>
+        </section>
+      </div>
+
+      <details class="transcript">
+        <summary>查看内容说明</summary>
+        <div id="media-description">
+          <p>影片以真实产品界面与项目内置示例展示功能。鼠标引导观看、按钮点击、镜头跟随和三维视差用于演示操作顺序。</p>
+          <p>文字生成与续写、图像创作与参考图编辑、4 种视频生成模式，为不同任务提供创作起点；图像和视频提示词拆解帮助理解参考内容。</p>
+          <p>一键做同款连接“识别原片、替换内容、设置与生成”。产品与文案可独立选择，确认目标分镜后提交生成。数字人口播连接人物图、口播稿、演绎规则和动作分镜确认。</p>
+          <p>视频内容替换支持人物、产品或场景。抖音采集、爆款拆解与音频转文字补齐创作资料；资产库、素材库与角色库用于管理和复用。片中的图像与短片为项目内置展示示例。</p>
+        </div>
+      </details>
+    </main>
+    <footer>鲸鱼 AI 企业宣传片</footer>
+  </body>
+</html>

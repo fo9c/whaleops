@@ -1,0 +1,23 @@
+{
+  "name": "whale-ai-company-film",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio src/index.jsx --port=8340",
+    "render": "node scripts/render.mjs",
+    "preview": "node scripts/serve-preview.mjs"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.532",
+    "@remotion/renderer": "4.0.532",
+    "@remotion/bundler": "4.0.532",
+    "@remotion/three": "4.0.532",
+    "@react-three/fiber": "^9.0.0",
+    "remotion": "4.0.532",
+    "three": "^0.180.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "lucide-react": "^1.34.0"
+  }
+}

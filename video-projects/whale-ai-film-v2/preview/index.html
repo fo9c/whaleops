@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>鲸鱼AI 产品片预览</title>
+<style>
+  :root { --bg:#F2F5F9; --surface:#fff; --line:#DFE5EE; --ink:#0F1729; --muted:#6A7587; --brand:#4D6BFE; --brand-soft:#EEF2FF; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 "Noto Sans SC","PingFang SC",system-ui,sans-serif; }
+  main { max-width:1180px; margin:0 auto; padding:32px 16px 48px; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  p.sub { margin:0 0 20px; color:var(--muted); }
+  .player { background:#0F1729; border-radius:14px; overflow:hidden; box-shadow:0 30px 60px -30px rgba(31,45,80,.35); }
+  video { display:block; width:100%; aspect-ratio:16/9; background:#0F1729; }
+  .bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:16px 0; }
+  .seg { display:inline-flex; background:#E6EBF2; border-radius:10px; padding:4px; gap:4px; }
+  .seg button { border:0; background:transparent; padding:8px 14px; border-radius:8px; font:inherit; color:var(--muted); cursor:pointer; }
+  .seg button[aria-pressed="true"] { background:#fff; color:var(--brand); font-weight:600; box-shadow:0 1px 4px rgba(20,30,60,.12); }
+  .chapters { display:flex; flex-wrap:wrap; gap:8px; }
+  .chapters button { border:1px solid var(--line); background:var(--surface); border-radius:999px; padding:6px 12px; font:inherit; font-size:14px; cursor:pointer; color:var(--ink); }
+  .chapters button:hover, .seg button:focus-visible, .chapters button:focus-visible { border-color:var(--brand); outline:none; }
+  .note { color:var(--muted); font-size:13px; }
+  a { color:var(--brand); }
+</style>
+</head>
+<body>
+<main>
+  <h1>鲸鱼AI · 产品片（60 秒）</h1>
+  <p class="sub">本地预览 · 1920×1080 · 30fps。语言版本由同一时间线渲染，仅切换文案文件。</p>
+  <div class="player"><video id="v" controls preload="metadata" playsinline></video></div>
+  <div class="bar">
+    <div class="seg" role="group" aria-label="语言版本">
+      <button type="button" data-src="out/whale-ai-film-zh-CN.mp4" aria-pressed="true">简体中文</button>
+      <button type="button" data-src="out/whale-ai-film-en-US.mp4" aria-pressed="false">English</button>
+    </div>
+    <a id="dl" href="out/whale-ai-film-zh-CN.mp4" download>下载当前版本</a>
+  </div>
+  <div class="chapters" aria-label="章节">
+    <button data-t="0">开场</button><button data-t="3.5">想法</button><button data-t="10.5">文案</button>
+    <button data-t="18">图像</button><button data-t="27.5">视频模式</button><button data-t="33.5">一键做同款</button>
+    <button data-t="41">数字人口播</button><button data-t="52.5">成品</button><button data-t="57.5">结尾</button>
+  </div>
+  <p class="note">英文版需先运行 <code>npm run render:en</code>。片中图像与视频为平台内置示例素材。</p>
+</main>
+<script>
+  const v = document.getElementById('v');
+  const dl = document.getElementById('dl');
+  const set = (btn) => {
+    const t = v.currentTime;
+    document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    v.src = btn.dataset.src; dl.href = btn.dataset.src;
+    v.addEventListener('loadedmetadata', () => { v.currentTime = t; }, {once: true});
+  };
+  document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => set(b)));
+  document.querySelectorAll('.chapters button').forEach((b) => b.addEventListener('click', () => { v.currentTime = Number(b.dataset.t); v.play(); }));
+  set(document.querySelector('.seg button'));
+</script>
+</body>
+</html>

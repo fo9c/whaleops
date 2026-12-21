@@ -1,0 +1,34 @@
+{
+  "name": "whale-ai-product-film-v2",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio src/index.ts --port=8350",
+    "render": "node scripts/render.mjs",
+    "render:en": "node scripts/render.mjs --locale=en-US",
+    "stills": "node scripts/render.mjs --stills",
+    "stills:en": "node scripts/render.mjs --stills --locale=en-US",
+    "music": "node scripts/create-music.mjs",
+    "preview": "node scripts/serve-preview.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@react-three/fiber": "9.3.0",
+    "@remotion/bundler": "4.0.532",
+    "@remotion/cli": "4.0.532",
+    "@remotion/fonts": "4.0.532",
+    "@remotion/renderer": "4.0.532",
+    "@remotion/three": "4.0.532",
+    "lucide-react": "0.469.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.532",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.2",
+    "@types/three": "0.180.0",
+    "typescript": "5.9.3"
+  }
+}

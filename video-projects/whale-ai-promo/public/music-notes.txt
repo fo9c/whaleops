@@ -1,0 +1,14 @@
+Whale AI — original electronic underscore
+
+Duration: 60 seconds. Tempo: 92 BPM. Format: 48 kHz stereo PCM, 16 bit.
+Mood: restrained, optimistic, clear; warm ninth chords, soft bass, sparse mallets,
+and a quiet brush rhythm. No vocals or sampled instruments.
+Fades: 0–2 seconds in; 57–60 seconds out. Normalized sample peak: 0.38.
+Measured integrated loudness: approximately -19 LUFS; true peak: -8.4 dBFS.
+
+All music was composed and synthesized procedurally for this project using the
+included scripts/create-music.py. No third-party recordings, samples, or melody
+were downloaded or used. Regenerate with Python 3 and NumPy.
+
+The track is intended as a soft background bed; adjust its gain when mixing
+voice-over or interface click effects. The video can also be exported muted.
